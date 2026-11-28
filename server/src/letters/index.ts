@@ -19,6 +19,15 @@
  *    sessions. Nothing goes to World Memory or the Gazette; nothing is
  *    stored outside mail_notes and the read / switch keys (repository.ts).
  *    The daily caps are counted in memory, seeded from mail_notes.
+ *
+ * Cycle 04 (Brief HD, things by your home's door):
+ *  - your own home's letterbox (homes/door.ts) lists your letters exactly as
+ *    the pigeonholes do (same path, marks them read everywhere);
+ *  - `via: 'card'` posts from a player card: no desk, and the only route is
+ *    someone in the SAME room instance within chat proximity by server
+ *    positions (anything else: the neutral text);
+ *  - `via: 'reply'` answers a letter in your pigeonhole (route 2 only) from
+ *    the pigeonholes, the desk or your own letterbox.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -38,12 +47,14 @@ import {
   type LetterResultPayload,
   type LetterRoute,
   type LetterSendPayload,
+  type LetterSendViaPayload,
   type LettersReceivePayload,
   type LetterWire,
   type RateLimitRule,
   type ReportReason,
   type Vec2,
 } from '@elsewhere/shared';
+import type { HomeDoorService } from '../homes/door.js';
 import type { HomesService } from '../homes/index.js';
 import type { ModerationService } from '../moderation/index.js';
 import { RateLimiter } from '../moderation/rateLimit.js';
@@ -84,11 +95,13 @@ export interface LetterLimits {
 }
 export const DEFAULT_LETTER_LIMITS: LetterLimits = { perDay: 5, perPairPerDay: 1, inboxMax: 50 };
 
-export function refusalText(code: LetterRefusal, limits: LetterLimits = DEFAULT_LETTER_LIMITS): string {
+export type LetterVia = 'desk' | 'card' | 'reply';
+
+export function refusalText(code: LetterRefusal, limits: LetterLimits = DEFAULT_LETTER_LIMITS, via: LetterVia = 'desk'): string {
   if (UNDELIVERABLE.has(code)) return LETTER_UNDELIVERABLE_TEXT;
   switch (code) {
     case 'too_far':
-      return 'Walk up to the writing desk to post a letter.';
+      return via === 'reply' ? 'Open your letterbox or your pigeonhole to reply.' : 'Walk up to the writing desk to post a letter.';
     case 'muted':
       return 'Writing is paused for you right now.';
     case 'empty':
@@ -113,8 +126,8 @@ export type LetterOutcome = { ok: true; id: string } | { ok: false; code: Letter
 export interface LettersDeps {
   persistence: PersistenceService;
   moderation: ModerationService;
-  /** Read-only use: get / list / wireFor. */
-  homes: Pick<HomesService, 'get' | 'list' | 'wireFor'>;
+  /** Read-only use: get / list / wireFor, and the door module's letterbox reach. */
+  homes: Pick<HomesService, 'get' | 'list' | 'wireFor'> & { door?: Pick<HomeDoorService, 'atOwnLetterbox'> };
   worldId?: string;
   now?: () => number;
   /** Range + same space of a station for this session (default: the interactable's radius + slack, sameSpace). */
@@ -131,7 +144,7 @@ export interface LettersDeps {
 export interface LettersService extends RoomHooks {
   /** A post_desk / post_slots station interact (WorldRoom already checked range and space). */
   interact(ctx: RoomContext, sessionId: string, stationId: string): Promise<InteractResult>;
-  send(ctx: RoomContext, sessionId: string, payload: LetterSendPayload): Promise<LetterOutcome>;
+  send(ctx: RoomContext, sessionId: string, payload: LetterSendPayload | LetterSendViaPayload): Promise<LetterOutcome>;
   list(ctx: RoomContext, sessionId: string): Promise<void>;
   remove(ctx: RoomContext, sessionId: string, payload: LetterIdPayload): Promise<void>;
   report(ctx: RoomContext, sessionId: string, payload: LetterReportPayload): Promise<void>;
@@ -171,6 +184,11 @@ export function createLetters(deps: LettersDeps): LettersService {
       return dist(p, it.position) <= range && sameSpace(p, it.position);
     });
   const inPostHouse = deps.inPostHouse ?? ((p: Vec2) => spaceAt(p) === POST_HOUSE_INTERIOR);
+  const atLetterbox = (ctx: RoomContext, sid: string) => homes.door?.atOwnLetterbox(ctx, sid) ?? false;
+  const viaOf = (m: LetterSendViaPayload): LetterVia => (m.via === 'card' || m.via === 'reply' ? m.via : 'desk');
+  /** Where a letter may be posted from, per route. */
+  const canPostFrom = (ctx: RoomContext, sid: string, via: LetterVia): boolean =>
+    via === 'card' ? true : via === 'reply' ? inReach(ctx, sid, LETTER_DESK_STATION) || inReach(ctx, sid, LETTER_SLOTS_STATION) || atLetterbox(ctx, sid) : inReach(ctx, sid, LETTER_DESK_STATION);
 
   // Sends run one at a time (the inbox cap and daily caps decide on settled counts).
   let chain: Promise<unknown> = Promise.resolve();
@@ -236,27 +254,43 @@ export function createLetters(deps: LettersDeps): LettersService {
     return !!me && !!them && inPostHouse(me) && inPostHouse(them);
   }
 
-  async function routesTo(ctx: RoomContext, sid: string, from: string, to: string): Promise<boolean> {
+  /** The player-card route: a session of the recipient in THIS room instance within chat proximity (server positions). */
+  function nearInRoom(ctx: RoomContext, senderSid: string, recipientId: string): boolean {
+    const me = ctx.getPlayer(senderSid);
+    if (!me) return false;
+    const r2 = CONFIG.chat.proximityRadius * CONFIG.chat.proximityRadius;
+    for (const sid of ctx.sessionIds()) {
+      if (sid === senderSid || profileOf(ctx, sid)?.id !== recipientId) continue;
+      const p = ctx.getPlayer(sid);
+      if (p && (p.x - me.x) ** 2 + (p.z - me.z) ** 2 <= r2) return true;
+    }
+    return false;
+  }
+
+  async function routesTo(ctx: RoomContext, sid: string, from: string, to: string, via: LetterVia = 'desk'): Promise<boolean> {
+    if (via === 'card') return nearInRoom(ctx, sid, to);
+    if (via === 'reply') return repo.hasFrom(from, to);
     const h = homes.get(to);
     if (h && homes.wireFor(h, from).pinned) return true;
     if (await repo.hasFrom(from, to)) return true;
     return coPresent(ctx, sid, to);
   }
 
-  async function checkRecipient(ctx: RoomContext, sid: string, from: string, to: string | undefined): Promise<LetterRefusal | null> {
+  async function checkRecipient(ctx: RoomContext, sid: string, from: string, to: string | undefined, via: LetterVia = 'desk'): Promise<LetterRefusal | null> {
     if (!to || to === from) return 'no_profile';
     if (!(await persistence.profiles.get(to))) return 'no_profile';
     if (await moderation.isBanned(to)) return 'banned';
     if (await repo.isOff(to)) return 'switched_off';
     if (await blockedEitherWay(from, to)) return 'blocked';
-    if (!(await routesTo(ctx, sid, from, to))) return 'no_route';
+    if (!(await routesTo(ctx, sid, from, to, via))) return 'no_route';
     return null;
   }
 
-  async function doSend(ctx: RoomContext, sid: string, m: LetterSendPayload): Promise<LetterOutcome> {
+  async function doSend(ctx: RoomContext, sid: string, m: LetterSendViaPayload): Promise<LetterOutcome> {
     const me = profileOf(ctx, sid);
     if (!me) return { ok: false, code: 'internal' };
-    if (!inReach(ctx, sid, LETTER_DESK_STATION)) return { ok: false, code: 'too_far' };
+    const via = viaOf(m);
+    if (!canPostFrom(ctx, sid, via)) return { ok: false, code: 'too_far' };
     if (moderation.chatMutedFor(me.id) > 0) return { ok: false, code: 'muted' };
     const text = maskProfanity(sanitizeMultiline(typeof m.text === 'string' ? m.text : ''));
     if (!text) return { ok: false, code: 'empty' };
@@ -266,7 +300,7 @@ export function createLetters(deps: LettersDeps): LettersService {
     const caps = await capsFor(me.id);
     if (caps.total >= limits.perDay) return { ok: false, code: 'daily_cap' };
     if (to && (caps.to.get(to) ?? 0) >= limits.perPairPerDay) return { ok: false, code: 'pair_cap' };
-    const refusal = await checkRecipient(ctx, sid, me.id, to);
+    const refusal = await checkRecipient(ctx, sid, me.id, to, via);
     if (refusal) return { ok: false, code: refusal };
     const recipient = to!;
     if ((await repo.count(recipient)) >= limits.inboxMax && !(await repo.evictOldestRead(recipient))) return { ok: false, code: 'inbox_full' };
@@ -299,7 +333,7 @@ export function createLetters(deps: LettersDeps): LettersService {
 
     async send(ctx, sid, m) {
       const me = profileOf(ctx, sid);
-      const payload = m && typeof m === 'object' ? m : ({} as LetterSendPayload);
+      const payload: LetterSendViaPayload = m && typeof m === 'object' ? m : ({} as LetterSendPayload);
       let out: LetterOutcome;
       try {
         out = await serial(() => doSend(ctx, sid, payload));
@@ -309,7 +343,7 @@ export function createLetters(deps: LettersDeps): LettersService {
       }
       const to = validId(payload.to);
       log({ action: 'send', code: out.ok ? 'ok' : out.code, from: me?.id ?? '', ...(to ? { to } : {}) });
-      result(ctx, sid, 'send', out.ok, out.ok ? LETTER_POSTED_TEXT : refusalText(out.code, limits));
+      result(ctx, sid, 'send', out.ok, out.ok ? LETTER_POSTED_TEXT : refusalText(out.code, limits, viaOf(payload)));
       // After the sender's answer is out (it never waits on, or differs by, the recipient being online).
       if (out.ok && to) await pushWaiting(to).catch((err) => console.error('[letters] waiting push failed', err));
       return out;
@@ -319,7 +353,8 @@ export function createLetters(deps: LettersDeps): LettersService {
       const me = profileOf(ctx, sid);
       if (!me) return;
       if (limiter.take(me.id, 'mailRead') > 0) return ctx.send(sid, S2C.rateLimited, { action: 'letter_list', retryInMs: 1000 });
-      if (!inReach(ctx, sid, LETTER_SLOTS_STATION)) return ctx.error(sid, 'too_far', 'Walk up to the pigeonholes to read your letters.', 'letter_list');
+      // The pigeonholes, or your own home's letterbox (the same letters, marked read the same way).
+      if (!inReach(ctx, sid, LETTER_SLOTS_STATION) && !atLetterbox(ctx, sid)) return ctx.error(sid, 'too_far', 'Walk up to the pigeonholes to read your letters.', 'letter_list');
       const { rows, read } = await visibleInbox(me.id);
       const letters: LetterWire[] = rows.map((r) => ({ id: r.id, fromProfileId: r.fromProfileId, fromName: r.fromName, text: r.text, ts: r.ts, read: read.has(r.id) }));
       ctx.send(sid, S2C.letters, { letters });

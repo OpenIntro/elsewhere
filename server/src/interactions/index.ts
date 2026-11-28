@@ -409,7 +409,9 @@ export function createInteractions(deps: InteractionDeps): InteractionService {
 
         case 'station':
         case 'keeper':
-          // Routed to the activities service by WorldRoom; never reaches here.
+        case 'home_letterbox':
+        case 'home_book':
+          // Routed to the activities service / homes door module by WorldRoom; never reaches here.
           return { id: target.id, ok: false, error: 'not_implemented' };
 
         case 'portal': {

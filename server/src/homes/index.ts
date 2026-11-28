@@ -19,6 +19,9 @@
  *    owner is banned / build-banned; block changes and sanctions re-send at
  *    once (linkModeration), expiring sanctions within HOME_SANCTION_RECHECK_MS.
  *  - Memory: `home_made` once per profile per door piece; no location.
+ *  - Things by the door (door.ts, cycle 04): the letterbox "hl:<profileId>"
+ *    and the guest book "hb:<profileId>" of every current home, created and
+ *    registered here (`service.door`); WorldRoom.handleInteract routes them.
  */
 import {
   CONFIG,
@@ -42,6 +45,7 @@ import type { ModerationService } from '../moderation/index.js';
 import { RateLimiter } from '../moderation/rateLimit.js';
 import type { PersistenceService } from '../persistence/index.js';
 import type { RoomContext, RoomHooks } from '../rooms/RoomContext.js';
+import { createHomeDoor, type HomeDoorDeps, type HomeDoorService } from './door.js';
 import { createHomeRepository, type HomeRepository } from './repository.js';
 
 /** A change of the owner's pieces this close to the home's room (metres) re-checks it. */
@@ -69,6 +73,8 @@ export interface HomesDeps {
   now?: () => number;
   /** Rate limit of the three messages (default CONFIG.rateLimits.home). */
   rate?: RateLimitRule;
+  /** The door module's rate rules (default CONFIG.rateLimits.homeBook / report). */
+  doorRate?: HomeDoorDeps['rate'];
 }
 
 export interface HomesService extends RoomHooks {
@@ -88,6 +94,8 @@ export interface HomesService extends RoomHooks {
   sanctionsChanged(profileId?: string): Promise<void>;
   /** Await queued database writes (tests, shutdown). */
   flush(): Promise<void>;
+  /** The letterbox and guest book by every home's door (door.ts). */
+  readonly door: HomeDoorService;
 }
 
 const near = (a: Rect, b: Rect, m: number) => a.minX - m <= b.maxX && b.minX - m <= a.maxX && a.minZ - m <= b.maxZ && b.minZ - m <= a.maxZ;
@@ -113,6 +121,7 @@ export function createHomes(deps: HomesDeps): HomesService {
   /** Owners' own block lists (they may be offline; recipients' lists are moderation's live cache). */
   const ownerBlocks = new Map<string, Set<string>>();
   let loaded: Promise<void> | null = null;
+  const door = createHomeDoor({ persistence, moderation, index: building.index, getHome: (pid) => homes.get(pid), worldId, now, ...(deps.doorRate ? { rate: deps.doorRate } : {}) });
   let lastSanctionCheck = 0;
 
   // Database writes in order (a clear followed at once by a new set must land in that order).
@@ -190,6 +199,7 @@ export function createHomes(deps: HomesDeps): HomesService {
   async function clearHome(profileId: string, why: HomeRefusal | null): Promise<void> {
     if (!homes.delete(profileId)) return;
     broadcastCleared(profileId);
+    door.homeGone(profileId);
     if (why) {
       const text = CLEARED_TEXT[why] ?? 'Your house is no longer a whole house, so it is no longer your home.';
       for (const { ctx, sid } of sessionsOf(profileId)) ctx.notice(sid, { level: 'warning', code: 'home_cleared', text });
@@ -251,10 +261,15 @@ export function createHomes(deps: HomesDeps): HomesService {
 
     async onRoomCreate(ctx) {
       rooms.add(ctx);
+      door.onRoomCreate(ctx);
       await service.load();
     },
     onRoomDispose(ctx) {
       rooms.delete(ctx);
+      door.onRoomDispose(ctx);
+    },
+    onPlayerLeave(ctx, sid) {
+      door.onPlayerLeave(ctx, sid);
     },
     onPlayerJoin(ctx, sid) {
       // A renamed owner: everyone sees the new name on the label and pin.
@@ -366,6 +381,7 @@ export function createHomes(deps: HomesDeps): HomesService {
     },
 
     flush: () => chain.then(() => undefined),
+    door,
   };
   return service;
 }

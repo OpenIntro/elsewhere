@@ -207,6 +207,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:homedoor` | things by your home's door: own production server (port `HOMEDOOR_PORT`, default 2678, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=1`), desktop A + Pixel 7 touch B; 5 named checks — A's home (staged with A's own token) shows a letterbox and a book on both clients at the same spots, B writes to A from A's player card and A reads it at A's letterbox while B's forged letterbox interact / list get nothing, B signs A's book from inside and A sees it live and takes it down (gone on B), A blocks B and B's next signing (next world day) is refused with "You can’t sign this book.", zero console errors. Logic is in `server/test/homeDoor.test.ts`, `shared/test/homeDoor.test.ts`, `shared/test/resolverChain.test.ts`. `HOMEDOOR_CLIENT_DIST` serves another client build (needed when the checkout path has a dot directory, e.g. `.claude/worktrees`, which the static server refuses) |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
@@ -662,7 +663,8 @@ shown for 0). The Home panel shows your home's name and place, **Show my home on
 default: others then see a quiet pin "Fern Cottage · Ivy" on the island map, never whether you are
 online; its label sits beside the pin on whichever side is free of the district names and other
 pins (`client/src/ui/lib/mapLabels.ts`), falls back to the home's name alone, and in a tight spot
-the pin goes unlabelled and a tap shows its name) and **Stop calling this home**, or how to make one, and your letters (below); a letterbox at home, building with friends,
+the pin goes unlabelled and a tap shows its name) and **Stop calling this home**, or how to make one, and your letters (below); a "letterbox at home" card (the letterbox now
+exists, see "By the door" below; the card is outside cycle 04's scope), building with friends,
 decorating, shops and a currency stay "Planned" cards.
 
 - **The rule** (`shared/src/homes.ts`, `checkHouse` / `houseFor`): the room is found with the
@@ -685,6 +687,22 @@ decorating, shops and a currency stay "Planned" cards.
   or a new / revoked sanction re-sends it at once (a sanction that runs out on its own within 30 s).
 - **Memory:** `home_made` (once per profile per door piece, no location) and a Gazette line "Ivy
   made Fern Cottage their home".
+- **By the door** (cycle 04, `server/src/homes/door.ts`, shared `doorSpots` / `atHomeDoor`): every
+  home has a letterbox and a guest book 0.7 m inside its doorway, one to each side (moved along the
+  wall when furniture takes a spot; just outside the door when nothing inside is free; drawn by
+  `client/src/build/HomeDoor.tsx` as two instanced meshes, no colliders). They are interactables
+  `hl:<profileId>` (kind `home_letterbox`, never a `mailbox`) and `hb:<profileId>` (`home_book`),
+  resolved through the interactable resolver **chain** (`addInteractableResolver`; building's legacy
+  slot is consulted first) only while the home exists; radius 1.5 m, and the server also requires
+  the player inside the room (+0.3 m), in the doorway band, or (spots outside) in front of the door —
+  never through a wall. Only the owner opens the letterbox (anyone else gets nothing). The guest
+  book: entries in `activity_notes` (board `home:<profileId>`), sent on open (`S2C.homeBook`) and
+  pushed to open viewers; never in `state.activities`, World Memory or the Gazette. One signature per
+  profile per book per world day, ≤ 120 characters (sanitized, profanity-masked), paused while
+  chat-muted, rate limit `homeBook` per profile, reportable; the owner takes down any entry, the
+  author their own; a block either way answers only "You can’t sign this book." Entries belong to
+  the profile's home: cleared, the book is gone; made home again, they return. Sign / remove /
+  report ride on `C2S.interact {id: 'hb:…', action, text | entryId}` (answer `S2C.homeBookResult`).
 
 Screenshots (from `npm run e2e:homes`): `docs/screenshots/homes/` — the Home panel without a home
 (desktop, phone) and with one (desktop; "phone" is the same page at 412 x 915), the make-home card,
@@ -718,8 +736,13 @@ would reveal people you cannot see).
   counted in memory, seeded from `mail_notes` after a restart. Nothing goes to World Memory or the
   Gazette. `LETTERS_PER_DAY`, `LETTERS_PER_PAIR_PER_DAY`, `LETTERS_INBOX_MAX` override the caps
   (tests).
-- Not yet (cycle 04): a letterbox at your home, writing from a player card, a reply button, an
-  arrival toast.
+- **More ways to post** (cycle 04): **Write a letter** on someone's player card posts without the
+  desk, but only to someone in the **same room instance** within chat proximity (18 m, server
+  positions); anything else is the same "This letter can’t be delivered." (`letterSend {…, via:
+  'card'}`). **Reply** on a letter (pigeonhole or home letterbox) uses the reply route only, from the
+  pigeonholes, the desk or your own letterbox (`via: 'reply'`). Your home's letterbox lists your
+  letters through the same `letterList` path as the pigeonholes (marks them read everywhere).
+- Not yet: an arrival toast.
 
 ## Moderation and admin
 
@@ -771,9 +794,6 @@ Everything visual and audible is generated in code and intended to be replaced b
 
 Labelled "Planned" in the UI (Home panel), not implemented:
 
-- Letters to your home: a private letterbox by your door for letters addressed to you (homes
-  themselves work: see [Homes](#homes); houses 4-5 in the Residential District stay closed, house 3
-  is the Post House).
 - Building your home with friends (helpers invited by the owner).
 - Decorating the walk-in homes' interiors (player building is outdoors, on open land).
 - Buying building pieces (economy): building is free for now.

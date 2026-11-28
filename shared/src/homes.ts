@@ -18,9 +18,11 @@
  * The server stores only the door piece; the room is recomputed from the
  * owner's pieces whenever they change near it (server/src/homes).
  */
-import { PIECES, PieceIndex, footprintOf, mountCentre, type PieceKind, type PieceLike, type Rect } from './building.js';
+import { PIECES, PieceIndex, footprintOf, mountCentre, pieceColliders, type PieceKind, type PieceLike, type Rect } from './building.js';
 import { enclosureAt, type Enclosure } from './buildEnclosure.js';
 import type { Vec2 } from './math.js';
+import type { HomeDoorInteractable } from './world/interactables.js';
+import { locationAt } from './world/locations.js';
 
 /** A piece as the rule needs it (sign text for the name). */
 export type HomePiece = PieceLike & { text?: string };
@@ -208,4 +210,207 @@ export function insideHome(home: { rect: Rect; parts?: readonly Rect[] }, p: Vec
 export function homeLabel(name: string, ownerName: string): string {
   const owner = `${ownerName || 'Someone'}’s home`;
   return name ? `${name} · ${owner}` : owner;
+}
+
+// ---------------------------------------------------------------------------
+// Things by your home's door (cycle 04, Brief HD): where a home's letterbox
+// and guest book stand. Pure and deterministic, shared so the server (which
+// resolves "hl:" / "hb:" and checks who may use them) and every client (which
+// draws them) agree exactly. Render-only: they add no colliders.
+// ---------------------------------------------------------------------------
+
+/** Interactable id prefixes: the letterbox / guest book of `<profileId>`'s home. */
+export const HOME_LETTERBOX_PREFIX = 'hl:';
+export const HOME_BOOK_PREFIX = 'hb:';
+export const homeLetterboxId = (profileId: string): string => `${HOME_LETTERBOX_PREFIX}${profileId}`;
+export const homeBookId = (profileId: string): string => `${HOME_BOOK_PREFIX}${profileId}`;
+/** The owner of a letterbox / book id, or null for any other id. */
+export function homeDoorIdParts(id: string): { kind: 'letterbox' | 'book'; profileId: string } | null {
+  const kind = id.startsWith(HOME_LETTERBOX_PREFIX) ? 'letterbox' : id.startsWith(HOME_BOOK_PREFIX) ? 'book' : null;
+  if (!kind) return null;
+  const profileId = id.slice(HOME_LETTERBOX_PREFIX.length);
+  return profileId.length > 0 && profileId.length <= 80 ? { kind, profileId } : null;
+}
+
+/** How far inside the doorway's wall line the two things stand (metres). */
+export const DOOR_SPOT_DEPTH = 0.7;
+/** Sideways offsets from the doorway's centre that are tried, in order (metres). */
+export const DOOR_SPOT_LATERALS: readonly number[] = [1.1, 1.6, 2.1, 0.55];
+/** Half width of a doorway's opening, between its posts (metres). */
+export const DOOR_OPENING_HALF = 0.82;
+/** Clearance kept around a spot and along the way to it (a player's radius). */
+export const DOOR_SPOT_CLEARANCE = 0.4;
+/** A piece whose footprint comes this close to a spot takes it up. */
+const SPOT_RADIUS = 0.3;
+
+export interface DoorSpot {
+  x: number;
+  z: number;
+  /** Facing: toward the walkway through the door. */
+  yaw: number;
+}
+export interface DoorFrame {
+  /** Centre of the doorway piece. */
+  x: number;
+  z: number;
+  /** Unit normal pointing INTO the home. */
+  inward: Vec2;
+  /** Unit vector along the doorway's wall. */
+  along: Vec2;
+}
+export interface DoorSpots {
+  letterbox: DoorSpot;
+  book: DoorSpot;
+  /** True when both stand inside; false when no free pair was found inside and both stand just outside the door. */
+  inside: boolean;
+  door: DoorFrame;
+}
+
+const OCCUPYING_LAYERS: ReadonlySet<string> = new Set(['solid', 'surface']);
+
+/** Distance from p to a box collider (rotated by yaw). */
+function boxDistance(p: Vec2, b: { x: number; z: number; halfWidth: number; halfDepth: number; yaw: number }): number {
+  const c = Math.cos(b.yaw);
+  const s = Math.sin(b.yaw);
+  const dx = p.x - b.x;
+  const dz = p.z - b.z;
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  return Math.hypot(Math.max(Math.abs(lx) - b.halfWidth, 0), Math.max(Math.abs(lz) - b.halfDepth, 0));
+}
+function rectDistance(p: Vec2, r: Rect): number {
+  return Math.hypot(Math.max(r.minX - p.x, 0, p.x - r.maxX), Math.max(r.minZ - p.z, 0, p.z - r.maxZ));
+}
+
+/** Distance from p to the nearest ground-level piece collider (any owner's). */
+export function pieceClearanceAt<P extends PieceLike>(index: PieceIndex<P>, p: Vec2): number {
+  let best = Infinity;
+  for (const q of index.query({ minX: p.x - 1.5, maxX: p.x + 1.5, minZ: p.z - 1.5, maxZ: p.z + 1.5 })) {
+    for (const b of pieceColliders(q)) best = Math.min(best, boxDistance(p, b));
+  }
+  return best;
+}
+/** Every point of the segment a → b keeps a player's clearance from piece colliders. */
+export function doorPathClear<P extends PieceLike>(index: PieceIndex<P>, a: Vec2, b: Vec2): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.1));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    if (pieceClearanceAt(index, { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }) < DOOR_SPOT_CLEARANCE - 1e-6) return false;
+  }
+  return true;
+}
+/** A ground-level piece (other than floors, rugs, mounts, roofs and table-tops) takes up the spot. */
+function occupied<P extends PieceLike>(index: PieceIndex<P>, p: Vec2): boolean {
+  for (const q of index.query({ minX: p.x - 1.5, maxX: p.x + 1.5, minZ: p.z - 1.5, maxZ: p.z + 1.5 })) {
+    if (q.level !== 0 || !OCCUPYING_LAYERS.has(PIECES[q.kind].layer)) continue;
+    if (rectDistance(p, footprintOf(q)) < SPOT_RADIUS) return true;
+  }
+  return false;
+}
+
+/** The doorway's frame: its centre, the unit normal into the home, the unit vector along its wall. */
+export function doorFrame(home: { rect: Rect; parts?: readonly Rect[] }, door: Pick<PieceLike, 'x' | 'z' | 'rot'>): DoorFrame {
+  const odd = (((door.rot % 4) + 4) % 4) % 2 === 1;
+  const n: Vec2 = odd ? { x: 1, z: 0 } : { x: 0, z: 1 };
+  const along: Vec2 = odd ? { x: 0, z: 1 } : { x: 1, z: 0 };
+  const plus = insideHome(home, { x: door.x + n.x * HOME_PROBE_STEP, z: door.z + n.z * HOME_PROBE_STEP });
+  const minus = insideHome(home, { x: door.x - n.x * HOME_PROBE_STEP, z: door.z - n.z * HOME_PROBE_STEP });
+  const inward = plus || !minus ? n : { x: -n.x, z: -n.z };
+  return { x: door.x, z: door.z, inward, along };
+}
+
+/** A point relative to the doorway: `depth` along the inward normal (negative outside), `lateral` along the wall. */
+export function doorLocal(frame: DoorFrame, p: Vec2): { depth: number; lateral: number } {
+  const dx = p.x - frame.x;
+  const dz = p.z - frame.z;
+  return { depth: dx * frame.inward.x + dz * frame.inward.z, lateral: dx * frame.along.x + dz * frame.along.z };
+}
+
+/** The world point at (lateral, depth) of a doorway. */
+export function doorPoint(f: DoorFrame, lateral: number, depth: number): Vec2 {
+  return { x: f.x + f.inward.x * depth + f.along.x * lateral, z: f.z + f.inward.z * depth + f.along.z * lateral };
+}
+
+function spotAt(f: DoorFrame, lateral: number, depth: number): DoorSpot {
+  const p = doorPoint(f, lateral, depth);
+  const side = lateral < 0 ? -1 : 1;
+  return { x: p.x, z: p.z, yaw: Math.atan2(-f.along.x * side, -f.along.z * side) };
+}
+
+/**
+ * Where the home's letterbox and guest book stand: two spots 0.7 m inside the
+ * doorway, one to each side of the opening, each moved further along the wall
+ * or to the other side when a piece (furniture, an inner wall) takes its
+ * place. A spot counts only when it is inside the home's room, keeps a
+ * player's clearance from every piece collider, and can be walked to straight
+ * in through the opening. With no free pair inside, both stand just outside
+ * the door. Null when the door piece is not in `index`.
+ */
+export function doorSpots<P extends PieceLike>(home: { doorPieceId: string; rect: Rect; parts?: readonly Rect[] }, index: PieceIndex<P>): DoorSpots | null {
+  const door = index.get(home.doorPieceId);
+  if (!door) return null;
+  const f = doorFrame(home, door);
+  const parts = home.parts?.length ? home.parts : [home.rect];
+  const entry = doorPoint(f, 0, DOOR_SPOT_DEPTH);
+  const free: DoorSpot[] = [];
+  if (doorPathClear(index, doorPoint(f, 0, -0.8), entry)) {
+    for (const lat of DOOR_SPOT_LATERALS) {
+      for (const side of [-1, 1]) {
+        const s = spotAt(f, side * lat, DOOR_SPOT_DEPTH);
+        if (!inParts(parts, s)) continue;
+        if (occupied(index, s) || pieceClearanceAt(index, s) < DOOR_SPOT_CLEARANCE) continue;
+        if (!doorPathClear(index, entry, s)) continue;
+        free.push(s);
+      }
+    }
+  }
+  if (free.length >= 2) {
+    // The first free spot, and the next one at least 0.9 m from it (else simply the next one), so the
+    // two never crowd each other; the letterbox takes the one further to the left along the wall.
+    const a = free[0]!;
+    const b = free.slice(1).find((o) => Math.hypot(o.x - a.x, o.z - a.z) >= 0.9) ?? free[1]!;
+    const aLeft = doorLocal(f, a).lateral <= doorLocal(f, b).lateral;
+    return { letterbox: aLeft ? a : b, book: aLeft ? b : a, inside: true, door: f };
+  }
+  return { letterbox: spotAt(f, -1.1, -DOOR_SPOT_DEPTH), book: spotAt(f, 1.1, -DOOR_SPOT_DEPTH), inside: false, door: f };
+}
+
+/**
+ * Interaction radius of the letterbox and the book (the server adds its usual slack). Small enough
+ * that walking up to one never "arrives" on the far side of a wall: a player outside the wall is at
+ * least 0.7 + 0.12 + 0.4 = 1.22 m from a spot, and arrival is within radius − 0.35 m.
+ */
+export const HOME_DOOR_RADIUS = 1.5;
+
+/** The letterbox / guest book of a home as an interactable (the same on the server and every client). */
+export function homeDoorInteractable(kind: 'letterbox' | 'book', home: { profileId: string; ownerName: string; doorPieceId: string }, spots: DoorSpots): HomeDoorInteractable {
+  const s = kind === 'letterbox' ? spots.letterbox : spots.book;
+  const owner = home.ownerName || 'Someone';
+  return {
+    id: kind === 'letterbox' ? homeLetterboxId(home.profileId) : homeBookId(home.profileId),
+    kind: kind === 'letterbox' ? 'home_letterbox' : 'home_book',
+    name: kind === 'letterbox' ? `${owner}’s letterbox` : `${owner}’s guest book`,
+    locationId: (locationAt(s)?.id ?? 'town_square') as HomeDoorInteractable['locationId'],
+    position: { x: s.x, z: s.z },
+    yaw: s.yaw,
+    prompt: kind === 'letterbox' ? 'Open your letterbox' : 'Read the guest book',
+    synced: false,
+    radius: HOME_DOOR_RADIUS,
+    ownerProfileId: home.profileId,
+    doorPieceId: home.doorPieceId,
+  };
+}
+
+/**
+ * May someone at `p` use the things by this door? Inside the home's room
+ * (+0.3 m), or in the doorway band (the opening, ±0.6 m deep), or — only when
+ * the spots fell back outside — in front of the door (up to 2.5 m out,
+ * within 1.8 m sideways). Never through a wall.
+ */
+export function atHomeDoor(home: { rect: Rect; parts?: readonly Rect[] }, spots: Pick<DoorSpots, 'inside' | 'door'>, p: Vec2): boolean {
+  const parts = home.parts?.length ? home.parts : [home.rect];
+  if (inParts(parts, p, 0.3)) return true;
+  const l = doorLocal(spots.door, p);
+  if (Math.abs(l.lateral) <= DOOR_OPENING_HALF && Math.abs(l.depth) <= 0.6) return true;
+  return !spots.inside && l.depth <= 0 && l.depth >= -2.5 && Math.abs(l.lateral) <= 1.8;
 }

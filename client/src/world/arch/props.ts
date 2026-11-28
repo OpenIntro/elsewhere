@@ -466,6 +466,9 @@ export function buildInteractable(B: GeoBuilder, i: Interactable): void {
     case 'station':
     case 'keeper':
       return; // furniture is the visual; dynamic parts + keepers: client/src/activities
+    case 'home_letterbox':
+    case 'home_book':
+      return; // never world data: client/src/build/HomeDoor.tsx
     default: {
       const never: never = i;
       void never;

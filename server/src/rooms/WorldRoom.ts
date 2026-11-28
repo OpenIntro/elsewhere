@@ -462,6 +462,11 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       this.sendTo(sid, S2C.interactResult, { id: target.id, ok: false, error: 'too_far' });
       return;
     }
+    // A home's letterbox / guest book (server/src/homes/door.ts checks owner, inside-or-doorway and the book's rules).
+    if (target.kind === 'home_letterbox' || target.kind === 'home_book') {
+      this.sendTo(sid, S2C.interactResult, await this.svc.homes.door.interact(this.ctx, sid, target, m as import('@elsewhere/shared').HomeDoorInteractPayload));
+      return;
+    }
     const result = target.id.startsWith(PIECE_INTERACT_PREFIX)
       ? this.svc.building.interact(this.ctx, sid, target) // a player-built seat
       : target.kind === 'station' || target.kind === 'keeper'
