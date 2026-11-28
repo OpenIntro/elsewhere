@@ -277,7 +277,7 @@ export const CONFIG = {
       /** A cleared tree comes back only if nothing is built within this radius of its trunk (its canopy). */
       treeRegrowClearance: 3,
       /** Trees within this distance of an interactable (a secret, a sign, a bench…) are part of it and stay. */
-      treeKeepNearInteractable: 3.5,
+      treeKeepNearInteractable: 4,
     },
     /** Longest building name on a facade sign. */
     nameMaxLength: 24,
@@ -291,8 +291,10 @@ export const CONFIG = {
       maxProp: 1.5,
       /** The ground may rise this far above the house's floor level under a new piece (hidden under the boards). */
       groundTolerance: 0.15,
-      /** A first house piece levels to the highest ground this far around it, so the rest of a small house fits. */
-      lookahead: 2,
+      /** A first house piece levels to the highest ground this far around it, so the rest of a small house fits… */
+      lookahead: 4,
+      /** …when the ground under it rises at least this much (a piece on flat ground stays where it is). */
+      lookaheadFromRise: 0.1,
       /** Height differences up to this are treated as flat (the old rule's answer stands). */
       flatEpsilon: 0.03,
     },

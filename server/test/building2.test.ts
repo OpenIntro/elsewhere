@@ -76,11 +76,12 @@ describe('house roofs on the server', { timeout: 60_000 }, () => {
 });
 
 describe('clearing bushes and rocks', { timeout: 60_000 }, () => {
-  it('clears within range on open land only; refuses trees, protected plants, repeats; caps per day; rate limited', async () => {
+  it('clears within range on open land only; refuses kept trees, protected plants, repeats; caps per day; rate limited', async () => {
     const w = await makeWorld({ building: { rate: { capacity: 7, refillPerSecond: 0.001 }, clearDaily: 2 }, keepNature: true });
     const a = await w.join('Ash', STAND.x, STAND.z);
-    const tree = TREES.find((t) => Math.hypot(t.position.x - STAND.x, t.position.z - STAND.z) < 9)!;
-    expect(await clear(w, a, tree?.id ?? TREES[0]!.id)).toMatchObject({ ok: false, reason: 'not_clearable' });
+    // A tree in The Woods stays (trees elsewhere are clearable: server/test/trees.test.ts).
+    const tree = TREES.find((t) => Math.hypot(t.position.x + 32, t.position.z + 32) < 15)!;
+    expect(await clear(w, a, tree.id)).toMatchObject({ ok: false, reason: 'not_clearable' });
     expect(await clear(w, a, 'bush_64')).toMatchObject({ ok: false, reason: 'not_clearable' });
     expect(await clear(w, a, 'rock_21')).toMatchObject({ ok: false, reason: 'too_far' });
     expect(await clear(w, a, 'bush_37')).toMatchObject({ ok: true, action: 'clear' });

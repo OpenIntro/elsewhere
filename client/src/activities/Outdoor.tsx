@@ -247,7 +247,6 @@ function LanternGlows({ name, points, pools, pane = [0.13, 0.2, 0.13], poolStren
     poolMesh.instanceMatrix.needsUpdate = true;
     poolMesh.renderOrder = 3;
     return { bulbs, mat, halos, poolMesh };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const level = useLampLevel();
   useFrame((_, dt) => {
@@ -442,7 +441,6 @@ function FireRing() {
   const c = PROJECT_SITES.fireRing.centre;
   const gy = groundHeight(c.x, c.z);
   const panes = useMemo(() => fireRingPanes(), []);
-  const fireRoot = useRef<Group>(null);
   const flames = useRef<Mesh[]>([]);
   const { outer, inner, embers, halo, pool, smoke } = useMemo(() => {
     const smoke = makeBillboards(6, 'puff', false, true);
@@ -492,7 +490,7 @@ function FireRing() {
     <group name="project-waterfront-firering">
       <mesh geometry={geo.get('solid')} material={solidMaterial} castShadow receiveShadow />
       {geo.get('plant') ? <mesh geometry={geo.get('plant')} material={staticPlantMaterial} castShadow /> : null}
-      <group ref={fireRoot} position={[c.x, gy, c.z]}>
+      <group name="firering-fire" position={[c.x, gy, c.z]}>
         {[0, 1, 2, 3].map((i) => (
           <mesh key={i} ref={(r) => void (r && (flames.current[i] = r))} geometry={i >= 2 ? FLAME_SMALL_GEO : FLAME_GEO} material={i === 1 ? inner : outer} position={[i === 0 ? 0 : Math.sin(i * 2.1) * 0.1, 0.08, i === 0 ? 0 : Math.cos(i * 2.1) * 0.1]} rotation={[0, i, 0]} />
         ))}
@@ -541,10 +539,9 @@ export function bridgeLanternsGeometry(): Map<string, BufferGeometry> {
 function BridgeLanterns() {
   const geo = useMemo(() => bridgeLanternsGeometry(), []);
   const { panes, pools } = useMemo(() => {
-    const { d, m, posts } = bridgeDeck();
+    const { m, posts } = bridgeDeck();
     const panes = posts.map((p) => new Vector3(p.x, 1.42, p.z).applyMatrix4(m));
     const pools = posts.map((p) => ({ p: new Vector3(p.x * 0.6, 0.02, p.z).applyMatrix4(m), r: 2.2 }));
-    void d;
     return { panes, pools };
   }, []);
   useEffect(() => {

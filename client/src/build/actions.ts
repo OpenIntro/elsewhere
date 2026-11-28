@@ -34,6 +34,8 @@ import {
   roofSpanAt,
   roofSpanFromCorners,
   snapToGrid,
+  terrainHeight,
+  TREES,
   stackOnto,
   validatePlacement,
   yawOfRot,
@@ -541,13 +543,13 @@ export function canRepeat(): boolean {
 // Remove / clear / edit
 // ---------------------------------------------------------------------------
 
-/** The nearest clearable bush / rock (not cleared yet) to a ground point. */
-export function natureNear(p: Vec2, within = 1.4): string | null {
+/** The nearest clearable bush / rock (and tree, unless `trees` is false) not cleared yet to a ground point. */
+export function natureNear(p: Vec2, within = 1.4, trees = true): string | null {
   const cleared = useBuildStore.getState().cleared;
   let best: string | null = null;
   let bd = within;
   for (const n of clearableNature().values()) {
-    if (cleared.has(n.id)) continue;
+    if (cleared.has(n.id) || (!trees && n.kind === 'tree')) continue;
     const d = Math.hypot(n.position.x - p.x, n.position.z - p.z) - n.radius * 0.5;
     if (d < bd) {
       bd = d;
@@ -557,14 +559,49 @@ export function natureNear(p: Vec2, within = 1.4): string | null {
   return best;
 }
 
-/** Remove / clear tool: select the piece (or bush / rock) under a screen point. */
+/**
+ * The tree under a screen point: the cursor ray passing through its trunk or canopy (the ground under
+ * the cursor is far behind a tall tree). Any tree — protected ones too, so the card can say why it stays.
+ */
+export function treeAt(clientX: number, clientY: number): string | null {
+  const r = screenRay(clientX, clientY);
+  if (!r) return null;
+  const cleared = useBuildStore.getState().cleared;
+  let best: string | null = null;
+  let bestT = Infinity;
+  for (const t of TREES) {
+    if (cleared.has(t.id)) continue;
+    const s = t.scale;
+    const g = terrainHeight(t.position.x, t.position.z);
+    // Trunk + canopy as a vertical capsule: axis from the ground to the crown, radius ~ the canopy.
+    const y0 = g + 0.3;
+    const y1 = g + 4.2 * s;
+    const rad = Math.max(0.6, 1.25 * s);
+    // Closest approach between the ray and the vertical axis segment.
+    const dx = r.o.x - t.position.x;
+    const dz = r.o.z - t.position.z;
+    const a = r.d.x * r.d.x + r.d.z * r.d.z;
+    if (a < 1e-9) continue;
+    const tt = -(dx * r.d.x + dz * r.d.z) / a;
+    if (tt <= 0 || tt >= bestT) continue;
+    const px = r.o.x + r.d.x * tt - t.position.x;
+    const pz = r.o.z + r.d.z * tt - t.position.z;
+    const py = r.o.y + r.d.y * tt;
+    if (px * px + pz * pz > rad * rad || py < y0 || py > y1) continue;
+    bestT = tt;
+    best = t.id;
+  }
+  return best;
+}
+
+/** Remove / clear tool: select the piece (or bush / rock / tree) under a screen point. */
 export function selectAt(clientX: number, clientY: number): void {
   const st = useBuildStore.getState();
   const id = st.mode === 'clear' ? null : pickPiece(clientX, clientY);
   let nature: string | null = null;
   if (!id) {
     const g = groundFromScreen(clientX, clientY);
-    if (g) nature = natureNear(g);
+    nature = (g ? natureNear(g, 1.4, false) : null) ?? treeAt(clientX, clientY);
   }
   st.set({ selected: id, selectedNature: nature, refusal: null, editing: null });
 }
@@ -578,7 +615,7 @@ export function removePiece(id: string): boolean {
   return true;
 }
 
-/** Clear a bush / small rock (server validates range, zones and the daily cap). */
+/** Clear a bush / small rock / tree (server validates range, zones, protection and the daily cap). */
 export function clearNature(id: string): boolean {
   if (!net.send(C2S.buildClear, { reqId: ++reqSeq, id })) return false;
   const st = useBuildStore.getState();

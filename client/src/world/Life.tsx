@@ -15,6 +15,7 @@ import { env } from './env.js';
 import { solidMaterial } from './materials.js';
 import { runtime } from '../state/runtime.js';
 import { TILE } from './Water.js';
+import { natureHiddenId } from './natureMask.js';
 
 const _m = new Matrix4();
 const _q = new Quaternion();
@@ -248,7 +249,7 @@ function Leaves({ density }: { density: number }) {
     const leaves = Array.from({ length: n }, (_, i) => {
       const tr = deciduous[Math.floor(rnd() * deciduous.length)]!;
       mesh.setColorAt(i, new Color(cols[i % cols.length]!));
-      return { tx: tr.position.x, tz: tr.position.z, top: terrainHeight(tr.position.x, tr.position.z) + 3.2 * tr.scale, phase: rnd(), sp: 0.07 + rnd() * 0.06, i };
+      return { id: tr.id, tx: tr.position.x, tz: tr.position.z, top: terrainHeight(tr.position.x, tr.position.z) + 3.2 * tr.scale, phase: rnd(), sp: 0.07 + rnd() * 0.06, i };
     });
     return { mesh, leaves };
   }, [n]);
@@ -261,7 +262,8 @@ function Leaves({ density }: { density: number }) {
       const x = l.tx + Math.sin(t * 1.5 + l.i) * 0.6 + life * 1.8;
       const z = l.tz + Math.cos(t * 1.1 + l.i) * 0.5;
       _q.setFromEuler(_eul.set(t * 2 + l.i, t * 1.3, Math.sin(t * 3 + l.i)));
-      const s = life > 0.96 ? 0 : 1;
+      // No leaves from a tree a player has cleared.
+      const s = life > 0.96 || natureHiddenId(l.id) ? 0 : 1;
       _m.compose(_v.set(x, y, z), _q, _s.set(s, s, s));
       mesh.setMatrixAt(l.i, _m);
     }

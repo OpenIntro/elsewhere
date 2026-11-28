@@ -457,6 +457,15 @@ pass, taking back most of the draw calls chunking added at wide views.
    `scripts/shots-shadowcull.mjs` if no existing script fits.
 4. `npm test` and typecheck green.
 
+**Orchestrator ruling (during the build).** The ≥ 30 % / ≥ 20 % shadow-pass gate in criterion 2 is
+withdrawn: the builder's probe showed its premise was wrong. The shadow pass already drew about the solid
+groups the main camera draws (default 98 vs 97, Town Square 122 vs 122), so turning off whole groups cannot
+reach it while groups in view must cast. The accepted result is the measured one (about −12 % default,
+−8 % Town Square, −37 % corner on build shadow-pass calls, no on-screen shadow lost; README "Rendering
+cost"), the change is kept, and finer-grained culling goes to the backlog. The perf script's spawn-alignment
+race (an emptied room was disposed, so the measuring player joined a new room at spawn 0) is fixed in the
+same brief.
+
 ---
 
 ### Brief M — Map labels that don't collide, S

@@ -457,7 +457,11 @@ function projectGeometry(projectId: string, stage: number) {
         B.add('solid', rbox(0.52, 0.03, 0.2, 0.01), c, T(x, 0.035, 0));
         for (const sz of [-1, 1]) B.add('solid', rbox(0.52, 0.14, 0.03, 0.01), c, T(x, 0.1, sz * 0.1));
         for (const sx of [-1, 1]) if (painted || sx < 0) B.add('solid', rbox(0.03, 0.14, 0.2, 0.01), c, T(x + sx * 0.25, 0.1, 0));
-        if (painted) B.add('solid', rbox(0.56, 0.02, 0.24, 0.008), '#b7a9b4', T(x, 0.175, 0));
+        if (painted) {
+          // a pale rim round the open top
+          for (const sz of [-1, 1]) B.add('solid', rbox(0.56, 0.02, 0.04, 0.008), '#b7a9b4', T(x, 0.175, sz * 0.105));
+          for (const sx of [-1, 1]) B.add('solid', rbox(0.04, 0.02, 0.24, 0.008), '#b7a9b4', T(x + sx * 0.265, 0.175, 0));
+        }
         if (stage >= 2) B.add('solid', rbox(0.46, 0.03, 0.16, 0.01), '#6a5341', T(x, 0.15, 0), { ao: false });
       }
       if (stage === 0) {
@@ -478,7 +482,7 @@ function projectGeometry(projectId: string, stage: number) {
         const a = -0.9 + (k / 6) * 1.8;
         const x = Math.sin(a) * 0.55;
         const z = Math.cos(a) * 0.2 - 0.06;
-        if (stage >= 1) B.add('solid', rbox(0.17, 0.09, 0.12, 0.035), k % 2 ? '#b3a893' : '#a39883', T(x, 0.07, z, a));
+        if (stage >= 1) B.add('solid', rbox(0.17, 0.09, 0.12, 0.035), k % 2 ? '#9a8f7c' : '#8e8574', T(x, 0.07, z + 0.06, a));
         else B.add('solid', sphere(0.08 + (k % 2) * 0.02, 7, 5), '#a39883', T(-0.5 + k * 0.2, 0.08, -0.08, k, 0, 0, 1.2, 0.75, 1));
       }
       if (stage === 0) {
@@ -486,11 +490,11 @@ function projectGeometry(projectId: string, stage: number) {
         B.add('solid', rbox(0.1, 0.07, 0.07, 0.02), '#5e4636', T(0.62, 0.06, 0.02, 0.3)); // and a mallet
       }
       if (stage >= 2) {
-        for (const z of [0.16, 0.25]) {
+        for (const z of [-0.2, -0.28]) {
           B.add('solid', cyl(0.035, 0.04, 1.3, 8), '#5e4636', T(0, 0.07, z, 0, 0, Math.PI / 2));
           for (const x of [-0.4, 0.1, 0.45]) B.add('solid', cyl(0.042, 0.042, 0.03, 8), '#4a382c', T(x, 0.07, z, 0, 0, Math.PI / 2));
         }
-        B.add('solid', box(0.06, 0.04, 0.5), '#5e4636', T(0.68, 0.04, -0.02, 0.2));
+        B.add('solid', box(0.06, 0.04, 0.5), '#5e4636', T(0.72, 0.04, 0.05, 0.2));
       }
     } else if (projectId === 'bridge_lanterns') {
       // 0: iron bar stock, one bracket bent · 1: six collars forged · 2: panes cut, the first lanterns assembled

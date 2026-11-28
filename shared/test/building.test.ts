@@ -136,7 +136,9 @@ describe('validatePlacement refusals', () => {
     expect(refusal(index, req('floor', 1, 3))).toBe('protected');
     expect(refusal(index, req('crate', -35, -43.5))).toBe('water');
     expect(refusal(index, req('crate', 0, 75))).toBe('out_of_bounds');
-    expect(refusal(index, req('floor', -50, -18))).toBe('too_steep');
+    // Sloping ground: a house piece now stands propped level (shared/test/terrain.test.ts); anything else keeps the old limit.
+    expect(refusal(index, req('floor', -50, -18))).toBe('ok');
+    expect(refusal(index, req('bench', -49, 2))).toBe('too_steep');
     expect(refusal(index, req('crate', 10, 19))).toBe('obstructed');
   });
   it('rejects out of range builders and players in the way', () => {

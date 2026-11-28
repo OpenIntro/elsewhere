@@ -10,12 +10,13 @@
  * $SHOTS_VITE_PORT, default 2673), the 2,000-piece mix of scripts/perf-baseline.mjs seeded in plan order.
  * One desktop page (1440x900, medium, clear weather) per shot, the camera following the player at the
  * widest zoom (where the shadow box is largest and the most groups are culled), two rotations, at
- * `?time=0.3` (07:12, low sun) and `?time=0.5`; each view shot twice in the same page a few frames apart,
- * with the culling off (`?shadowcull=0`, dev only, flipped in place with history.replaceState: every group
- * casts, as before) and on. Writes docs/screenshots/perf/shadowcull-t<time>-r<rot>.jpg:
- * before | after side by side, with the pixels that differ marked in a third panel (a shadow missing at a
- * screen edge would show there), and prints per shot the build layer's shadow-pass calls and the share of
- * differing pixels.
+ * `?time=0.3` (07:12, low sun) and `?time=0.5`, plus one screen-edge case (default zoom, 07:12, the up-light
+ * edges cropped at full size). Each view is shot three times in the same page a few frames apart: culling
+ * off (`?shadowcull=0`, dev only, flipped in place with history.replaceState: every group casts, as before),
+ * on, and off again (the two "off" shots separate the scene's own motion from the culling).
+ * Writes docs/screenshots/perf/shadowcull-*.jpg (before | after | differing pixels: a shadow missing at a
+ * screen edge would show red there) and shadowcull-shots.json (per shot: the build layer's shadow-pass calls
+ * and the differing-pixel counts).
  */
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -33,7 +34,7 @@ const OUT_DIR = path.resolve(ROOT, process.env.SHOTS_OUT_DIR ?? 'docs/screenshot
 const N = 2000;
 const SEEDERS = 8;
 const ZOOM = 24; // ZOOM_MIN: the widest view
-const SETTINGS = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium', controls: { cameraZoom: ${ZOOM} } }, version: 1 })); } catch {}`;
+const settings = (zoom) => `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium', controls: { cameraZoom: ${zoom} } }, version: 1 })); } catch {}`;
 const DATA_DIR = mkdtempSync(path.join(tmpdir(), 'elsewhere-shots-'));
 const log = (...a) => console.log('[shots]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -154,10 +155,14 @@ const frames = (page, n) => page.evaluate((n) => new Promise((r) => {
   requestAnimationFrame(f);
 }), n);
 
-/** One page: the same scene shot with the culling off (`shadowcull=0`, flipped in place) and then on. */
-async function shots(browser, { time, rot, expect }) {
+/**
+ * One page: the same scene shot with the culling off (`shadowcull=0`, flipped in place), on, and off again.
+ * The two "off" shots bracket the "on" one in time: pixels that differ between them are the scene's own
+ * motion (drifting cloud shadows, keepers, water), not the culling.
+ */
+async function shots(browser, { time, rot, zoom = ZOOM, expect }) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await ctx.addInitScript(SETTINGS);
+  await ctx.addInitScript(settings(zoom));
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -187,45 +192,63 @@ async function shots(browser, { time, rot, expect }) {
     };
     const before = await take(false);
     const after = await take(true);
-    return { before, after, errors };
+    const again = await take(false);
+    return { before, after, again, errors };
   } finally {
     await ctx.close();
   }
 }
 
-/** Before | after | differing pixels (red), as one JPEG, composed in a page; returns the share of differing pixels. */
-async function compose(browser, before, after, label, file) {
-  const ctx = await browser.newContext({ viewport: { width: 2160, height: 520 } });
+/**
+ * Before | after | differing pixels, as one JPEG composed in a page. Red: the after shot differs from the
+ * before shot where the two before shots (taken before and after it) agree, i.e. a change that only the
+ * culling can explain; amber: the scene moved between the before shots (ignored). `edges` adds full-size crops
+ * of the right and bottom screen strips (the up-light edges at 07:12, rotation 0), before above after.
+ * Returns the share of red pixels, of amber pixels and the red pixel count.
+ */
+async function compose(browser, before, after, again, label, file, { edges = false } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 2160, height: edges ? 1520 : 520 } });
   const page = await ctx.newPage();
   const b64 = (buf) => `data:image/png;base64,${buf.toString('base64')}`;
   await page.setContent(`<html><body style="margin:0;background:#222;color:#eee;font:16px sans-serif">
     <div style="display:flex;gap:8px;padding:8px"><div><div>before (every group casts)</div><img id=a width=704 height=440></div>
     <div><div>after (culled to the view)</div><img id=b width=704 height=440></div>
-    <div><div>${label} — pixels that differ (red)</div><canvas id=c width=704 height=440></canvas></div></div></body></html>`);
-  const share = await page.evaluate(async ([a, b]) => {
+    <div><div>${label}: red = differs only with culling; amber = scene motion</div><canvas id=c width=704 height=440></canvas></div></div>
+    <div id=e style="display:${edges ? 'flex' : 'none'};gap:8px;padding:8px"><div><div>right edge, before / after (full size)</div><canvas id=r width=600 height=900></canvas></div>
+    <div><div>bottom edge, before / after (full size)</div><canvas id=d width=1440 height=440></canvas></div></div></body></html>`);
+  const res = await page.evaluate(async ([a, b, c]) => {
     const load = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = src; });
-    const [ia, ib] = await Promise.all([load(a), load(b)]);
+    const [ia, ib, ic] = await Promise.all([load(a), load(b), load(c)]);
     document.getElementById('a').src = a;
     document.getElementById('b').src = b;
     const W = ia.width, H = ia.height;
-    const cv = (img) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, W, H); };
-    const da = cv(ia), db = cv(ib);
+    const cv = (img) => { const k = document.createElement('canvas'); k.width = W; k.height = H; const g = k.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, W, H); };
+    const da = cv(ia), db = cv(ib), dc = cv(ic);
     const out = new ImageData(W, H);
-    let diff = 0;
+    const d = (x, y, i) => Math.abs(x.data[i] - y.data[i]) + Math.abs(x.data[i + 1] - y.data[i + 1]) + Math.abs(x.data[i + 2] - y.data[i + 2]);
+    let red = 0, amber = 0;
     for (let i = 0; i < da.data.length; i += 4) {
-      const d = Math.abs(da.data[i] - db.data[i]) + Math.abs(da.data[i + 1] - db.data[i + 1]) + Math.abs(da.data[i + 2] - db.data[i + 2]);
       const g = (da.data[i] + da.data[i + 1] + da.data[i + 2]) / 9;
-      if (d > 24) diff++;
-      out.data.set(d > 24 ? [255, 40, 40, 255] : [g, g, g, 255], i);
+      const moved = d(da, dc, i) > 24;
+      const culled = !moved && d(da, db, i) > 24;
+      if (culled) red++;
+      else if (moved) amber++;
+      out.data.set(culled ? [255, 30, 30, 255] : moved ? [200, 150, 40, 255] : [g, g, g, 255], i);
     }
     const full = document.createElement('canvas'); full.width = W; full.height = H; full.getContext('2d').putImageData(out, 0, 0);
     document.getElementById('c').getContext('2d').drawImage(full, 0, 0, 704, 440);
-    return diff / (W * H);
-  }, [b64(before), b64(after)]);
+    const r = document.getElementById('r').getContext('2d');
+    r.drawImage(ia, W - 300, 0, 300, H, 0, 0, 300, 900);
+    r.drawImage(ib, W - 300, 0, 300, H, 300, 0, 300, 900);
+    const e = document.getElementById('d').getContext('2d');
+    e.drawImage(ia, 0, H - 220, W, 220, 0, 0, 1440, 220);
+    e.drawImage(ib, 0, H - 220, W, 220, 0, 220, 1440, 220);
+    return { red: red / (W * H), amber: amber / (W * H), redPixels: red };
+  }, [b64(before), b64(after), b64(again)]);
   await page.waitForTimeout(200);
   writeFileSync(file, await page.screenshot({ type: 'jpeg', quality: 82, fullPage: true }));
   await ctx.close();
-  return share;
+  return res;
 }
 
 let browser = null;
@@ -245,15 +268,19 @@ try {
   browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   mkdirSync(OUT_DIR, { recursive: true });
   const rows = [];
-  for (const time of [0.3, 0.5]) {
-    for (const rot of [0, 1]) {
-      const { before, after, errors } = await shots(browser, { time, rot, expect: placed });
-      const file = path.join(OUT_DIR, `shadowcull-t${time}-r${rot}.jpg`);
-      const share = await compose(browser, before.png, after.png, `time ${time}, rotation ${rot}, zoom ${ZOOM}`, file);
-      const row = { time, rot, shadowBefore: before.passes.shadow, shadowAfter: after.passes.shadow, culled: after.cull?.culled, diffShare: Math.round(share * 1e5) / 1e5, cullOnAfter: after.cull?.on, cullOnBefore: before.cull?.on, errors };
-      rows.push(row);
-      log(JSON.stringify(row), '→', path.relative(ROOT, file));
-    }
+  const cases = [
+    ...[0.3, 0.5].flatMap((time) => [0, 1].map((rot) => ({ time, rot, zoom: ZOOM, name: `shadowcull-t${time}-r${rot}` }))),
+    // Screen-edge case: the default zoom (the shadow box is tightest around the screen) at 07:12, the
+    // up-light edges (right, bottom) cropped at full size.
+    { time: 0.3, rot: 0, zoom: 70, name: 'shadowcull-edge-t0.3-z70', edges: true },
+  ];
+  for (const c of cases) {
+    const { before, after, again, errors } = await shots(browser, { ...c, expect: placed });
+    const file = path.join(OUT_DIR, `${c.name}.jpg`);
+    const d = await compose(browser, before.png, after.png, again.png, `time ${c.time}, rotation ${c.rot}, zoom ${c.zoom}`, file, { edges: !!c.edges });
+    const row = { ...c, shadowBefore: before.passes.shadow, shadowAfter: after.passes.shadow, shadowAgain: again.passes.shadow, culled: after.cull?.culled, cullOn: [before.cull?.on, after.cull?.on, again.cull?.on], redPixels: d.redPixels, redShare: Math.round(d.red * 1e6) / 1e6, motionShare: Math.round(d.amber * 1e5) / 1e5, errors };
+    rows.push(row);
+    log(JSON.stringify(row), '->', path.relative(ROOT, file));
   }
   writeFileSync(path.join(OUT_DIR, 'shadowcull-shots.json'), `${JSON.stringify(rows, null, 2)}\n`);
   code = rows.every((r) => r.errors.length === 0) ? 0 : 1;

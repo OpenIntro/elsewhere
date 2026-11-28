@@ -14,7 +14,7 @@
  * strip is a camera cover: the rig frames the player in the world above it.
  */
 import { useEffect, useRef, useState } from 'react';
-import { CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, type PieceKind } from '@elsewhere/shared';
+import { CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useGameStore } from '../state/gameStore.js';
 import { useIsTouch, useMediaQuery } from '../ui/hooks.js';
@@ -105,14 +105,14 @@ function StatusLine({ touch }: { touch: boolean }) {
     tone = 'ok';
   }
   const natureId = useBuildStore((s) => (s.mode === 'place' && s.ghost && !s.ghost.ok ? s.ghost.natureId : undefined));
-  if (mode === 'clear' && tone !== 'bad') text = touch ? 'Tap a bush or a small rock to clear it' : 'Click a bush or a small rock to clear it';
+  if (mode === 'clear' && tone !== 'bad') text = touch ? 'Tap a bush, a small rock or a tree to clear it' : 'Click a bush, a small rock or a tree to clear it';
   return (
     <div className={`build-status build-status--${tone}`} role="status" aria-live="polite" data-testid="build-status" data-tone={tone}>
       <span className="build-status__dot" aria-hidden="true" />
       <span className="build-status__text">{text}</span>
       {natureId && !recentRefusal ? (
         <button type="button" className="build-status__act" onClick={() => clearNature(natureId)} data-testid="build-clear-offer">
-          {natureItem(natureId)?.kind === 'rock' ? 'Clear rock' : 'Clear bush'}
+          {clearLabel(natureItem(natureId)?.kind)}
         </button>
       ) : null}
     </div>
@@ -370,22 +370,37 @@ function SelectionCardBody({ p, mine, draft, setDraft, editing }: { p: NonNullab
   );
 }
 
-/** A bush / rock picked with the clear (or remove) tool. */
+function clearLabel(kind: string | undefined): string {
+  return kind === 'rock' ? 'Clear rock' : kind === 'tree' ? 'Clear tree' : 'Clear bush';
+}
+
+/** A bush / rock / tree picked with the clear (or remove) tool; a protected one says why it stays. */
 function NatureCard() {
   const id = useBuildStore((s) => s.selectedNature);
+  const cleared = useBuildStore((s) => s.cleared);
   if (!id) return null;
   const n = natureItem(id);
   if (!n) return null;
-  const what = n.kind === 'rock' ? 'Small rock' : 'Bush';
+  const what = n.kind === 'rock' ? 'Small rock' : n.kind === 'tree' ? 'Tree' : 'Bush';
+  const v = validateClear(id, { builderPos: null, cleared });
+  const sub = !v.ok
+    ? refusalText(v.reason, v.label)
+    : n.kind === 'tree'
+      ? `Uses ${CONFIG.building.clear.treeCost} of your daily clears. Grows back after a while unless you build near it.`
+      : 'Grows back by itself after a while unless you build here.';
   return (
-    <div className="build-card" data-testid="build-nature" data-nature={id}>
+    <div className="build-card" data-testid="build-nature" data-nature={id} data-clearable={v.ok ? 'yes' : 'no'}>
       <div className="build-card__text">
         <span className="build-card__title">{what}</span>
-        <span className="build-card__by">Grows back by itself after a while unless you build here.</span>
+        <span className="build-card__by" data-testid={v.ok ? undefined : 'build-nature-refusal'}>
+          {sub}
+        </span>
       </div>
-      <button type="button" className="btn btn--primary btn--sm" onClick={() => clearNature(id)} data-testid="build-clear">
-        {n.kind === 'rock' ? 'Clear rock' : 'Clear bush'}
-      </button>
+      {v.ok ? (
+        <button type="button" className="btn btn--primary btn--sm" onClick={() => clearNature(id)} data-testid="build-clear">
+          {clearLabel(n.kind)}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -621,7 +636,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
                       Remove or report a piece
                     </button>
                     <button type="button" role="menuitem" className="build-menu__item" onClick={() => tool('clear')} data-testid="build-tool-clear">
-                      Clear a bush or rock
+                      Clear a bush, rock or tree
                     </button>
                   </>
                 ) : null}

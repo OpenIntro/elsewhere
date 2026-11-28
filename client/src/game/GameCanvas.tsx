@@ -7,6 +7,7 @@ import { Canvas } from '@react-three/fiber';
 import { PCFShadowMap } from 'three';
 import { ActivityLayer } from '../activities/index.js';
 import { BuildLayer } from '../build/index.js';
+import { BuildFoundations } from '../build/Foundations.js';
 import { World } from '../world/index.js';
 import { CameraRig, LocalPlayer, PlayerSystems, TouchControls } from '../player/index.js';
 import { useSettingsStore } from '../state/settingsStore.js';
@@ -30,6 +31,7 @@ export function GameCanvas() {
         <RemotePlayers />
         <ActivityLayer />
         <BuildLayer />
+        <BuildFoundations />
         <PlayerSystems />
         <WorldOverlay />
       </Canvas>

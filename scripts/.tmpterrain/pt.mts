@@ -1,0 +1,2 @@
+import { groundRange, footprintOf, validatePlacement, PieceIndex, PIECES } from '@elsewhere/shared';
+for (const k of ['floor', 'crate', 'bench']) { const fp = footprintOf({ kind: k as 'floor', x: -50, z: -18, rot: 0 }); const g = groundRange(fp); console.log(k, (g.max - g.min).toFixed(2), JSON.stringify(validatePlacement({ kind: k, variant: PIECES[k as 'floor'].variants[0]!.id, x: -50, z: -18, rot: 0, level: 0 }, { index: new PieceIndex(), builderId: 'm', builderPos: null, players: [] }))); }

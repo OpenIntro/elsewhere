@@ -218,7 +218,7 @@ function bushGeometry(kind: 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft', var
 interface Inst {
   m: Matrix4;
   c: Color;
-  /** Bush / rock id (players can clear them: see natureMask). */
+  /** Tree / bush / rock id (players can clear them: see natureMask). */
   id?: string;
 }
 
@@ -278,7 +278,8 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
           const y = terrainHeight(t.position.x, t.position.z) - 0.05;
           const s = t.scale;
           const m = T(t.position.x, y, t.position.z, t.yaw, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06, s * (0.95 + rnd() * 0.1), s * (0.92 + rnd() * 0.16), s * (0.95 + rnd() * 0.1));
-          list.push({ m, c: jitterColor(rnd, 0.09, 0.03) });
+          // The id lets a cleared tree hide (trunk, canopy and its shadow are this one instance).
+          list.push({ m, c: jitterColor(rnd, 0.09, 0.03), id: t.id });
         });
         // Canopies cast but do not receive shadow-map shadows: low-poly self-shadowing
         // shows up as faceted dark patches; sculpted normals + baked AO give the form.

@@ -188,7 +188,7 @@ The server is a single process on a single port.
 |---|---|
 | `npm run typecheck` | builds shared type declarations, then `tsc --noEmit` per workspace |
 | `npm test` | vitest: `shared/test`, `server/test`, `client/test` |
-| `npm run build && npm run e2e:all` | every production-server browser suite below, strictly one after another (software rendering cannot take two at once), with one summary: a table of suite, checks passed/total and time, the total wall-clock, and `e2e-results/summary.json` (+ each suite's log and result file in `e2e-results/`, gitignored); exit ≠ 0 if anything failed, 2 if the build is older than the sources. `--only build,build2`, `--repeat N` (every run must be green), `--with-player` (adds `e2e-player`), `--with-ui` (adds `e2e-ui`; needs `E2E_ADMIN_TOKEN` and `E2E_URL`), `--list`. Screenshots that a suite would write to `docs/screenshots/` go to `e2e-results/shots/` instead |
+| `npm run build && npm run e2e:all` | every production-server browser suite below, one after another by default, with one summary: a table of suite, checks passed/total, time, render profile and the frame meter's median p50 per client (ms), the total wall-clock, and `e2e-results/summary.json` (+ each suite's log and result file in `e2e-results/`, gitignored); exit ≠ 0 if anything failed, 2 if the build is older than the sources. `--only build,build2`, `--repeat N` (every run must be green), `--jobs N` (up to N suites at a time, default 1; see [Test render profile](#test-render-profile-and-timings)), `--with-player` (adds `e2e-player`), `--with-ui` (adds `e2e-ui`; needs `E2E_ADMIN_TOKEN` and `E2E_URL`), `--list`. Screenshots that a suite would write to `docs/screenshots/` go to `e2e-results/shots/` instead. Every suite runs with the low-cost test render profile unless `E2E_GFX=full` |
 | `npm run build && npm run e2e:doors` | door-walk audit (diagnostic): own production server (port `DOORS_PORT`, default 2643), an emulated Pixel 7 (touch only) walks by tap-to-move hops from each of the 8 spawn points to each of the 7 walk-in doors and back; per route taps, walked / straight metres, time, server corrections, stalls (path active but < 0.2 m progress for 5 s, with snapshot, screenshot and nav-grid dump) and early stops; table to stdout, everything to `e2e-results/doors.json`. `--doors town_hall,cafe`, `--spawns 1,8`, `--no-return`, `--route-timeout S`, `--hop-margin 0.06` (longer hops: taps nearer the screen edge), `--tap-door` (tap the door itself once it is on screen); exit 0 unless `--strict` |
 | `npm run build && npm run e2e:acceptance` | MVP acceptance: spawns its own production server (port `ACCEPT_PORT`, default 2620, fresh temp data dir, lowered fountain/Gazette thresholds), one desktop (1440x900) and one emulated phone (Pixel 7, touch) browser through the real onboarding; 17 named checks incl. restart persistence, audio and zero console errors; graphics set to "low" for headless speed; screenshots to `docs/screenshots/acceptance/` |
 | `npm run build && npm run e2e:activities` | building activities: own production server (port `ACT_PORT`, default 2633, fresh temp data dir, **lowered** `WORKSHOP_STAGE_CONTRIBUTIONS=2,2 WORKSHOP_STAGE_DISTINCT=2,2`), a desktop and a phone browser through the real UI; 12 named checks — same keeper state on both, hearth, guest book, notice board, town poll (real tally 2), barista drink seen in hand by the other, piano notes received + played by the other's audio graph, the town project finished by both (stage advance + lanterns outside), online count stays 2 with keepers on duty, everything still there after a server restart, zero console errors. Screenshots with `ACT_SHOTS=<dir>` |
@@ -513,6 +513,30 @@ busiest-view limit (`docs/perf/chunk-sizes.json`: 24, 32, 40, 48 and 96 m, with 
 8,000-triangle rule, and a grid centred on the square). By the cycle 02 orchestrator's ruling, 48 m with the
 rule was kept and the default-view limit relaxed to +20 % for this cycle: the extra calls come from the
 shadow pass, whose box is larger than the view, and per-pass culling is a later item (backlog).
+
+**Build shadows culled to the view (cycle 03).** Right before each render, every solid build group casts a
+shadow only if its shadow can fall inside the camera's view: its sphere and its box, swept away from the
+key light down to below the water line, grown by 2.5 m, against the camera frustum
+(`client/src/build/shadowCull.ts`, unit-tested at all four rotations, both zoom extremes, 07:12, noon,
+evening and moon light, including a brute-force check that a shadow on screen is never dropped). Receiving
+shadows, fades and cuts, the cutaway and picking are unchanged. In the dev client `?shadowcull=0` turns it
+off (read every frame); `node scripts/shots-shadowcull.mjs` shoots the same view off / on / off and marks
+the pixels only the culling changes (`docs/screenshots/perf/shadowcull-*.jpg`).
+
+| View (2,000 pieces) | build shadow-pass calls, cycle 02 → now | build camera calls | visible build triangles | whole-frame calls (not gated) |
+|---|---|---|---|---|
+| Default spawn | 109 → 93 (−15 %) | 117 → 117 | 396,076 → 396,076 | 452 → 347 |
+| Town Square (`?cam=town_square`) | 133 → 122 (−8 %) | 155 → 155 | 520,210 → 520,210 | 623 → 545 |
+| Island corner (`?cam=-62,-74,30`) | 35 → 22 (−37 %) | 36 → 36 | 129,228 → 129,228 | 156 → 138 |
+
+Measured with `npm run perf:baseline` on cycle 02's tree plus only this change (`docs/perf/baseline.json`);
+whole-frame calls also move with the keepers' routes. The brief's target (−30 % default, −20 % Town Square)
+was withdrawn by the cycle 03 orchestrator: the shadow pass already drew about the groups the camera draws
+(default 98 vs 97, Town Square 122 vs 122 solid groups), and groups in view must cast, so culling whole
+48 m groups cannot reach it. Finer-grained culling (per instance, or smaller cells for large groups) is in
+the backlog. The baseline script now keeps a protocol client in the room until the measuring browser has
+joined: an emptied room used to be disposed, and the browser then joined a new one at the first spawn point
+(−4.5, −0.6), which failed the same-spawn check in some runs.
 
 ## Homes
 

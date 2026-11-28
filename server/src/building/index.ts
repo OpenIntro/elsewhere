@@ -36,6 +36,7 @@ import {
   findNearestWalkable,
   getSeat,
   canRegrow,
+  clearCost,
   footprintOf,
   isPieceKind,
   natureItem,
@@ -212,8 +213,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   let snapCache: BuildSnapshotPayload[] | null = null;
   /** Cleared bushes / rocks (nature id → who and when). */
   const cleared = new Map<string, ClearedRecord>();
-  /** Clear timestamps per profile (daily cap; survives regrowth, not restarts — rows still count after a restart). */
-  const clearLog = new Map<string, number[]>();
+  /** Clears per profile (daily cap; survives regrowth, not restarts — rows still count after a restart). */
+  const clearLog = new Map<string, { at: number; id: string }[]>();
   let lastRegrowCheck = 0;
   const applyCleared = (id: string, on: boolean) => {
     snapCache = null;
@@ -570,9 +571,16 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (await isBuildBanned(profile.id)) return fail('banned');
       const t = now();
       const day = 86_400_000;
-      const log = (clearLog.get(profile.id) ?? []).filter((x) => t - x < day);
-      const persisted = [...cleared.values()].filter((c) => c.profileId === profile.id && t - c.clearedAt < day && !log.includes(c.clearedAt)).length;
-      if (log.length + persisted >= opts.clearDaily) return fail('clear_cap');
+      const log = (clearLog.get(profile.id) ?? []).filter((x) => t - x.at < day);
+      // The day's allowance is counted in clears: a tree uses CONFIG.building.clear.treeCost of them.
+      const spent =
+        log.reduce((a, x) => a + clearCost(natureItem(x.id)), 0) +
+        [...cleared.values()].filter((c) => c.profileId === profile.id && t - c.clearedAt < day && !log.some((x) => x.at === c.clearedAt && x.id === c.natureId)).reduce((a, c) => a + clearCost(natureItem(c.natureId)), 0);
+      const cost = clearCost(v.item);
+      if (spent + cost > opts.clearDaily) {
+        const left = Math.max(0, opts.clearDaily - spent);
+        return fail('clear_cap', cost > 1 && left > 0 ? `A tree uses ${cost} of your ${opts.clearDaily} clears a day — you have ${left} left today` : undefined);
+      }
       if (cleared.has(v.item.id)) return fail('already_cleared');
       const rec: ClearedRecord = { natureId: v.item.id, profileId: profile.id, profileName: profile.displayName, clearedAt: t };
       cleared.set(rec.natureId, rec);
@@ -586,7 +594,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
         ctx.error(sid, 'internal', 'Could not clear that', 'build_clear');
         return;
       }
-      log.push(t);
+      log.push({ at: t, id: rec.natureId });
       clearLog.set(profile.id, log);
       broadcastAll((c) => c.broadcast(S2C.natureCleared, { ids: [rec.natureId], by: c === ctx ? sid : '' }));
       result(ctx, sid, reqId, 'clear', null, { pieceId: rec.natureId });

@@ -225,9 +225,10 @@ describe('table tops', () => {
 });
 
 describe('clearing bushes and small rocks', () => {
-  it('only bushes and small rocks on open land; never trees, big rocks or protected plants', () => {
-    const tree = TREES[0]!;
-    expect(validateClear(tree.id, { builderPos: null })).toMatchObject({ ok: false, reason: 'not_clearable', label: 'a tree' });
+  it('only bushes, small rocks and trees on open land; never big rocks, protected plants or kept trees (see trees.test.ts)', () => {
+    // Trees became clearable (shared/test/trees.test.ts); one in The Woods stays.
+    const tree = TREES.find((t) => Math.hypot(t.position.x + 32, t.position.z + 32) < 15)!;
+    expect(validateClear(tree.id, { builderPos: null })).toMatchObject({ ok: false, reason: 'not_clearable', label: 'this tree in The Woods' });
     const big = ROCKS.find((r) => r.radius > CONFIG.building.clear.maxRockRadius)!;
     expect(validateClear(big.id, { builderPos: null })).toMatchObject({ ok: false, reason: 'not_clearable' });
     // bush_64 grows by the Town Square path (protected).
@@ -239,7 +240,6 @@ describe('clearing bushes and small rocks', () => {
     expect(validateClear('bush_37', { builderPos: { x: b.position.x + 2, z: b.position.z } })).toMatchObject({ ok: true });
     expect(validateClear('bush_37', { builderPos: null, cleared: new Set(['bush_37']) })).toMatchObject({ ok: false, reason: 'already_cleared' });
     expect(clearableNature().size).toBeGreaterThan(50);
-    for (const n of clearableNature().values()) expect(n.kind).not.toBe('tree');
   });
   it('a bush blocks placement until cleared, and says which', () => {
     const ix = new PieceIndex();

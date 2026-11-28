@@ -1,6 +1,7 @@
 /**
- * Bushes and small rocks players have cleared (building): Nature registers the
- * instance slot of every bush / rock it draws by id; the build sync hides a
+ * Bushes, small rocks and trees players have cleared (building): Nature registers the
+ * instance slot of every bush / rock / tree it draws by id (a tree's trunk and canopy are one
+ * instance, so its shadow goes too); the build sync hides a
  * cleared one (zero-scale matrix) and shows it again when it grows back.
  * Visual only — collision is the shared CollisionWorld's `disabled` set.
  */
@@ -48,7 +49,11 @@ export function resetNatureHidden(ids: readonly string[]): void {
   for (const id of before) apply(id);
   setNatureHidden(ids, true);
 }
-/** Read-only (debug / tests): is this bush / rock drawn? */
+/** Has this bush / rock / tree been cleared (whether or not it is drawn at this detail level)? */
+export function natureHiddenId(id: string): boolean {
+  return hidden.has(id);
+}
+/** Read-only (debug / tests): is this bush / rock / tree drawn? */
 export function natureVisible(id: string): boolean {
   return slots.has(id) && !hidden.has(id);
 }
