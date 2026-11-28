@@ -37,6 +37,7 @@ import { actions, net } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { useUiStore } from '../state/uiStore.js';
 import { Icon, ItemGlyph } from '../ui/icons.js';
+import { LetterDeskPanel, PigeonholePanel } from '../ui/panels/LettersPanel.js';
 import { Empty, Sheet } from '../ui/primitives.js';
 import { boardEntries, insideCount, leftTime, pollData, projectData, relTime, useActivity, visibleEntries, worldNow } from './model.js';
 import './activities.css';
@@ -592,6 +593,10 @@ export function ActivityPanel({ station, message, onClose }: { station: string; 
     case 'project':
     case 'work':
       return <ProjectPanel {...(message ? { message } : {})} onClose={onClose} />;
+    case 'post_desk':
+      return <LetterDeskPanel station={st.id} onClose={onClose} />;
+    case 'post_slots':
+      return <PigeonholePanel station={st.id} onClose={onClose} />;
     default:
       return null;
   }

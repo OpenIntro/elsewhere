@@ -46,6 +46,7 @@ export const SIGN_LABELS: SignLabel[] = [
   { key: 'house5', text: 'No. 5', bg: '#f1e6d1', fg: '#3e4f60', style: 'serif' },
   { key: 'future_home', text: 'a future home', sub: 'waiting for someone', bg: '#f1e6d1', fg: '#6b4a3a', style: 'script' },
   { key: 'inscription', text: 'ᚠ ᛟ ᚱ ᛗ ᛁ ᚾ ᛞ', sub: 'all who pass are remembered', bg: '#8c877b', fg: '#e8f4ee', style: 'rune' },
+  { key: 'post_house', text: 'Post House', sub: 'letters · parcels', bg: '#7a3f36', fg: '#f3e4c4', style: 'serif' },
 ];
 
 const INDEX = new Map(SIGN_LABELS.map((l, i) => [l.key, i]));

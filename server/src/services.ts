@@ -12,6 +12,7 @@ import { ENV } from './env.js';
 import { createGazette, type GazetteService } from './gazette/index.js';
 import { createHomes, linkModeration, type HomesService } from './homes/index.js';
 import { createInteractions, type InteractionService } from './interactions/index.js';
+import { createLetters, type LetterLimits, type LettersService } from './letters/index.js';
 import { createMemory, type MemoryService } from './memory/index.js';
 import { createModeration, type ModerationService } from './moderation/index.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
@@ -29,6 +30,7 @@ export interface ServerServices {
   building: BuildingService;
   activities: ActivityService;
   homes: HomesService;
+  letters: LettersService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -66,6 +68,8 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   const homes = createHomes({ persistence, memory, moderation, building, worldId: collective.worldId });
   await homes.load();
   linkModeration(moderation, homes);
+  // Letters: read-only use of homes (pins as each sender sees them); before activities (it routes the Post House stations here).
+  const letters = createLetters({ persistence, moderation, homes, worldId: collective.worldId, limits: letterLimitsFromEnv() });
   activities = createActivities({
     persistence,
     memory,
@@ -73,9 +77,26 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
     worldId: collective.worldId,
     clock: () => ({ epochMs: collective.facts().clockEpochMs, dayLengthMs: ENV.dayLengthMs }),
     tunables: ENV.activities,
+    letters,
   });
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, hooks: [moderation, chat, collective, interactions, building, homes, activities] };
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters] };
   return current;
+}
+
+/** Letter caps (defaults 5 / 1 / 50); LETTERS_PER_DAY, LETTERS_PER_PAIR_PER_DAY, LETTERS_INBOX_MAX override (tests, e2e). */
+function letterLimitsFromEnv(): Partial<LetterLimits> {
+  const out: Partial<LetterLimits> = {};
+  const read = (name: string) => {
+    const v = Number.parseInt(process.env[name] ?? '', 10);
+    return Number.isFinite(v) && v > 0 ? v : undefined;
+  };
+  const perDay = read('LETTERS_PER_DAY');
+  const perPair = read('LETTERS_PER_PAIR_PER_DAY');
+  const inbox = read('LETTERS_INBOX_MAX');
+  if (perDay) out.perDay = perDay;
+  if (perPair) out.perPairPerDay = perPair;
+  if (inbox) out.inboxMax = inbox;
+  return out;
 }
 
 export function services(): ServerServices {

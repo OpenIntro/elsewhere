@@ -9,7 +9,7 @@
  *
  * Render profile (`E2E_GFX`):
  *   test (default)  every game page is opened with `?gfx=test` (client/src/game/gfxProfile.ts): no
- *                   shadow-map pass, no MSAA, no vignette, the canvas drawn at a 0.5 pixel ratio.
+ *                   shadow-map pass, no MSAA, no vignette, the canvas drawn at a 0.25 pixel ratio.
  *                   Viewport, CSS layout, input, picking and the scene content are unchanged.
  *   full            the pages exactly as a player gets them (the graphics setting alone decides).
  *   Unset, a suite whose screenshots go into docs/ (its own default when run standalone, or a

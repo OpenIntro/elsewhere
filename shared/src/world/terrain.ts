@@ -165,32 +165,54 @@ function pads(): Pad[] {
  * Level ground under walk-in buildings: their raised floors are flat, so the
  * terrain is levelled to the height at the building centre over the footprint
  * (+ BUILDING_PAD_MARGIN) and blended back over BUILDING_PAD_BLEND metres.
+ * A building may override this with `pad` (buildings.ts): a tighter margin and
+ * blend, plus an optional flat strip in front of the door, so that all of the
+ * re-levelling stays inside the ground where building is refused anyway (the
+ * Post House, opened in an already-settled district).
  */
 const BUILDING_PAD_MARGIN = 0.9;
 const BUILDING_PAD_BLEND = 3.5;
+/** Flattened rectangle in the building's local frame: centre + half extents. */
+interface PadRect {
+  cx: number;
+  cz: number;
+  hx: number;
+  hz: number;
+}
 interface BuildingPad {
+  id: string;
   x: number;
   z: number;
   c: number;
   s: number;
-  hw: number;
-  hd: number;
+  rects: PadRect[];
+  blend: number;
   r: number;
   height: number;
 }
 let buildingPadsCache: BuildingPad[] | null = null;
 function buildingPads(): BuildingPad[] {
   if (!buildingPadsCache) {
-    buildingPadsCache = BUILDINGS.filter((b) => b.enterable).map((b) => ({
-      x: b.position.x,
-      z: b.position.z,
-      c: Math.cos(b.yaw),
-      s: Math.sin(b.yaw),
-      hw: b.width / 2 + BUILDING_PAD_MARGIN,
-      hd: b.depth / 2 + BUILDING_PAD_MARGIN,
-      r: Math.hypot(b.width / 2, b.depth / 2) + BUILDING_PAD_MARGIN + BUILDING_PAD_BLEND,
-      height: locationPadded(b.position.x, b.position.z),
-    }));
+    buildingPadsCache = BUILDINGS.filter((b) => b.enterable).map((b) => {
+      const margin = b.pad?.margin ?? BUILDING_PAD_MARGIN;
+      const blend = b.pad?.blend ?? BUILDING_PAD_BLEND;
+      const rects: PadRect[] = [{ cx: 0, cz: 0, hx: b.width / 2 + margin, hz: b.depth / 2 + margin }];
+      const f = b.pad?.front;
+      if (f) rects.push({ cx: 0, cz: b.depth / 2 + f.depth / 2, hx: f.halfWidth, hz: f.depth / 2 });
+      const reach = Math.max(...rects.map((q) => Math.hypot(Math.abs(q.cx) + q.hx, Math.abs(q.cz) + q.hz)));
+      return {
+        id: b.id,
+        x: b.position.x,
+        z: b.position.z,
+        c: Math.cos(b.yaw),
+        s: Math.sin(b.yaw),
+        rects,
+        blend,
+        // Default pads keep their original (slightly short) cut-off radius so their terrain is unchanged to the bit.
+        r: b.pad ? reach + blend : Math.hypot(b.width / 2, b.depth / 2) + BUILDING_PAD_MARGIN + BUILDING_PAD_BLEND,
+        height: locationPadded(b.position.x, b.position.z),
+      };
+    });
   }
   return buildingPadsCache;
 }
@@ -213,16 +235,32 @@ function locationPadded(x: number, z: number): number {
 
 /** Terrain height at (x, z). Deterministic and continuous. */
 export function terrainHeight(x: number, z: number): number {
+  return heightAt(x, z, null);
+}
+
+/**
+ * Terrain height as it would be if the given buildings had no pad (tests and
+ * tools: measure what a building's pad changes around it).
+ */
+export function terrainHeightWithoutPads(x: number, z: number, buildingIds: readonly string[]): number {
+  return heightAt(x, z, new Set(buildingIds));
+}
+
+function heightAt(x: number, z: number, skip: ReadonlySet<string> | null): number {
   let h = locationPadded(x, z);
   for (const p of buildingPads()) {
     const dx = x - p.x;
     const dz = z - p.z;
     if (dx * dx + dz * dz > p.r * p.r) continue;
+    if (skip && skip.has(p.id)) continue;
     const lx = dx * p.c - dz * p.s;
     const lz = dx * p.s + dz * p.c;
-    const ex = Math.max(Math.abs(lx) - p.hw, 0);
-    const ez = Math.max(Math.abs(lz) - p.hd, 0);
-    const w = 1 - smoothstep(0, BUILDING_PAD_BLEND, Math.hypot(ex, ez));
+    let w = 0;
+    for (const q of p.rects) {
+      const ex = Math.max(Math.abs(lx - q.cx) - q.hx, 0);
+      const ez = Math.max(Math.abs(lz - q.cz) - q.hz, 0);
+      w = Math.max(w, 1 - smoothstep(0, p.blend, Math.hypot(ex, ez)));
+    }
     if (w > 0) h = lerp(h, p.height, w);
   }
   // Creek carve.

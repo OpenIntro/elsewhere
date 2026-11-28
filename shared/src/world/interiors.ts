@@ -42,7 +42,7 @@ export interface RectZone {
   yaw: number;
 }
 
-export type InteriorPurpose = 'cafe' | 'store' | 'hall' | 'workshop' | 'home' | 'boathouse';
+export type InteriorPurpose = 'cafe' | 'store' | 'hall' | 'workshop' | 'home' | 'boathouse' | 'post';
 
 /** A named spot inside a building: where a character stands to use something, facing it. */
 export interface InteriorAnchor {
@@ -117,7 +117,11 @@ export type FurnitureKind =
   | 'mic_stand'
   | 'sawhorses'
   | 'tackle'
-  | 'mirror';
+  | 'mirror'
+  | 'pigeonholes'
+  | 'post_counter'
+  | 'writing_desk'
+  | 'parcel_shelf';
 
 export type FurnitureShape = { type: 'circle'; radius: number } | { type: 'box'; halfWidth: number; halfDepth: number };
 
@@ -487,6 +491,37 @@ const BOATHOUSE: InteriorSpec = {
   lights: [[0, -0.2, 2.6]],
 };
 
+/**
+ * The Post House (House 3): the cottage footprint (6 x 5.5 m) kept, so a small
+ * room. Pigeonhole wall on the back wall, the writing desk (with the room's one
+ * chair) on the left, the post counter along the right wall, parcels on a
+ * wall-mounted shelf above head height. No pockets a character could squeeze
+ * into: every gap between pieces is either open to the room or narrower than a
+ * character. Anchors `desk` and `pigeonholes` are the letters stations' spots
+ * (Brief L binds to them by name).
+ */
+const POST: InteriorSpec = {
+  purpose: 'post',
+  floor: 'wood',
+  rooms: [{ id: 'post_floor', name: 'Post room', at: [0, 0], half: [2.7, 2.45] }],
+  furniture: [
+    { id: 'pigeonholes', kind: 'pigeonholes', at: [-0.55, -2.24], yaw: 0, box: [1.15, 0.22], h: 2.15 },
+    { id: 'parcel_shelf', kind: 'parcel_shelf', at: [1.45, -2.38], yaw: 0, h: 2.3 },
+    { id: 'post_counter', kind: 'post_counter', at: [2.38, -0.55], yaw: LEFT, box: [0.95, 0.32], h: 1.0 },
+    { id: 'writing_desk', kind: 'writing_desk', at: [-2.4, 0.35], yaw: RIGHT, box: [0.62, 0.3], h: 0.78 },
+    { id: 'plant', kind: 'plant', at: [-2.3, 2.0], r: 0.28, h: 1.2, v: 1 },
+    { id: 'rug', kind: 'rug', at: [0.15, 0.45], h: 0.02, v: 3 },
+  ],
+  seats: [{ id: 'chair_post_desk', kind: 'chair', name: 'Chair at the writing desk', style: 'wood_chair', at: [-1.78, 0.35], yaw: LEFT, exit: [-0.95, 0.75] }],
+  anchors: {
+    entrance: { at: [0, 1.6], face: [0, 0] },
+    desk: { at: [-1.35, -0.25], face: [-2.4, 0.35] },
+    pigeonholes: { at: [-0.55, -1.3], face: [-0.55, -2.3] },
+    counter: { at: [1.55, -0.55], face: [2.4, -0.55] },
+  },
+  lights: [[-1.1, 0.0, 2.55], [1.3, -0.9, 2.55]],
+};
+
 const SPECS: Record<string, InteriorSpec> = {
   cafe: CAFE,
   general_store: STORE,
@@ -494,6 +529,7 @@ const SPECS: Record<string, InteriorSpec> = {
   workshop: WORKSHOP,
   house_1: homeSpec(1),
   house_2: homeSpec(2),
+  house_3: POST,
   boathouse: BOATHOUSE,
 };
 

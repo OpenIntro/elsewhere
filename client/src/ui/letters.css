@@ -1,0 +1,9 @@
+/* Letters (Post House desk + pigeonhole; HomePanel line). Paper tone comes from .sheet--paper. */
+.letters__to { width: 100%; }
+.letters__text { min-height: 7.5em; font: 400 15px/1.5 var(--font-display, serif); }
+.letter__from { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 4px; }
+.letter__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.letter.is-new { box-shadow: inset 3px 0 0 var(--accent); }
+.letter__new { margin-left: 2px; }
+.home-letters { display: flex; flex-direction: column; gap: 8px; }
+.home-letters__line { margin: 0; display: flex; align-items: center; gap: 8px; }

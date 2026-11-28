@@ -48,6 +48,7 @@ import { runtime } from '../state/runtime.js';
 import { makeBillboards } from '../world/billboard.js';
 import { env } from '../world/env.js';
 import { CUT_STUB, planCutaway } from './builtCutaway.js';
+import { shadowBoxReachesView, shadowReachesView } from './shadowCull.js';
 import { CUT_OFFSET, GHOST_BAD, GHOST_BAD_EMISSIVE, GHOST_OK, GHOST_OK_EMISSIVE, ghostMaterial, lampGlassMaterial, pieceDepthMaterial, pieceGlassMaterial, pieceMaterial } from './materials.js';
 import { SIGN_FACE, templateFor, templateTriangles, type Bucket } from './meshes.js';
 import { CLOCK_FACE, GLOW_AT, TEXT_FACES } from './meshes2.js';
@@ -76,6 +77,50 @@ function countShadow(this: InstancedMesh): void {
 const _frustum = new Frustum();
 const _vp = new Matrix4();
 const _sph = new Sphere();
+const _cullFrustum = new Frustum();
+const _cullVp = new Matrix4();
+const _cullSph = new Sphere();
+const _cullBox = new Box3();
+/** Shadow-pass culling counts of the last render (debug: `buildRender.shadowCull`). */
+const shadowCullLast = { casting: 0, culled: 0, on: true };
+/**
+ * Dev only: `?shadowcull=0` lets every group cast, as before. Read at every render, so a screenshot tool can
+ * flip it with history.replaceState and shoot the same scene before and after (scripts/shots-shadowcull.mjs).
+ */
+const shadowCullOn = (): boolean => !(import.meta.env.DEV && typeof window !== 'undefined' && /[?&]shadowcull=0(&|$)/.test(window.location.search));
+
+/**
+ * Right before a render of the scene (after three has updated the camera, before the shadow pass): each
+ * build group casts only if its shadow can fall inside that camera's view (shadowCull.ts). Only the solid
+ * bucket ever casts; receiving shadows and the fade/cut-aware depth material are untouched.
+ */
+function cullShadowCasters(groups: Iterable<{ meshes: Map<Bucket, InstancedMesh> }>, camera: Camera): void {
+  _cullVp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  _cullFrustum.setFromProjectionMatrix(_cullVp);
+  let casting = 0;
+  let culled = 0;
+  const on = shadowCullOn();
+  for (const g of groups) {
+    const mesh = g.meshes.get('solid');
+    if (!mesh) continue;
+    if (!on || mesh.count === 0 || !mesh.boundingSphere) {
+      mesh.castShadow = true;
+      continue;
+    }
+    _cullSph.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
+    const top = typeof mesh.userData.top === 'number' ? mesh.userData.top + mesh.matrixWorld.elements[13]! : Infinity;
+    const box = mesh.userData.box as Box3 | null | undefined;
+    const cast =
+      shadowReachesView(_cullSph.center, _cullSph.radius, top, env.keyDir, _cullFrustum.planes) &&
+      (!box || shadowBoxReachesView(_cullBox.copy(box).applyMatrix4(mesh.matrixWorld).min, _cullBox.max, env.keyDir, _cullFrustum.planes));
+    mesh.castShadow = cast;
+    if (cast) casting++;
+    else culled++;
+  }
+  shadowCullLast.casting = casting;
+  shadowCullLast.culled = culled;
+  shadowCullLast.on = on;
+}
 
 const _gm = new Matrix4();
 const _gbox = new Box3();
@@ -100,7 +145,14 @@ export function fitGroupSphere(mesh: InstancedMesh): Sphere {
     mesh.getMatrixAt(i, _gm);
     _gbox.union(_ibox.copy(geo.boundingBox!).applyMatrix4(_gm));
   }
-  if (_gbox.isEmpty()) return out.makeEmpty();
+  if (_gbox.isEmpty()) {
+    mesh.userData.top = -Infinity;
+    mesh.userData.box = null;
+    return out.makeEmpty();
+  }
+  // The group's box and highest point (local space): where its shadow can reach (shadowCull.ts).
+  mesh.userData.top = _gbox.max.y;
+  mesh.userData.box = _gbox.clone();
   _gbox.getCenter(out.center);
   let r = 0;
   for (let i = 0; i < mesh.count; i++) {
@@ -385,6 +437,7 @@ export function BuildLayer() {
   const root = useRef<Group>(null);
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const groups = useRef(new Map<string, GroupEntry>());
   const signs = useRef(new Map<string, { holder: Group; mat: MeshStandardMaterial; text: string }>());
   const seen = useRef(-1);
@@ -454,7 +507,7 @@ export function BuildLayer() {
         for (const g of groups.current.values()) for (const [bucket, mesh] of g.meshes) yield { mesh, solid: bucket === 'solid' };
       })();
       const visible = visibleBuild(all, camera);
-      return { groups: groups.current.size, chunkSize: BUILD_CHUNK_M, drawCalls, triangles: Math.round(triangles), instances, visible, passes: { ...drawnLast }, signs: signs.current.size, halos: halos.count, frame: { calls: info.calls, triangles: info.triangles }, programs: gl.info.programs?.length ?? 0 };
+      return { groups: groups.current.size, chunkSize: BUILD_CHUNK_M, drawCalls, triangles: Math.round(triangles), instances, visible, passes: { ...drawnLast }, shadowCull: { ...shadowCullLast }, signs: signs.current.size, halos: halos.count, frame: { calls: info.calls, triangles: info.triangles }, programs: gl.info.programs?.length ?? 0 };
     });
     // Read-only: the built-interior cutaway for the local player (tests).
     registerDebugSection('builtCutaway', () => {
@@ -920,6 +973,22 @@ export function BuildLayer() {
       });
     } else for (const l of lights) l.intensity = 0;
   });
+
+  // Shadow casters culled to the view: hooked on the scene's own pre-render callback, so the camera of
+  // the render being made (moved by the rig this frame, whatever order the frame callbacks ran in) decides.
+  useEffect(() => {
+    const prev = scene.onBeforeRender;
+    const gs = groups.current;
+    const hook: typeof scene.onBeforeRender = function (this: typeof scene, ...args) {
+      prev.apply(this, args);
+      const [renderer, , cam] = args;
+      if (renderer.shadowMap.enabled) cullShadowCasters(gs.values(), cam);
+    };
+    scene.onBeforeRender = hook;
+    return () => {
+      if (scene.onBeforeRender === hook) scene.onBeforeRender = prev;
+    };
+  }, [scene]);
 
   useEffect(() => {
     const gs = groups.current;

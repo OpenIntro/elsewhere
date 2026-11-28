@@ -18,6 +18,7 @@
  *   DELETE /api/admin/build/nature/profiles/:profileId  restore everything a profile cleared
  *   GET    /api/admin/notes?board=&limit=          notices / guest-book / tide-log entries (removed included)
  *   DELETE /api/admin/notes/:id                    remove one entry (moderation)
+ *   GET    /api/admin/letters?profile=             one profile's letters + receive switch (read-only)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -203,6 +204,15 @@ export function createAdminRouter(): Router {
       const restored = await services().building.adminRestoreNature({ ids: [String(req.params.id)] });
       if (!restored.length) throw new ApiFailure('not_found', 'Not cleared (or no such plant)');
       return { restored };
+    }),
+  );
+
+  r.get(
+    API.adminLetters,
+    route(async (req) => {
+      const profileId = str(req.query.profile, 80);
+      if (!profileId) throw new ApiFailure('bad_request', 'profile required');
+      return services().letters.adminList(profileId);
     }),
   );
 

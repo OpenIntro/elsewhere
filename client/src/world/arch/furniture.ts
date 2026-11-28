@@ -810,6 +810,175 @@ function pendant(B: GeoBuilder, it: Interior, b: Building, x: number, y: number,
   anchors.lamps.push({ lightId: lightId(it), position: worldPoint(B, x, y - 0.1, z), color: '#ffc98a', range: 6.5, intensity: 1.1, interiorId: it.id });
 }
 
+// ---------------------------------------------------------------------------
+// The Post House: pigeonhole wall, post counter, writing desk, parcel shelf.
+// Pigeonholes + counter stay under 2,500 triangles together (client/test/postHouseNav.test.ts):
+// small repeated parts are plain boxes / quads, only the big forms get bevels.
+// ---------------------------------------------------------------------------
+const PAPER = ['#f4efe6', '#efe3c8', '#e9dcc8', '#f2e6d8', '#dfe7ea'];
+const ENVELOPES = ['#e7a0a6', '#9fc0e8', '#f1d27a', '#b9a2d8'];
+
+function pigeonholes(B: GeoBuilder, f: FurniturePiece): void {
+  const hw = f.shape?.type === 'box' ? f.shape.halfWidth : 1.15;
+  const hd = f.shape?.type === 'box' ? f.shape.halfDepth : 0.22;
+  const W = hw * 2;
+  const D = hd * 2;
+  const H = f.height;
+  const paint = '#5f7c74';
+  const wood = '#7d5a44';
+  const baseH = 0.62;
+  // cupboard base with two painted doors
+  B.add('solid', rbox(W, baseH, D, 0.04), paint, T(0, baseH / 2, 0), { grad: 0.2 });
+  for (const sx of [-1, 1]) {
+    B.add('solid', box(W / 2 - 0.12, baseH - 0.16, 0.02), shade(paint, 1.12), T(sx * (W / 4), baseH / 2, D / 2 + 0.005), { ao: false });
+    B.add('solid', box(0.03, 0.08, 0.03), P.brass, T(sx * 0.07, baseH / 2 + 0.05, D / 2 + 0.03), { ao: false });
+  }
+  B.add('solid', box(W + 0.04, 0.04, D + 0.04), shade(wood, 1.1), T(0, baseH + 0.02, 0), { ao: false });
+  // carcass: back, sides, cornice
+  const top = H - 0.08;
+  const gh = top - baseH - 0.04;
+  B.add('solid', box(W - 0.04, gh, 0.03), shade(wood, 0.62), T(0, baseH + 0.04 + gh / 2, -D / 2 + 0.03), { ao: false });
+  for (const sx of [-1, 1]) B.add('solid', box(0.06, gh, D), wood, T(sx * (W / 2 - 0.03), baseH + 0.04 + gh / 2, 0));
+  B.add('solid', rbox(W + 0.12, 0.1, D + 0.08, 0.03), shade(wood, 1.12), T(0, top + 0.05, 0.02));
+  // the grid: COLS x ROWS cubbies
+  const COLS = 7;
+  const ROWS = 6;
+  const x0 = -W / 2 + 0.06;
+  const cw = (W - 0.12) / COLS;
+  const y0 = baseH + 0.04;
+  const rh = gh / ROWS;
+  const inner = D - 0.06;
+  for (let r = 1; r < ROWS; r++) B.add('solid', box(W - 0.12, 0.022, inner), wood, T(0, y0 + r * rh, 0.01), { ao: false });
+  for (let c = 1; c < COLS; c++) B.add('solid', box(0.022, gh, inner), wood, T(x0 + c * cw, y0 + gh / 2, 0.01), { ao: false });
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      const cx = x0 + (c + 0.5) * cw;
+      const cy = y0 + r * rh;
+      // brass name plate under each cubby (a flat quad)
+      B.add('solid', quad(cw * 0.42, 0.028), P.brass, T(cx, cy + 0.03, D / 2 + 0.004), { ao: false });
+      // letters waiting in about two cubbies out of three (deterministic pattern)
+      const k = (r * 5 + c * 3 + f.variant) % 7;
+      if (k < 2) continue;
+      const n = k % 3 === 0 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const coloured = (r + c + i) % 5 === 0;
+        const col = coloured ? ENVELOPES[(r + c) % ENVELOPES.length]! : PAPER[(r * 3 + c + i) % PAPER.length]!;
+        const lean = k === 6 ? 0.35 : 0;
+        const tall = 0.05 + ((c + i) % 3) * 0.02;
+        B.add('solid', box(cw * 0.7, tall, inner * 0.7), col, T(cx + (i ? 0.02 : 0), cy + 0.012 + tall / 2 + i * tall * 0.9, 0.0, 0.05 * (i - 0.5), 0, lean), { ao: false, jitter: 0.06 });
+      }
+    }
+  // painted header board on the cornice
+  B.add('solid', rbox(1.2, 0.26, 0.04, 0.02), '#7a3f36', T(0, top + 0.26, D / 2 - 0.02), { ao: false });
+  B.addUV('sign', quad(1.04, 0.22), signUV('post_house'), T(0, top + 0.26, D / 2 + 0.002));
+}
+
+function postCounter(B: GeoBuilder, it: Interior, f: FurniturePiece): void {
+  const hw = f.shape?.type === 'box' ? f.shape.halfWidth : 0.95;
+  const hd = f.shape?.type === 'box' ? f.shape.halfDepth : 0.32;
+  const W = hw * 2;
+  const D = hd * 2;
+  const body = '#8a5a48';
+  const top = '#b98f66';
+  B.add('solid', rbox(W, 0.92, D, 0.05), body, T(0, 0.46, 0), { grad: 0.18 });
+  // three painted panels on the front (towards the room)
+  for (let k = 0; k < 3; k++) B.add('solid', box(W / 3 - 0.12, 0.58, 0.025), '#5f7c74', T(-W / 2 + (k + 0.5) * (W / 3), 0.5, D / 2 + 0.008), { ao: false });
+  B.add('solid', box(W - 0.04, 0.05, 0.04), P.brass, T(0, 0.1, D / 2 + 0.02), { ao: false });
+  B.add('solid', rbox(W + 0.08, 0.06, D + 0.08, 0.02), top, T(0, 0.95, 0.02));
+  const y = 0.98;
+  // brass letter scale (left end, nearest the pigeonholes)
+  B.at(T(-W / 2 + 0.32, y, 0.02), () => {
+    B.add('solid', box(0.28, 0.04, 0.18), P.brass, T(0, 0.02, 0), { ao: false });
+    B.add('solid', cyl(0.018, 0.018, 0.26, 6), P.brass, T(0, 0.17, 0), { ao: false });
+    B.add('solid', box(0.42, 0.018, 0.025), P.brass, T(0, 0.3, 0), { ao: false });
+    for (const sx of [-1, 1]) B.add('solid', cyl(0.085, 0.06, 0.025, 10), P.brass, T(sx * 0.2, 0.2, 0), { ao: false });
+    B.add('solid', box(0.12, 0.012, 0.08), '#f4efe6', T(-0.2, 0.218, 0), { ao: false });
+  });
+  // stamp rack: three rubber stamps on a little stand, an ink pad
+  B.at(T(-0.15, y, -0.12), () => {
+    B.add('solid', box(0.32, 0.04, 0.1), P.woodDark, T(0, 0.02, 0), { ao: false });
+    for (let k = 0; k < 3; k++) {
+      B.add('solid', cyl(0.022, 0.022, 0.07, 6), '#2e2a2a', T(-0.1 + k * 0.1, 0.075, 0), { ao: false });
+      B.add('solid', cyl(0.028, 0.02, 0.06, 6), ['#7a3f36', '#4f6f66', '#c89b52'][k]!, T(-0.1 + k * 0.1, 0.14, 0), { ao: false });
+    }
+    B.add('solid', box(0.16, 0.025, 0.1), '#3f4e57', T(0.05, 0.012, 0.18), { ao: false });
+  });
+  // the service bell
+  B.at(T(0.2, y, 0.15), () => {
+    B.add('solid', cyl(0.06, 0.07, 0.02, 10), '#4a4038', T(0, 0.01, 0), { ao: false });
+    B.add('solid', sphere(0.055, 8, 5), P.brass, T(0, 0.03, 0, 0, 0, 0, 1, 0.8, 1), { ao: false });
+  });
+  // parcels tied with string, waiting at the far end
+  B.at(T(W / 2 - 0.3, y, 0), () => {
+    for (const [px, py, pz, sw, sh, sd, ry] of [[0, 0, 0, 0.34, 0.2, 0.26, 0.1], [0.02, 0.2, 0.02, 0.24, 0.14, 0.2, -0.25], [-0.04, 0.34, 0, 0.16, 0.1, 0.14, 0.4]] as const) {
+      B.add('solid', box(sw, sh, sd), '#c49a6a', T(px, py + sh / 2, pz, ry), { jitter: 0.05 });
+      B.add('solid', box(sw + 0.006, sh + 0.006, 0.015), '#efe3c8', T(px, py + sh / 2, pz, ry), { ao: false });
+    }
+  });
+  // ledger, pencil, a candle
+  B.add('solid', box(0.3, 0.025, 0.22), '#f2ead6', T(0.45, y + 0.012, 0.12, 0.15), { ao: false });
+  B.add('solid', cyl(0.007, 0.007, 0.16, 4), '#c9a23f', T(0.5, y + 0.03, 0.14, 0.9, 0, Math.PI / 2), { ao: false });
+  candle(B, it, -0.6, y, -0.18);
+}
+
+function writingDesk(B: GeoBuilder, it: Interior, f: FurniturePiece): void {
+  const hw = f.shape?.type === 'box' ? f.shape.halfWidth : 0.62;
+  const hd = f.shape?.type === 'box' ? f.shape.halfDepth : 0.3;
+  const W = hw * 2;
+  const D = hd * 2;
+  const wood = '#7a5c46';
+  const H = f.height;
+  B.add('solid', rbox(W, 0.06, D, 0.02), shade(wood, 1.12), T(0, H - 0.03, 0));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.add('solid', rbox(0.06, H - 0.06, 0.06, 0.015), wood, T(sx * (W / 2 - 0.06), (H - 0.06) / 2, sz * (D / 2 - 0.06)));
+  B.add('solid', rbox(W - 0.14, 0.12, 0.04, 0.01), shade(wood, 0.9), T(0, H - 0.12, D / 2 - 0.05), { ao: false });
+  B.add('solid', box(0.1, 0.03, 0.02), P.brass, T(0, H - 0.12, D / 2 - 0.02), { ao: false });
+  // the hutch at the back: little cubbies of paper and envelopes
+  B.at(T(0, H, -D / 2 + 0.11), () => {
+    B.add('solid', rbox(W - 0.06, 0.42, 0.2, 0.02), wood, T(0, 0.21, 0));
+    for (let c = 0; c < 4; c++) {
+      const x = -W / 2 + 0.2 + c * ((W - 0.4) / 3);
+      B.add('solid', box(0.22, 0.14, 0.1), shade(wood, 0.55), T(x, 0.24, 0.06), { ao: false });
+      B.add('solid', box(0.18, 0.09, 0.08), c % 2 ? '#efe3c8' : ENVELOPES[c]!, T(x, 0.22, 0.07), { ao: false });
+    }
+  });
+  // blotter, a letter half-written, an envelope, inkwell + quill
+  B.add('solid', box(0.6, 0.008, 0.36), '#4f6f66', T(-0.05, H + 0.004, 0.06), { ao: false });
+  B.add('solid', box(0.26, 0.004, 0.34), '#f4efe6', T(-0.1, H + 0.01, 0.07, 0.12), { ao: false });
+  for (let k = 0; k < 5; k++) B.add('solid', box(0.18 - (k % 2) * 0.05, 0.002, 0.008), '#5a6f86', T(-0.11, H + 0.013, -0.04 + k * 0.045, 0.12), { ao: false });
+  B.add('solid', box(0.2, 0.005, 0.12), '#efe3c8', T(0.32, H + 0.006, 0.12, -0.3), { ao: false });
+  B.add('solid', box(0.04, 0.006, 0.04), '#b8453a', T(0.32, H + 0.011, 0.12, -0.3), { ao: false });
+  B.add('glazed', cyl(0.035, 0.04, 0.06, 8), '#2e3431', T(0.42, H + 0.03, -0.06), { ao: false });
+  B.add('solid', cone(0.012, 0.3, 4), '#f4efe6', T(0.45, H + 0.16, -0.05, 0, 0.35, -0.3), { ao: false });
+  // a little lamp
+  B.at(T(-W / 2 + 0.16, H, -0.05), () => {
+    B.add('solid', cyl(0.07, 0.08, 0.025, 8), P.brass, T(0, 0.012, 0), { ao: false });
+    B.add('solid', cyl(0.012, 0.012, 0.3, 5), P.brass, T(0, 0.16, 0), { ao: false });
+    B.add('solid', cone(0.11, 0.12, 10), '#4f6f66', T(0, 0.33, 0), { ao: false });
+    glow(B, it, 0, 0.28, 0, 0.05);
+  });
+}
+
+function parcelShelf(B: GeoBuilder, b: Building): void {
+  // wall-mounted above head height (no collider), fades with the back wall
+  const W = 1.5;
+  B.withCut(cutSlot(b.id, 'back'), () => {
+    for (const [k, y] of [1.55, 2.0].entries()) {
+      shelfBoard(B, W, y, 0.32, '#7d5a44');
+      let x = -W / 2 + 0.12;
+      let i = 0;
+      while (x < W / 2 - 0.2) {
+        const sw = 0.18 + ((i + k) % 3) * 0.07;
+        const sh = 0.12 + ((i * 2 + k) % 3) * 0.06;
+        B.add('solid', box(sw, sh, 0.24), (i + k) % 4 === 3 ? '#a98a62' : '#c49a6a', T(x + sw / 2, y + 0.025 + sh / 2, 0.16, ((i % 3) - 1) * 0.08), { jitter: 0.06 });
+        B.add('solid', box(0.015, sh + 0.006, 0.245), '#efe3c8', T(x + sw / 2, y + 0.025 + sh / 2, 0.16, ((i % 3) - 1) * 0.08), { ao: false });
+        if ((i + k) % 3 === 1) B.add('solid', box(0.08, 0.004, 0.05), '#f4efe6', T(x + sw / 2, y + 0.028 + sh, 0.16), { ao: false });
+        x += sw + 0.05;
+        i++;
+      }
+    }
+  });
+}
+
 /** Walls dressing without collision: pictures, a clock, shelves. */
 function wallDressing(B: GeoBuilder, it: Interior, b: Building): void {
   const at = (face: 'back' | 'left' | 'right' | 'front', u: number, y: number, fn: () => void) => B.withCut(cutSlot(b.id, face), () => B.at(innerFace(b, face, u, y), fn));
@@ -866,10 +1035,27 @@ function wallDressing(B: GeoBuilder, it: Interior, b: Building): void {
     case 'boathouse':
       at('right', 0.9, y0 + 2.0, () => picture(B, 0.8, 0.55, '#3f4e57', '#cfe0e8', '#5f8f99', '#e8e4d8'));
       break;
+    case 'post':
+      // a painted map of the island above the counter, collection times by the desk, a framed stamp by the door
+      at('right', 0.55, y0 + 2.05, () => {
+        picture(B, 0.95, 0.62, '#6a4f3e', '#cfe0e8', '#8fac62', '#b98f66');
+        B.add('solid', box(0.03, 0.03, 0.01), '#b8453a', T(-0.1, 0.05, 0.072), { ao: false });
+      });
+      at('left', -0.75, y0 + 1.75, () => {
+        B.add('solid', rbox(0.42, 0.56, 0.02, 0.008), '#f3ecd9', T(0, 0, 0.02), { ao: false });
+        for (let k = 0; k < 6; k++) B.add('solid', box(0.3 - (k % 2) * 0.08, 0.016, 0.004), '#5a3d36', T(0, 0.19 - k * 0.075, 0.032), { ao: false });
+        B.add('solid', sphere(0.02, 6, 4), '#b8453a', T(0, 0.26, 0.035), { ao: false });
+      });
+      at('front', -1.75, y0 + 2.3, () => {
+        picture(B, 0.34, 0.42, '#c89b52', '#f4efe6', '#7a3f36', '#e7a0a6');
+        for (let k = 0; k < 4; k++) for (const s of [-1, 1]) B.add('solid', sphere(0.012, 4, 3), '#efe7d6', T(s * 0.22, -0.18 + k * 0.12, 0.05), { ao: false });
+      });
+      break;
   }
 }
 
-function piece(B: GeoBuilder, it: Interior, b: Building, f: FurniturePiece): void {
+/** One furniture piece at its world spot (exported for the triangle budget test). */
+export function buildFurniturePiece(B: GeoBuilder, it: Interior, b: Building, f: FurniturePiece): void {
   const y = groundHeight(f.position.x, f.position.z);
   B.at(T(f.position.x, y, f.position.z, f.yaw), () => {
     switch (f.kind) {
@@ -954,6 +1140,14 @@ function piece(B: GeoBuilder, it: Interior, b: Building, f: FurniturePiece): voi
         return netWall(B, b);
       case 'mirror':
         return mirror(B, b);
+      case 'pigeonholes':
+        return pigeonholes(B, f);
+      case 'post_counter':
+        return postCounter(B, it, f);
+      case 'writing_desk':
+        return writingDesk(B, it, f);
+      case 'parcel_shelf':
+        return parcelShelf(B, b);
     }
   });
 }
@@ -962,7 +1156,7 @@ function piece(B: GeoBuilder, it: Interior, b: Building, f: FurniturePiece): voi
 export function buildInteriorFurnishings(B: GeoBuilder, b: Building): void {
   const it = getInterior(b.id);
   if (!it) return;
-  for (const f of it.furniture) piece(B, it, b, f);
+  for (const f of it.furniture) buildFurniturePiece(B, it, b, f);
   // low platforms (café stage, hall dais): planked/stone with a lip
   for (const p of it.platforms) {
     const { center, halfWidth: hw, halfDepth: hd, yaw } = p.zone;

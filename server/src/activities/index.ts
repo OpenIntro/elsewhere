@@ -93,6 +93,8 @@ export interface ActivityDeps {
   tunables: ActivityTunables;
   now?: () => number;
   random?: () => number;
+  /** Post House desk / pigeonholes (server/src/letters) take their own interacts. */
+  letters?: { interact(ctx: RoomContext, sessionId: string, stationId: string): Promise<InteractResult> };
 }
 
 export interface ChatReach {
@@ -795,6 +797,9 @@ export function createActivities(deps: ActivityDeps): ActivityService {
           return kettleOn(ctx, sid, st);
         case 'nets':
           return serial(() => mendNets(ctx, sid, st));
+        case 'post_desk':
+        case 'post_slots':
+          return deps.letters ? deps.letters.interact(ctx, sid, st.id) : { id: target.id, ok: false, error: 'not_found' };
         default:
           return { id: target.id, ok: true, ui: { panel: 'activity', station: st.id } };
       }

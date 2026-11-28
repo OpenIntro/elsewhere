@@ -222,6 +222,18 @@ export const C2S = {
   homeClear: 'home_clear',
   /** Homes: show / hide your home on the island map (off by default). */
   homePin: 'home_pin',
+  /** Letters (server/src/letters): post a letter from the Post House writing desk. */
+  letterSend: 'letter_send',
+  /** Letters: open your pigeonhole (needs reach of the pigeonholes; marks them read). */
+  letterList: 'letter_list',
+  /** Letters: throw away one of your letters. */
+  letterDelete: 'letter_delete',
+  /** Letters: report one of your letters (its text goes with the report). */
+  letterReport: 'letter_report',
+  /** Letters: who you may write to right now. */
+  letterRecipients: 'letter_recipients',
+  /** Letters: switch receiving letters on / off. */
+  lettersReceive: 'letters_receive',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -373,6 +385,12 @@ export interface C2SPayloads {
   [C2S.homeSet]: HomeSetPayload;
   [C2S.homeClear]: Record<string, never>;
   [C2S.homePin]: HomePinPayload;
+  [C2S.letterSend]: LetterSendPayload;
+  [C2S.letterList]: Record<string, never>;
+  [C2S.letterDelete]: LetterIdPayload;
+  [C2S.letterReport]: LetterReportPayload;
+  [C2S.letterRecipients]: Record<string, never>;
+  [C2S.lettersReceive]: LettersReceivePayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +439,14 @@ export const S2C = {
   homeChanged: 'home_changed',
   /** Homes: outcome of the requester's homeSet / homeClear / homePin. */
   homeResult: 'home_result',
+  /** Letters: the requester's pigeonhole (answer to letterList). */
+  letters: 'letters',
+  /** Letters: who the requester may write to (answer to letterRecipients). */
+  letterRecipients: 'letter_recipients',
+  /** Letters: how many unread letters wait for you (your own sessions only; never tells a sender anything). */
+  lettersWaiting: 'letters_waiting',
+  /** Letters: outcome of the requester's send / delete / report / receive switch. */
+  letterResult: 'letter_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -746,6 +772,10 @@ export interface S2CPayloads {
   [S2C.homes]: HomesPayload;
   [S2C.homeChanged]: HomeChangedPayload;
   [S2C.homeResult]: HomeResultPayload;
+  [S2C.letters]: LettersPayload;
+  [S2C.letterRecipients]: LetterRecipientsPayload;
+  [S2C.lettersWaiting]: LettersWaitingPayload;
+  [S2C.letterResult]: LetterResultPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -834,6 +864,8 @@ export const API = {
   adminNotes: '/api/admin/notes',
   /** Admin DELETE one notice / guest-book entry. */
   adminNote: '/api/admin/notes/:id',
+  /** Admin GET ?profile= — one profile's letters (inbox), read-only. */
+  adminLetters: '/api/admin/letters',
 } as const;
 
 /** GET API.relations */
@@ -945,4 +977,66 @@ export function extractMentions(text: string): string[] {
     if (name) out.add(name);
   }
   return [...out];
+}
+
+// ---------------------------------------------------------------------------
+// Letters, stage 1 (server/src/letters): private letters from the Post House
+// writing desk to someone you may reach, read at your pigeonhole. No read
+// receipts, no delivery or online signal: a sender only ever hears "Posted."
+// or a refusal, and every refusal about the recipient is the same text.
+// ---------------------------------------------------------------------------
+
+export const LETTER_MAX_LENGTH = 400;
+/** The one answer for every undeliverable case (no route, switched off, blocked either way, banned, unknown). */
+export const LETTER_UNDELIVERABLE_TEXT = 'This letter can’t be delivered.';
+export const LETTER_POSTED_TEXT = 'Posted.';
+
+export interface LetterSendPayload {
+  /** Recipient profile id (from S2C.letterRecipients). */
+  to: string;
+  text: string;
+}
+export interface LetterIdPayload {
+  id: string;
+}
+export interface LetterReportPayload {
+  id: string;
+  reason?: ReportReason;
+  details?: string;
+}
+export interface LettersReceivePayload {
+  on: boolean;
+}
+export interface LetterWire {
+  id: string;
+  fromProfileId: string;
+  fromName: string;
+  text: string;
+  ts: number;
+  /** Already seen at the pigeonhole before this listing. */
+  read: boolean;
+}
+export interface LettersPayload {
+  letters: LetterWire[];
+}
+/** Why you may write to someone: their pinned home, they wrote to you, they are in the Post House with you. */
+export type LetterRoute = 'home' | 'reply' | 'here';
+export interface LetterRecipient {
+  profileId: string;
+  name: string;
+  routes: LetterRoute[];
+}
+export interface LetterRecipientsPayload {
+  recipients: LetterRecipient[];
+}
+export interface LettersWaitingPayload {
+  /** Unread letters in your pigeonhole. */
+  count: number;
+  /** Your receive switch. */
+  receiving: boolean;
+}
+export interface LetterResultPayload {
+  action: 'send' | 'delete' | 'report' | 'receive';
+  ok: boolean;
+  text: string;
 }

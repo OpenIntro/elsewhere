@@ -13,8 +13,8 @@
  * player gets) the result is `null` and the settings store alone decides. Not persisted.
  */
 
-/** Canvas pixel ratio under `?gfx=test`: a quarter of the pixels of a 1x canvas. */
-export const TEST_PIXEL_RATIO = 0.5;
+/** Canvas pixel ratio under `?gfx=test`: a sixteenth of the pixels of a 1x canvas (software rendering cost follows the pixel count). */
+export const TEST_PIXEL_RATIO = 0.25;
 
 export interface GfxProfile {
   profile: 'test';

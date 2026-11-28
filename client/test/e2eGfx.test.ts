@@ -19,11 +19,12 @@ describe('parseGfxProfile (?gfx=test)', () => {
   it('gfx=test: no shadows, no MSAA, no vignette, the test pixel ratio', () => {
     expect(parseGfxProfile('?autojoin=1&gfx=test')).toEqual({ profile: 'test', pixelRatio: TEST_PIXEL_RATIO, shadows: false, antialias: false, post: false });
     expect(parseGfxProfile('?gfx=TEST')?.profile).toBe('test');
-    expect(TEST_PIXEL_RATIO).toBe(0.5);
+    expect(TEST_PIXEL_RATIO).toBe(0.25);
   });
   it('gfxScale sets the pixel ratio, clamped to 0.25..2; junk keeps the default', () => {
     expect(parseGfxProfile('?gfx=test&gfxScale=0.75')?.pixelRatio).toBe(0.75);
     expect(parseGfxProfile('?gfx=test&gfxScale=0.1')?.pixelRatio).toBe(0.25);
+    expect(parseGfxProfile('?gfx=test&gfxScale=0.5')?.pixelRatio).toBe(0.5);
     expect(parseGfxProfile('?gfx=test&gfxScale=9')?.pixelRatio).toBe(2);
     expect(parseGfxProfile('?gfx=test&gfxScale=abc')?.pixelRatio).toBe(TEST_PIXEL_RATIO);
     expect(parseGfxProfile('?gfx=test&gfxScale=')?.pixelRatio).toBe(TEST_PIXEL_RATIO);

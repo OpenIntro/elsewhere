@@ -1,10 +1,12 @@
-/** Inventory (real held item + collection + discoveries) and the Home panel (your home, or how to make one, + planned cards). */
+/** Inventory (real held item + collection + discoveries) and the Home panel (your home, or how to make one, your letters, + planned cards). */
 import { DISCOVERIES, ITEMS, locationAt, type ItemId } from '@elsewhere/shared';
 import { homeActions, useHomesStore } from '../../build/homes.js';
 import { actions } from '../../net/index.js';
+import { letterActions, useLettersStore } from '../../net/letters.js';
 import { useGameStore } from '../../state/gameStore.js';
 import { Icon, ItemGlyph } from '../icons.js';
 import { Empty, Sheet, Toggle } from '../primitives.js';
+import '../letters.css';
 
 export function InventoryPanel({ onClose }: { onClose(): void }) {
   const held = useGameStore((s) => (s.sessionId ? s.players[s.sessionId]?.held : '') ?? '');
@@ -75,7 +77,7 @@ export function InventoryPanel({ onClose }: { onClose(): void }) {
 
 /** Still planned (the working home feature replaced the "A home of your own" card). */
 const FUTURE = [
-  { title: 'Letters', text: 'A letterbox by your door for letters addressed to you.' },
+  { title: 'A letterbox at home', text: 'Letters delivered to a letterbox by your own door (for now they wait at the Post House).' },
   { title: 'Building with friends', text: 'Invite someone to help build your home with you.' },
   { title: 'Decorating', text: 'Furniture, plants and the odd mysterious object, arranged just so.' },
   { title: 'Shops & trading', text: 'Swap things with neighbours; the General Store finally opens its till.' },
@@ -110,6 +112,31 @@ function Planned() {
         ))}
       </ul>
       <p className="muted small">The cards marked Planned don’t work yet — we’d rather say so than pretend.</p>
+    </section>
+  );
+}
+
+/** Letters (server/src/letters): how many wait at the Post House, and the receive switch. */
+function HomeLetters() {
+  const waiting = useLettersStore((s) => s.waiting);
+  const receiving = useLettersStore((s) => s.receiving);
+  const result = useLettersStore((s) => s.result);
+  const recent = result && result.action === 'receive' && Date.now() - result.at < 8000 ? result : null;
+  return (
+    <section className="section home-letters" data-testid="home-letters">
+      <h3 className="section__title">Letters</h3>
+      <p className="home-letters__line" data-testid="home-letters-waiting" data-count={waiting}>
+        <span className="icon-inline" aria-hidden="true">
+          <Icon name="mail" size={16} />
+        </span>
+        {waiting === 0 ? 'No letters waiting at the Post House' : `${waiting} letter${waiting === 1 ? '' : 's'} waiting at the Post House`}
+      </p>
+      <Toggle label="Receive letters" hint="When off, letters to you can’t be delivered. Nobody is told why." checked={receiving} onChange={(v) => letterActions.receive(v)} testId="home-letters-receive" />
+      {recent ? (
+        <p className="muted small" role="status" style={{ margin: 0 }}>
+          {recent.text}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -159,6 +186,7 @@ export function HomePanel({ onClose }: { onClose(): void }) {
             </ol>
           </>
         )}
+        <HomeLetters />
         <Planned />
       </div>
     </Sheet>

@@ -12,13 +12,38 @@ import { useUiPrefs } from '../localState.js';
 import { Icon } from '../icons.js';
 import { Sheet, Toggle } from '../primitives.js';
 import { useHomesStore } from '../../build/homes.js';
+import { DISTRICT_LABEL_OFFSET, estimateWidth, fitView, fixedMapRects, isPinOnly, placeLabels, toScreen, type Measure, type Placement } from '../lib/mapLabels.js';
 
 const UNKNOWN = LOCATIONS.find((l) => l.id === 'the_unknown')!;
+const pinLabel = (h: { name: string; ownerName: string }) => (h.name ? `${h.name} · ${h.ownerName}` : `${h.ownerName}’s home`);
 const deg = (r: number) => (r * 180) / Math.PI;
 const pts = (list: readonly { x: number; z: number }[]) => list.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
 
 /** Short label lines so names sit nicely on the map. */
-const LABEL_OFFSET: Partial<Record<LocationId, number>> = { town_square: -6.5, cafe: 5, general_store: -5, town_hall: -9, waterfront: 2 };
+const LABEL_OFFSET: Readonly<Record<string, number>> = DISTRICT_LABEL_OFFSET;
+
+/** Map label type: district labels 600 4.2px (letter-spacing 0.02em), pin labels 500 2.8px. */
+const PIN_SIZE = 2.8;
+const LABEL_STROKE = 1.1;
+
+/** Text width in view-box units, measured with the real display face when a canvas is available. */
+function makeMeasure(weight: number, letterSpacingEm: number, italic = false): Measure {
+  let ctx: CanvasRenderingContext2D | null = null;
+  let family = '';
+  try {
+    ctx = document.createElement('canvas').getContext('2d');
+    family = getComputedStyle(document.documentElement).getPropertyValue(italic ? '--font-serif' : '--font-display').trim();
+  } catch {
+    ctx = null;
+  }
+  return (text, size) => {
+    const spacing = text.length * letterSpacingEm * size + LABEL_STROKE;
+    if (!ctx || !family) return estimateWidth(text, size) + spacing;
+    // Measure at 100px (canvas rounds tiny sizes), then scale down.
+    ctx.font = `${italic ? 'italic ' : ''}${weight} 100px ${family}`;
+    return (ctx.measureText(text).width * size) / 100 + spacing;
+  };
+}
 
 interface Dot {
   id: string;
@@ -81,30 +106,45 @@ export function MapPanel({ onClose }: { onClose(): void }) {
   const pins = useMemo(() => Object.values(homes).filter((h) => h.pinned).sort((a, b) => (a.profileId < b.profileId ? -1 : 1)), [homes]);
   const { me, others } = useLivePositions(showOthers);
   const [selected, setSelected] = useState<Location | null>(null);
+  /** A tapped home pin (its name goes in the caption; useful when the pin is drawn without a label). */
+  const [tappedPin, setTappedPin] = useState<string | null>(null);
+  // Re-measure once the web fonts are in (canvas falls back to another face before that).
+  const [fontsReady, setFontsReady] = useState(0);
+  useEffect(() => {
+    let live = true;
+    document.fonts?.ready.then(() => live && setFontsReady((n) => n + 1)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const outline = useMemo(() => islandOutline(180), []);
   const trees = useMemo(() => TREES.filter((t) => Math.hypot(t.position.x - UNKNOWN.center.x, t.position.z - UNKNOWN.center.z) > UNKNOWN.radius + 6), []);
 
   // ViewBox that fits the rotated island.
-  const view = useMemo(() => {
-    const c = Math.cos(yaw);
-    const s = Math.sin(yaw);
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const p of outline) {
-      const x = p.x * c - p.z * s;
-      const y = p.x * s + p.z * c;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
+  const view = useMemo(() => fitView(outline, yaw), [outline, yaw]);
+
+  // Home pin labels placed around district labels (which never move) and each other, in screen space.
+  const pinLabels = useMemo(() => {
+    void fontsReady;
+    const measureDistrict = makeMeasure(600, 0.02);
+    const measureUnknown = makeMeasure(600, 0.08, true);
+    const measurePin = makeMeasure(500, 0.02);
+    const fixed = fixedMapRects(LOCATIONS, yaw, view, (id, text, size) => (id === 'the_unknown' ? measureUnknown : measureDistrict)(text, size));
+    const input = pins.map((h) => {
+      const c = toScreen((h.rect.minX + h.rect.maxX) / 2, (h.rect.minZ + h.rect.maxZ) / 2, yaw);
+      return { id: h.profileId, x: c.x, y: c.y, full: pinLabel(h), short: h.name || h.ownerName };
+    });
+    const placed = placeLabels(fixed, input, measurePin, { bounds: view, fontSize: PIN_SIZE });
+    const byId = new Map<string, { placement: Placement; x: number; y: number }>();
+    const at = new Map(input.map((q) => [q.id, q]));
+    for (const p of placed) {
+      const pin = at.get(p.id);
+      if (pin) byId.set(p.id, { placement: p, x: pin.x, y: pin.y });
     }
-    const pad = 9;
-    return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
-  }, [outline, yaw]);
+    return byId;
+  }, [pins, yaw, view, fontsReady]);
 
   const rot = deg(yaw);
   const counter = `rotate(${-rot})`;
@@ -160,15 +200,24 @@ export function MapPanel({ onClose }: { onClose(): void }) {
             {pins.map((h) => {
               const cx = (h.rect.minX + h.rect.maxX) / 2;
               const cz = (h.rect.minZ + h.rect.maxZ) / 2;
-              const label = h.name ? `${h.name} · ${h.ownerName}` : `${h.ownerName}’s home`;
+              const label = pinLabel(h);
+              const p = pinLabels.get(h.profileId);
+              const placed = p && !isPinOnly(p.placement) ? p.placement : null;
               return (
-                <g key={h.profileId} transform={`translate(${cx} ${cz})`} data-testid={`map-home-${h.profileId}`} data-label={label}>
+                <g
+                  key={h.profileId}
+                  transform={`translate(${cx} ${cz})`}
+                  data-testid={`map-home-${h.profileId}`}
+                  data-label={label}
+                  className={`map__pin${placed ? '' : ' map__pin--bare'}`}
+                  onClick={() => {
+                    setSelected(null);
+                    setTappedPin(tappedPin === label ? null : label);
+                  }}
+                >
                   <rect x={-(h.rect.maxX - h.rect.minX) / 2} y={-(h.rect.maxZ - h.rect.minZ) / 2} width={h.rect.maxX - h.rect.minX} height={h.rect.maxZ - h.rect.minZ} rx={0.5} fill="#c98b5a" stroke="rgba(40, 28, 18, 0.55)" strokeWidth={0.4} />
                   <g transform={counter}>
                     <path d="M0 -2.2 L-1.6 -0.8 V1.2 H1.6 V-0.8 Z" fill="#f4ecdc" stroke="rgba(40, 28, 18, 0.7)" strokeWidth={0.35} strokeLinejoin="round" />
-                    <text y={4.4} textAnchor="middle" className="map__label" style={{ fontSize: '2.8px', fontWeight: 500 }}>
-                      {label}
-                    </text>
                   </g>
                   <title>{label}</title>
                 </g>
@@ -207,6 +256,23 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                 </g>
               );
             })}
+            {/* Home pin labels, placed in screen space so they never cover a district label or each other. */}
+            {pins.map((h) => {
+              const p = pinLabels.get(h.profileId);
+              if (!p || isPinOnly(p.placement)) return null;
+              const l = p.placement;
+              const cx = (h.rect.minX + h.rect.maxX) / 2;
+              const cz = (h.rect.minZ + h.rect.maxZ) / 2;
+              return (
+                <g key={h.profileId} transform={`translate(${cx} ${cz})`} aria-hidden="true">
+                  <g transform={counter}>
+                    <text x={l.x - p.x} y={l.y - p.y} textAnchor={l.anchor} dominantBaseline="central" className="map__label map__label--pin" data-side={l.side}>
+                      {l.text}
+                    </text>
+                  </g>
+                </g>
+              );
+            })}
           </g>
           {/* Compass (screen space, top-right of the drawing). */}
           <g transform={`translate(${view.x + view.w - 10} ${view.y + 10})`} className="map__compass" aria-hidden="true">
@@ -222,7 +288,10 @@ export function MapPanel({ onClose }: { onClose(): void }) {
 
         <div className="map__places" role="list" aria-label="Places">
           {LOCATIONS.map((l) => (
-            <button key={l.id} type="button" role="listitem" className={`place-chip${selected?.id === l.id ? ' is-on' : ''}${l.id === myLocation ? ' is-here' : ''}${l.id === 'the_unknown' ? ' is-unknown' : ''}`} onClick={() => setSelected(selected?.id === l.id ? null : l)}>
+            <button key={l.id} type="button" role="listitem" className={`place-chip${selected?.id === l.id ? ' is-on' : ''}${l.id === myLocation ? ' is-here' : ''}${l.id === 'the_unknown' ? ' is-unknown' : ''}`} onClick={() => {
+                setTappedPin(null);
+                setSelected(selected?.id === l.id ? null : l);
+              }}>
               {l.id === myLocation ? <Icon name="pin" size={14} /> : null}
               {l.name}
               {insideAt(l.id) !== null ? (
@@ -234,7 +303,11 @@ export function MapPanel({ onClose }: { onClose(): void }) {
           ))}
         </div>
         <p className="map__caption" aria-live="polite">
-          {selected ? (
+          {tappedPin && !selected ? (
+            <>
+              <strong>{tappedPin}</strong>
+            </>
+          ) : selected ? (
             <>
               <strong>{selected.name}.</strong> {selected.id === 'the_unknown' ? 'Few go there. Fewer say what they found.' : selected.description}
               {insideAt(selected.id) !== null ? ` ${insideAt(selected.id) === 0 ? 'Nobody is inside right now.' : `${insideAt(selected.id)} ${insideAt(selected.id) === 1 ? 'person is' : 'people are'} inside right now.`}` : ''}

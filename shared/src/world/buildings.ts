@@ -39,6 +39,12 @@ export interface Building {
   floorLift: number;
   /** Closed (not enterable) homes waiting for a resident: shown as "a future home". */
   futureHome?: boolean;
+  /**
+   * Terrain pad override for walk-in buildings (terrain.ts). Default: flat over
+   * the footprint + 0.9 m, blended back over 3.5 m. `front` adds a flat strip
+   * in front of the door (centred on it, `depth` out from the front face).
+   */
+  pad?: { margin: number; blend: number; front?: { halfWidth: number; depth: number } };
 }
 
 const facing = (from: Vec2, to: Vec2): number => yawFromDirection(to.x - from.x, to.z - from.z);
@@ -78,6 +84,17 @@ function cottage(n: number, position: Vec2, wallColor: string, roofColor: string
 /** Lived-in cottage with an interior (wider/deeper than the closed ones, same façade line). */
 function home(b: Building): Building {
   return { ...grown(b, 7.6, 6.8), enterable: true, doorWidth: 1.9, futureHome: false, height: 3.5 };
+}
+
+/**
+ * House 3 opens as the Post House: walk-in, but the cottage footprint is kept
+ * (6 x 5.5 m, same position and yaw) so nothing around it moves. Only the door
+ * widens, to 1.8 m, so click/tap-to-move paths through it comfortably.
+ */
+function postHouse(b: Building): Building {
+  // Its terrain pad stays inside the ground where building was already refused
+  // (footprint and the old door apron, + 1 m): see shared/test/postHouse.test.ts.
+  return { ...b, name: 'The Post House', enterable: true, futureHome: false, doorWidth: 1.8, pad: { margin: 0.25, blend: 0.7, front: { halfWidth: 1.55, depth: 2.2 } } };
 }
 
 export const BUILDINGS: readonly Building[] = [
@@ -154,7 +171,7 @@ export const BUILDINGS: readonly Building[] = [
   }, 11.5, 9),
   home(cottage(1, { x: -29, z: 5.5 }, '#e9d6c4', '#a65e4b')),
   home(cottage(2, { x: -40.5, z: 6 }, '#d7dccb', '#5f7c74')),
-  cottage(3, { x: -48, z: 15 }, '#efe0b9', '#8a6a4a'),
+  postHouse(cottage(3, { x: -48, z: 15 }, '#efe0b9', '#8a6a4a')),
   // Houses 4 and 5 turn their fronts towards the south/east so doors read from the isometric camera.
   cottage(4, { x: -46.5, z: 26 }, '#d9c6d0', '#6b5568', { x: -36, z: 30 }),
   cottage(5, { x: -35.5, z: 30.5 }, '#cfd8dd', '#58697a', { x: -28, z: 38 }),

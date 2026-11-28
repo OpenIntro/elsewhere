@@ -205,6 +205,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
+| `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
@@ -238,6 +239,7 @@ phone and camera).
 | `e2e:doors` | `DOORS_PORT` | 2643 |
 | `e2e:camera` | `CAMERA_PORT` | 2644 |
 | `e2e:homes` | `HOMES_PORT` | 2671 |
+| `e2e:posthouse` | `POSTHOUSE_PORT` | 2675 |
 | `perf:baseline` | `PERF_SERVER_PORT` / `PERF_VITE_PORT` | 2672 / 2673 |
 | `e2e-player` | `E2E_SERVER_PORT` / `E2E_VITE_PORT` | 2604 / 5184 |
 
@@ -511,7 +513,7 @@ to a home shows a quiet label, "Fern Cottage · Ivy’s home", and "· 2 inside"
 stand in it (counted from the positions this room instance syncs, like the online count; nothing is
 shown for 0). The Home panel shows your home's name and place, **Show my home on the map** (off by
 default: others then see a quiet pin "Fern Cottage · Ivy" on the island map, never whether you are
-online) and **Stop calling this home**, or how to make one; letters, building with friends,
+online) and **Stop calling this home**, or how to make one, and your letters (below); a letterbox at home, building with friends,
 decorating, shops and a currency stay "Planned" cards.
 
 - **The rule** (`shared/src/homes.ts`, `checkHouse` / `houseFor`): the room is found with the
@@ -538,6 +540,37 @@ decorating, shops and a currency stay "Planned" cards.
 Screenshots (from `npm run e2e:homes`): `docs/screenshots/homes/` — the Home panel without a home
 (desktop, phone) and with one (desktop; "phone" is the same page at 412 x 915), the make-home card,
 the approach label (phone, desktop) and the map pin (phone, desktop).
+
+### Letters (stage 1)
+
+At the Post House **writing desk** you write a private letter (up to 400 characters) to someone you
+may reach; only they can read it, at the Post House **pigeonholes**, where they can throw it away or
+report it. The Home panel shows "N letters waiting at the Post House" and a **Receive letters**
+switch. You may write to: the owner of a home pinned on **your** map (`homes.wireFor(home, you)`,
+so a block, which hides the pin, also closes this route); anyone whose letter is still in your
+pigeonhole; someone in the Post House with you now, in the **same room instance** (other instances
+would reveal people you cannot see).
+
+- **Server** (`server/src/letters/`): `C2S.letterSend {to, text}` checks, in order: reach of the
+  desk (range + same side of the wall), not chat-muted, `sanitizeMultiline` + profanity mask and
+  1-400 characters, rate limit `letter` (per profile), 5 letters per sender and 1 per sender →
+  recipient per real (UTC) day, then the recipient (exists, not banned, letters on, no block either
+  way, a route), then a full pigeonhole (50: the oldest read letter makes room, or "Their pigeonhole
+  is full"). Every refusal about the recipient answers the **same** text, "This letter can’t be
+  delivered."; the reason codes are internal (tests, debug log). A sender only ever gets
+  `S2C.letterResult` ("Posted." or a refusal): no read receipt, no delivery or online signal.
+  `S2C.lettersWaiting {count, receiving}` goes to the recipient's own sessions (and at join).
+  `C2S.letterList` (at the pigeonholes; marks them read), `letterDelete` / `letterReport` (recipient
+  only; a report is a normal report with the text as evidence), `letterRecipients` (the routes you
+  have now), `lettersReceive {on}`. Admin: `GET /api/admin/letters?profile=` (read-only).
+- **Storage** (no migration): rows in `mail_notes` with `mailbox_id = 'letters:<recipient>'` (so a
+  forged `mailRead` / `mailSend` on such an id is refused: it is no mailbox); read ids in the world
+  set `letters:read:<profile>`, the switch in world kv `letters:off:<profile>`. The daily caps are
+  counted in memory, seeded from `mail_notes` after a restart. Nothing goes to World Memory or the
+  Gazette. `LETTERS_PER_DAY`, `LETTERS_PER_PAIR_PER_DAY`, `LETTERS_INBOX_MAX` override the caps
+  (tests).
+- Not yet (cycle 04): a letterbox at your home, writing from a player card, a reply button, an
+  arrival toast.
 
 ## Moderation and admin
 
@@ -577,7 +610,9 @@ Everything visual and audible is generated in code and intended to be replaced b
 - Buildings, fences, props, benches, lamps, fountain, arch and rune stones (primitive geometry).
 - Building interiors: walls, floors, furniture (counters, shelves, tables, chairs, piano, lectern,
   workbenches, kiln, beds, hearths, boats…), wall pictures and pendant lamps (primitive geometry,
-  `client/src/world/arch/walkin.ts` + `furniture.ts`). Houses 3-5 are closed "future homes".
+  `client/src/world/arch/walkin.ts` + `furniture.ts`). House 3 is the walk-in Post House (pigeonhole
+  wall and post counter, 1,990 triangles together; writing desk, parcel shelf; the "Post House"
+  hanging sign is a painted label in the sign atlas); houses 4-5 are closed "future homes".
 - Trees, bushes, rocks, flowers (seeded procedural geometry).
 - Characters, hair, outfits, accessories, faces and their animations (procedural toy characters).
 - All audio: music, ambience beds and every sound effect (Web Audio synthesis, `client/src/audio/`).
@@ -588,7 +623,8 @@ Everything visual and audible is generated in code and intended to be replaced b
 Labelled "Planned" in the UI (Home panel), not implemented:
 
 - Letters to your home: a private letterbox by your door for letters addressed to you (homes
-  themselves work: see [Homes](#homes); houses 3-5 in the Residential District stay closed).
+  themselves work: see [Homes](#homes); houses 4-5 in the Residential District stay closed, house 3
+  is the Post House).
 - Building your home with friends (helpers invited by the owner).
 - Decorating the walk-in homes' interiors (player building is outdoors, on open land).
 - Buying building pieces (economy): building is free for now.
@@ -644,9 +680,10 @@ These were not checked, or were checked only in a limited way:
   not against a server-side navmesh.
 - Production builds publish source maps.
 - **Interiors:** the browser e2e walks in and out of the Café (`e2e:interiors`, `e2e:combined`) and
-  into House 1, the Town Hall and the Workshop (`e2e:activities`); the General Store, House 2 and the
-  Boathouse are covered by unit tests (reachability of every anchor and seat through its door,
-  walls blocking, click-to-move paths) and screenshots, not by browser walks. Doors are open
+  into House 1, the Town Hall and the Workshop (`e2e:activities`); the General Store, House 2, the
+  Post House (the letters suite walks in once letters land) and the Boathouse are covered by unit
+  tests (reachability of every anchor and seat through its door, walls blocking, click-to-move
+  paths) and screenshots, not by browser walks. Doors are open
   passages: the door leaf swings open when someone is near, and a "closed" door does not block.
   Outdoor trees are not faded by the cutaway and can hide part of a room at some rotations.
 - **Built interiors** open only for the room you stand in: a neighbouring building (built or

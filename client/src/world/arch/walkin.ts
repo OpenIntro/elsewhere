@@ -14,7 +14,7 @@
  * client prediction and the server collide with.
  */
 import { Matrix4 } from 'three';
-import { HALL_TOWER_X, WALL_THICKNESS, rampHalfWidth, rampLength, terrainHeight, type Building } from '@elsewhere/shared';
+import { HALL_TOWER_X, WALL_THICKNESS, buildingLocal, rampHalfWidth, rampLength, terrainHeight, type Building } from '@elsewhere/shared';
 import { archFrame, archPanel, box, cone, cyl, gableWall, quad, rbox, sphere, T, torus, type ColorLike, type GeoBuilder } from '../geom.js';
 import { signUV } from '../signs.js';
 import { cutSlot, type CutPart } from '../cutawayRuntime.js';
@@ -27,6 +27,7 @@ import {
   doorway,
   flowerPatch,
   gableEnds,
+  lanternCage,
   mix,
   onFace,
   P,
@@ -689,6 +690,66 @@ function home(B: GeoBuilder, b: Building, n: number): void {
 }
 
 // ---------------------------------------------------------------------------
+// The Post House (House 3) — the thatched cottage opened up: same footprint,
+// a wider plank door, a hanging "Post House" board and a lantern by the door.
+// No hearth inside, so the chimney stays cold (no smoke).
+// ---------------------------------------------------------------------------
+function postHouse(B: GeoBuilder, b: Building): void {
+  placeAt(B, b, () => {
+    const { width: w, depth: d, height: h, floorLift: y0 } = b;
+    const trim = '#efe3c8';
+    const shutters = '#7d6a4a';
+    const red = '#7a3f36';
+    const curtains = '#d9c4a0';
+    plinthWalkIn(B, b, P.stoneMid);
+    shellWalls(B, b, { y0, outer: b.wallColor, inner: '#f1e6cf', wainscot: '#6b5236', floor: 'planks', floorColor: '#a27c58', doorH: 2.15 });
+    corners(B, b, 0.2, trim, y0, h);
+    band(B, b, h - 0.05, 0.16, trim);
+    B.withCut(S(b, 'front'), () => {
+      B.at(onFace('front', w, d, 0, y0), () => doorway(B, b.doorId, b.doorWidth, 2.15, { frame: trim, color: red, style: 'plank', double: true, hood: null, step: false, walkIn: true }));
+      // the hanging sign: an iron bracket over the door, the board on two short chains, tilted a little forward
+      B.at(onFace('front', w, d, 0, y0 + 2.5, 0), () => {
+        B.add('solid', rbox(2.0, 0.06, 0.06, 0.02), P.iron, T(0, 0.5, 0.36), { ao: false });
+        for (const s of [-1, 1]) {
+          B.add('solid', rbox(0.06, 0.06, 0.4, 0.02), P.iron, T(s * 0.97, 0.5, 0.17), { ao: false });
+          B.add('solid', cyl(0.008, 0.008, 0.16, 3), P.iron, T(s * 0.7, 0.41, 0.36), { ao: false });
+        }
+        B.at(T(0, 0.12, 0.36, 0, -0.12), () => signBoard(B, 'post_house', 1.7, 0.425, signUV('post_house'), quad, P.woodDark, true));
+      });
+    });
+    for (const s of [-1, 1]) win(B, b, 'front', s * 2.0, y0 + 0.95, 0.8, 1.1, { shutters, flowers: true, frame: trim, curtains });
+    win(B, b, 'left', 0.35, y0 + 1.3, 0.9, 1.0, { shutters, frame: trim, flowers: true, curtains });
+    win(B, b, 'right', -1.35, y0 + 1.1, 0.8, 1.1, { shutters, frame: trim, curtains });
+    // a brass lantern beside the door, lit with the street lights
+    B.withCut(S(b, 'front'), () => B.at(onFace('front', w, d, 1.35, y0 + 1.75, 0.02), () => {
+      B.add('solid', rbox(0.12, 0.2, 0.05, 0.02), P.iron, T(0, 0, 0.02), { ao: false });
+      B.add('solid', rbox(0.04, 0.04, 0.22, 0.01), P.iron, T(0, 0.08, 0.13), { ao: false });
+      lanternCage(B, `interior_${b.id}`, 0, -0.12, 0.26, '#ffc98a', 4.5, 0.8);
+    }));
+    B.withCut(S(b, 'roof'), () => {
+      B.at(T(0, h - 0.1, 0), () => {
+        roof(B, { span: w, rise: 2.3, length: d + 0.9, color: b.roofColor, tiles: 'strips', overhang: 0.7, curve: 0.45, thickness: 0.55, courses: 6 });
+        gableEnds(B, w, 2.3, d + 0.2, b.wallColor);
+      });
+      chimney(B, 2.0, h + 0.4, -0.8, 2.0, '#a8705a', false);
+    });
+    stoop(B, b, P.stoneMid);
+    // Garden bits sit on the real ground (the pad blends back to the natural slope just outside the plinth).
+    const groundY = (lx: number, lz: number) => {
+      const p = buildingLocal(b, lx, lz);
+      return terrainHeight(p.x, p.z) - terrainHeight(b.position.x, b.position.z);
+    };
+    for (const s of [-1, 1]) {
+      B.at(T(s * 2.45, groundY(s * 2.45, d / 2 + 0.75), d / 2 + 0.75), () => {
+        B.add('solid', rbox(1.1, 0.16, 0.6, 0.06), P.soil, T(0, 0.06, 0));
+        flowerPatch(B, 0.95, 0.45, 7, ['#b9a2d8', P.petals[0], '#f4efe6']);
+      });
+    }
+    for (const s of [-1, 1]) B.at(T(s * 2.2, groundY(s * 2.2, -d / 2 - 0.8), -d / 2 - 0.8), () => shrub(B, 0.6 + B.random() * 0.2, P.leaf, 3));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Boathouse — weathered blue planks by the shore.
 // ---------------------------------------------------------------------------
 function boathouse(B: GeoBuilder, b: Building): void {
@@ -747,7 +808,8 @@ export function buildWalkIn(B: GeoBuilder, b: Building, I: GeoBuilder = B): void
       workshop(B, b);
       break;
     case 'cottage':
-      home(B, b, Number(b.id.split('_')[1] ?? 1));
+      if (b.id === 'house_3') postHouse(B, b);
+      else home(B, b, Number(b.id.split('_')[1] ?? 1));
       break;
     case 'boathouse':
       boathouse(B, b);

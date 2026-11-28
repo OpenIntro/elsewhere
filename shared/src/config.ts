@@ -101,6 +101,8 @@ export const CONFIG = {
     piano: { capacity: 16, refillPerSecond: 8 },
     /** Homes: make / stop / pin (server keys it per PROFILE). */
     home: { capacity: 4, refillPerSecond: 0.25 },
+    /** Letters: posting from the Post House desk (server keys it per PROFILE; daily caps on top). */
+    letter: { capacity: 3, refillPerSecond: 1 / 20 },
   } satisfies Record<string, RateLimitRule>,
 
   clock: {

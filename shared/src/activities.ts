@@ -37,7 +37,10 @@ export type StationKind =
   | 'hearth'
   | 'kettle'
   | 'guestbook'
-  | 'nets';
+  | 'nets'
+  // Post House (letters, server/src/letters)
+  | 'post_desk'
+  | 'post_slots';
 
 export interface StationDef {
   id: string;
@@ -79,6 +82,9 @@ export const STATIONS: readonly StationDef[] = [
   // Boathouse
   { id: 'station_boathouse_nets', kind: 'nets', interiorId: 'boathouse', anchor: 'nets', toward: 0.5, name: 'Fishing nets', prompt: 'Mend the nets', radius: 1.9 },
   { id: 'station_boathouse_log', kind: 'guestbook', interiorId: 'boathouse', anchor: 'workbench', toward: 0.5, name: 'Tide log', prompt: 'Write in the tide log', radius: 1.9, board: 'book_boathouse' },
+  // Post House (letters, server/src/letters; anchors from the PH ↔ L interface)
+  { id: 'station_post_desk', kind: 'post_desk', interiorId: 'house_3', anchor: 'desk', toward: 0.5, name: 'Writing desk', prompt: 'Write a letter', radius: 1.6 },
+  { id: 'station_post_pigeonholes', kind: 'post_slots', interiorId: 'house_3', anchor: 'pigeonholes', toward: 0.5, name: 'Pigeonholes', prompt: 'Your pigeonhole', radius: 1.6 },
 ];
 
 const STATION_BY_ID = new Map(STATIONS.map((s) => [s.id, s]));
@@ -346,6 +352,9 @@ export const PROJECTS: readonly ProjectDef[] = [
   { id: 'square_lanterns', name: 'Lanterns for the Town Square', outcome: 'Strings of lanterns across the Town Square', stageNames: ['Frames cut', 'Glass fired', 'Lanterns strung'] },
   { id: 'store_vane', name: 'A weather vane for the General Store', outcome: 'A copper weather vane on the General Store roof', stageNames: ['Arrow forged', 'Letters cut', 'Vane raised'] },
   { id: 'dock_bunting', name: 'Bunting for the dock', outcome: 'Strings of flags along the dock', stageNames: ['Cloth dyed', 'Flags stitched', 'Bunting hung'] },
+  { id: 'hall_windowboxes', name: 'Window boxes for the Town Hall', outcome: 'Flowering window boxes under the Town Hall’s front windows', stageNames: ['Boxes joined', 'Soil sieved', 'Flowers planted'] },
+  { id: 'waterfront_firering', name: 'A fire ring for the waterfront', outcome: 'A stone fire ring with lantern posts and planters at the head of the dock', stageNames: ['Stones dressed', 'Posts turned', 'Fire laid'] },
+  { id: 'bridge_lanterns', name: 'Lanterns for the Mossy Bridge', outcome: 'Lanterns along the rails of the Mossy Bridge', stageNames: ['Brackets forged', 'Panes cut', 'Lanterns hung'] },
 ];
 export function getProject(id: string): ProjectDef | undefined {
   return PROJECTS.find((p) => p.id === id);

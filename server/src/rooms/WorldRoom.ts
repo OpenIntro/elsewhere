@@ -385,6 +385,13 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.on(C2S.homeSet, null, (sid, m) => s.homes.set(this.ctx, sid, m));
     this.on(C2S.homeClear, null, (sid) => s.homes.clear(this.ctx, sid));
     this.on(C2S.homePin, null, (sid, m) => s.homes.pin(this.ctx, sid, m));
+    // Letters (server/src/letters) rate-limit per profile inside the service.
+    this.on(C2S.letterSend, null, async (sid, m) => void (await s.letters.send(this.ctx, sid, m)));
+    this.on(C2S.letterList, null, (sid) => s.letters.list(this.ctx, sid));
+    this.on(C2S.letterDelete, null, (sid, m) => s.letters.remove(this.ctx, sid, m));
+    this.on(C2S.letterReport, null, (sid, m) => s.letters.report(this.ctx, sid, m));
+    this.on(C2S.letterRecipients, null, (sid) => s.letters.recipients(this.ctx, sid));
+    this.on(C2S.lettersReceive, null, (sid, m) => s.letters.receive(this.ctx, sid, m));
   }
 
   private handleMove(sid: string, m: C2SPayloads['move']): void {
