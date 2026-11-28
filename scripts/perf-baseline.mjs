@@ -229,6 +229,7 @@ function planPieces() {
   return out;
 }
 
+const seedTokens = [];
 async function seed(base) {
   const plan = planPieces();
   const clients = [];
@@ -255,6 +256,9 @@ async function seed(base) {
   } finally {
     for (const c of clients) await c.leave();
   }
+  // The seeders' guest tokens: alignSpawn's holder rejoins with one (a fresh guest session would spend one
+  // more of the per-IP auth budget the probes and the measuring browser need).
+  seedTokens.push(...clients.map((c) => c.token));
   return { planned: plan.length, refused, ms: Date.now() - t0 };
 }
 
@@ -287,12 +291,13 @@ const HOME = SPAWN_POINTS[1].position;
  * The counter lives in the room instance, and an empty room is disposed: if the room emptied between the
  * last probe leaving and the browser joining (the warm-up page's 20 s reconnection grace was all that kept it
  * open), the browser joined a NEW room at counter 0 and spawned at SPAWN_POINTS[0] (-4.5, -0.6) instead of
- * HOME, a race lost in some runs. So a holder client joins first and stays until the browser has joined
- * (`release()`, called by the first view): the room cannot empty in between.
+ * HOME, a race lost in some runs. So a holder client (a seeder's profile again: no extra guest session
+ * against the per-IP auth limit) joins first and stays until the browser has joined (`release()`, called
+ * by the first view): the room cannot empty in between.
  */
 async function alignSpawn(base) {
   const prev = SPAWN_POINTS[0].position;
-  const holder = await builderClient(base, { name: 'Spawn holder' });
+  const holder = await builderClient(base, { name: 'Spawn holder', token: seedTokens[0] });
   try {
     for (let i = 0; i < SPAWN_POINTS.length * 2; i++) {
       const c = await builderClient(base, { name: `Probe ${i + 1}` });

@@ -115,8 +115,8 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_MAX_PER_PLAYER` | `400` | Pieces one profile may own at once. |
 | `BUILD_MAX_PER_WORLD` | `6000` | Pieces in one world. |
 | `BUILD_RATE_CAPACITY` / `BUILD_RATE_PER_SECOND` | `8` / `2` | Per-profile token bucket for place, remove, clear and edit (survives reconnects). |
-| `BUILD_CLEAR_DAILY` | `20` | Bushes / small rocks one profile may clear per real day. |
-| `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m. |
+| `BUILD_CLEAR_DAILY` | `20` | Clears one profile may make per real day: a bush or small rock uses 1, a tree 3. |
+| `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -197,6 +197,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:combined` | cross-feature checks (interiors × building × activities): own production server (port `COMB_PORT`, default 2636, fresh temp data dir, `DAY_LENGTH_MINUTES=480` so the keepers stay on duty for the whole run), a desktop and a phone browser; named checks — build mode refuses interiors, door aprons, keeper routes and stations with a visible reason (UI and forged messages; plus a rulebook sweep), a wall line by the Café door does not seal it (click-to-move in and out; no door of any building can be sealed by legal pieces), inside the Café the keeper's KEEPER tag + a player's tag and speech bubble + online count 2, build mode toggled indoors then E on the barista, a drink held through build mode, a server restart with pieces / notice / workshop progress / lit hearth and exactly the server's migrations on the fresh DB (1-6; the id list is read from `server/dist/persistence/migrations.js`), phone layouts 390x844 + 844x390 hit-tested (screenshots to `docs/screenshots/combined/`, `COMB_SHOTS=0` disables), HTML in a sign and a notice shown as text, zero console errors. `COMB_LEGACY_DATA_DIR=<dir>` adds a check that a DB made by an older server migrates to that list (with `qa-token.txt`, `qa-profile.txt` and `qa-secret.txt` in that dir it also checks that the saved guest resumes its profile) |
 | `npm run build && npm run e2e:build2` | building round 2: own production server (port `BUILD2_PORT`, default 2635), a desktop and a phone (touch) browser through the real UI; 16 named checks — the "Clear bush" offer and clearing, a two-storey house built with stacking, the run and the storey control (stacking checked at all four camera rotations), one gable roof from the roof tool, a name board over the door, furnishing incl. a table lamp on the table, identical pieces on both, the name prompt on approach, sitting on a built chair seen by the other, tree / protected plant not clearable (UI + forged), a cleared rock walked through (server positions), a hut + roof + stacked wall by touch, restart persistence (pieces and cleared plants), late joiner, zero console errors. Screenshots with `BUILD2_SHOTS=<dir>` |
 | `npm run build && npm run e2e:roofs` | roofs attach: walls staged through the real server path, then the production server restarts with its DEFAULT settings (port `ROOFS_PORT`, default 2674, fresh temp data dir); a desktop (mouse) and a phone (touch) browser; 14 named checks — 10 ordinary houses roofed in one click / one tap + Place (one and two storeys aimed at the ground floor, doors + windows in every side from inside, an odd 3 m side with its gap with the storey control locked on the wrong storey, a wall left out, an open porch from inside by touch, 2x2 and 2x3, a 6x4 with a neighbour's west wall and a garden wall at a corner, a 2x2 next to House 1 with shortened eaves) at all four camera rotations, the other client sees each roof; a hip roof put on with the dock's Hip choice, seen by both, with the build layer's triangle count before and after; the exact reason shown for two sides only, half walls, someone else's walls and too far (nothing placed); zero console errors. Screenshots with `ROOFS_SHOTS=<dir>` |
+| `npm run build && npm run e2e:terrain` | removing trees and building on slopes: own production server (port `TERRAIN_PORT`, default 2676, fresh temp data dir, default settings), a desktop (mouse) and a phone (touch) browser; 7 named checks — the phone clears a tree by touch (clear tool → tap the tree → Clear tree) and both see it gone (not drawn, collider off), the desktop walks onto its trunk's spot (server position) and the phone builds a crate there; the desktop builds a 2x2 hut on a 0.57 m slope through the UI (the ghost green and propped, every piece on one level, stone foundation drawn on both), roofs it in one click and walks in up the steps onto the floor (standing on the boards); a kept tree in The Woods says why and offers no Clear, a too-steep spot says how high its foundation would be (nothing sent); a server restart keeps the hut, its level and the cleared tree; zero console errors. Screenshots with `TERRAIN_SHOTS=<dir>`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:built-interiors` | built interiors: own production server (port `BINT_PORT`, default 2641, fresh temp data dir), a desktop and a phone (touch) browser; a 4 x 4 hut (doorway, window wall, house roof, bed, rug, table + lamp, a picture on a far wall and one on a camera-facing wall) and a two-storey hut built and furnished through the real UI; 11 named checks — walking in opens the room (camera-side walls cut, roof gone) while the other player outside sees it whole, the cut follows four camera rotations, the camera-side picture hides with its wall while the far picture and the furniture stay, doorway hysteresis (≤ 1 toggle in 3 s on the threshold), everything back within 1 s of walking out, the phone player gets it by tap-to-move, the upper storey of the two-storey hut hidden from its ground floor, a table lamp placed on a table seen through a cut wall, draw calls inside = outside = before the feature (`BINT_BASELINE_DRAWCALLS`, 19), zero console errors. Screenshots with `BINT_SHOTS=<dir>` |
 | `node scripts/build-screenshots2.mjs [devUrl] [serverUrl]` | stages showcase houses through the real server path on a scratch dev server and shoots the round-2 views (houses day/night, sign close-ups, the interior, palette, storey control, clear offer) → `docs/screenshots/build/` |
 | `node scripts/build-screenshots.mjs [devUrl]` | builds a cottage through the real UI (dev client) and shoots palette / valid + refused ghost / the cottage by day and night on desktop and phones → `docs/screenshots/build/` (`SHOTS_ADMIN_TOKEN` clears leftovers of an earlier run) |
@@ -233,6 +234,7 @@ phone and camera).
 | `e2e:build` | `BUILD_PORT` | 2634 |
 | `e2e:build2` | `BUILD2_PORT` | 2635 |
 | `e2e:roofs` | `ROOFS_PORT` | 2674 |
+| `e2e:terrain` | `TERRAIN_PORT` | 2676 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
 | `e2e:built-interiors` | `BINT_PORT` | 2641 |
 | `e2e:phone` | `PHONE_PORT` | 2642 |
@@ -396,13 +398,52 @@ in `client/src/build/`.
   as the town's benches (walk up and press E / the action button, or click them): server-authoritative
   seats, seen by everyone, freed when you get up (beside the seat). A seat someone is sitting on
   cannot be removed (a moderator's removal stands them up).
-- **Clearing bushes and small rocks:** a placement blocked only by a bush or a small rock says so and
-  offers **Clear bush** / **Clear rock**; or use the **Clear** tool (or the Remove tool) on one. Only
-  on open, buildable land — never trees, big rocks or anything in protected town zones. Each clear is
-  server-validated (range, rate limit, `BUILD_CLEAR_DAILY` per player per day), recorded (who, when),
-  persisted, and synced to everyone and to late joiners; a cleared rock stops blocking movement and
-  click-to-move. A cleared plant grows back after `BUILD_REGROW_HOURS` unless a built piece stands
-  within 1.5 m (or someone stands on it); moderators can restore any.
+- **Clearing bushes, small rocks and trees:** a placement blocked only by a bush, a small rock or a
+  tree trunk says so and offers **Clear bush** / **Clear rock** / **Clear tree**; or use the **Clear**
+  tool (or the Remove tool) on one — a tree is picked by its trunk or crown. Only on open, buildable
+  land — never big rocks or anything in protected town zones. Each clear is server-validated (range,
+  rate limit, the daily allowance), recorded (who, when), persisted, and synced to everyone and to
+  late joiners; a cleared rock or tree stops blocking movement and click-to-move, and a tree's trunk,
+  crown, shadow and falling leaves go with it.
+  - *Allowance:* `BUILD_CLEAR_DAILY` clears per player per day; **a tree uses 3** (a bush or rock 1),
+    so 20 a day is at most 6 trees — trees are big and slow to come back. When a tree would go over,
+    the refusal says how many are left ("A tree uses 3 of your 20 clears a day — you have 2 left
+    today").
+  - *Kept trees* (refused with the reason on the card: "This tree in The Woods can’t be cleared"):
+    every tree in **The Woods** (the island's forest — its trails, forest ambience and the secrets
+    hidden there, like the Carved Owl carved into a trunk); trees within **4 m of any interactable**
+    (a secret, a trail sign, a lantern, a pickup, a bench — they are part of it); and trees in
+    protected land (town buildings and their doors, paths, the Town Square, The Unknown, spawn
+    points, landmarks, the dock, the shore). 55 of the 175 trees stay; 120 can be cleared.
+  - *Regrowth:* after `BUILD_REGROW_HOURS`, only where nothing is built within 1.5 m (a tree: 3 m,
+    its crown — any storey) and nobody stands on it, so it never grows into a piece or traps a
+    player; moderators can restore any. The map panel and the ground's baked shade under a tree
+    still show where it stood (see limitations).
+- **Sloping ground:** house pieces on the ground storey (floors, walls, window walls, doorways, half
+  walls, pillars) stand **level, propped on a stone foundation** — a fieldstone plinth with a capstone
+  course from below the lowest ground under the piece up to its level, and stone steps down from a
+  propped doorway on each side without a floor. The ghost shows the propped position and its
+  foundation, and is green only when the server will accept it (same `validatePlacement`).
+  - *Which level:* a piece touching a house of yours takes exactly that house's level (walls, floors,
+    doorways line up; roofs, upper storeys, homes and the cut-away work as on flat ground); else a
+    piece of yours within 4.5 m whose level fits here (the far wall of a house built walls-first);
+    else a new house on sloping ground (0.1 m or more of rise under the piece) levels to the highest
+    ground within 3 m, so the rest of a small house fits under the same level. On flat ground pieces
+    stand where they always did (the old answers are recorded and tested).
+  - *Limits:* a foundation at most **1.5 m** high (at the lowest ground under the piece): beyond that
+    a house stands on stilts, and its door steps would run longer than a wall. Measured on the island:
+    the old rule (at most 0.5 m of rise under a piece) refused 27.6 % of buildable 2 m cells; now
+    about 3 % are refused. Refusals: "Too steep here — its foundation would be 1.9 m high (1.5 m at
+    most)", and, where the ground rises steeply above a house's level next to it, "The ground here is
+    higher than this house’s floor — start a house on sloping ground from its uphill side". A piece
+    on gentle ground (the old 0.5 m limit) is never refused for the house level — it stands on its own
+    ground as before. Water, the island's edge, protected zones, caps and rate limits are unchanged.
+    Everything else on the ground (furniture, fences, lamps, crates, steps) keeps the old 0.5 m
+    limit, except on a floor's boards, which are level.
+  - *Walking:* floors never block movement; feet are drawn on the boards (`walkSurfaceAt`) and on the
+    door steps, so a player walks up the steps through the doorway onto a propped floor. Build floors
+    inside a propped house — without them the inside is the bare slope below the walls' level.
+  - Stored pieces keep their stored height (nothing is re-levelled).
 - **Grid and storeys:** centres on a 0.5 m grid (structure snaps to 1 m), quarter-turn rotation,
   storeys 2.6 m. Walls stack on walls (two storeys of walls plus a roof and more: level 0..3);
   upper floors and roofs rest on walls/pillars of the storey below, furniture upstairs on an upper
@@ -410,8 +451,9 @@ in `client/src/build/`.
 - **Where:** open land of the island only. Refused: off-island and water, building footprints and
   door aprons (`PROTECTED_ZONES` from the interiors data, plus 1 m), paths (+0.7 m), the Town
   Square, The Unknown, 2.2 m around every interactable (benches, signs, mailboxes…), 3 m around
-  spawn points, landmarks (fountain, arch, standing stones), the dock and bridge, steep ground,
-  trees/rocks/props (bushes and small rocks: clear them first), other pieces of the same layer, a
+  spawn points, landmarks (fountain, arch, standing stones), the dock and bridge, ground too steep
+  for a foundation (below), trees/rocks/props (bushes, small rocks and most trees: clear them first),
+  other pieces of the same layer, a
   solid piece over any player (in any room
   instance), and anything further than `BUILD_RANGE` from you.
 - **Anti-grief:** per-profile rate limit, per-player and per-world caps, no building within 4 m of

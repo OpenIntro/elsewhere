@@ -23,6 +23,9 @@ const STONE = new Color('#a39a8c');
 const CAP = new Color('#c4baa8');
 const STEP = new Color('#b3aa9b');
 
+/** Drawn now (debug snapshot / tests). */
+export const foundationStats = { plinths: 0, steps: 0, ghost: false };
+
 const _m = new Matrix4();
 const _q = new Quaternion();
 const _p = new Vector3();
@@ -69,6 +72,7 @@ export function BuildFoundations() {
         ghost.visible = true;
       }
     }
+    foundationStats.ghost = ghost.visible;
     if (seen.current === pieces.version) return;
     seen.current = pieces.version;
     const rnd = mulberry32(7);
@@ -115,6 +119,8 @@ export function BuildFoundations() {
     for (const id of cache.current.keys()) if (!live.has(id)) cache.current.delete(id);
     plinths.count = n;
     steps.count = k;
+    foundationStats.plinths = n / 2;
+    foundationStats.steps = k;
     for (const m of [plinths, steps]) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;

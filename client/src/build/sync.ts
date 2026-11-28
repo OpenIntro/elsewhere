@@ -29,6 +29,8 @@ import { refreshNavRect, setExtraInteractables } from '../player/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { toasts } from '../ui/toasts.js';
 import { afterPlaced, reaim, roofToolProbes } from './actions.js';
+import { foundationStats } from './Foundations.js';
+import { runtime } from '../state/runtime.js';
 import { natureVisible, resetNatureHidden, setNatureHidden } from '../world/natureMask.js';
 import { markDirty, pieces, useBuildStore } from './store.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
@@ -277,6 +279,8 @@ export function installBuildSync(): () => void {
       selectedNature: b.selectedNature,
       lockLevel: b.lockLevel,
       editing: b.editing,
+      foundations: { ...foundationStats },
+      standY: Math.round(runtime.localPlayer.y * 100) / 100,
       roof: { style: b.roofStyle, pitch: b.roofPitch, probes: roofToolProbes().map((p) => ({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 })) },
       cleared: [...b.cleared].sort(),
       disabledColliders: [...collision().disabled].sort(),

@@ -292,7 +292,7 @@ export const CONFIG = {
       /** The ground may rise this far above the house's floor level under a new piece (hidden under the boards). */
       groundTolerance: 0.15,
       /** A first house piece levels to the highest ground this far around it, so the rest of a small house fits… */
-      lookahead: 4,
+      lookahead: 3,
       /** …when the ground under it rises at least this much (a piece on flat ground stays where it is). */
       lookaheadFromRise: 0.1,
       /** Height differences up to this are treated as flat (the old rule's answer stands). */

@@ -53,6 +53,7 @@ const SUITES = [
   { name: 'camera', script: 'scripts/e2e-camera.mjs', port: ['CAMERA_PORT', 2644], shots: 'CAMERA_SHOTS', ifExists: true },
   { name: 'homes', script: 'scripts/e2e-homes.mjs', port: ['HOMES_PORT', 2671], shots: 'HOMES_SHOTS', ifExists: true },
   { name: 'posthouse', script: 'scripts/e2e-posthouse.mjs', port: ['POSTHOUSE_PORT', 2675], ifExists: true },
+  { name: 'terrain', script: 'scripts/e2e-terrain.mjs', port: ['TERRAIN_PORT', 2676], shots: 'TERRAIN_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },
