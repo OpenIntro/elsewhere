@@ -1,0 +1,2334 @@
+{
+ "note": "validatePlacement answers recorded before building on slopes (props) — flat huts and lone non-foundation pieces; must stay identical",
+ "sites": 0,
+ "out": [
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -56,
+    "z": 15,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "out_of_bounds"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -53,
+    "z": -13,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -53,
+    "z": -13,
+    "rot": 1,
+    "level": 0,
+    "y": 0.31
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -53,
+    "z": -6,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -53,
+    "z": -6,
+    "rot": 2,
+    "level": 0,
+    "y": 0.42
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -53,
+    "z": 1,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -53,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 0.44
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -53,
+    "z": 8,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -53,
+    "z": 8,
+    "rot": 0,
+    "level": 0,
+    "y": 0.66
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -53,
+    "z": 15,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -53,
+    "z": 15,
+    "rot": 1,
+    "level": 0,
+    "y": 0.79
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -53,
+    "z": 22,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -53,
+    "z": 22,
+    "rot": 2,
+    "level": 0,
+    "y": 0.64
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -53,
+    "z": 29,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -53,
+    "z": 29,
+    "rot": 3,
+    "level": 0,
+    "y": 0.36
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -50,
+    "z": -20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -50,
+    "z": -20,
+    "rot": 0,
+    "level": 0,
+    "y": 0.45
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -50,
+    "z": -13,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -50,
+    "z": -13,
+    "rot": 1,
+    "level": 0,
+    "y": 0.82
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -50,
+    "z": -6,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -50,
+    "z": -6,
+    "rot": 2,
+    "level": 0,
+    "y": 0.88
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -50,
+    "z": 1,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -50,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 0.95
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -50,
+    "z": 8,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -50,
+    "z": 8,
+    "rot": 0,
+    "level": 0,
+    "y": 1.49
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -50,
+    "z": 22,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -50,
+    "z": 22,
+    "rot": 1,
+    "level": 0,
+    "y": 1.14
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -50,
+    "z": 29,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "House 4"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -50,
+    "z": 36,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -50,
+    "z": 36,
+    "rot": 3,
+    "level": 0,
+    "y": 0.61
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -47,
+    "z": -20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -47,
+    "z": -20,
+    "rot": 0,
+    "level": 0,
+    "y": 1.39
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -47,
+    "z": -13,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -47,
+    "z": -13,
+    "rot": 1,
+    "level": 0,
+    "y": 1.4
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -47,
+    "z": -6,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -47,
+    "z": -6,
+    "rot": 2,
+    "level": 0,
+    "y": 1.09
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -47,
+    "z": 1,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -47,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.52
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -47,
+    "z": 8,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -47,
+    "z": 8,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -47,
+    "z": 36,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -47,
+    "z": 36,
+    "rot": 1,
+    "level": 0,
+    "y": 1.23
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -47,
+    "z": 43,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -47,
+    "z": 43,
+    "rot": 2,
+    "level": 0,
+    "y": 0.5
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -44,
+    "z": -27,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -44,
+    "z": -20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "too_steep"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -44,
+    "z": -13,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -44,
+    "z": -6,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -44,
+    "z": -6,
+    "rot": 2,
+    "level": 0,
+    "y": 1.07
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -44,
+    "z": 1,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "House 2"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -44,
+    "z": 22,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "the path"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -44,
+    "z": 36,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -44,
+    "z": 36,
+    "rot": 1,
+    "level": 0,
+    "y": 1.64
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -44,
+    "z": 43,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -44,
+    "z": 43,
+    "rot": 2,
+    "level": 0,
+    "y": 0.92
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -41,
+    "z": -34,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -41,
+    "z": -13,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -41,
+    "z": -13,
+    "rot": 0,
+    "level": 0,
+    "y": 1.6
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -41,
+    "z": -6,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -41,
+    "z": -6,
+    "rot": 1,
+    "level": 0,
+    "y": 1.07
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -41,
+    "z": 36,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -41,
+    "z": 36,
+    "rot": 2,
+    "level": 0,
+    "y": 1.64
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -41,
+    "z": 43,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -38,
+    "z": -41,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "too_steep"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -38,
+    "z": -34,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -38,
+    "z": -13,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -38,
+    "z": -13,
+    "rot": 2,
+    "level": 0,
+    "y": 1.72
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -38,
+    "z": -6,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -38,
+    "z": -6,
+    "rot": 3,
+    "level": 0,
+    "y": 1.12
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -38,
+    "z": 15,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -38,
+    "z": 15,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -38,
+    "z": 36,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -38,
+    "z": 36,
+    "rot": 1,
+    "level": 0,
+    "y": 1.63
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -38,
+    "z": 43,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -38,
+    "z": 43,
+    "rot": 2,
+    "level": 0,
+    "y": 1.67
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -35,
+    "z": -41,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -35,
+    "z": -34,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -35,
+    "z": -34,
+    "rot": 0,
+    "level": 0,
+    "y": 5.03
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -35,
+    "z": -20,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "too_steep"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -35,
+    "z": -13,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -35,
+    "z": -13,
+    "rot": 2,
+    "level": 0,
+    "y": 1.9
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -35,
+    "z": -6,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -35,
+    "z": 1,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -35,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.6
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -35,
+    "z": 43,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -35,
+    "z": 43,
+    "rot": 1,
+    "level": 0,
+    "y": 1.94
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -32,
+    "z": -27,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Pinecone"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -32,
+    "z": -20,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -32,
+    "z": -13,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -32,
+    "z": -6,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -32,
+    "z": -6,
+    "rot": 1,
+    "level": 0,
+    "y": 1.59
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -32,
+    "z": 1,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "House 1"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -32,
+    "z": 15,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -32,
+    "z": 15,
+    "rot": 3,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -32,
+    "z": 43,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -32,
+    "z": 43,
+    "rot": 0,
+    "level": 0,
+    "y": 2.23
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -32,
+    "z": 50,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "out_of_bounds"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -29,
+    "z": -41,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -29,
+    "z": -41,
+    "rot": 2,
+    "level": 0,
+    "y": 3.23
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -29,
+    "z": -20,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Fern Loop"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -29,
+    "z": -13,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -29,
+    "z": -13,
+    "rot": 0,
+    "level": 0,
+    "y": 2.06
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -29,
+    "z": -6,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -29,
+    "z": -6,
+    "rot": 1,
+    "level": 0,
+    "y": 1.97
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -29,
+    "z": 36,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "the path"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -29,
+    "z": 43,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -29,
+    "z": 43,
+    "rot": 3,
+    "level": 0,
+    "y": 2.35
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -29,
+    "z": 50,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "out_of_bounds"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -26,
+    "z": -55,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -26,
+    "z": -55,
+    "rot": 1,
+    "level": 0,
+    "y": 0.6
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -26,
+    "z": -41,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Mossy Bridge"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -26,
+    "z": 1,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -26,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -26,
+    "z": 15,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -26,
+    "z": 15,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -26,
+    "z": 22,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -26,
+    "z": 22,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -26,
+    "z": 36,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -26,
+    "z": 36,
+    "rot": 2,
+    "level": 0,
+    "y": 2.53
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -26,
+    "z": 43,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -26,
+    "z": 43,
+    "rot": 3,
+    "level": 0,
+    "y": 2.23
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -23,
+    "z": -62,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "out_of_bounds"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -23,
+    "z": -55,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -23,
+    "z": -55,
+    "rot": 1,
+    "level": 0,
+    "y": 1.38
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -23,
+    "z": -34,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -23,
+    "z": -27,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -23,
+    "z": -27,
+    "rot": 3,
+    "level": 0,
+    "y": 3.17
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -23,
+    "z": 1,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -23,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.6
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -23,
+    "z": 8,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -23,
+    "z": 8,
+    "rot": 1,
+    "level": 0,
+    "y": 1.67
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -23,
+    "z": 15,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -23,
+    "z": 15,
+    "rot": 2,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -23,
+    "z": 22,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -23,
+    "z": 22,
+    "rot": 3,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -23,
+    "z": 29,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -23,
+    "z": 29,
+    "rot": 0,
+    "level": 0,
+    "y": 2.18
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -23,
+    "z": 36,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -23,
+    "z": 36,
+    "rot": 1,
+    "level": 0,
+    "y": 2.51
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -23,
+    "z": 43,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -23,
+    "z": 43,
+    "rot": 2,
+    "level": 0,
+    "y": 2.09
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -20,
+    "z": -48,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -20,
+    "z": -48,
+    "rot": 3,
+    "level": 0,
+    "y": 1.75
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -20,
+    "z": -34,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -20,
+    "z": -34,
+    "rot": 0,
+    "level": 0,
+    "y": 3.18
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -20,
+    "z": -20,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -20,
+    "z": 1,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -20,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.91
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -20,
+    "z": 8,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Garden Lane"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -20,
+    "z": 15,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -20,
+    "z": 15,
+    "rot": 0,
+    "level": 0,
+    "y": 1.64
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -20,
+    "z": 22,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -20,
+    "z": 22,
+    "rot": 1,
+    "level": 0,
+    "y": 1.7
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -20,
+    "z": 29,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -20,
+    "z": 29,
+    "rot": 2,
+    "level": 0,
+    "y": 2.26
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -20,
+    "z": 36,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -20,
+    "z": 36,
+    "rot": 3,
+    "level": 0,
+    "y": 2.32
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -20,
+    "z": 43,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -20,
+    "z": 43,
+    "rot": 0,
+    "level": 0,
+    "y": 2
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -17,
+    "z": -48,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -17,
+    "z": -48,
+    "rot": 1,
+    "level": 0,
+    "y": 1.56
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -17,
+    "z": -34,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -17,
+    "z": -20,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -17,
+    "z": -20,
+    "rot": 3,
+    "level": 0,
+    "y": 2.26
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -17,
+    "z": 1,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -17,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 2.04
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -17,
+    "z": 8,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -17,
+    "z": 8,
+    "rot": 1,
+    "level": 0,
+    "y": 1.47
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -17,
+    "z": 15,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -17,
+    "z": 15,
+    "rot": 2,
+    "level": 0,
+    "y": 1.47
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -17,
+    "z": 22,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -17,
+    "z": 22,
+    "rot": 3,
+    "level": 0,
+    "y": 1.85
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -17,
+    "z": 29,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -17,
+    "z": 43,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -17,
+    "z": 43,
+    "rot": 1,
+    "level": 0,
+    "y": 1.97
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -17,
+    "z": 50,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "out_of_bounds"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -14,
+    "z": -48,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -14,
+    "z": -48,
+    "rot": 3,
+    "level": 0,
+    "y": 1.36
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -14,
+    "z": -41,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -14,
+    "z": -41,
+    "rot": 0,
+    "level": 0,
+    "y": 1.85
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -14,
+    "z": -27,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -14,
+    "z": -27,
+    "rot": 1,
+    "level": 0,
+    "y": 2.14
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -14,
+    "z": -20,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -14,
+    "z": -13,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -14,
+    "z": -13,
+    "rot": 3,
+    "level": 0,
+    "y": 2.17
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -14,
+    "z": 1,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Streetlight"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -14,
+    "z": 8,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -14,
+    "z": 8,
+    "rot": 1,
+    "level": 0,
+    "y": 1.87
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -14,
+    "z": 15,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -14,
+    "z": 15,
+    "rot": 2,
+    "level": 0,
+    "y": 1.73
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -14,
+    "z": 22,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -14,
+    "z": 22,
+    "rot": 3,
+    "level": 0,
+    "y": 1.85
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -14,
+    "z": 29,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "planter",
+    "variant": "rose",
+    "x": -14,
+    "z": 29,
+    "rot": 0,
+    "level": 0,
+    "y": 1.83
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -14,
+    "z": 43,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -14,
+    "z": 43,
+    "rot": 1,
+    "level": 0,
+    "y": 2.02
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "bench",
+    "variant": "oak",
+    "x": -14,
+    "z": 50,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "bench",
+    "variant": "oak",
+    "x": -14,
+    "z": 50,
+    "rot": 2,
+    "level": 0,
+    "y": 0.33
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -11,
+    "z": -48,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "lamp",
+    "variant": "iron",
+    "x": -11,
+    "z": -48,
+    "rot": 3,
+    "level": 0,
+    "y": 1.4
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "crate",
+    "variant": "oak",
+    "x": -11,
+    "z": -41,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "crate",
+    "variant": "oak",
+    "x": -11,
+    "z": -41,
+    "rot": 0,
+    "level": 0,
+    "y": 1.58
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -11,
+    "z": -34,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Sign"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "planter",
+    "variant": "rose",
+    "x": -11,
+    "z": -27,
+    "rot": 2,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "protected",
+    "label": "Old Trail"
+   }
+  },
+  {
+   "site": "lone",
+   "req": {
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -11,
+    "z": -20,
+    "rot": 3,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "barrel",
+    "variant": "oak",
+    "x": -11,
+    "z": -20,
+    "rot": 3,
+    "level": 0,
+    "y": 2
+   }
+  }
+ ]
+}

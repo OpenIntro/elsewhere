@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { LOCATIONS, islandOutline } from '@elsewhere/shared';
 import { estimateWidth, fitView, fixedMapRects, isPinOnly, overlaps, pinRect, placeLabels, toScreen, type PinInput, type PlacedLabel, type Placement, type Rect } from '../src/ui/lib/mapLabels.js';
 
@@ -179,5 +181,40 @@ describe('placeLabels on the real island map', () => {
     expect(placeLabels(fixed, [a, near], measurePin, { bounds: view })).toEqual(on);
     assertClean(fixed, [a, near], on, view);
     expect(JSON.stringify(fixed)).toBe(before);
+  });
+});
+
+describe('MapPanel drawing order', () => {
+  it('pin markers sit above the district labels (never hidden), keep testid/data-label/title, labels on top', async () => {
+    const { useHomesStore } = await import('../src/build/homes.js');
+    const { MapPanel } = await import('../src/ui/panels/MapPanel.js');
+    const home = (profileId: string, name: string, ownerName: string, minX: number, minZ: number) => ({ profileId, ownerName, doorPieceId: 'd', name, rect: { minX, maxX: minX + 3, minZ, maxZ: minZ + 3 }, pinned: true });
+    // Moss Hut sits right under "Residential District" (pin-only there); Fern Cottage is the e2e:homes spot.
+    // Server rendering reads the store's initial state (useSyncExternalStore server snapshot).
+    const initial = useHomesStore.getInitialState();
+    const saved = initial.homes;
+    initial.homes = { 'p-moss': home('p-moss', 'Moss Hut', 'Ivy', -25, 4), 'p-fern': home('p-fern', 'Fern Cottage', 'Misty Otter', -20.5, -0.5) };
+    try {
+      const html = renderToStaticMarkup(createElement(MapPanel, { onClose() {} }));
+      const district = html.indexOf('>Residential District</text>');
+      expect(district).toBeGreaterThan(0);
+      for (const id of ['p-moss', 'p-fern']) {
+        const at = html.indexOf(`data-testid="map-home-${id}"`);
+        expect(at, `${id} marker`).toBeGreaterThan(district);
+        const g = html.slice(html.lastIndexOf('<g', at), html.indexOf('</g></g>', at));
+        expect(g).toContain('data-label=');
+        expect(g).toContain('<title>');
+        expect(g).toContain('map__pin-halo');
+        expect(g).not.toContain('<text');
+      }
+      expect(html).toContain('data-label="Moss Hut · Ivy"');
+      // Footprints stay underneath; pin labels (if any) come after every marker.
+      expect(html.indexOf('map__home')).toBeLessThan(district);
+      const lastMarker = Math.max(html.indexOf('map-home-p-moss'), html.indexOf('map-home-p-fern'));
+      const firstPinLabel = html.indexOf('map__label--pin');
+      if (firstPinLabel >= 0) expect(firstPinLabel).toBeGreaterThan(lastMarker);
+    } finally {
+      initial.homes = saved;
+    }
   });
 });

@@ -24,6 +24,8 @@ const LABEL_OFFSET: Readonly<Record<string, number>> = DISTRICT_LABEL_OFFSET;
 
 /** Map label type: district labels 600 4.2px (letter-spacing 0.02em), pin labels 500 2.8px. */
 const PIN_SIZE = 2.8;
+/** The little house drawn at a pinned home (screen-aligned, ~3.2 x 3.4 units). */
+const PIN_ICON = 'M0 -2.2 L-1.6 -0.8 V1.2 H1.6 V-0.8 Z';
 const LABEL_STROKE = 1.1;
 
 /** Text width in view-box units, measured with the real display face when a canvas is available. */
@@ -197,32 +199,18 @@ export function MapPanel({ onClose }: { onClose(): void }) {
               />
             ))}
             <circle cx={FOUNTAIN.position.x} cy={FOUNTAIN.position.z} r={FOUNTAIN.basinRadius} className="map__fountain" />
-            {pins.map((h) => {
-              const cx = (h.rect.minX + h.rect.maxX) / 2;
-              const cz = (h.rect.minZ + h.rect.maxZ) / 2;
-              const label = pinLabel(h);
-              const p = pinLabels.get(h.profileId);
-              const placed = p && !isPinOnly(p.placement) ? p.placement : null;
-              return (
-                <g
-                  key={h.profileId}
-                  transform={`translate(${cx} ${cz})`}
-                  data-testid={`map-home-${h.profileId}`}
-                  data-label={label}
-                  className={`map__pin${placed ? '' : ' map__pin--bare'}`}
-                  onClick={() => {
-                    setSelected(null);
-                    setTappedPin(tappedPin === label ? null : label);
-                  }}
-                >
-                  <rect x={-(h.rect.maxX - h.rect.minX) / 2} y={-(h.rect.maxZ - h.rect.minZ) / 2} width={h.rect.maxX - h.rect.minX} height={h.rect.maxZ - h.rect.minZ} rx={0.5} fill="#c98b5a" stroke="rgba(40, 28, 18, 0.55)" strokeWidth={0.4} />
-                  <g transform={counter}>
-                    <path d="M0 -2.2 L-1.6 -0.8 V1.2 H1.6 V-0.8 Z" fill="#f4ecdc" stroke="rgba(40, 28, 18, 0.7)" strokeWidth={0.35} strokeLinejoin="round" />
-                  </g>
-                  <title>{label}</title>
-                </g>
-              );
-            })}
+            {/* Home footprints (under everything else); their markers are drawn above the district labels. */}
+            {pins.map((h) => (
+              <rect
+                key={h.profileId}
+                x={h.rect.minX}
+                y={h.rect.minZ}
+                width={h.rect.maxX - h.rect.minX}
+                height={h.rect.maxZ - h.rect.minZ}
+                rx={0.5}
+                className="map__home"
+              />
+            ))}
             {/* The Unknown: fog, no detail. */}
             <circle cx={UNKNOWN.center.x} cy={UNKNOWN.center.z} r={UNKNOWN.radius + 9} fill="url(#map-fog)" filter="url(#map-soft)" className="map__fog" />
             <circle cx={UNKNOWN.center.x} cy={UNKNOWN.center.z} r={UNKNOWN.radius - 2} className="map__unknown-ring" />
@@ -253,6 +241,33 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                       {l.name}
                     </text>
                   </g>
+                </g>
+              );
+            })}
+            {/* Home pin markers: above the district labels so a pin is never hidden; a paper-coloured halo keeps the text under it readable. */}
+            {pins.map((h) => {
+              const cx = (h.rect.minX + h.rect.maxX) / 2;
+              const cz = (h.rect.minZ + h.rect.maxZ) / 2;
+              const label = pinLabel(h);
+              const p = pinLabels.get(h.profileId);
+              const placed = p && !isPinOnly(p.placement) ? p.placement : null;
+              return (
+                <g
+                  key={h.profileId}
+                  transform={`translate(${cx} ${cz})`}
+                  data-testid={`map-home-${h.profileId}`}
+                  data-label={label}
+                  className={`map__pin${placed ? '' : ' map__pin--bare'}`}
+                  onClick={() => {
+                    setSelected(null);
+                    setTappedPin(tappedPin === label ? null : label);
+                  }}
+                >
+                  <g transform={counter}>
+                    <path d={PIN_ICON} className="map__pin-halo" />
+                    <path d={PIN_ICON} className="map__pin-icon" />
+                  </g>
+                  <title>{label}</title>
                 </g>
               );
             })}

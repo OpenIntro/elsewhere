@@ -1035,7 +1035,10 @@ kbd {
 .map__label--unknown { font-family: var(--font-serif); font-style: italic; fill: #f2eeff; stroke: rgba(40, 34, 60, 0.6); letter-spacing: 0.08em; }
 .map__label--pin { font-size: 2.8px; font-weight: 500; stroke-width: 0.8px; }
 .map__pin { cursor: pointer; }
-.map__pin--bare:hover path, .map__pin--bare:focus path { stroke: #7a4a16; }
+.map__home { fill: #c98b5a; stroke: rgba(40, 28, 18, 0.55); stroke-width: 0.4; }
+.map__pin-halo { fill: none; stroke: rgba(244, 236, 220, 0.9); stroke-width: 1.3px; stroke-linejoin: round; }
+.map__pin-icon { fill: #f4ecdc; stroke: rgba(40, 28, 18, 0.75); stroke-width: 0.35px; stroke-linejoin: round; }
+.map__pin--bare:hover .map__pin-icon, .map__pin--bare:focus .map__pin-icon { stroke: #7a4a16; }
 .map__compass circle { fill: rgba(29, 24, 20, 0.6); stroke: rgba(255, 238, 214, 0.3); stroke-width: 0.4; }
 .map__compass-n { fill: var(--accent); }
 .map__compass text { font: 700 3px var(--font-sans); fill: var(--text-2); }
