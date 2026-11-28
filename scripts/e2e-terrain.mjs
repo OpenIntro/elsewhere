@@ -31,6 +31,7 @@ import path from 'node:path';
 import { PIECES, TREES, clearableNature, footprintOf, groundRange, natureItem, terrainHeight } from '@elsewhere/shared';
 import { assert, buildState, choosePiece, closeBuild, hopToward, onCanvas, openBuild, placeHere, press, query, rotateTo, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { resultFile } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -109,7 +110,7 @@ async function pickTree(page, id) {
   throw new Error(`could not pick ${id} with the clear tool`);
 }
 
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'terrain' });
 let a = null;
 let b = null;
 let hut = [];

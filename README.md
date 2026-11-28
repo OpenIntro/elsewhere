@@ -284,7 +284,8 @@ Every suite therefore launches Chromium through `scripts/lib/gfx.mjs`:
   15 s); the `e2e:all` table shows the p50 per client.
 
 `--jobs N` runs N suites at a time (each has its own port, data dir and result file; e2e:all refuses
-two suites on one port). The default stays 1: see the measurement below.
+two suites on one port). The default stays 1; `--jobs 2` is the recommended way to run a full pass on a
+4-core machine (measured below).
 
 | Suite | Before: time (cycle 02 QA, 7ea9bbf) | After: time (`?gfx=test`, split) | Frame p50 A / B, after (ms) |
 |---|---|---|---|
@@ -308,6 +309,17 @@ frames exposed a client bug (after a server restart longer than ~1.5 s the healt
 re-arming the rejoin timer, so the client never rejoined; fixed in `client/src/net/connection.ts`,
 `client/test/netRejoin.test.ts`); with the fix activities takes 4m 03s-4m 06s (three runs) and check
 11 about 4 s instead of 10-13 s.
+
+`--jobs 2` (all eleven suites, the rejoin fix in, `COMB_LEGACY_DATA_DIR` set so combined runs its 10th
+check): **133/133 green in 27m 09s** wall-clock (53m 26s of suite time; each suite 10-35% slower than
+alone, frame p50 A 80-132 / B 53-72 ms), i.e. five to six overlapping suite pairs with no new
+failure. That is one full pass, not three, so the default is left at 1. `E2E_GFX=full` still works
+(one browser per client): on the cycle 02 tree build2 went 16/16 in 14m 37s at full quality (vs 5m 08s
+with `?gfx=test`); on the cycle 03 tree roofs 14/14 in 12m 58s (frame p50 A 214 / B 101 ms) and build2
+13/16 in 11m 47s (check 11 still expects trees to be unclearable; check 8 aimed the table ghost one cell
+off inside the house and check 10 follows from it: left to cycle 03 QA). The
+cycle 03 suites (`posthouse`, `terrain`) launch through `scripts/lib/gfx.mjs` too; they were not in
+these timings.
 
 ## Controls
 
