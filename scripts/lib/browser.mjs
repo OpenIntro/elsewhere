@@ -52,15 +52,21 @@ export async function tapOrClick(page, x, y) {
 
 /**
  * Wait (up to `timeout`) until the camera has stopped easing: focus, zoom and yaw unchanged between two
- * looks. A screen point chosen while it still moves can land somewhere else by the time it is tapped.
+ * looks, and the screen-space focus shift (a sheet or the build strip covering part of the screen) at
+ * its target. A screen point chosen while it still moves can land somewhere else by the time it is
+ * tapped — at a few fps the easing used to be over before the next action; at test-profile frame
+ * rates the next tap can come mid-ease.
  */
 export async function cameraSettled(page, timeout = 4_000) {
   const t0 = Date.now();
   let prev = null;
   while (Date.now() - t0 < timeout) {
-    const c = (await snap(page))?.camera;
+    const s = await snap(page);
+    const c = s?.camera;
     if (!c) return;
-    if (prev && Math.hypot(c.focus.x - prev.focus.x, c.focus.z - prev.focus.z) < 0.02 && Math.abs(c.zoom - prev.zoom) < 0.05 && Math.abs(c.yaw - prev.yaw) < 1e-3) return;
+    const sh = s.cameraShift;
+    const shifted = !sh || (Math.abs(sh.shift.x - sh.target.x) < 0.5 && Math.abs(sh.shift.y - sh.target.y) < 0.5);
+    if (prev && shifted && Math.hypot(c.focus.x - prev.focus.x, c.focus.z - prev.focus.z) < 0.02 && Math.abs(c.zoom - prev.zoom) < 0.05 && Math.abs(c.yaw - prev.yaw) < 1e-3) return;
     prev = c;
     await sleep(150);
   }
@@ -318,6 +324,7 @@ export async function rotateTo(page, rot, { key = false } = {}) {
  * point of (x, y, z) — and wait until the ghost sits on that grid cell.
  */
 export async function aimGhost(page, x, z, y, { level, aim } = {}) {
+  await cameraSettled(page);
   const p = await screenOf(page, aim?.x ?? x, aim?.z ?? z, y);
   if (page.__touch) await page.touchscreen.tap(p.x, p.y);
   else await page.mouse.move(p.x, p.y, { steps: 2 });
