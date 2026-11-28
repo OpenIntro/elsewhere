@@ -11,7 +11,8 @@
  *  - Server corrections are re-based onto the predicted position using the
  *    sent-move history, then blended visually (snap only when far off).
  *  - Seats: smooth blend into the seat pose (seat yaw, seat height) while
- *    the synced `seat` is set; moving / Space asks the server to stand.
+ *    the synced `seat` is set; moving / Space asks the server to stand. A seat
+ *    that arrives after we already walked off it is never entered (no snap back).
  * Sends C2S.move at CONFIG.movement.sendRateHz while the pose changes.
  */
 import { useFrame } from '@react-three/fiber';
@@ -63,6 +64,11 @@ const motion = {
   lastSentRot: 0,
   /** Seat we are blending into ('' = none). */
   seatRef: '',
+  /** A seat the server put us on after we had already walked off (we never enter it; '' = none). */
+  leaving: '',
+  /** While leaving: the stand's exit teleport (seq <= leaveSeq, before leaveUntil) is not applied. */
+  leaveSeq: -1,
+  leaveUntil: 0,
   /** Stuck detection for path following. */
   stuckT: 0,
   stuckX: 0,
@@ -85,14 +91,42 @@ function resetMotion(): void {
   motion.forceSend = true;
   motion.lastSentX = motion.lastSentZ = NaN;
   motion.seatRef = '';
+  motion.leaving = '';
+  motion.leaveSeq = -1;
+  motion.leaveUntil = 0;
   histSeq.fill(-1);
   cancelPath();
 }
 
-function applyCorrection(c: { x: number; z: number; y: number; seq: number; reason: string }): void {
+/** How far from the seat the player must be, when the seat reaches us, to count as having walked off. */
+export const SEAT_LEAVE_DISTANCE = 0.15;
+
+/**
+ * The server seated us (synced `seat` just appeared) while we are steering away from it (keys,
+ * joystick or a new path) and are no longer at it: we walked off before we knew we sat. We then
+ * never enter that seat; we ask to stand and keep walking (see `motion.leaving`).
+ */
+export function walksOffSeat(seat: { x: number; z: number }, at: { x: number; z: number }, steering: boolean): boolean {
+  return steering && Math.hypot(at.x - seat.x, at.z - seat.z) > SEAT_LEAVE_DISTANCE;
+}
+
+/** Start (or keep) walking off `seatRef`: the stand sent so far was sent at or before `seq`. */
+export function leaveSeat(seatRef: string, seq: number, nowMs: number): void {
+  motion.leaving = seatRef;
+  motion.leaveSeq = seq;
+  motion.leaveUntil = nowMs + 2000;
+}
+
+export function applyCorrection(c: { x: number; z: number; y: number; seq: number; reason: string }, nowMs = performance.now()): void {
   const lp = runtime.localPlayer;
   if (!lp.ready) return;
   if (c.reason === 'seated') return; // pose is driven by the seat while seated
+  if (c.reason === 'teleport' && c.seq <= motion.leaveSeq && nowMs < motion.leaveUntil) {
+    // The exit of a seat we walked off before we knew we sat: snapping there is the pull-back.
+    // The server validates our next move from that exit, so just tell it where we are now.
+    motion.forceSend = true;
+    return;
+  }
   let tx = c.x;
   let tz = c.z;
   const slot = c.seq % HISTORY;
@@ -204,11 +238,22 @@ export function LocalPlayer() {
     const game = useGameStore.getState();
     const info = game.players[sessionId];
     const live = game.connection === 'connected';
-    const seatRef = info?.seat ?? '';
-    const seat = seatRef ? getSeat(seatRef) : null;
     const input = sampleInput();
     const mag = Math.hypot(input.moveX, input.moveY);
     const manual = mag > 0.08;
+    // Seated by the server after we already walked off (moves sent before we knew): never enter it.
+    const syncedSeat = info?.seat ?? '';
+    if (motion.leaving && motion.leaving !== syncedSeat) motion.leaving = '';
+    if (syncedSeat && syncedSeat !== motion.seatRef && !motion.leaving) {
+      const s = getSeat(syncedSeat);
+      if (s && walksOffSeat(s.position, lp, manual || !!nav.goal)) leaveSeat(syncedSeat, lp.seq, performance.now());
+    }
+    if (motion.leaving) {
+      requestStand(); // throttled; retried until the seat clears
+      leaveSeat(motion.leaving, lp.seq, performance.now());
+    }
+    const seatRef = motion.leaving ? '' : syncedSeat;
+    const seat = seatRef ? getSeat(seatRef) : null;
 
     if (manual) {
       if (nav.goal) cancelPath();

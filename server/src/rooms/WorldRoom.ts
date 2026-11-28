@@ -50,6 +50,7 @@ import { services, type ServerServices } from '../services.js';
 import { applyEmote } from './emotes.js';
 import { roomRegistry, type RoomContext, type TimerHandle } from './RoomContext.js';
 import { ObjectState, PlayerState, WorldState } from './schema.js';
+import { getSeat } from '@elsewhere/shared'; // Brief SU: handleMove's walk-off stand
 
 interface ClientAuth {
   profile: StoredProfile;
@@ -60,6 +61,8 @@ interface MoveTrack {
   /** Distance the player may still travel (refills at max speed, capped). */
   budget: number;
   seq: number;
+  /** Brief SU: where the last accepted move left the player (set by handleMove; the walk-off reference). */
+  free?: { x: number; z: number };
 }
 
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
@@ -404,9 +407,34 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     track.seq = seq;
 
     if (p.seat) {
-      // Seated players must `stand` first; tell the client where it really is.
-      this.sendTo(sid, S2C.correction, { x: p.x, z: p.z, y: p.y, seq, reason: 'seated' });
-      return;
+      // A move away from the seat means the client walked off before it knew it sat: stand it up
+      // here (the existing stand: seat freed once, exit through the resolver, built seats too), then
+      // validate this move from the exit like any other. The exit is not sent as a teleport: the
+      // client never saw the seat, and a snap to the exit is the pull-back this avoids. A later
+      // `stand` finds no seat and does nothing. "Away" = more than 0.15 m from the seat AND more than
+      // 1.2 m from where the player stood before sitting: a tap-to-sit arrives mid-stride, and the
+      // few moves its slow-down still sends (< 1 m, measured from the last accepted move) must not
+      // stand you straight back up.
+      const seat = getSeat(p.seat);
+      const to = { x: m.x, z: m.z };
+      if (seat && dist(seat.position, to) > 0.15 && dist(track.free ?? seat.position, to) > 1.2) {
+        const quiet: RoomContext = Object.create(this.ctx, {
+          teleport: {
+            value: (who: string, x: number, z: number, reason?: 'teleport' | 'seated') => {
+              if (who !== sid) return this.ctx.teleport(who, x, z, reason);
+              p.x = x;
+              p.z = z;
+              p.y = groundHeight(x, z);
+            },
+          },
+        });
+        this.svc.interactions.stand(quiet, sid);
+      }
+      if (p.seat) {
+        // Still seated (a move at the seat, or `stand` rate-limited): tell the client where it really is.
+        this.sendTo(sid, S2C.correction, { x: p.x, z: p.z, y: p.y, seq, reason: 'seated' });
+        return;
+      }
     }
 
     const now = Date.now();
@@ -430,6 +458,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     p.x = resolved.x;
     p.z = resolved.z;
     p.y = groundHeight(resolved.x, resolved.z);
+    track.free = resolved;
     p.rot = wrapAngle(m.rot);
     const anim = isLocomotionAnim(m.anim) ? m.anim : 'idle';
     // A looping emote (dance) persists until the player actually moves.
