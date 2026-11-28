@@ -1,0 +1,139 @@
+/**
+ * Drag to build — the ghosts of a whole run / rectangle: the build ghost's own geometry (the piece's
+ * template, as the single ghost draws it) as instanced meshes, one instance per cell, tinted green or
+ * red per cell (the shared predicate's verdict, then the queue's), plus the footprint quads under them.
+ * One draw call per template bucket and one for the quads, whatever the number of cells (≤ DRAG_MAX).
+ *
+ * Imperative and driven by the build store (no per-frame work): the group is added to the canvas's
+ * scene when a drag first shows and hidden when none does.
+ */
+import { _roots } from '@react-three/fiber';
+import { Color, DoubleSide, Euler, Group, InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3, type Scene } from 'three';
+import { CONFIG, footprintOf, groundHeight, type PieceKind } from '@elsewhere/shared';
+import { view3d } from '../player/picking.js';
+import { DRAG_MAX } from './dragPlan.js';
+import { GHOST_BAD, GHOST_OK } from './materials.js';
+import { templateFor } from './meshes.js';
+import { useBuildStore, type BuildUiState, type DragCellView } from './store.js';
+
+const material = new MeshStandardMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, roughness: 0.6, depthWrite: false, emissive: new Color('#1e3a24'), emissiveIntensity: 0.35 });
+const quadMaterial = new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32, depthWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -4 });
+const quadGeo = (() => {
+  const g = new PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);
+  return g;
+})();
+
+let group: Group | null = null;
+let pieceMeshes: InstancedMesh[] = [];
+let quads: InstancedMesh | null = null;
+let templateKey = '';
+const stats = { cells: 0, meshes: 0, rebuilds: 0, visible: false };
+
+const _m = new Matrix4();
+const _p = new Vector3();
+const _q = new Quaternion();
+const _s = new Vector3();
+const _e = new Euler();
+
+function sceneOf(): Scene | null {
+  const c = view3d.canvas as HTMLCanvasElement | null;
+  if (!c) return null;
+  return _roots.get(c)?.store.getState().scene ?? null;
+}
+
+/** Cells still to show: everything not built (or removed / dropped) yet. */
+function shown(cells: readonly DragCellView[]): DragCellView[] {
+  return cells.filter((c) => c.state !== 'placed' && c.state !== 'removed' && c.state !== 'dropped');
+}
+
+function ensure(scene: Scene, kind: PieceKind, variant: string, upper: boolean): Group {
+  if (!group) {
+    group = new Group();
+    group.name = 'build-drag-ghosts';
+  }
+  if (group.parent !== scene) scene.add(group);
+  const key = `${kind}|${variant}|${upper ? 'u' : ''}`;
+  if (key !== templateKey) {
+    templateKey = key;
+    for (const m of pieceMeshes) {
+      group.remove(m);
+      m.dispose();
+    }
+    pieceMeshes = [];
+    for (const [bucket, geo] of templateFor(kind, variant, upper)) {
+      if (bucket === 'glow') continue;
+      const m = new InstancedMesh(geo, material, DRAG_MAX);
+      m.renderOrder = 7;
+      m.frustumCulled = false;
+      m.name = `build-drag-ghost-${bucket}`;
+      group.add(m);
+      pieceMeshes.push(m);
+    }
+    if (!quads) {
+      quads = new InstancedMesh(quadGeo, quadMaterial, DRAG_MAX);
+      quads.renderOrder = 6;
+      quads.frustumCulled = false;
+      quads.name = 'build-drag-footprints';
+    }
+    group.add(quads);
+    stats.rebuilds++;
+  }
+  return group;
+}
+
+function update(s: BuildUiState): void {
+  const view = s.mode === 'place' ? s.drag : null;
+  const cells = view ? shown(view.cells).slice(0, DRAG_MAX) : [];
+  stats.cells = cells.length;
+  if (!view || !cells.length) {
+    if (group) group.visible = false;
+    stats.visible = false;
+    return;
+  }
+  const scene = sceneOf();
+  if (!scene) return;
+  const upper = view.kind === 'floor' && cells.some((c) => c.level > 0);
+  const g = ensure(scene, view.kind, view.variant, upper);
+  g.visible = true;
+  stats.visible = true;
+  material.depthTest = cells.every((c) => c.level === 0);
+  cells.forEach((c, i) => {
+    const y = Number.isFinite(c.y) ? c.y : groundHeight(c.x, c.z) + c.level * CONFIG.building.storeyHeight;
+    _m.compose(_p.set(c.x, y + 0.01, c.z), _q.setFromEuler(_e.set(0, c.rot * (Math.PI / 2), 0)), _s.set(1, 1, 1));
+    const col = c.ok && c.state !== 'refused' ? GHOST_OK : GHOST_BAD;
+    for (const m of pieceMeshes) {
+      m.setMatrixAt(i, _m);
+      m.setColorAt(i, col);
+    }
+    const f = footprintOf({ kind: view.kind, x: c.x, z: c.z, rot: c.rot });
+    _m.compose(_p.set((f.minX + f.maxX) / 2, (c.level > 0 ? y : groundHeight(c.x, c.z)) + 0.05, (f.minZ + f.maxZ) / 2), _q.identity(), _s.set(f.maxX - f.minX + 0.1, 1, f.maxZ - f.minZ + 0.1));
+    quads!.setMatrixAt(i, _m);
+    quads!.setColorAt(i, col);
+  });
+  for (const m of [...pieceMeshes, quads!]) {
+    m.count = cells.length;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+  }
+  stats.meshes = pieceMeshes.length + 1;
+}
+
+/** For the debug snapshot: cells drawn, draw calls (meshes), template rebuilds. */
+export function dragGhostStats(): { cells: number; meshes: number; rebuilds: number; visible: boolean } {
+  return { ...stats };
+}
+
+export function installDragGhosts(): () => void {
+  const unsub = useBuildStore.subscribe((s, prev) => {
+    if (s.drag !== prev.drag || s.mode !== prev.mode) update(s);
+  });
+  return () => {
+    unsub();
+    if (group) {
+      group.parent?.remove(group);
+      group.visible = false;
+    }
+  };
+}

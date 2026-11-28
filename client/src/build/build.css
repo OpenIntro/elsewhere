@@ -326,6 +326,12 @@
 .build-seg__btn:hover { background: var(--fill-2); color: var(--text); }
 .build-seg__btn.is-on { background: rgba(235, 187, 118, 0.16); color: var(--accent-2); box-shadow: inset 0 0 0 1px rgba(243, 207, 152, 0.4); }
 .build-seg__gap { width: 10px; }
+/* Drag to build: Single · Line · Area (a quiet pill group like the roof options; finger-sized on touch). */
+.build-dragmode { flex: none; padding: 2px; border-radius: 999px; background: var(--fill); }
+.build-dragmode .build-seg__btn { background: transparent; }
+.build-dragmode .build-seg__btn.is-on { background: rgba(235, 187, 118, 0.16); }
+.build-dragmode[data-applies='no'] .build-seg__btn.is-on:not([data-testid='build-drag-single']) { color: var(--text-3); box-shadow: inset 0 0 0 1px var(--fill-2); }
+.is-touch .build-dragmode .build-seg__btn { height: 36px; padding: 0 14px; }
 
 .build-status__act {
   margin-left: 4px;
@@ -429,4 +435,6 @@
   .build-menu--strip .build-storey { align-self: stretch; justify-content: space-between; margin-bottom: 2px; }
   .build-menu--strip .build-storey__btn { width: 52px; height: 44px; }
   .build-menu--strip .build-storey__label { flex: 1; height: 44px; }
+  .build-menu--strip .build-dragmode { align-self: stretch; margin-bottom: 2px; }
+  .build-menu--strip .build-dragmode .build-seg__btn { flex: 1; height: 44px; }
 }

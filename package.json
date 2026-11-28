@@ -33,6 +33,7 @@
     "e2e:camera": "node scripts/e2e-camera.mjs",
     "e2e:homes": "node scripts/e2e-homes.mjs",
     "e2e:posthouse": "node scripts/e2e-posthouse.mjs",
+    "e2e:drag": "node scripts/e2e-drag.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },
