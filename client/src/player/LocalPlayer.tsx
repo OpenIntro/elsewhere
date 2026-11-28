@@ -30,7 +30,7 @@ import { useUiStore } from '../state/uiStore.js';
 import { cameraControls, useCameraStore } from './camera.js';
 import { sampleInput, screenToWorld } from './input.js';
 import { interactNow, requestStand } from './interaction.js';
-import { cancelPath, nav, walkTo } from './navigation.js';
+import { cancelPath, nav, walkTo, withinUseRange } from './navigation.js';
 
 const SEND_INTERVAL = 1 / CONFIG.movement.sendRateHz;
 const WALK = CONFIG.movement.walkSpeed;
@@ -355,6 +355,9 @@ export function LocalPlayer() {
                   };
                   if (!walkTo(goal, opts)) cancelPath();
                   motion.pathVersion = nav.version;
+                } else if (nav.onArrive?.kind === 'interact' && withinUseRange(nav.onArrive.id, lp)) {
+                  // Stuck against a wall short of the target but where the interact key works: use it.
+                  arrive();
                 } else {
                   cancelPath();
                 }

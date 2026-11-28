@@ -238,6 +238,7 @@ phone and camera).
 | `e2e:roofs` | `ROOFS_PORT` | 2674 |
 | `e2e:terrain` | `TERRAIN_PORT` | 2676 |
 | `e2e:drag` | `DRAG_PORT` | 2677 |
+| `e2e:homedoor` | `HOMEDOOR_PORT` | 2678 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
 | `e2e:built-interiors` | `BINT_PORT` | 2641 |
 | `e2e:phone` | `PHONE_PORT` | 2642 |
@@ -725,9 +726,8 @@ shown for 0). The Home panel shows your home's name and place, **Show my home on
 default: others then see a quiet pin "Fern Cottage · Ivy" on the island map, never whether you are
 online; its label sits beside the pin on whichever side is free of the district names and other
 pins (`client/src/ui/lib/mapLabels.ts`), falls back to the home's name alone, and in a tight spot
-the pin goes unlabelled and a tap shows its name) and **Stop calling this home**, or how to make one, and your letters (below); a "letterbox at home" card (the letterbox now
-exists, see "By the door" below; the card is outside cycle 04's scope), building with friends,
-decorating, shops and a currency stay "Planned" cards.
+the pin goes unlabelled and a tap shows its name) and **Stop calling this home**, or how to make one, and your letters (below); building with friends, decorating, shops and a currency
+stay "Planned" cards (the "letterbox at home" card went when the letterbox came: see "By the door" below).
 
 - **The rule** (`shared/src/homes.ts`, `checkHouse` / `houseFor`): the room is found with the
   built-interiors `enclosureAt` over an index of the **owner's pieces only** (a point 0.6 m inside a

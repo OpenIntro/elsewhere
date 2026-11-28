@@ -351,7 +351,8 @@
 .build-nameprompt {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--safe-b) + 96px);
+  /* Above the interaction prompt bar (.prompt: --hud-bottom + 14 px, up to 52 px tall), not across it. */
+  bottom: calc(var(--hud-bottom) + 76px);
   translate: -50% 0;
   max-width: calc(100vw - 2 * var(--gutter, 16px));
   overflow: hidden;

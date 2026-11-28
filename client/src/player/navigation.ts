@@ -3,7 +3,7 @@
  * background after load), the active path, and an optional "interact on
  * arrival" target. Module-level, read by LocalPlayer every frame.
  */
-import { CONFIG, getInteractable, isSeatInteractable, type Interactable, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, getInteractable, isSeatInteractable, sameSpace, type Interactable, type Vec2 } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { NavGrid, findPath, pathLength } from './pathfinding.js';
 
@@ -134,6 +134,16 @@ export function approachPoint(it: Interactable, from: Vec2): Vec2 {
     return best;
   }
   return it.position;
+}
+
+/**
+ * Close enough that the interact key would use it (its radius: what the prompt uses; the server
+ * allows `serverSlack` more). A tap-to-use walk that has to give up short of its target (stuck against
+ * a wall ringing the thing) still uses it from here, as the key would.
+ */
+export function withinUseRange(id: string, at: Vec2): boolean {
+  const it = getInteractable(id);
+  return !!it && Math.hypot(at.x - it.position.x, at.z - it.position.z) <= (it.radius ?? CONFIG.interaction.radius) && sameSpace(at, it.position);
 }
 
 /** Walk to an interactable and interact on arrival (or immediately if already in range). */

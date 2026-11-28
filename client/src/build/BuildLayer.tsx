@@ -58,6 +58,7 @@ import { pickPieceHit, pickTargets, rayPieces, type PickTarget } from './picking
 import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
+import { DragGhosts } from './dragGhosts.js';
 
 const MAT: Record<Bucket, Material> = { solid: pieceMaterial, glass: pieceGlassMaterial, glow: lampGlassMaterial };
 const _m = new Matrix4();
@@ -1007,6 +1008,7 @@ export function BuildLayer() {
       <primitive object={selection} />
       <primitive object={natureRing} />
       <BuildableOverlay />
+      <DragGhosts />
       {lights.map((l, i) => (
         <primitive key={i} object={l} />
       ))}

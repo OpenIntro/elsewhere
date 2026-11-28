@@ -16,9 +16,9 @@
  * Drag to build: the Single · Line · Area toggle (full dock bar; the strip's ··· menu). In Line / Area
  * a press-drag on the ground plans a run of walls / fences or a rectangle of floors / rugs; the status
  * line counts it ("6 walls"), then follows the queue ("placing 4 of 9…", "7 placed, 2 refused").
- * The ··· menu also holds the buildable-land overlay toggle (Brief O's BuildOverlayToggle, when present).
+ * The ··· menu also holds the buildable-land overlay toggle (BuildableOverlay.tsx's BuildOverlayToggle).
  */
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useGameStore } from '../state/gameStore.js';
@@ -51,13 +51,12 @@ import { dragShape, type DragMode } from './dragPlan.js';
 import { STRIP_QUERY, dockEvent, pieces, useBuildStore, variantFor } from './store.js';
 import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from './homes.js';
 import './build.css';
+import { BuildOverlayToggle } from './BuildableOverlay.js';
 
 /**
  * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
  * module is in the tree. Looked up with a glob so this file builds with or without it (no mount until then).
  */
-const overlayModules = import.meta.glob<{ BuildOverlayToggle?: ComponentType }>('./BuildableOverlay.tsx', { eager: true });
-const BuildOverlayToggle: ComponentType | null = Object.values(overlayModules)[0]?.BuildOverlayToggle ?? null;
 
 function Glyph({ d, size = 20 }: { d: string; size?: number }) {
   return (
@@ -582,7 +581,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
               </button>
               {more ? (
                 <span className="build-menu" role="menu">
-                  {BuildOverlayToggle ? <BuildOverlayToggle /> : null}
+                  <BuildOverlayToggle />
                   <button
                     type="button"
                     role="menuitem"
@@ -690,7 +689,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
               <span className="build-menu build-menu--strip" role="menu" data-testid="build-menu">
                 {place ? <StoreyControl /> : null}
                 {place ? <DragModeToggle /> : null}
-                {BuildOverlayToggle ? <BuildOverlayToggle /> : null}
+                <BuildOverlayToggle />
                 {place && repeat ? (
                   <button
                     type="button"

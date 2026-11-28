@@ -4,13 +4,14 @@
  * red per cell (the shared predicate's verdict, then the queue's), plus the footprint quads under them.
  * One draw call per template bucket and one for the quads, whatever the number of cells (≤ DRAG_MAX).
  *
- * Imperative and driven by the build store (no per-frame work): the group is added to the canvas's
- * scene when a drag first shows and hidden when none does.
+ * Imperative and driven by the build store (no per-frame work). `<DragGhosts />` is mounted inside the
+ * canvas next to the build layer (BuildLayer.tsx): it hands over the scene and subscribes to the store;
+ * the group is added to that scene when a drag first shows and hidden when none does.
  */
-import { _roots } from '@react-three/fiber';
+import { useThree } from '@react-three/fiber';
+import { useEffect } from 'react';
 import { Color, DoubleSide, Euler, Group, InstancedMesh, Matrix4, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3, type Scene } from 'three';
 import { CONFIG, footprintOf, groundHeight, type PieceKind } from '@elsewhere/shared';
-import { view3d } from '../player/picking.js';
 import { DRAG_MAX } from './dragPlan.js';
 import { GHOST_BAD, GHOST_OK } from './materials.js';
 import { templateFor } from './meshes.js';
@@ -36,10 +37,10 @@ const _q = new Quaternion();
 const _s = new Vector3();
 const _e = new Euler();
 
+/** The canvas's scene, handed over by the mounted <DragGhosts />. */
+let sceneRef: Scene | null = null;
 function sceneOf(): Scene | null {
-  const c = view3d.canvas as HTMLCanvasElement | null;
-  if (!c) return null;
-  return _roots.get(c)?.store.getState().scene ?? null;
+  return sceneRef;
 }
 
 /** Cells still to show: everything not built (or removed / dropped) yet. */
@@ -125,7 +126,9 @@ export function dragGhostStats(): { cells: number; meshes: number; rebuilds: num
   return { ...stats };
 }
 
-export function installDragGhosts(): () => void {
+function installDragGhosts(scene: Scene): () => void {
+  sceneRef = scene;
+  update(useBuildStore.getState());
   const unsub = useBuildStore.subscribe((s, prev) => {
     if (s.drag !== prev.drag || s.mode !== prev.mode) update(s);
   });
@@ -135,5 +138,13 @@ export function installDragGhosts(): () => void {
       group.parent?.remove(group);
       group.visible = false;
     }
+    if (sceneRef === scene) sceneRef = null;
   };
+}
+
+/** Mounted inside the canvas (BuildLayer): the drag ghosts live in this scene while it is mounted. */
+export function DragGhosts(): null {
+  const scene = useThree((s) => s.scene);
+  useEffect(() => installDragGhosts(scene), [scene]);
+  return null;
 }

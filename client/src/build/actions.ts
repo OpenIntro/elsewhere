@@ -992,17 +992,13 @@ export function installDrag(): () => void {
       ghosts: ghosts?.dragGhostStats() ?? null,
     };
   });
-  // The instanced drag ghosts (three.js) load on their own, off the import path of everything using actions.
-  let offGhosts: (() => void) | null = null;
-  let live = true;
+  // The instanced drag ghosts are mounted in the canvas (<DragGhosts /> in BuildLayer); their counts for the
+  // debug section load on their own, off the import path of everything using actions.
   void import('./dragGhosts.js').then((m) => {
     ghosts = m;
-    if (live) offGhosts = m.installDragGhosts();
   });
   return () => {
-    live = false;
     for (const off of offs) off();
-    offGhosts?.();
     dragInstalled = false;
   };
 }

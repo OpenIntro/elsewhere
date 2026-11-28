@@ -267,11 +267,12 @@ try {
       const how = (await page.textContent('[data-testid=home-howto]')) ?? '';
       assert(/Make this my home/.test(how), `${label}: no how-to (${how})`);
       const planned = await page.$$eval('[data-testid=home-planned] li', (els) => els.map((e) => e.textContent ?? ''));
-      assert(planned.length === 5 && planned.every((t) => t.startsWith('Planned')) && !planned.some((t) => /A home of your own/.test(t)), `${label}: planned cards ${JSON.stringify(planned)}`);
+      // Built features leave the list: a home of your own (cycle 02), the letterbox at home (cycle 04).
+      assert(planned.length === 4 && planned.every((t) => t.startsWith('Planned')) && !planned.some((t) => /A home of your own|A letterbox at home/.test(t)), `${label}: planned cards ${JSON.stringify(planned)}`);
       await shot(page, `home-panel-none-${label}`);
       await closePanel(page);
     }
-    return `A=${idA} (${nameA}); both panels: how-to + ${5} Planned cards (no "A home of your own")`;
+    return `A=${idA} (${nameA}); both panels: how-to + ${4} Planned cards (no "A home of your own", no "A letterbox at home")`;
   });
 
   await check('1. A builds a hut through the real UI and makes it home; both snapshots list the home', async () => {

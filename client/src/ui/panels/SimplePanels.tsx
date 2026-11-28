@@ -75,9 +75,8 @@ export function InventoryPanel({ onClose }: { onClose(): void }) {
   );
 }
 
-/** Still planned (the working home feature replaced the "A home of your own" card). */
+/** Still planned (working features replaced the "A home of your own" and "A letterbox at home" cards). */
 const FUTURE = [
-  { title: 'A letterbox at home', text: 'Letters delivered to a letterbox by your own door (for now they wait at the Post House).' },
   { title: 'Building with friends', text: 'Invite someone to help build your home with you.' },
   { title: 'Decorating', text: 'Furniture, plants and the odd mysterious object, arranged just so.' },
   { title: 'Shops & trading', text: 'Swap things with neighbours; the General Store finally opens its till.' },
