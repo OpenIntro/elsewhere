@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand';
 import { PIECES, PieceIndex, type PieceKind, type PieceRecord, type RoofStyle } from '@elsewhere/shared';
+import type { DragMode } from './dragPlan.js';
 
 /** place = build; remove = pick your pieces to remove (others' to report); clear = bushes / small rocks. */
 export type BuildMode = 'off' | 'place' | 'remove' | 'clear';
@@ -26,6 +27,40 @@ export interface GhostState {
   extend?: string;
   /** House roof tool: a two-corner span is being drawn from this corner. */
   anchor?: { x: number; z: number };
+}
+
+/** One cell of a drag on screen (ghost + state). */
+export interface DragCellView {
+  x: number;
+  z: number;
+  rot: number;
+  level: number;
+  /** Where its ghost stands. */
+  y: number;
+  /** The shared predicate's verdict when planned (green / red). */
+  ok: boolean;
+  /** Why it is red ('' when green). */
+  message: string;
+  /** plan = not sent yet; then the queue's state of that cell. */
+  state: 'plan' | 'waiting' | 'sending' | 'placed' | 'removed' | 'refused' | 'dropped';
+}
+
+/**
+ * A drag (Line / Area) being planned, waiting for Place (touch), being built, or just built (refused
+ * cells stay red with their reason). Undo of a drag shows here too (no cells).
+ */
+export interface DragView {
+  kind: PieceKind;
+  variant: string;
+  cells: DragCellView[];
+  phase: 'planning' | 'pending' | 'building' | 'done';
+  /** Status line text ("6 walls · release to build", "placing 4 of 9…", "7 placed, 2 refused"). */
+  text: string;
+  tone: 'ok' | 'bad' | 'soft';
+  /** When the phase last changed (ms, Date.now). */
+  at: number;
+  /** Cells left out because an identical piece is already there. */
+  skipped: number;
 }
 
 export interface BuildUiState {
@@ -67,6 +102,12 @@ export interface BuildUiState {
   cleared: ReadonlySet<string>;
   /** Landscape phone strip: the palette is open over the strip (see dockReducer). */
   paletteOpen: boolean;
+  /** Drag to build: Single (one piece, as always), Line (a run of walls / fences), Area (a rectangle of floors / rugs). */
+  dragMode: DragMode;
+  /** The current drag (see DragView), or null. */
+  drag: DragView | null;
+  /** Refusal text of the drag cell under the pointer / last tapped ('' = none). */
+  dragHover: string;
   set(p: Partial<BuildUiState>): void;
 }
 
@@ -143,6 +184,9 @@ export const useBuildStore = create<BuildUiState>()((set) => ({
   editing: null,
   cleared: new Set<string>(),
   paletteOpen: false,
+  dragMode: 'single',
+  drag: null,
+  dragHover: '',
   set: (p) => set(p),
 }));
 

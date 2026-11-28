@@ -10,10 +10,15 @@
  *
  * Landscape phones get a slim strip instead (StripDock): the chosen piece as a chip
  * (tap → the palette opens over the strip; choosing a piece closes it), Rotate, Undo,
- * Place, Done, and ··· for Remove / Clear / the storey control / Next / Unstuck. The
- * strip is a camera cover: the rig frames the player in the world above it.
+ * Place, Done, and ··· for Remove / Clear / the storey control / Single · Line · Area / Next /
+ * Unstuck. The strip is a camera cover: the rig frames the player in the world above it.
+ *
+ * Drag to build: the Single · Line · Area toggle (full dock bar; the strip's ··· menu). In Line / Area
+ * a press-drag on the ground plans a run of walls / fences or a rectangle of floors / rugs; the status
+ * line counts it ("6 walls"), then follows the queue ("placing 4 of 9…", "7 placed, 2 refused").
+ * The ··· menu also holds the buildable-land overlay toggle (Brief O's BuildOverlayToggle, when present).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useGameStore } from '../state/gameStore.js';
@@ -35,15 +40,24 @@ import {
   setAutoStorey,
   setRoofOptions,
   setSignText,
+  setDragMode,
   setTool,
   stepStorey,
   toggleBuild,
   undo,
   unstuck,
 } from './actions.js';
+import { dragShape, type DragMode } from './dragPlan.js';
 import { STRIP_QUERY, dockEvent, pieces, useBuildStore, variantFor } from './store.js';
 import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from './homes.js';
 import './build.css';
+
+/**
+ * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
+ * module is in the tree. Looked up with a glob so this file builds with or without it (no mount until then).
+ */
+const overlayModules = import.meta.glob<{ BuildOverlayToggle?: ComponentType }>('./BuildableOverlay.tsx', { eager: true });
+const BuildOverlayToggle: ComponentType | null = Object.values(overlayModules)[0]?.BuildOverlayToggle ?? null;
 
 function Glyph({ d, size = 20 }: { d: string; size?: number }) {
   return (
@@ -81,17 +95,34 @@ function StatusLine({ touch }: { touch: boolean }) {
   const refusal = useBuildStore((s) => s.refusal);
   const kind = useBuildStore((s) => s.kind);
   const synced = useBuildStore((s) => s.synced);
+  const drag = useBuildStore((s) => s.drag);
+  const dragHover = useBuildStore((s) => s.dragHover);
+  const dragMode = useBuildStore((s) => s.dragMode);
   const [, tick] = useState(0);
   useEffect(() => {
     if (!refusal) return;
     const t = setTimeout(() => tick((n) => n + 1), 3200);
     return () => clearTimeout(t);
   }, [refusal]);
+  useEffect(() => {
+    if (drag?.phase !== 'done') return;
+    const t = setTimeout(() => tick((n) => n + 1), DRAG_RESULT_MS + 200);
+    return () => clearTimeout(t);
+  }, [drag]);
   const recentRefusal = refusal && Date.now() - refusal.at < 3000 ? refusal.text : null;
+  // A drag on screen speaks first: its count / progress / result (a finished one for a few seconds), or
+  // the reason of the red cell under the pointer.
+  const dragText = mode === 'place' && drag && (drag.phase !== 'done' || Date.now() - drag.at < DRAG_RESULT_MS) ? drag : null;
   let text: string;
   let tone: 'ok' | 'bad' | 'soft' = 'soft';
   if (!synced) text = 'Gathering what others have built…';
-  else if (recentRefusal) {
+  else if (mode === 'place' && dragHover) {
+    text = dragHover;
+    tone = 'bad';
+  } else if (dragText) {
+    text = dragText.text;
+    tone = dragText.tone;
+  } else if (recentRefusal) {
     text = recentRefusal;
     tone = 'bad';
   } else if (mode === 'remove') text = touch ? 'Tap one of your pieces to remove it' : 'Click one of your pieces to remove it';
@@ -101,16 +132,21 @@ function StatusLine({ touch }: { touch: boolean }) {
     tone = 'bad';
   } else {
     const lvl = ghost.level > 0 ? ` · storey ${ghost.level + 1}` : '';
-    text = touch ? `Tap Place to build the ${PIECES[kind].name.toLowerCase()}${lvl}` : `Click to place${lvl} · R to turn · Esc when done`;
+    const shape = dragShape(kind);
+    if (dragMode !== 'single' && shape) {
+      const what = shape === 'run' ? 'a run' : dragMode === 'line' ? 'a row' : 'a rectangle';
+      text = touch ? `Drag along the ground for ${what}${lvl}, then tap Place` : `Drag for ${what}${lvl} · click for one · R to turn`;
+    } else if (dragMode !== 'single') text = `${touch ? `Tap Place to build the ${PIECES[kind].name.toLowerCase()}` : 'Click to place'}${lvl} · this piece goes one at a time`;
+    else text = touch ? `Tap Place to build the ${PIECES[kind].name.toLowerCase()}${lvl}` : `Click to place${lvl} · R to turn · Esc when done`;
     tone = 'ok';
   }
   const natureId = useBuildStore((s) => (s.mode === 'place' && s.ghost && !s.ghost.ok ? s.ghost.natureId : undefined));
   if (mode === 'clear' && tone !== 'bad') text = touch ? 'Tap a bush, a small rock or a tree to clear it' : 'Click a bush, a small rock or a tree to clear it';
   return (
-    <div className={`build-status build-status--${tone}`} role="status" aria-live="polite" data-testid="build-status" data-tone={tone}>
+    <div className={`build-status build-status--${tone}`} role="status" aria-live="polite" data-testid="build-status" data-tone={tone} data-drag={dragText ? dragText.phase : undefined}>
       <span className="build-status__dot" aria-hidden="true" />
       <span className="build-status__text">{text}</span>
-      {natureId && !recentRefusal ? (
+      {natureId && !recentRefusal && !dragText ? (
         <button type="button" className="build-status__act" onClick={() => clearNature(natureId)} data-testid="build-clear-offer">
           {clearLabel(natureItem(natureId)?.kind)}
         </button>
@@ -168,6 +204,39 @@ function Palette({ onPick }: { onPick?: () => void }) {
         })}
         {kinds.length === 0 ? <span className="build-bar__note">Nothing called that.</span> : null}
       </div>
+    </div>
+  );
+}
+
+/** How long a finished drag's result stays in the status line. */
+const DRAG_RESULT_MS = 6000;
+
+const DRAG_MODES: readonly { id: DragMode; name: string; hint: string }[] = [
+  { id: 'single', name: 'Single', hint: 'One piece at a time; dragging moves the view' },
+  { id: 'line', name: 'Line', hint: 'Drag a run of walls or fences (or a row of floors)' },
+  { id: 'area', name: 'Area', hint: 'Drag a rectangle of floors or rugs' },
+];
+
+/** Single · Line · Area. In Line / Area a drag on the ground builds; the view still pans with a right / middle drag or two fingers. */
+function DragModeToggle() {
+  const mode = useBuildStore((s) => s.dragMode);
+  const kind = useBuildStore((s) => s.kind);
+  const applies = dragShape(kind) !== null;
+  return (
+    <div className="build-seg build-dragmode" role="group" aria-label="Drag to build" data-testid="build-drag-mode" data-mode={mode} data-applies={applies ? 'yes' : 'no'}>
+      {DRAG_MODES.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={`build-seg__btn${mode === m.id ? ' is-on' : ''}`}
+          aria-pressed={mode === m.id}
+          title={m.id !== 'single' && !applies ? `${m.hint} — this piece goes one at a time` : m.hint}
+          onClick={() => setDragMode(m.id)}
+          data-testid={`build-drag-${m.id}`}
+        >
+          {m.name}
+        </button>
+      ))}
     </div>
   );
 }
@@ -454,6 +523,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
   const kind = useBuildStore((s) => s.kind);
   const ghostOk = useBuildStore((s) => !!s.ghost?.ok);
   const cornerPick = useBuildStore((s) => !!s.ghost && !s.ghost.ok && /corner/.test(s.ghost.message));
+  const dragPending = useBuildStore((s) => s.drag?.phase === 'pending' && s.drag.cells.some((c) => c.ok));
   const isRoof = PIECES[kind].param === 'roof';
   useBuildStore((s) => s.version);
   const repeat = canRepeat();
@@ -473,6 +543,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
             <>
               <Variants kind={kind} />
               {PIECES[kind].text ? <SignInput /> : null}
+              <DragModeToggle />
               <StoreyControl />
             </>
           ) : (
@@ -511,6 +582,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
               </button>
               {more ? (
                 <span className="build-menu" role="menu">
+                  {BuildOverlayToggle ? <BuildOverlayToggle /> : null}
                   <button
                     type="button"
                     role="menuitem"
@@ -527,7 +599,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
               ) : null}
             </span>
             {mode === 'place' && touch ? (
-              <button type="button" className="btn btn--primary build-place" onClick={() => placeGhost()} disabled={!ghostOk && !cornerPick} data-testid="build-place">
+              <button type="button" className="btn btn--primary build-place" onClick={() => placeGhost()} disabled={!ghostOk && !cornerPick && !dragPending} data-testid="build-place">
                 <Glyph d={PLACE} size={18} /> Place
               </button>
             ) : null}
@@ -554,6 +626,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
   const palette = useBuildStore((s) => s.paletteOpen && s.mode === 'place');
   const ghostOk = useBuildStore((s) => !!s.ghost?.ok);
   const cornerPick = useBuildStore((s) => !!s.ghost && !s.ghost.ok && /corner/.test(s.ghost.message));
+  const dragPending = useBuildStore((s) => s.drag?.phase === 'pending' && s.drag.cells.some((c) => c.ok));
   const lock = useBuildStore((s) => s.lockLevel);
   const isRoof = PIECES[kind].param === 'roof';
   useBuildStore((s) => s.version);
@@ -616,6 +689,8 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
             {more ? (
               <span className="build-menu build-menu--strip" role="menu" data-testid="build-menu">
                 {place ? <StoreyControl /> : null}
+                {place ? <DragModeToggle /> : null}
+                {BuildOverlayToggle ? <BuildOverlayToggle /> : null}
                 {place && repeat ? (
                   <button
                     type="button"
@@ -656,7 +731,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
             ) : null}
           </span>
           {place ? (
-            <button type="button" className="btn btn--primary build-place" onClick={() => placeGhost()} disabled={!ghostOk && !cornerPick} data-testid="build-place">
+            <button type="button" className="btn btn--primary build-place" onClick={() => placeGhost()} disabled={!ghostOk && !cornerPick && !dragPending} data-testid="build-place">
               <Glyph d={PLACE} size={18} /> Place
             </button>
           ) : null}

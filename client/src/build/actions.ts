@@ -20,7 +20,7 @@ import {
   C2S,
   CONFIG,
   PIECES,
-  autoLevel,
+  S2C,
   clearableNature,
   fitRoof,
   footprintOf,
@@ -40,20 +40,23 @@ import {
   stackOnto,
   validatePlacement,
   yawOfRot,
+  type C2SPayloads,
   type PieceKind,
   type PieceRecord,
   type PlacementResult,
   type RoofSpan,
   type Vec2,
 } from '@elsewhere/shared';
-import { net } from '../net/index.js';
+import { net, registerDebugSection } from '../net/index.js';
 import { cancelPath, groundFromScreen } from '../player/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { toasts } from '../ui/toasts.js';
 import { pickPiece, pickPieceHit, rayAtHeight, screenRay } from './picking.js';
-import { pieces, useBuildStore, variantFor, type GhostState } from './store.js';
+import { pieces, useBuildStore, variantFor, type DragCellView, type DragView, type GhostState } from './store.js';
+import { DRAG_MAX, aimRequest, dragCountLabel, dragShape, planDrag, type DragMode, type DragPlan } from './dragPlan.js';
+import { DragQueue, TokenBucket, topDown, type QueueItem, type QueueSnapshot } from './dragQueue.js';
 
 let reqSeq = 0;
 /** Last aimed ground point (re-validated when the rotation/piece changes). */
@@ -78,7 +81,8 @@ export function enterBuild(mode: 'place' | 'remove' | 'clear' = 'place'): void {
 }
 
 export function exitBuild(): void {
-  useBuildStore.getState().set({ mode: 'off', ghost: null, selected: null, selectedNature: null, refusal: null, editing: null });
+  queue.cancel('left build mode');
+  useBuildStore.getState().set({ mode: 'off', ghost: null, selected: null, selectedNature: null, refusal: null, editing: null, drag: null, dragHover: '' });
   lastAim = null;
 }
 
@@ -88,6 +92,7 @@ export function toggleBuild(): void {
 }
 
 export function setTool(mode: 'place' | 'remove' | 'clear'): void {
+  clearDragView();
   useBuildStore.getState().set({ mode, selected: null, selectedNature: null, refusal: null, editing: null, ...(mode !== 'place' ? { ghost: null } : {}) });
   if (mode === 'place') reaim();
 }
@@ -95,6 +100,7 @@ export function setTool(mode: 'place' | 'remove' | 'clear'): void {
 export function selectKind(kind: PieceKind): void {
   const st = useBuildStore.getState();
   // A house roof turns its ridge (two ways), everything else in quarter turns.
+  clearDragView();
   st.set({ kind, mode: 'place', selected: null, selectedNature: null, refusal: null, ...(PIECES[kind].param === 'roof' ? { rot: st.rot % 2 } : {}) });
   if (st.ghost?.anchor) useBuildStore.getState().set({ ghost: null });
   reaim();
@@ -184,17 +190,15 @@ export function aimAt(p: Vec2, level?: number, rot?: number): void {
   const def = PIECES[st.kind];
   if (def.param === 'roof') return aimRoofAt(p);
   const r = rot ?? st.rot;
-  const snapped = snapToGrid(st.kind, p, r);
-  const lv = st.lockLevel ?? level;
-  const base = { kind: st.kind, variant: variantFor(st.kind), x: snapped.x, z: snapped.z, rot: r };
-  let res = lv !== undefined ? validatePlacement({ ...base, level: lv }, placementContext()) : autoLevel(base, placementContext());
-  if (!res.ok && lv !== undefined && st.lockLevel === null) res = autoLevel(base, placementContext());
-  setGhost(res, { x: snapped.x, z: snapped.z, level: res.ok ? res.level : (lv ?? 0), rot: r });
+  // The same request every drag cell makes (dragPlan.ts aimRequest): snapped, locked / asked / lowest storey.
+  const { req, res } = aimRequest(st.kind, variantFor(st.kind), p, r, st.lockLevel, level, placementContext());
+  setGhost(res, { x: req.x, z: req.z, level: req.level, rot: r });
 }
 
 /** Re-run validation at the last aim point (piece/rotation changed, the world changed). */
 export function reaim(): void {
   if (useBuildStore.getState().mode !== 'place') return;
+  if (dragBusy()) return void useBuildStore.getState().set({ ghost: null });
   if (lastAim) return aimAt(lastAim, lastAim.level, lastAim.rot);
   // First aim: a couple of metres in front of the player.
   const lp = runtime.localPlayer;
@@ -322,6 +326,7 @@ const STACK_FROM = 0.6;
 export function aimFromScreen(clientX: number, clientY: number): void {
   const st = useBuildStore.getState();
   if (st.mode !== 'place') return;
+  if (dragBusy()) return void st.set({ ghost: null });
   const g = groundFromScreen(clientX, clientY);
   const r = screenRay(clientX, clientY);
   const ctx = placementContext();
@@ -476,6 +481,7 @@ function roofAnchorHeight(): number {
 /** Confirm the ghost (click / Place button). */
 export function placeGhost(): boolean {
   const st = useBuildStore.getState();
+  if (st.mode === 'place' && st.drag?.phase === 'pending') return commitDrag();
   const g = st.ghost;
   if (st.mode !== 'place' || !g) return false;
   const def = PIECES[st.kind];
@@ -507,7 +513,7 @@ export function placeGhost(): boolean {
     ...(def.text ? { text } : {}),
     ...(params ? { params: { w: params.w, d: params.d, style: params.s, pitch: params.p, ...(params.o !== undefined ? { overhang: params.o } : {}) } } : {}),
   };
-  if (!net.send(C2S.buildPlace, payload)) return false;
+  if (!sendBuild(C2S.buildPlace, payload)) return false;
   pendingPlaces.set(payload.reqId, { kind: st.kind, x: g.x, z: g.z, rot: g.rot, level: g.level });
   roofAnchor = null;
   st.set({ pending: st.pending + 1 });
@@ -613,7 +619,7 @@ export function selectAt(clientX: number, clientY: number): void {
 export function removePiece(id: string): boolean {
   const p = pieces.index.get(id);
   if (!p) return false;
-  if (!net.send(C2S.buildRemove, { reqId: ++reqSeq, id })) return false;
+  if (!sendBuild(C2S.buildRemove, { reqId: ++reqSeq, id })) return false;
   const st = useBuildStore.getState();
   st.set({ pending: st.pending + 1, selected: null });
   return true;
@@ -621,7 +627,7 @@ export function removePiece(id: string): boolean {
 
 /** Clear a bush / small rock / tree (server validates range, zones, protection and the daily cap). */
 export function clearNature(id: string): boolean {
-  if (!net.send(C2S.buildClear, { reqId: ++reqSeq, id })) return false;
+  if (!sendBuild(C2S.buildClear, { reqId: ++reqSeq, id })) return false;
   const st = useBuildStore.getState();
   st.set({ pending: st.pending + 1, selectedNature: null });
   return true;
@@ -630,17 +636,40 @@ export function clearNature(id: string): boolean {
 /** Owner: new words for a sign / name board. */
 export function editText(id: string, text: string): boolean {
   if (!text.trim()) return false;
-  if (!net.send(C2S.buildEditText, { reqId: ++reqSeq, id, text: text.trim() })) return false;
+  if (!sendBuild(C2S.buildEditText, { reqId: ++reqSeq, id, text: text.trim() })) return false;
   const st = useBuildStore.getState();
   st.set({ pending: st.pending + 1, editing: null });
   return true;
 }
 
-/** Undo: remove the newest piece this player placed this session that still exists. */
+/**
+ * Undo: remove the newest piece this player placed this session that still exists — or, when it came
+ * from a drag, every piece of that drag still standing (one undo step), top storey first, through the
+ * same paced queue (each one an ordinary remove).
+ */
 export function undo(): boolean {
+  // Undo while a drag is still going in: stop it first (what is in so far is the drag to undo).
+  if (queue.running) {
+    if (queueOp === 'remove') return false;
+    queue.cancel();
+  }
   const st = useBuildStore.getState();
   const id = [...st.undo].reverse().find((x) => pieces.index.get(x));
   if (!id) return false;
+  const g = groupOfPiece.get(id);
+  if (g !== undefined) {
+    const ids = (dragGroups.get(g) ?? []).filter((x) => pieces.index.get(x));
+    dragGroups.delete(g);
+    for (const x of ids) groupOfPiece.delete(x);
+    st.set({ undo: st.undo.filter((x) => !ids.includes(x)), selected: null });
+    const list = topDown(ids.map((x) => pieces.index.get(x)!));
+    startQueue(
+      'remove',
+      list.map((p) => ({ op: 'remove' as const, id: p.id, level: p.level, y: p.y })),
+      null,
+    );
+    return true;
+  }
   st.set({ undo: st.undo.filter((x) => x !== id) });
   return removePiece(id);
 }
@@ -658,6 +687,323 @@ export function reportPiece(id: string): void {
 
 export function unstuck(): void {
   if (net.send(C2S.unstuck, {})) cancelPath();
+}
+
+// ---------------------------------------------------------------------------
+// Drag to build (Line / Area): plan with the shared predicate, send through the paced queue
+// ---------------------------------------------------------------------------
+
+/**
+ * The client's mirror of the build bucket (CONFIG.rateLimits.build, at the client limiter's 0.9 refill):
+ * every build request this client sends (single place, remove, clear, edit, each drag piece) takes a
+ * token, so the drag queue paces itself to what the limiter and the server will accept.
+ */
+const bucket = new TokenBucket(CONFIG.rateLimits.build.capacity, CONFIG.rateLimits.build.refillPerSecond * 0.9, () => performance.now());
+
+type BuildSend = typeof C2S.buildPlace | typeof C2S.buildRemove | typeof C2S.buildClear | typeof C2S.buildEditText;
+/** Send a build request (a token of the mirror bucket when it goes out). */
+function sendBuild<T extends BuildSend>(type: T, payload: C2SPayloads[T]): boolean {
+  if (!net.send(type, payload)) return false;
+  bucket.take();
+  return true;
+}
+
+/** Last local "too fast" for a build request (the limiter's retryInMs). */
+let lastLimitWait = 0;
+let queueOp: 'place' | 'remove' = 'place';
+/** Drag groups for Undo: group id → piece ids, piece id → group id. */
+const dragGroups = new Map<number, string[]>();
+const groupOfPiece = new Map<string, number>();
+let groupSeq = 0;
+let currentGroup: number | null = null;
+/** The drag being planned (press point, current plan). */
+let planning: { start: Vec2; plan: DragPlan | null } | null = null;
+/** Cells of the drag the queue is building (index-aligned with the queue's items). */
+let building: DragCellView[] = [];
+
+const queue = new DragQueue({
+  now: () => performance.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  bucket,
+  nextReqId: () => ++reqSeq,
+  check(item) {
+    if (item.op === 'remove') return pieces.index.get(item.id) ? { ok: true } : { ok: false, reason: 'not_found', message: 'Already gone' };
+    const res = validatePlacement(item.req, placementContext());
+    return res.ok ? { ok: true } : { ok: false, reason: res.reason, message: refusalText(res.reason, res.label) };
+  },
+  send(item, reqId) {
+    if (useGameStore.getState().connection !== 'connected') return { why: 'disconnected' };
+    lastLimitWait = 0;
+    const ok = item.op === 'place' ? net.send(C2S.buildPlace, { reqId, ...item.req }) : net.send(C2S.buildRemove, { reqId, id: item.id });
+    if (!ok) return useGameStore.getState().connection === 'connected' ? { why: 'limited', retryInMs: lastLimitWait || 600 } : { why: 'disconnected' };
+    const st = useBuildStore.getState();
+    st.set({ pending: st.pending + 1 });
+    return true;
+  },
+  onUpdate: (s) => applyQueue(s),
+});
+
+/** The queue changed: cell states and the status line. */
+function applyQueue(s: QueueSnapshot): void {
+  const st = useBuildStore.getState();
+  const view = st.drag;
+  if (!view || (view.phase !== 'building' && view.phase !== 'done')) return;
+  const cells: DragCellView[] =
+    s.op === 'place'
+      ? building.map((c, i) => {
+          const it = s.items[i];
+          return { ...c, state: it?.state ?? c.state, message: it?.state === 'refused' ? (it.message ?? c.message) : c.message };
+        })
+      : [];
+  const running = s.phase === 'running';
+  const tone: DragView['tone'] = s.phase === 'stopped' || s.phase === 'cancelled' || (s.phase === 'done' && s.refused > 0) ? 'bad' : running ? 'soft' : 'ok';
+  let text = s.text;
+  if (s.phase === 'done' && s.op === 'remove') text = `undone: ${s.done} removed${s.refused ? `, ${s.refused} refused` : ''}`;
+  st.set({ drag: { ...view, cells, phase: running ? 'building' : 'done', text: text.charAt(0).toUpperCase() + text.slice(1), tone, at: Date.now() } });
+  if (!running) {
+    currentGroup = null;
+    // The world changed under the pointer: the single ghost shows again where it was aimed.
+    reaimSoonAfterDrag();
+  }
+}
+
+let reaimTimer: ReturnType<typeof setTimeout> | null = null;
+function reaimSoonAfterDrag(): void {
+  if (reaimTimer) clearTimeout(reaimTimer);
+  reaimTimer = setTimeout(() => {
+    reaimTimer = null;
+    reaim();
+  }, 30);
+}
+
+/** A drag is being planned, waits for Place, or is going in: the single ghost stays hidden. */
+function dragBusy(): boolean {
+  const ph = useBuildStore.getState().drag?.phase;
+  return ph === 'planning' || ph === 'pending' || ph === 'building';
+}
+
+export function setDragMode(m: DragMode): void {
+  const st = useBuildStore.getState();
+  if (st.dragMode === m) return;
+  if (!queue.running) clearDragView();
+  st.set({ dragMode: m });
+  reaim();
+}
+
+/** Line / Area applies now: placing, a drag mode on, a piece that drags (walls, fences, floors, rugs), no drag going in. */
+export function dragApplies(): boolean {
+  const st = useBuildStore.getState();
+  return st.mode === 'place' && st.dragMode !== 'single' && dragShape(st.kind) !== null && !queue.running;
+}
+
+/** Forget the drag on screen (not one going in). */
+function clearDragView(): void {
+  planning = null;
+  const st = useBuildStore.getState();
+  if (st.drag && st.drag.phase !== 'building') st.set({ drag: null, dragHover: '' });
+}
+
+/** Where a drag point is: the ground, the locked storey's base height, or the top of a propped floor of yours. */
+function dragPoint(clientX: number, clientY: number): Vec2 | null {
+  const g = groundFromScreen(clientX, clientY);
+  if (!g) return null;
+  const st = useBuildStore.getState();
+  const r = screenRay(clientX, clientY);
+  if (st.lockLevel !== null && st.lockLevel > 0 && r) return rayAtHeight(r, storeyBaseHeight(g, st.lockLevel)) ?? g;
+  const hit = r ? pickPieceHit(clientX, clientY) : null;
+  const q = hit ? pieces.index.get(hit.id) : undefined;
+  if (q && hit && hit.normalY > 0.6 && q.level === 0 && FOUNDATION_KINDS.has(q.kind) && q.ownerId === myId()) return { x: hit.point.x, z: hit.point.z };
+  return { x: g.x, z: g.z };
+}
+
+function planNow(start: Vec2, end: Vec2): DragPlan | null {
+  const st = useBuildStore.getState();
+  if (st.dragMode === 'single') return null;
+  return planDrag(st.dragMode, start, end, st.kind, variantFor(st.kind), st.rot, st.lockLevel, placementContext(), groundHeight);
+}
+
+function planText(plan: DragPlan, touch: boolean): { text: string; tone: DragView['tone'] } {
+  const n = plan.cells.length;
+  const bad = plan.cells.filter((c) => !c.ok);
+  if (n === 0) return { text: plan.skipped.length ? 'Already built here' : 'Nothing to build here', tone: 'bad' };
+  const what = dragCountLabel(plan.kind, n);
+  const cap = n >= DRAG_MAX ? ` (${DRAG_MAX} at most)` : '';
+  const act = touch ? 'tap Place to build' : 'release to build';
+  if (bad.length === n) return { text: `${what}${cap} · ${bad[0]!.message}`, tone: 'bad' };
+  if (bad.length) return { text: `${what}${cap} · ${bad.length} can’t go here (${bad[0]!.message}) · ${act}`, tone: 'bad' };
+  return { text: `${what}${cap} · ${act}`, tone: 'ok' };
+}
+
+function showPlan(plan: DragPlan | null, phase: 'planning' | 'pending', touch: boolean): void {
+  const st = useBuildStore.getState();
+  if (!plan) return void st.set({ drag: null });
+  const { text, tone } = planText(plan, touch);
+  const cells: DragCellView[] = plan.cells.map((c) => ({ x: c.req.x, z: c.req.z, rot: c.req.rot, level: c.req.level, y: c.y, ok: c.ok, message: c.message, state: 'plan' }));
+  st.set({ ghost: null, refusal: null, dragHover: '', drag: { kind: plan.kind, variant: plan.variant, cells, phase, text, tone, at: Date.now(), skipped: plan.skipped.length } });
+}
+
+/** A press-drag on the ground began (Line / Area): plan from here. */
+export function beginDrag(clientX: number, clientY: number, touch: boolean): boolean {
+  if (!dragApplies()) return false;
+  const p = dragPoint(clientX, clientY);
+  if (!p) return false;
+  planning = { start: p, plan: planNow(p, p) };
+  showPlan(planning.plan, 'planning', touch);
+  return true;
+}
+
+/** The pointer moved while dragging: re-plan the run / rectangle (a ghost per cell, green / red). */
+export function updateDrag(clientX: number, clientY: number, touch: boolean): void {
+  if (!planning) return;
+  const p = dragPoint(clientX, clientY);
+  if (!p) return;
+  planning.plan = planNow(planning.start, p);
+  showPlan(planning.plan, 'planning', touch);
+}
+
+/** Release: desktop builds at once; touch waits for Place (the plan stays on screen). */
+export function endDrag(commit: boolean): void {
+  if (!planning) return;
+  const plan = planning.plan;
+  if (!plan) return void clearDragView();
+  if (commit) return void commitDrag();
+  showPlan(plan, 'pending', true);
+}
+
+/** A drag gesture was interrupted (a second finger, the pointer cancelled): drop the plan. */
+export function abortDrag(): void {
+  if (planning && useBuildStore.getState().drag?.phase === 'planning') clearDragView();
+  planning = null;
+}
+
+/** Build the planned drag: every cell an ordinary placement, re-validated as it is sent. */
+export function commitDrag(): boolean {
+  const plan = planning?.plan;
+  const st = useBuildStore.getState();
+  if (!plan || !plan.cells.length || st.mode !== 'place') {
+    clearDragView();
+    return false;
+  }
+  planning = null;
+  currentGroup = ++groupSeq;
+  dragGroups.set(currentGroup, []);
+  building = plan.cells.map((c) => ({ x: c.req.x, z: c.req.z, rot: c.req.rot, level: c.req.level, y: c.y, ok: c.ok, message: c.message, state: 'waiting' }));
+  startQueue(
+    'place',
+    plan.cells.map((c) => ({ op: 'place' as const, req: c.req })),
+    { kind: plan.kind, variant: plan.variant, cells: building, phase: 'building', text: '', tone: 'soft', at: Date.now(), skipped: plan.skipped.length },
+  );
+  return true;
+}
+
+function startQueue(op: 'place' | 'remove', items: QueueItem[], view: DragView | null): void {
+  queueOp = op;
+  const st = useBuildStore.getState();
+  st.set({ ghost: null, dragHover: '', drag: view ?? { kind: st.kind, variant: variantFor(st.kind), cells: [], phase: 'building', text: '', tone: 'soft', at: Date.now(), skipped: 0 } });
+  queue.start(items);
+}
+
+/** Esc: drop a drag being planned / waiting for Place, or stop one going in. True if there was one. */
+export function cancelDrag(): boolean {
+  if (queue.cancel()) return true;
+  const st = useBuildStore.getState();
+  if (planning || (st.drag && st.drag.phase !== 'done')) {
+    clearDragView();
+    return true;
+  }
+  return false;
+}
+
+/** The drag cell (of the drag on screen) under a screen point. */
+function dragCellAt(clientX: number, clientY: number): DragCellView | null {
+  const view = useBuildStore.getState().drag;
+  if (!view || !view.cells.length) return null;
+  const g = dragPoint(clientX, clientY);
+  if (!g) return null;
+  for (const c of view.cells) {
+    if (c.state === 'placed' || c.state === 'removed' || c.state === 'dropped') continue;
+    const f = footprintOf({ kind: view.kind, x: c.x, z: c.z, rot: c.rot });
+    const m = Math.min(f.maxX - f.minX, f.maxZ - f.minZ) < 0.5 ? 0.35 : 0.02;
+    if (g.x >= f.minX - m && g.x <= f.maxX + m && g.z >= f.minZ - m && g.z <= f.maxZ + m) return c;
+  }
+  return null;
+}
+
+/**
+ * Hover (mouse) or tap (touch) over the drag on screen: a red cell says why in the status line.
+ * Returns true when the point is on one of its cells (the single ghost is then not re-aimed).
+ */
+export function pointAtDrag(clientX: number, clientY: number): boolean {
+  const st = useBuildStore.getState();
+  if (!st.drag || st.drag.phase === 'planning' || !st.drag.cells.length) return false;
+  const c = dragCellAt(clientX, clientY);
+  const text = c && (!c.ok || c.state === 'refused') ? c.message : '';
+  if (text !== st.dragHover) st.set({ dragHover: text });
+  return !!c;
+}
+
+/** Touch: a tap on the drag on screen shows that cell's reason; off it, the drag is put away (a new aim). */
+export function tapDrag(clientX: number, clientY: number): boolean {
+  const st = useBuildStore.getState();
+  if (!st.drag || st.drag.phase === 'planning' || st.drag.phase === 'building') return false;
+  if (pointAtDrag(clientX, clientY)) return true;
+  clearDragView();
+  return false;
+}
+
+let dragInstalled = false;
+let ghosts: typeof import('./dragGhosts.js') | null = null;
+/** Server answers / limiter refusals / disconnects for the drag queue, the drag ghosts and the `buildDrag` debug section. */
+export function installDrag(): () => void {
+  if (dragInstalled) return () => undefined;
+  dragInstalled = true;
+  const offs = [
+    net.on(S2C.buildResult, (r) => {
+      if (!queue.owns(r.reqId)) return;
+      if (r.ok && r.action === 'place' && r.pieceId && currentGroup !== null) {
+        dragGroups.get(currentGroup)?.push(r.pieceId);
+        groupOfPiece.set(r.pieceId, currentGroup);
+      }
+      queue.result(r.reqId, { ok: r.ok, ...(r.reason ? { reason: r.reason } : {}), ...(r.message ? { message: r.message } : {}), ...(r.pieceId ? { pieceId: r.pieceId } : {}) });
+    }),
+    net.on(S2C.rateLimited, (r) => {
+      if (r.action === C2S.buildPlace || r.action === C2S.buildRemove || r.action === C2S.buildClear || r.action === C2S.buildEditText) {
+        lastLimitWait = r.retryInMs;
+        bucket.drain();
+      }
+    }),
+    net.onLifecycle((e) => {
+      if (e === 'dropped' || e === 'left' || e === 'joined') queue.cancel('disconnected');
+    }),
+  ];
+  registerDebugSection('buildDrag', () => {
+    const st = useBuildStore.getState();
+    const q = queue.snapshot();
+    return {
+      mode: st.dragMode,
+      applies: dragApplies(),
+      view: st.drag ? { ...st.drag, cells: st.drag.cells.map((c) => ({ ...c })) } : null,
+      hover: st.dragHover,
+      queue: { phase: q.phase, op: q.op, total: q.total, current: q.current, done: q.done, refused: q.refused, rateWaits: q.rateWaits, stopReason: q.stopReason ?? null, text: q.text, items: q.items },
+      bucket: Math.round(bucket.level() * 100) / 100,
+      groups: [...dragGroups.values()].map((g) => [...g]),
+      ghosts: ghosts?.dragGhostStats() ?? null,
+    };
+  });
+  // The instanced drag ghosts (three.js) load on their own, off the import path of everything using actions.
+  let offGhosts: (() => void) | null = null;
+  let live = true;
+  void import('./dragGhosts.js').then((m) => {
+    ghosts = m;
+    if (live) offGhosts = m.installDragGhosts();
+  });
+  return () => {
+    live = false;
+    for (const off of offs) off();
+    offGhosts?.();
+    dragInstalled = false;
+  };
 }
 
 /** Cancel a half-drawn two-corner roof (Esc / choosing another piece). */
