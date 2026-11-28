@@ -477,7 +477,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
             </>
           ) : (
             <span className="build-bar__note">
-              {mode === 'clear' ? 'Bushes and small rocks on open land. Trees and the town’s gardens stay.' : 'Only your own pieces can be removed. Pieces holding others up go last.'}
+              {mode === 'clear' ? 'Bushes, small rocks and trees on open land (a tree uses 3 clears). The Woods and the town’s gardens stay.' : 'Only your own pieces can be removed. Pieces holding others up go last.'}
             </span>
           )}
           <div className="build-actions">

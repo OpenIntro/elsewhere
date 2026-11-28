@@ -44,7 +44,7 @@ const log = (...a) => console.log('[terrain]', ...a);
 const HUT = { x: -12, z: -12 };
 const TREE = 'tree_80';
 /** A floor here would need a 2.1 m foundation (The Woods' edge); a kept tree of The Woods nearby. */
-const STEEP = { x: -37, z: -34 };
+const STEEP = { x: -40, z: -32 };
 
 const results = [];
 const resultOut = resultFile('terrain', () => pageErrors);
@@ -159,8 +159,9 @@ try {
     for (const p of [a, b]) assert(!(await query(p, 'natureVisible', TREE)), 'the tree is still drawn');
     // A walks onto where the trunk stood (impossible before: the trunk collides).
     await hopToward(a, { x: n.position.x + 1.4, z: n.position.z + 1.4 }, 1.0, 240_000);
-    await hopToward(a, n.position, 0.35, 120_000);
-    const sb = await waitSnap(b, (s) => posOf(s, idA) && Math.hypot(posOf(s, idA).x - n.position.x, posOf(s, idA).z - n.position.z) < 0.45, "B's room state has A on the trunk's spot", 20_000);
+    // (The trunk's own radius was 0.3–0.4 m: standing within 0.5 m of its centre is standing where it stood.)
+    await hopToward(a, n.position, 0.45, 120_000);
+    const sb = await waitSnap(b, (s) => posOf(s, idA) && Math.hypot(posOf(s, idA).x - n.position.x, posOf(s, idA).z - n.position.z) < 0.5, "B's room state has A on the trunk's spot", 20_000);
     const qa = posOf(sb, idA);
     // A steps aside; B builds a crate on the spot by touch.
     await hopToward(a, { x: n.position.x + 2.5, z: n.position.z + 2 }, 1.0, 60_000);
@@ -192,14 +193,17 @@ try {
       await choosePiece(a, w.kind, { category: 'structure' });
       await rotateTo(a, w.rot);
       // Aim: show the ghost first and check it is the propped, green one.
+      // Point at the floor's top just inside its edge, where the piece goes (what a player does on a propped floor).
+      const inX = w.x + Math.sign(HUT.x - w.x) * 0.3;
+      const inZ = w.z + Math.sign(HUT.z - w.z) * 0.3;
       const s = await (async () => {
-        const sp = await query(a, 'worldToScreen', w.x, w.z, level + 1.0);
+        const sp = await query(a, 'worldToScreen', inX, inZ, level + PIECES.floor.h);
         await a.mouse.move(sp.x, sp.y, { steps: 2 });
         return waitSnap(a, (q) => q.build.ghost && q.build.ghost.x === w.x && q.build.ghost.z === w.z && q.build.ghost.level === 0, `ghost ${w.kind}`, 15_000);
       })();
       assert(s.build.ghost.ok && Math.abs(s.build.ghost.y - level) < 0.005, `ghost ${w.kind}: ${JSON.stringify(s.build.ghost)} (house level ${level})`);
       if (w.kind === 'doorway') await shot(a, 'terrain-3-ghost-propped');
-      const p = await placeHere(a, w.x, w.z, level + 1.0, { level: 0 });
+      const p = await placeHere(a, w.x, w.z, level + PIECES.floor.h, { level: 0, aim: { x: inX, z: inZ } });
       placed.push(p);
     }
     hut = placed;
@@ -240,15 +244,21 @@ try {
 
   await check('5. refusals: a kept tree says why (no Clear); a too-steep spot says how high its foundation would be; nothing is sent', async () => {
     const out = [];
-    await hopToward(a, { x: STEEP.x + 1, z: STEEP.z + 3 }, 1.5, 300_000);
+    await hopToward(a, { x: STEEP.x + 1, z: STEEP.z + 3.5 }, 1.5, 300_000);
     await enterBuild(a);
     // Too steep.
     await choosePiece(a, 'floor', { category: 'structure' });
     const before = (await buildState(a)).stats.results;
-    const g = groundRange(footprintOf({ kind: 'floor', x: STEEP.x, z: STEEP.z, rot: 0 }));
-    const sp = await query(a, 'worldToScreen', STEEP.x, STEEP.z, (g.min + g.max) / 2);
-    await a.mouse.move(sp.x, sp.y, { steps: 3 });
-    const s = await waitSnap(a, (q) => q.build.ghost && q.build.ghost.x === STEEP.x && q.build.ghost.z === STEEP.z && !q.build.ghost.ok, 'steep ghost', 15_000);
+    // Aim at the spot's ground (the same projection the client uses), nudging until the ghost sits on it.
+    let s = null;
+    let sp = null;
+    for (const [dx, dz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
+      sp = await query(a, 'worldToScreen', STEEP.x + dx, STEEP.z + dz);
+      await a.mouse.move(sp.x, sp.y, { steps: 3 });
+      s = await waitSnap(a, (q) => q.build.ghost && q.build.ghost.x === STEEP.x && q.build.ghost.z === STEEP.z && !q.build.ghost.ok, 'steep ghost', 5_000).catch(() => null);
+      if (s) break;
+    }
+    assert(s, `no ghost on (${STEEP.x}, ${STEEP.z}): ${JSON.stringify((await buildState(a)).ghost)}`);
     assert(/^Too steep here — its foundation would be \d+\.\d m high \(1\.5 m at most\)$/.test(s.build.ghost.message), `message "${s.build.ghost.message}"`);
     const status = (await a.textContent('[data-testid=build-status]')) ?? '';
     assert(status.includes(s.build.ghost.message), `status "${status}"`);

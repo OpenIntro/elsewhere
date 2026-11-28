@@ -24,6 +24,7 @@ import {
   clearableNature,
   fitRoof,
   footprintOf,
+  FOUNDATION_KINDS,
   groundHeight,
   isWallKind,
   nextInRun,
@@ -445,7 +446,10 @@ export function aimFromScreen(clientX: number, clientY: number): void {
     if (best) return aimAt(best.p, best.level);
   }
   if (!g) return;
-  // 3. The ground under the cursor (climbs onto your own pieces there).
+  // 3. The ground under the cursor (climbs onto your own pieces there). On a slope a house's ground storey
+  // stands above the terrain: pointing at the top of one of its floors (or other ground pieces) means
+  // that spot, not the terrain the cursor ray would reach behind it.
+  if (q && hit && hit.normalY > 0.6 && q.level === 0 && FOUNDATION_KINDS.has(q.kind) && def.minLevel === 0) return aimAt(hit.point);
   aimAt(g);
   const gh = useBuildStore.getState().ghost;
   if (r && gh?.ok && gh.level > 0 && Number.isFinite(gh.y)) {

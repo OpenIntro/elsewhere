@@ -323,8 +323,9 @@ The six town projects, in order (`PROJECTS` in `shared/src/activities.ts`; a wor
 the first three picks up the fourth when it loads; the keeper says "Every project on the list is done"
 only after all six): Lanterns for the Town Square, A weather vane for the General Store, Bunting for
 the dock, Window boxes for the Town Hall (under its two front windows; they fade with the front wall in
-the cutaway), A fire ring for the waterfront (where the Coastal Walk meets the Shore Road: a ring of
-dressed stones, two lantern posts with hanging baskets; the fire burns and the lanterns light by the
+the cutaway), A fire ring for the waterfront (on the sand behind the Boathouse, off every path and off
+every straight walk between doors, spawns and things to use, so nobody walks through the fire: a ring
+of dressed stones, two lantern posts with hanging baskets; the fire burns and the lanterns light by the
 shared lamp clock, by day it smoulders), Lanterns for the Mossy Bridge (six, on the inner rail posts).
 The last three have no colliders and stand only where building is refused, at least 1 m from every
 interactable (`shared/test/workshopProjects.test.ts`). Their triangles together, measured in the dev client (`__ELSEWHERE_WORLD__.breakdown()`): 15,802 (window boxes 5,672; fire ring 6,122 with its two lanterns and flames; bridge 4,008 with the six panes), under the 20,000 budget. Screenshots: `docs/screenshots/activities/projects-*` (each outcome by day and night, and `projects-sawhorses-stages.jpg`, the three stages of each on the Workshop sawhorses).
@@ -563,7 +564,11 @@ key light down to below the water line, grown by 2.5 m, against the camera frust
 evening and moon light, including a brute-force check that a shadow on screen is never dropped). Receiving
 shadows, fades and cuts, the cutaway and picking are unchanged. In the dev client `?shadowcull=0` turns it
 off (read every frame); `node scripts/shots-shadowcull.mjs` shoots the same view off / on / off and marks
-the pixels only the culling changes (`docs/screenshots/perf/shadowcull-*.jpg`).
+in red the pixels where "on" differs while the two "off" shots agree (`docs/screenshots/perf/shadowcull-*.jpg`:
+07:12 and noon, two rotations, widest zoom, plus the up-light screen edges at full size at the default zoom).
+Reviewed: the red is 0.4-0.5 % of the screen at the widest zoom and 1.3 % at the default zoom, all on
+animated things (fountain water, swaying tree edges, the idle player, the HUD clock); no shadow differs at
+the screen edges.
 
 | View (2,000 pieces) | build shadow-pass calls, cycle 02 → now | build camera calls | visible build triangles | whole-frame calls (not gated) |
 |---|---|---|---|---|
@@ -571,7 +576,7 @@ the pixels only the culling changes (`docs/screenshots/perf/shadowcull-*.jpg`).
 | Town Square (`?cam=town_square`) | 133 → 122 (−8 %) | 155 → 155 | 520,210 → 520,210 | 623 → 545 |
 | Island corner (`?cam=-62,-74,30`) | 35 → 22 (−37 %) | 36 → 36 | 129,228 → 129,228 | 156 → 138 |
 
-Measured with `npm run perf:baseline` on cycle 02's tree plus only this change (`docs/perf/baseline.json`);
+Measured with `npm run perf:baseline` on cycle 02's tree plus only this change (`docs/perf/baseline.json`; the cycle 03 combined QA re-writes it on the combined tree, where the Post House and other work change the scene);
 whole-frame calls also move with the keepers' routes. The brief's target (−30 % default, −20 % Town Square)
 was withdrawn by the cycle 03 orchestrator: the shadow pass already drew about the groups the camera draws
 (default 98 vs 97, Town Square 122 vs 122 solid groups), and groups in view must cast, so culling whole

@@ -10,13 +10,21 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  BUILDINGS,
+  CONFIG,
   DECKS,
   INTERACTABLES,
+  PATHS,
+  SPAWN_POINTS,
   KEEPERS,
   PROJECTS,
   buildableAt,
   buildingLocal,
+  distanceToPolyline,
+  doorPosition,
   getBuilding,
+  interiorAt,
+  isWalkable,
   keeperLine,
   rotateOffset,
   type KeeperContext,
@@ -27,11 +35,11 @@ import {
 const SITES = {
   hallWindowBoxes: { buildingId: 'town_hall', u: [-5.6, -4.3], width: 1.12 },
   fireRing: {
-    centre: { x: 9.7, z: 39.8 },
-    radius: 0.82,
+    centre: { x: -0.8, z: 44.8 },
+    radius: 0.62,
     posts: [
-      { x: 8.3, z: 39.8 },
-      { x: 9.0, z: 38.6 },
+      { x: -1.72, z: 43.88 },
+      { x: -0.46, z: 43.54 },
     ],
   },
   bridgeLanterns: { deckId: 'deck_mossy_bridge', posts: [1, 2, 3] },
@@ -55,7 +63,7 @@ function footprints(): Record<string, { pts: Vec2[] }> {
   }
   // Fire ring: the stones + the sand apron round them; each post with its crossarm (lantern 0.5 m in, basket 0.38 m out).
   const f = SITES.fireRing;
-  const ring = disc(f.centre, f.radius + 0.16);
+  const ring = disc(f.centre, f.radius + 0.08);
   const posts: Vec2[] = [];
   for (const p of f.posts) {
     const dx = f.centre.x - p.x;
@@ -124,5 +132,47 @@ describe('workshop projects', () => {
         expect(near, `${id} vs ${i.id}`).toBeGreaterThanOrEqual(1);
       }
     }
+  });
+
+  it('nobody walks through the fire: the ring is off every path and off every straight walk between doors, spawns and things to use', () => {
+    const f = SITES.fireRing;
+    const ringR = f.radius + 0.08;
+    const clear = ringR + CONFIG.movement.playerRadius;
+    // off every path's walking surface, with a player's width to spare
+    for (const p of PATHS) expect(distanceToPolyline(f.centre, p.points) - p.width / 2, p.id).toBeGreaterThanOrEqual(clear);
+    // Destinations within 40 m: building doors, spawn points, outdoor interactables, path ends and bends.
+    const near = (q: Vec2) => Math.hypot(q.x - f.centre.x, q.z - f.centre.z) < 40;
+    const spots: { id: string; p: Vec2 }[] = [
+      ...BUILDINGS.map((b) => ({ id: `door:${b.id}`, p: doorPosition(b) })),
+      ...SPAWN_POINTS.map((s, i) => ({ id: `spawn:${i}`, p: s.position })),
+      ...INTERACTABLES.filter((i) => !interiorAt(i.position)).map((i) => ({ id: i.id, p: i.position })),
+      ...PATHS.flatMap((p) => p.points.map((q, k) => ({ id: `${p.id}#${k}`, p: q }))),
+    ].filter((s) => near(s.p));
+    expect(spots.length).toBeGreaterThan(15);
+    // Every straight walk between two of them that a player can actually take (walkable all the way, outdoors)
+    // keeps the ring at least a player's radius away. (Click/tap-to-move takes the straight line when it is free.)
+    const step = 0.25;
+    let walks = 0;
+    const through: string[] = [];
+    for (let i = 0; i < spots.length; i++)
+      for (let j = i + 1; j < spots.length; j++) {
+        const a = spots[i]!.p;
+        const b = spots[j]!.p;
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        if (len < 0.5 || len > 40) continue;
+        const n = Math.ceil(len / step);
+        let free = true;
+        let closest = Infinity;
+        for (let k = 1; k < n && free; k++) {
+          const q = { x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n };
+          if (!isWalkable(q) || interiorAt(q)) free = false;
+          closest = Math.min(closest, Math.hypot(q.x - f.centre.x, q.z - f.centre.z));
+        }
+        if (!free) continue;
+        walks++;
+        if (closest < ringR) through.push(`${spots[i]!.id} -> ${spots[j]!.id}`);
+      }
+    expect(walks).toBeGreaterThan(50);
+    expect(through).toEqual([]);
   });
 });

@@ -353,7 +353,7 @@ export const PROJECTS: readonly ProjectDef[] = [
   { id: 'store_vane', name: 'A weather vane for the General Store', outcome: 'A copper weather vane on the General Store roof', stageNames: ['Arrow forged', 'Letters cut', 'Vane raised'] },
   { id: 'dock_bunting', name: 'Bunting for the dock', outcome: 'Strings of flags along the dock', stageNames: ['Cloth dyed', 'Flags stitched', 'Bunting hung'] },
   { id: 'hall_windowboxes', name: 'Window boxes for the Town Hall', outcome: 'Flowering window boxes under the Town Hall’s front windows', stageNames: ['Boxes joined', 'Soil sieved', 'Flowers planted'] },
-  { id: 'waterfront_firering', name: 'A fire ring for the waterfront', outcome: 'A stone fire ring with lantern posts and hanging planters where the Coastal Walk meets the Shore Road', stageNames: ['Stones dressed', 'Posts turned', 'Fire laid'] },
+  { id: 'waterfront_firering', name: 'A fire ring for the waterfront', outcome: 'A stone fire ring with lantern posts and hanging planters on the sand behind the Boathouse', stageNames: ['Stones dressed', 'Posts turned', 'Fire laid'] },
   { id: 'bridge_lanterns', name: 'Lanterns for the Mossy Bridge', outcome: 'Lanterns along the rails of the Mossy Bridge', stageNames: ['Brackets forged', 'Panes cut', 'Lanterns hung'] },
 ];
 export function getProject(id: string): ProjectDef | undefined {

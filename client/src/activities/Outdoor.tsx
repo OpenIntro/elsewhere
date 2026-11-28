@@ -194,7 +194,8 @@ function DockBunting() {
 // ---------------------------------------------------------------------------
 // Projects 4-6: window boxes on the Town Hall, a fire ring on the waterfront,
 // lanterns on the Mossy Bridge. No colliders: everything sits on a facade,
-// a path shoulder or the bridge rails, where building is refused; nothing
+// the sand behind the Boathouse (off every path and walk line) or the bridge
+// rails, where building is refused; nothing
 // seat-shaped and nothing knee-high in the walking line (the planters hang).
 // The same numbers are frozen in shared/test/workshopProjects.test.ts, which
 // checks each footprint against buildableAt and the interactables.
@@ -203,14 +204,17 @@ function DockBunting() {
 export const PROJECT_SITES = {
   /** Under the two front windows of the Town Hall (walk-in hall: `win(… 'front', u, y0 + 0.9 …)`). */
   hallWindowBoxes: { buildingId: 'town_hall', u: [-5.6, -4.3] as const, width: 1.12, sill: 0.9 },
-  /** In the corner where the Coastal Walk meets the Shore Road, on the path shoulders. */
+  /**
+   * On the sand behind the Boathouse, between its back wall and the Smooth Pebble: off every path and
+   * off every straight walk between doors, spawns and things to use (checked in the shared test).
+   */
   fireRing: {
-    centre: { x: 9.7, z: 39.8 },
-    /** Outer radius of the stones. */
-    radius: 0.82,
+    centre: { x: -0.8, z: 44.8 },
+    /** Outer radius of the stones (the sand apron reaches 0.06 m further). */
+    radius: 0.62,
     posts: [
-      { x: 8.3, z: 39.8 },
-      { x: 9.0, z: 38.6 },
+      { x: -1.72, z: 43.88 },
+      { x: -0.46, z: 43.54 },
     ] as const,
   },
   /** On top of the inner rail posts (k = 1..3 of 0..4) on both sides of the Mossy Bridge. */
@@ -381,13 +385,13 @@ export function fireRingGeometry(): Map<string, BufferGeometry> {
   B.at(T(c.x, gy, c.z), () => {
     // a shallow hearth of packed ash and sand, then a ring of dressed stones
     B.add('solid', cyl(s.radius - 0.12, s.radius - 0.08, 0.05, 18), '#4b4440', T(0, 0.0, 0), { ao: false });
-    B.add('solid', cyl(s.radius + 0.12, s.radius + 0.16, 0.03, 20), '#c9b998', T(0, -0.005, 0), { ao: false });
-    const n = 13;
+    B.add('solid', cyl(s.radius + 0.03, s.radius + 0.06, 0.03, 20), '#c9b998', T(0, -0.005, 0), { ao: false });
+    const n = 10;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + B.random() * 0.08;
       const r = s.radius - 0.13;
       const tone = mix(P.stoneMid, P.stoneDark, B.random() * 0.7);
-      B.add('solid', rbox(0.3 + B.random() * 0.06, 0.15 + B.random() * 0.05, 0.22, 0.07, 1), tone, T(Math.sin(a) * r, 0.07, Math.cos(a) * r, a, (B.random() - 0.5) * 0.12, (B.random() - 0.5) * 0.1), { jitter: 0.06 });
+      B.add('solid', rbox(0.26 + B.random() * 0.05, 0.15 + B.random() * 0.05, 0.2, 0.07, 1), tone, T(Math.sin(a) * r, 0.07, Math.cos(a) * r, a, (B.random() - 0.5) * 0.12, (B.random() - 0.5) * 0.1), { jitter: 0.06 });
     }
     // charred logs in a teepee + two laid across, embers at the foot
     for (let i = 0; i < 5; i++) {

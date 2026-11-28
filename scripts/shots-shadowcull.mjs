@@ -201,8 +201,9 @@ async function shots(browser, { time, rot, zoom = ZOOM, expect }) {
 
 /**
  * Before | after | differing pixels, as one JPEG composed in a page. Red: the after shot differs from the
- * before shot where the two before shots (taken before and after it) agree, i.e. a change that only the
- * culling can explain; amber: the scene moved between the before shots (ignored). `edges` adds full-size crops
+ * before shot where the two before shots (taken before and after it) agree: the culling, or motion that
+ * came back to where it was (fountain water, swaying tree edges, idle animation, the HUD clock), so red is
+ * to be looked at, not counted as a defect; amber: the scene moved between the before shots (ignored). `edges` adds full-size crops
  * of the right and bottom screen strips (the up-light edges at 07:12, rotation 0), before above after.
  * Returns the share of red pixels, of amber pixels and the red pixel count.
  */

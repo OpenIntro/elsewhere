@@ -1,0 +1,98 @@
+[
+  {
+    "time": 0.3,
+    "rot": 0,
+    "zoom": 24,
+    "name": "shadowcull-t0.3-r0",
+    "shadowBefore": 202,
+    "shadowAfter": 154,
+    "shadowAgain": 202,
+    "culled": 50,
+    "cullOn": [
+      false,
+      true,
+      false
+    ],
+    "redPixels": 5842,
+    "redShare": 0.004508,
+    "motionShare": 0.01245,
+    "errors": []
+  },
+  {
+    "time": 0.3,
+    "rot": 1,
+    "zoom": 24,
+    "name": "shadowcull-t0.3-r1",
+    "shadowBefore": 202,
+    "shadowAfter": 156,
+    "shadowAgain": 202,
+    "culled": 48,
+    "cullOn": [
+      false,
+      true,
+      false
+    ],
+    "redPixels": 6359,
+    "redShare": 0.004907,
+    "motionShare": 0.01506,
+    "errors": []
+  },
+  {
+    "time": 0.5,
+    "rot": 0,
+    "zoom": 24,
+    "name": "shadowcull-t0.5-r0",
+    "shadowBefore": 176,
+    "shadowAfter": 137,
+    "shadowAgain": 176,
+    "culled": 63,
+    "cullOn": [
+      false,
+      true,
+      false
+    ],
+    "redPixels": 6115,
+    "redShare": 0.004718,
+    "motionShare": 0.01362,
+    "errors": []
+  },
+  {
+    "time": 0.5,
+    "rot": 1,
+    "zoom": 24,
+    "name": "shadowcull-t0.5-r1",
+    "shadowBefore": 181,
+    "shadowAfter": 160,
+    "shadowAgain": 181,
+    "culled": 43,
+    "cullOn": [
+      false,
+      true,
+      false
+    ],
+    "redPixels": 4999,
+    "redShare": 0.003857,
+    "motionShare": 0.01351,
+    "errors": []
+  },
+  {
+    "time": 0.3,
+    "rot": 0,
+    "zoom": 70,
+    "name": "shadowcull-edge-t0.3-z70",
+    "edges": true,
+    "shadowBefore": 142,
+    "shadowAfter": 102,
+    "shadowAgain": 142,
+    "culled": 99,
+    "cullOn": [
+      false,
+      true,
+      false
+    ],
+    "redPixels": 16817,
+    "redShare": 0.012976,
+    "motionShare": 0.01354,
+    "errors": []
+  }
+]
