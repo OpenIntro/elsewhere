@@ -229,11 +229,21 @@ try {
       await rotateTo(a, item.rot ?? 0, { key: built.length % 2 === 0 });
       if (item.text) await a.fill('[data-testid=build-sign-text]', item.text);
       let y;
+      let aim;
       if (item.top) {
         const walls = (await buildState(a)).pieces.filter((p) => p.level === 0 && PIECES[p.kind].structural);
         y = Math.max(...walls.map((p) => p.y)) + CONFIG.building.storeyHeight;
+      } else if (PIECES[item.kind].structural && item.kind !== 'floor') {
+        // Walls go on the hut's floor: point at its boards just inside the edge, as a player does. Since
+        // cycle 03 this gently sloping site is propped level (~0.2-0.7 m above the lowest ground), so
+        // the old aim — the bare ground under the wall line — met the boards half a metre off.
+        const floors = (await buildState(a)).pieces.filter((p) => p.kind === 'floor' && p.level === 0);
+        if (floors.length) {
+          y = Math.max(...floors.map((p) => p.y)) + PIECES.floor.h;
+          aim = { x: item.x + Math.sign(SITE.x - item.x) * 0.3, z: item.z + Math.sign(SITE.z - item.z) * 0.3 };
+        }
       }
-      const p = await placeHere(a, item.x, item.z, y, item.level !== undefined ? { level: item.level } : {});
+      const p = await placeHere(a, item.x, item.z, y, { ...(item.level !== undefined ? { level: item.level } : {}), ...(aim ? { aim } : {}) });
       assert(p.kind === item.kind && p.x === item.x && p.z === item.z && p.rot === (item.rot ?? 0) && p.level === (item.level ?? 0), `placed ${JSON.stringify(p)} for ${JSON.stringify(item)}`);
       if (item.kind === 'lamp') lampId = p.id;
       built.push(p);

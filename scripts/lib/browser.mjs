@@ -5,7 +5,7 @@
  * aiming by hover or tap, Place / Rotate buttons). Every action is a real input
  * in a real page; nothing here talks to the server directly.
  */
-import { CONFIG, isWalkable } from '@elsewhere/shared';
+import { CONFIG, PIECES, isWalkable } from '@elsewhere/shared';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const snap = (page) => page.evaluate(() => window.__ELSEWHERE__?.snapshot() ?? null);
@@ -323,7 +323,26 @@ export async function rotateTo(page, rot, { key = false } = {}) {
  * Aim the ghost at world (x, z) — hover (mouse) or tap (touch) the screen
  * point of (x, y, z) — and wait until the ghost sits on that grid cell.
  */
+/**
+ * Where a player points for a piece at (x, z) when the caller gives no height: the boards of a
+ * ground-storey floor there (since cycle 03 a house on sloping ground stands propped level, up to
+ * 1.5 m above the ground: the bare ground under its boards is not what anyone points at), else the
+ * ground. A point on a floor's edge (a wall line) is aimed 0.3 m inside the boards.
+ */
+export async function boardsAim(page, x, z, aim) {
+  const ax = aim?.x ?? x;
+  const az = aim?.z ?? z;
+  const floors = ((await buildState(page))?.pieces ?? []).filter((p) => p.kind === 'floor' && p.level === 0 && Math.abs(p.x - ax) <= 1 + 1e-6 && Math.abs(p.z - az) <= 1 + 1e-6);
+  if (!floors.length) return { y: undefined, aim };
+  const f = floors[0];
+  const edge = (d) => Math.abs(Math.abs(d) - 1) < 0.05;
+  const inX = edge(ax - f.x) ? ax + Math.sign(f.x - ax) * 0.3 : ax;
+  const inZ = edge(az - f.z) ? az + Math.sign(f.z - az) * 0.3 : az;
+  return { y: Math.max(...floors.map((p) => p.y)) + PIECES.floor.h, aim: inX !== ax || inZ !== az || aim ? { x: inX, z: inZ } : undefined };
+}
+
 export async function aimGhost(page, x, z, y, { level, aim } = {}) {
+  if (y === undefined && !(level > 0)) ({ y, aim } = await boardsAim(page, x, z, aim));
   await cameraSettled(page);
   const p = await screenOf(page, aim?.x ?? x, aim?.z ?? z, y);
   if (page.__touch) await page.touchscreen.tap(p.x, p.y);
@@ -337,6 +356,7 @@ export async function aimGhost(page, x, z, y, { level, aim } = {}) {
  * debug section lists it) once the server has confirmed it.
  */
 export async function placeHere(page, x, z, y, { level, aim } = {}) {
+  if (y === undefined && !(level > 0)) ({ y, aim } = await boardsAim(page, x, z, aim));
   const s0 = await aimGhost(page, x, z, y, { level, aim });
   assert(s0.build.ghost.ok, `ghost refused at (${x}, ${z}): ${s0.build.ghost.message}`);
   const before = new Set(s0.build.pieces.map((p) => p.id));
