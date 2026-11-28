@@ -66,13 +66,19 @@ const G = { x: grove.near.reduce((s, n) => s + n.position.x, 0) / grove.near.len
 }
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-async function shoot(view, name, cam) {
+async function shoot(view, name, cam, need = null) {
   const ctx = await browser.newContext(view === 'phone' ? { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } } : { viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${name}: pageerror ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`${name}: ${m.text()}`));
   await page.goto(`${dev}/?autojoin=1&time=0.45&quality=${view === 'phone' ? 'medium' : 'high'}&cam=${cam.join(',')}`);
-  await waitSnap(page, (s) => s.local?.ready && s.build?.synced && s.build.count > 0, 'joined', 120_000);
+  const joined = await waitSnap(page, (s) => s.local?.ready && s.build?.synced && s.build.count > 0, 'joined', 120_000);
+  // The e2e:terrain hut is only there when the data dir has it: without it the view is empty ground.
+  if (need && !joined.build.pieces.some((p) => Math.abs(p.x - need.x) <= 1.5 && Math.abs(p.z - need.z) <= 1.5)) {
+    console.log(`[skip] ${name}: no pieces at (${need.x}, ${need.z}) in this data dir (run e2e:terrain with TERRAIN_DATA_DIR first)`);
+    await ctx.close();
+    return;
+  }
   await page.addStyleTag({ content: '.hud > * { visibility: hidden !important; }' });
   await sleep(5000);
   await page.screenshot({ path: `${outDir}/${name}.jpg`, type: 'jpeg', quality: 82 });
@@ -83,7 +89,7 @@ try {
   for (const view of ['desktop', 'phone']) {
     const z = view === 'desktop' ? 1 : 0.62;
     await shoot(view, `slope-house-propped-${view}`, [HOUSE.x - 1.2, HOUSE.z - 0.8, 86 * z, Math.PI / 4]);
-    await shoot(view, `slope-hut-propped-${view}`, [HUT.x - 0.8, HUT.z - 0.6, 110 * z, Math.PI / 4]);
+    await shoot(view, `slope-hut-propped-${view}`, [HUT.x - 0.8, HUT.z - 0.6, 110 * z, Math.PI / 4], HUT);
     await shoot(view, `cleared-grove-${view}`, [G.x - 1, G.z - 1, 52 * z, Math.PI / 4]);
   }
 } finally {
