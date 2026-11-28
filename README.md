@@ -309,13 +309,23 @@ action or clearly the world itself (keepers, a kettle coming to the boil, a hear
 | Town Hall | Town poll: one question per world-day, one vote per profile, real tallies ("no votes yet") | tallies | yes (`poll_votes`); the result goes to World Memory + Gazette when the period ends (only if anyone voted) |
 | Town Hall | Lectern | spotlight; chat carries through the hall | — |
 | Workshop | Keeper **Bram** (tinkerer), 07:00–19:00 | as above | — |
-| Workshop | Town project (lumber rack / anvil / kiln): each stage needs N pieces of work by M different players; 3 a day per player | the project on the sawhorses, stage by stage | yes; finished projects change the island for good: lanterns across the Town Square → a weather vane on the General Store → bunting along the dock |
+| Workshop | Town project (lumber rack / anvil / kiln): each stage needs N pieces of work by M different players; 3 a day per player | the project on the sawhorses, stage by stage | yes; finished projects change the island for good: lanterns across the Town Square → a weather vane on the General Store → bunting along the dock → window boxes on the Town Hall → a fire ring with lantern posts on the waterfront → lanterns on the Mossy Bridge |
 | House 1 & 2 | Light the hearth (burns 20 min; fire, window glow at night, chimney smoke) | lit / burning down | yes |
 | House 1 & 2 | Put the kettle on (boils, whistles, steams) | kettle state | no |
 | House 1 & 2 | Guest book (≤120 chars, filtered, once per player per day per book, owner removal, reportable) | the book | yes |
 | Boathouse | Mend the nets (one section per player per day; a full net is recorded) | mended sections | yes |
 | Boathouse | Tide log (like a guest book) | the log | yes |
 | Everywhere | Presence: real players inside each building, on the door prompt and the map (0 shown as "nobody inside") | counts | — |
+
+The six town projects, in order (`PROJECTS` in `shared/src/activities.ts`; a world that had finished
+the first three picks up the fourth when it loads; the keeper says "Every project on the list is done"
+only after all six): Lanterns for the Town Square, A weather vane for the General Store, Bunting for
+the dock, Window boxes for the Town Hall (under its two front windows; they fade with the front wall in
+the cutaway), A fire ring for the waterfront (where the Coastal Walk meets the Shore Road: a ring of
+dressed stones, two lantern posts with hanging baskets; the fire burns and the lanterns light by the
+shared lamp clock, by day it smoulders), Lanterns for the Mossy Bridge (six, on the inner rail posts).
+The last three have no colliders and stand only where building is refused, at least 1 m from every
+interactable (`shared/test/workshopProjects.test.ts`). Their triangles together: TRIS_NOTE.
 
 Ambient world behaviour: espresso steam while the barista works, steam over cups in hand,
 flickering hearths, wall clocks showing the world time, OPEN / CLOSED signs and keepers on duty by

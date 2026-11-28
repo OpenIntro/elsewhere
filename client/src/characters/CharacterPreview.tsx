@@ -10,6 +10,7 @@ import { CanvasTexture, PCFSoftShadowMap, type Group, type OrthographicCamera, t
 import type { AnimState, Appearance, ItemId } from '@elsewhere/shared';
 import { Character } from './Character.js';
 import { getCharacter } from './cache.js';
+import { gfxProfile } from '../game/gfxProfile.js';
 
 export interface CharacterPreviewProps {
   appearance: Appearance;
@@ -131,7 +132,8 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
       onPointerUp={onUp}
       onPointerCancel={onUp}
     >
-      <Canvas shadows={{ type: PCFSoftShadowMap }} camera={{ position: [0, 1.2, 4.2], fov: 30 }} dpr={[1, 2]} gl={{ alpha: true, antialias: true }} style={{ position: 'absolute', inset: 0 }}>
+      {/* ?gfx=test (headless suites): no shadow map, no MSAA, low pixel ratio; the drag / yaw logic is the same. */}
+      <Canvas shadows={gfxProfile ? false : { type: PCFSoftShadowMap }} camera={{ position: [0, 1.2, 4.2], fov: 30 }} dpr={gfxProfile ? gfxProfile.pixelRatio : [1, 2]} gl={{ alpha: true, antialias: !gfxProfile }} style={{ position: 'absolute', inset: 0 }}>
         <Framing height={height} />
         <hemisphereLight args={['#fff4e6', '#6b5a4c', 0.75]} />
         {/* key: warm, high, front-left */}

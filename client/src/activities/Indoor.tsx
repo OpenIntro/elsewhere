@@ -54,7 +54,7 @@ import { runtime } from '../state/runtime.js';
 import { slotFade, isHiddenIndoors, type CutPart } from '../world/cutawayRuntime.js';
 import { makeBillboards } from '../world/billboard.js';
 import { env } from '../world/env.js';
-import { box, cone, cyl, GeoBuilder, rbox, T } from '../world/geom.js';
+import { box, cone, cyl, GeoBuilder, rbox, sphere, T, torus } from '../world/geom.js';
 import { additiveMaterial, glazedMaterial, solidMaterial } from '../world/materials.js';
 import { innerFace } from '../world/arch/walkin.js';
 import { boardEntries, netsData, pollData, projectData, useActivity, visibleEntries } from './model.js';
@@ -447,6 +447,71 @@ function projectGeometry(projectId: string, stage: number) {
       const n = stage >= 2 ? 9 : stage >= 1 ? 5 : 0;
       for (let k = 0; k < n; k++) B.add('solid', cone(0.08, 0.14, 3), cols[k % cols.length]!, T(-0.7 + k * 0.17, 0.05, 0.1 * ((k % 2) - 0.5), 0, Math.PI / 2), { ao: false });
       for (let k = 0; k < 3; k++) B.add('solid', cyl(0.07, 0.07, 0.12 + k * 0.01, 12), cols[k]!, T(0.55, 0.08, -0.15 + k * 0.15, 0, Math.PI / 2));
+    } else if (projectId === 'hall_windowboxes') {
+      // 0: boards cut and stacked, one box half-joined · 1: two boxes joined and painted · 2: soil sieved into them, seedlings waiting
+      const plum = '#6a5a6e';
+      for (let k = 0; k < (stage >= 1 ? 2 : 1); k++) {
+        const x = -0.45 + k * 0.62;
+        const painted = stage >= 1;
+        const c = painted ? plum : '#b98f66';
+        B.add('solid', rbox(0.52, 0.03, 0.2, 0.01), c, T(x, 0.035, 0));
+        for (const sz of [-1, 1]) B.add('solid', rbox(0.52, 0.14, 0.03, 0.01), c, T(x, 0.1, sz * 0.1));
+        for (const sx of [-1, 1]) if (painted || sx < 0) B.add('solid', rbox(0.03, 0.14, 0.2, 0.01), c, T(x + sx * 0.25, 0.1, 0));
+        if (painted) B.add('solid', rbox(0.56, 0.02, 0.24, 0.008), '#b7a9b4', T(x, 0.175, 0));
+        if (stage >= 2) B.add('solid', rbox(0.46, 0.03, 0.16, 0.01), '#6a5341', T(x, 0.15, 0), { ao: false });
+      }
+      if (stage === 0) {
+        for (let k = 0; k < 4; k++) B.add('solid', rbox(0.52, 0.025, 0.12, 0.008), '#c29a70', T(0.35, 0.05 + k * 0.028, -0.05 + (k % 2) * 0.03, (k % 2) * 0.08));
+        B.add('solid', box(0.02, 0.1, 0.02), P_BRASS, T(-0.1, 0.07, 0.18)); // a few brass screws in a tin
+        B.add('solid', cyl(0.05, 0.05, 0.06, 10), '#8a8f94', T(-0.1, 0.05, 0.2));
+      }
+      if (stage >= 2) {
+        // the sieve and a tray of seedlings
+        B.add('solid', torus(0.13, 0.018, 6, 16), '#93704f', T(0.72, 0.06, 0.05, 0, Math.PI / 2));
+        B.add('solid', cyl(0.12, 0.12, 0.01, 14), '#6a5341', T(0.72, 0.05, 0.05), { ao: false });
+        for (let k = 0; k < 6; k++) B.add('solid', sphere(0.035, 6, 4), k % 2 ? '#7c9a52' : '#e7a0a6', T(0.55 + (k % 3) * 0.1, 0.07, -0.22 + Math.floor(k / 3) * 0.09), { ao: false });
+      } else if (stage >= 1) B.add('solid', torus(0.13, 0.018, 6, 16), '#93704f', T(0.72, 0.03, 0.05, 0, Math.PI / 2));
+    } else if (projectId === 'waterfront_firering') {
+      // 0: rough stones from the shore · 1: stones dressed into curved blocks · 2: posts turned (lantern arms laid by)
+      const n = stage >= 1 ? 7 : 4;
+      for (let k = 0; k < n; k++) {
+        const a = -0.9 + (k / 6) * 1.8;
+        const x = Math.sin(a) * 0.55;
+        const z = Math.cos(a) * 0.2 - 0.06;
+        if (stage >= 1) B.add('solid', rbox(0.17, 0.09, 0.12, 0.035), k % 2 ? '#b3a893' : '#a39883', T(x, 0.07, z, a));
+        else B.add('solid', sphere(0.08 + (k % 2) * 0.02, 7, 5), '#a39883', T(-0.5 + k * 0.2, 0.08, -0.08, k, 0, 0, 1.2, 0.75, 1));
+      }
+      if (stage === 0) {
+        B.add('solid', box(0.03, 0.03, 0.22), '#6b6e72', T(0.55, 0.05, 0.12, 0.5)); // a chisel
+        B.add('solid', rbox(0.1, 0.07, 0.07, 0.02), '#5e4636', T(0.62, 0.06, 0.02, 0.3)); // and a mallet
+      }
+      if (stage >= 2) {
+        for (const z of [0.16, 0.25]) {
+          B.add('solid', cyl(0.035, 0.04, 1.3, 8), '#5e4636', T(0, 0.07, z, 0, 0, Math.PI / 2));
+          for (const x of [-0.4, 0.1, 0.45]) B.add('solid', cyl(0.042, 0.042, 0.03, 8), '#4a382c', T(x, 0.07, z, 0, 0, Math.PI / 2));
+        }
+        B.add('solid', box(0.06, 0.04, 0.5), '#5e4636', T(0.68, 0.04, -0.02, 0.2));
+      }
+    } else if (projectId === 'bridge_lanterns') {
+      // 0: iron bar stock, one bracket bent · 1: six collars forged · 2: panes cut, the first lanterns assembled
+      for (let k = 0; k < 3; k++) B.add('solid', box(0.6, 0.025, 0.025), '#45474b', T(0.35, 0.04 + k * 0.026, -0.2 + k * 0.02));
+      const forged = stage >= 1 ? 6 : 1;
+      for (let k = 0; k < forged; k++) {
+        const x = -0.72 + (k % 3) * 0.2;
+        const z = -0.08 + Math.floor(k / 3) * 0.2;
+        B.add('solid', cyl(0.06, 0.075, 0.06, 8), '#45474b', T(x, 0.06, z));
+        B.add('solid', torus(0.055, 0.01, 4, 8, Math.PI), '#45474b', T(x, 0.1, z));
+      }
+      if (stage >= 2) {
+        for (let k = 0; k < 4; k++) B.add('glazed', box(0.12, 0.17, 0.008), '#d9e6e2', T(-0.05 + k * 0.03, 0.12, 0.12 + k * 0.01, 0, -0.25), { ao: false });
+        for (let k = 0; k < 2; k++) {
+          const x = 0.2 + k * 0.28;
+          B.add('solid', rbox(0.2, 0.03, 0.2, 0.01), '#45474b', T(x, 0.05, 0.12));
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.add('solid', box(0.02, 0.24, 0.02), '#45474b', T(x + sx * 0.08, 0.18, 0.12 + sz * 0.08));
+          B.add('solid', cone(0.16, 0.13, 4), '#45474b', T(x, 0.36, 0.12, Math.PI / 4));
+          B.add('glazed', box(0.15, 0.22, 0.15), '#f0d9a6', T(x, 0.18, 0.12), { ao: false });
+        }
+      }
     }
   });
   return B.build();
