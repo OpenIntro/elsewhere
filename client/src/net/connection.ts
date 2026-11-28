@@ -241,13 +241,22 @@ export class NetClient {
     }
   }
 
-  /** Retry a pending fresh rejoin right now (network came back / tab visible). */
+  /**
+   * Retry a pending fresh rejoin right now (server answered the health probe / network came back /
+   * tab visible). It joins at once: re-scheduling it with the backoff delay instead (as this used to)
+   * never joined while the server was up — the 2 s+ timer was replaced by the next 1 s probe's success,
+   * over and over, so a restart longer than ~1.5 s left clients "reconnecting" for good unless a slow
+   * frame happened to delay the probe (headless test clients at 2 fps hid it).
+   */
   private rejoinNow(): void {
     if (!this.rejoinTimer) return;
     clearTimeout(this.rejoinTimer);
     this.rejoinTimer = null;
-    this.rejoinAttempt = Math.max(0, this.rejoinAttempt - 1);
-    this.scheduleRejoin();
+    if (this.room || this.intentionalLeave || this.connecting) return;
+    // A failed attempt schedules the next one (doConnect → scheduleRejoin) with the backoff as before.
+    this.connecting = this.doConnect(true).finally(() => {
+      this.connecting = null;
+    });
   }
 
   private installGlobalListeners(): void {

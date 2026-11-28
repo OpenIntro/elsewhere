@@ -256,6 +256,59 @@ combined 21:04); through `e2e:all` 125 min 50 s. Check-name lists per suite are 
 On a quiet 4-core machine (cycle 01 QA, ten suites incl. roofs, built-interiors, phone and camera) one
 `e2e:all` pass takes 131-139 min.
 
+### Test render profile and timings
+
+Headless Chromium has no GPU here: WebGL is rasterised by SwiftShader on **one thread per browser
+process** (`swsf-queue` sits at 100% while the other cores idle), and every suite drives two real
+clients, so a suite's wall-clock follows the frame time (the in-app meter read p50 430-540 ms before).
+Every suite therefore launches Chromium through `scripts/lib/gfx.mjs`:
+
+- **One browser process per client** (`E2E_BROWSERS=split`, the default): the two clients' frames
+  render in parallel instead of taking turns. Contexts were already isolated (storage, viewport,
+  touch); `E2E_BROWSERS=shared` puts them back in one browser.
+- **`?gfx=test`** (`E2E_GFX=test`, the default) on every game page the suite opens
+  (`client/src/game/gfxProfile.ts`): no shadow-map pass, no MSAA, no vignette overlay, the game canvas
+  and the character preview drawn at a 0.25 pixel ratio (`&gfxScale=0.5` picks another, 0.25-2). It is
+  cosmetic only: the graphics setting, scene content (every mesh and instance, decoration density,
+  terrain resolution, lamp lights), CSS layout and viewport, input, picking, camera and cutaway / fade
+  state are what the player's setting gives; `snapshot().gfx` reports what the renderer runs with.
+  Without the parameter nothing changes for players. `E2E_GFX=full` runs the pages exactly as players
+  get them; a suite whose screenshots go into `docs/` (acceptance, combined, phone, camera and homes
+  standalone, or any `*_SHOTS` under `docs/`) runs full quality unless `E2E_GFX` says otherwise.
+- No exemptions were needed among the `e2e:all` checks: none reads pixels. The built-interiors
+  draw-call check and the roofs triangle count read `snapshot().buildRender` (the build layer's
+  non-empty instanced meshes and their geometry, independent of shadows and resolution), and the phone
+  layout checks measure CSS rects at the unchanged viewport. `perf:baseline` (whole-frame calls and
+  triangles in fixed views) does not use the profile: it launches its own browser on the dev client.
+- Each result file gets `gfx` and `frames` (the frame meter's p50 / p95 per client, sampled every
+  15 s); the `e2e:all` table shows the p50 per client.
+
+`--jobs N` runs N suites at a time (each has its own port, data dir and result file; e2e:all refuses
+two suites on one port). The default stays 1: see the measurement below.
+
+| Suite | Before: time (cycle 02 QA, 7ea9bbf) | After: time (`?gfx=test`, split) | Frame p50 A / B, after (ms) |
+|---|---|---|---|
+| acceptance | 12m 09s | 3m 49s | 71 / 54 |
+| interiors | 3m 22s (3m 58s this session, p50 477 / 467) | 1m 07s | 67 / 47 |
+| activities | 16m 41s | 6m 02s * | 73 / 47 |
+| build | 11m 12s (12m 05s this session, p50 428 / 429) | 2m 54s | 87 / 46 |
+| build2 | 23m 59s | 5m 08s | 96 / 44 |
+| roofs | 22m 42s | 7m 41s | 55 / 45 |
+| combined | 14m 19s | 4m 09s | 81 / 52 |
+| built-interiors | 17m 22s | 4m 21s | 95 / 52 |
+| phone | 17m 45s | 3m 45s | 72 / 55 |
+| camera | 9m 50s | 3m 19s | 71 / 50 |
+| homes | 15m 28s | 3m 46s | 97 / 58 (C 69) |
+| **total** | **164m 49s** | **46m 01s** | |
+
+Neither column is a quiet-machine figure: the "before" times come from the cycle 02 QA runs of the
+same commit, the "after" pass ran on the same 4-core machine while other workers ran builds, vitest
+and their own browsers (load 4-8). (*) activities includes check 11's 2-minute timeout: the faster
+frames exposed a client bug (after a server restart longer than ~1.5 s the health probe kept
+re-arming the rejoin timer, so the client never rejoined; fixed in `client/src/net/connection.ts`,
+`client/test/netRejoin.test.ts`); with the fix activities takes 4m 03s-4m 06s (three runs) and check
+11 about 4 s instead of 10-13 s.
+
 ## Controls
 
 | Input | Action |
