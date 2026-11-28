@@ -57,6 +57,7 @@ import { serverNow, useGameStore } from '../state/gameStore.js';
 import { pickPieceHit, pickTargets, rayPieces, type PickTarget } from './picking.js';
 import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
+import { BuildableOverlay } from './BuildableOverlay.js';
 
 const MAT: Record<Bucket, Material> = { solid: pieceMaterial, glass: pieceGlassMaterial, glow: lampGlassMaterial };
 const _m = new Matrix4();
@@ -1005,6 +1006,7 @@ export function BuildLayer() {
       <primitive object={footprintMesh} />
       <primitive object={selection} />
       <primitive object={natureRing} />
+      <BuildableOverlay />
       {lights.map((l, i) => (
         <primitive key={i} object={l} />
       ))}

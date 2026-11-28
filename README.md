@@ -526,6 +526,16 @@ in `client/src/build/`.
 - **Anti-grief:** per-profile rate limit, per-player and per-world caps, no building within 4 m of
   pieces of someone you blocked or who blocked you, banned and build-banned players cannot build,
   only the owner removes a piece, and Unstuck is always available.
+- **Buildable land:** in build mode the ground within build range is softly tinted in 0.5 m cells —
+  green with the faint 1 m build grid where you can build, a light diagonal hatch where a bush, small
+  rock or tree must be cleared first, a flat muted terracotta where the land is protected (the rules
+  above, or ground whose relief under a 2 x 2 m reference footprint exceeds the 1.5 m foundation
+  limit). It is approximate — a piece's foundation depends on its own footprint and your house — so
+  the piece preview (ghost) has the final say. Cells under existing pieces are not tinted. One draw
+  call, rebuilt on the CPU when you move more than 1 m or pieces / cleared plants change (at most
+  every 250 ms); off outside build mode, and switchable with **Show buildable land** in the dock's
+  ··· menu (on by default, remembered per browser). `client/src/build/BuildableOverlay.tsx`;
+  `snapshot().buildOverlay`; screenshots `docs/screenshots/build/overlay-*` (`scripts/shots-overlay.mjs`).
 - **Collision:** solid ground-level pieces block movement for everyone (shared collision used by
   server validation and client prediction) and the click-to-move pathfinder; floors, rugs and steps
   never block, doorways and gates are open in the middle. Characters stand on floor boards and steps.
