@@ -12,15 +12,16 @@ import { CameraRig, LocalPlayer, PlayerSystems, TouchControls } from '../player/
 import { useSettingsStore } from '../state/settingsStore.js';
 import { RemotePlayers } from './RemotePlayers.js';
 import { WorldOverlay } from './WorldOverlay.js';
+import { gfxProfile } from './gfxProfile.js';
 
 export function GameCanvas() {
   const quality = useSettingsStore((s) => s.graphics);
   return (
     <>
       <Canvas
-        shadows={quality === 'low' ? false : { type: PCFShadowMap }}
-        dpr={quality === 'high' ? [1, 2] : [1, 1.5]}
-        gl={{ antialias: quality !== 'low', powerPreference: 'high-performance' }}
+        shadows={quality === 'low' || gfxProfile ? false : { type: PCFShadowMap }}
+        dpr={gfxProfile ? gfxProfile.pixelRatio : quality === 'high' ? [1, 2] : [1, 1.5]}
+        gl={{ antialias: quality !== 'low' && !gfxProfile, powerPreference: 'high-performance' }}
         style={{ position: 'fixed', inset: 0, touchAction: 'none' }}
       >
         <CameraRig />

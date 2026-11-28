@@ -10,6 +10,10 @@
  * map size, point-light budget, terrain resolution, decoration/particle
  * density, pixel-ratio cap and the vignette overlay (see env.ts QUALITY).
  *
+ * `?gfx=test` (production too; game/gfxProfile.ts): the headless-test render profile on top of the
+ * quality level: no shadow map, no MSAA, no vignette, a fixed low canvas pixel ratio. Scene content is
+ * unchanged. snapshot().gfx reports what the renderer actually runs with.
+ *
  * Dev-only overrides (URL params, never sent to the server):
  *   ?time=0.8  ?fountain=0..3  ?portal=1  ?runes=1  ?doors=1  ?weather=fog|haze
  *   ?quality=low|medium|high   ?cam=<location id>|island|x,z,zoom   ?inside=<building id> (force its cutaway)
@@ -21,6 +25,8 @@ import { ACESFilmicToneMapping, Vector3, type OrthographicCamera } from 'three';
 import { INTERACTABLES, timeOfDayAt } from '@elsewhere/shared';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useSettingsStore } from '../state/settingsStore.js';
+import { gfxProfile } from '../game/gfxProfile.js';
+import { registerDebugSection } from '../net/index.js';
 import { Architecture, buildWorld } from './Architecture.js';
 import { coverageReport, markRepresented } from './coverage.js';
 import { DEV_CAMERA_PRESETS, devOverrides, env, QUALITY, updateEnvironment, type DevOverrides } from './env.js';
@@ -164,8 +170,19 @@ function RendererSetup({ pixelRatioCap }: { pixelRatioCap: number }) {
     gl.toneMappingExposure = 1.0;
   }, [gl]);
   useEffect(() => {
-    setDpr(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+    setDpr(gfxProfile ? gfxProfile.pixelRatio : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
   }, [setDpr, pixelRatioCap]);
+  useEffect(() => {
+    // Read-only: what the renderer runs with (the test profile, the pixel ratio, shadows, MSAA).
+    registerDebugSection('gfx', () => ({
+      profile: gfxProfile?.profile ?? 'default',
+      quality: env.quality.level,
+      pixelRatio: gl.getPixelRatio(),
+      shadows: gl.shadowMap.enabled,
+      antialias: !!gl.getContextAttributes()?.antialias,
+      post: env.quality.post,
+    }));
+  }, [gl]);
   return null;
 }
 
@@ -174,7 +191,9 @@ export function World(_props: WorldProps) {
   useEffect(() => {
     if (devOverrides.quality && devOverrides.quality !== useSettingsStore.getState().graphics) useSettingsStore.getState().setGraphics(devOverrides.quality);
   }, []);
-  const Q = QUALITY[graphics] ?? QUALITY.medium;
+  const Q0 = QUALITY[graphics] ?? QUALITY.medium;
+  // The test profile drops only the cosmetic passes; scene content (density, terrain, lamps) stays the level's.
+  const Q = useMemo(() => (gfxProfile ? { ...Q0, shadows: false, post: false, pixelRatioCap: gfxProfile.pixelRatio } : Q0), [Q0]);
   env.quality = Q;
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
