@@ -263,7 +263,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                     setTappedPin(tappedPin === label ? null : label);
                   }}
                 >
-                  <g transform={counter}>
+                  <g transform={`${counter} scale(0.8)`}>
                     <path d={PIN_ICON} className="map__pin-halo" />
                     <path d={PIN_ICON} className="map__pin-icon" />
                   </g>
