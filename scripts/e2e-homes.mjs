@@ -40,6 +40,7 @@ import { assert, aimGhost, buildState, choosePiece, closeBuild, hopToward, openB
 import { closePanel } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { HUT, interiorScene } from './e2e-built-interiors.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -240,7 +241,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`server ${BASE}${env.CLIENT_DIST ? `; client ${env.CLIENT_DIST}` : ''}; shots ${SHOTS ?? 'none'}`);
 await server.start();
 log(`data dir ${server.dataDir}`);
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'homes' });
 const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices['Pixel 7'] });

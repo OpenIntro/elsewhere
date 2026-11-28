@@ -42,6 +42,7 @@ import { aimGhost, assert, buildState, choosePiece, hopToward, openBuild, placeH
 import { closePanel, coverage, groundUnder, hopInto, pct, rectOf, screenOfView, touchDrag, useThing } from './lib/phone.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -188,7 +189,7 @@ async function join(page) {
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`mode ${MODE}; server ${BASE}; data dir ${server.dataDir}${env.CLIENT_DIST ? `; client ${env.CLIENT_DIST}` : ''}`);
 await server.start();
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await launchBrowser(chromium, { args: [...SWIFTSHADER_ARGS, '--autoplay-policy=no-user-gesture-required'], shots: SHOTS, suite: 'phone' });
 const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices['Pixel 7'], viewport: LAND, screen: LAND });

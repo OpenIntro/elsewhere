@@ -31,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { launchBrowser } from './lib/gfx.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -269,7 +270,7 @@ async function onboard(page, label, name) {
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`data dir ${DATA_DIR}; server ${BASE}; env ${Object.entries(SERVER_ENV).filter(([k]) => !/SECRET|DATA_DIR|PORT|NODE_ENV/.test(k)).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 await startServer();
-const browser = await chromium.launch();
+const browser = await launchBrowser(chromium, { shots: SHOTS, suite: 'acceptance' });
 const LOW_GFX = `try { if (!localStorage.getItem('elsewhere.settings.v1')) localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices[PHONE] });

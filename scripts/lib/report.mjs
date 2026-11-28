@@ -49,6 +49,12 @@ export function shotsDir(value, fallback, root) {
   return path.resolve(root, v);
 }
 
+/** Extra top-level fields for this process's result file (e.g. `gfx`, `frames` from lib/gfx.mjs), read at exit. */
+const extras = new Map();
+export function addResultExtra(key, fn) {
+  extras.set(key, fn);
+}
+
 /**
  * Adapter used by every suite: `const rec = resultFile('build', () => pageErrors)`, then
  * `rec.add(name, ok, detail)` inside the suite's own record(). Writes the file named by
@@ -61,7 +67,15 @@ export function resultFile(suite, consoleErrors = () => [], file = process.env.E
     process.on('exit', (code) => {
       try {
         mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-        writeFileSync(file, `${JSON.stringify(rec.result(process.exitCode ?? code, consoleErrors() ?? []), null, 2)}\n`);
+        const out = rec.result(process.exitCode ?? code, consoleErrors() ?? []);
+        for (const [k, fn] of extras) {
+          try {
+            out[k] = fn();
+          } catch {
+            /* an extra never costs the result file */
+          }
+        }
+        writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
       } catch (err) {
         process.stderr.write(`[${suite}] could not write ${file}: ${err?.message ?? err}\n`);
       }
@@ -92,11 +106,19 @@ export function summaryRow({ suite, run = 1, exitCode, ms, result }) {
     ms,
     failed: checks.filter((c) => !c.ok).map((c) => c.name),
     note: result ? '' : 'no result file (suite crashed or was killed)',
+    ...(result?.gfx ? { gfx: result.gfx.profile } : {}),
+    ...(Array.isArray(result?.frames) && result.frames.length ? { frames: result.frames.map((f) => ({ client: f.client, p50Ms: f.p50Ms, p95Ms: f.p95Ms })) } : {}),
   };
 }
 
+/** "A 120 / B 135" from a row's frames (median frame-meter p50 per client), '-' if none. */
+export function framesCell(frames) {
+  const xs = (frames ?? []).filter((f) => Number.isFinite(f.p50Ms));
+  return xs.length ? xs.map((f) => `${f.client} ${Math.round(f.p50Ms)}`).join(' / ') : '-';
+}
+
 /** Merge the rows of one or more runs into the summary.json shape. */
-export function mergeSummary(rows, { startedAt, finishedAt, argv = [] } = {}) {
+export function mergeSummary(rows, { startedAt, finishedAt, argv = [], jobs = 1, wallMs = null } = {}) {
   const runs = new Map();
   for (const r of rows) {
     if (!runs.has(r.run)) runs.set(r.run, []);
@@ -110,7 +132,9 @@ export function mergeSummary(rows, { startedAt, finishedAt, argv = [] } = {}) {
     startedAt,
     finishedAt,
     argv,
+    jobs,
     totalMs: rows.reduce((s, r) => s + (r.ms ?? 0), 0),
+    ...(wallMs != null ? { wallMs } : {}),
     runs: perRun,
   };
 }
@@ -121,21 +145,26 @@ export function fmtMs(ms) {
   return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
 }
 
-/** Plain-text table: suite, checks passed/total, time, status. */
+/**
+ * Plain-text table: suite, checks passed/total, time, status; plus the render profile and the frame
+ * meter's p50 per client (ms) when the result files carry them (scripts/lib/gfx.mjs).
+ */
 export function formatSummary(summary) {
   const lines = [];
   const multi = summary.runs.length > 1;
-  const head = [...(multi ? ['run'] : []), 'suite', 'checks', 'time', 'result'];
+  const withFrames = summary.runs.some((run) => run.suites.some((r) => r.frames || r.gfx));
+  const head = [...(multi ? ['run'] : []), 'suite', 'checks', 'time', ...(withFrames ? ['gfx', 'frame p50 ms'] : []), 'result'];
   const body = [];
   for (const run of summary.runs) {
-    for (const r of run.suites) body.push([...(multi ? [String(run.run)] : []), r.suite, `${r.passed}/${r.total}`, fmtMs(r.ms), r.ok ? 'PASS' : `FAIL${r.exitCode != null ? ` (exit ${r.exitCode})` : ''}`]);
-    if (multi) body.push(['', `run ${run.run} total`, '', fmtMs(run.ms), run.ok ? 'PASS' : 'FAIL']);
+    for (const r of run.suites) body.push([...(multi ? [String(run.run)] : []), r.suite, `${r.passed}/${r.total}`, fmtMs(r.ms), ...(withFrames ? [r.gfx ?? '-', framesCell(r.frames)] : []), r.ok ? 'PASS' : `FAIL${r.exitCode != null ? ` (exit ${r.exitCode})` : ''}`]);
+    if (multi) body.push(['', `run ${run.run} total`, '', fmtMs(run.ms), ...(withFrames ? ['', ''] : []), run.ok ? 'PASS' : 'FAIL']);
   }
   const w = head.map((h, i) => Math.max(h.length, ...body.map((row) => row[i].length)));
   const fmt = (row) => row.map((c, i) => c.padEnd(w[i])).join('  ').trimEnd();
   lines.push(fmt(head), w.map((n) => '-'.repeat(n)).join('  '));
   for (const row of body) lines.push(fmt(row));
-  lines.push('', `total wall-clock ${fmtMs(summary.totalMs)}; ${summary.ok ? 'all passed' : 'FAILED'}`);
+  const wall = summary.wallMs != null && summary.wallMs !== summary.totalMs ? `total wall-clock ${fmtMs(summary.wallMs)} (suite time ${fmtMs(summary.totalMs)}, ${summary.jobs} at a time)` : `total wall-clock ${fmtMs(summary.totalMs)}`;
+  lines.push('', `${wall}; ${summary.ok ? 'all passed' : 'FAILED'}`);
   for (const run of summary.runs)
     for (const r of run.suites) {
       if (r.failed.length) lines.push(`  ${multi ? `run ${run.run} ` : ''}${r.suite} failed: ${r.failed.join(' | ')}`);

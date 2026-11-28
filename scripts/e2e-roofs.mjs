@@ -42,6 +42,7 @@ import { assert, buildState, choosePiece, closeBuild, hopToward, onCanvas, openB
 import { builderClient } from './lib/seed.mjs';
 import { ROOF_HOUSES, ROOF_REFUSALS, rectWalls } from './lib/roofPlans.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { createServer } from './lib/server.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -112,7 +113,7 @@ function watch(page, label) {
 let restarting = false;
 let a = null;
 let b = null;
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'roofs' });
 async function shot(page, name) {
   if (!SHOTS) return;
   await page.screenshot({ path: path.join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 80 }).catch((e) => log('screenshot failed', name, e.message));

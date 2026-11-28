@@ -3,7 +3,7 @@
  * recorder, the e2e:all summary rows / merge / table, and the door-walk stall detector.
  */
 import { describe, expect, it } from 'vitest';
-import { createRecorder, detectStalls, fmtMs, formatSummary, mergeSummary, polylineLength, shotsDir, suiteResult, summaryRow } from '../../scripts/lib/report.mjs';
+import { createRecorder, detectStalls, fmtMs, formatSummary, framesCell, mergeSummary, polylineLength, shotsDir, suiteResult, summaryRow } from '../../scripts/lib/report.mjs';
 
 type Sample = { t: number; x: number; z: number; path: boolean };
 
@@ -77,6 +77,26 @@ describe('summaryRow / mergeSummary / formatSummary', () => {
     expect(text.split('\n')[0]).toMatch(/^suite\s+checks\s+time\s+result$/);
     expect(text).toMatch(/acceptance\s+2\/2\s+2m 05s\s+PASS/);
     expect(text).toMatch(/all passed/);
+  });
+
+  it('carries the render profile and frame p50 per client into the row and the table', () => {
+    const r = { ...result('build', [true]), gfx: { profile: 'test', browsers: 'split' }, frames: [{ client: 'A', viewport: null, samples: 4, p50Ms: 120, p95Ms: 300, pixelRatio: 0.5 }, { client: 'B', viewport: null, samples: 4, p50Ms: 141, p95Ms: 320, pixelRatio: 0.5 }] };
+    const row = summaryRow({ suite: 'build', run: 1, exitCode: 0, ms: 61_000, result: r });
+    expect(row).toMatchObject({ gfx: 'test', frames: [{ client: 'A', p50Ms: 120 }, { client: 'B', p50Ms: 141 }] });
+    expect(framesCell(row.frames)).toBe('A 120 / B 141');
+    expect(framesCell(undefined)).toBe('-');
+    const text = formatSummary(mergeSummary([row, summaryRow({ suite: 'old', run: 1, exitCode: 0, ms: 1000, result: result('old', [true]) })]));
+    expect(text.split('\n')[0]).toMatch(/^suite\s+checks\s+time\s+gfx\s+frame p50 ms\s+result$/);
+    expect(text).toMatch(/build\s+1\/1\s+1m 01s\s+test\s+A 120 \/ B 141\s+PASS/);
+    expect(text).toMatch(/old\s+1\/1\s+1s\s+-\s+-\s+PASS/);
+  });
+
+  it('with --jobs > 1 the table gives the wall-clock and the summed suite time', () => {
+    const rows = [summaryRow({ suite: 'a', run: 1, exitCode: 0, ms: 60_000, result: result('a', [true]) }), summaryRow({ suite: 'b', run: 1, exitCode: 0, ms: 60_000, result: result('b', [true]) })];
+    const s = mergeSummary(rows, { jobs: 2, wallMs: 65_000 });
+    expect(s).toMatchObject({ jobs: 2, wallMs: 65_000, totalMs: 120_000 });
+    expect(formatSummary(s)).toMatch(/total wall-clock 1m 05s \(suite time 2m 00s, 2 at a time\); all passed/);
+    expect(formatSummary(mergeSummary(rows))).toMatch(/total wall-clock 2m 00s; all passed/);
   });
 
   it('formats durations', () => {

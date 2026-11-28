@@ -40,6 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INTERIORS, SPAWN_POINTS, getBuilding, zoneContains } from '@elsewhere/shared';
 import { onCanvas, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { detectStalls, polylineLength } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { createServer } from './lib/server.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -349,7 +350,7 @@ mkdirSync(SHOTS, { recursive: true });
 const server = createServer({ port: PORT, dataDir: DATA_DIR, label: 'doors', verbose: !!process.env.DOORS_VERBOSE });
 log(`data dir ${DATA_DIR}; server ${server.url}; ${DOORS.length} doors × spawns ${spawnsWanted.join(',')}${NO_RETURN ? '' : ' (out and back)'}; hop margin ${HOP_MARGIN}${TAP_DOOR ? '; taps the door once on screen' : ''}`);
 await server.start();
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: null, suite: 'doors' });
 const routes = [];
 const returns = [];
 const notes = [];

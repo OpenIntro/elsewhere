@@ -6,8 +6,10 @@
  *   node scripts/e2e-all.mjs [--only build,build2] [--repeat N] [--with-player] [--with-ui]
  *
  * Runs the production-server suites in SUITES order (each spawns its own server through
- * scripts/lib/server.mjs on its own default port, with a fresh temp data dir), strictly
- * sequentially: headless software rendering cannot take two browser suites at once.
+ * scripts/lib/server.mjs on its own default port, with a fresh temp data dir), one after another
+ * by default (`--jobs N` runs N at a time; see README Testing for the measured trade-off).
+ * Every suite launches Chromium through scripts/lib/gfx.mjs: the low-cost render profile
+ * (`?gfx=test`) unless E2E_GFX=full, and one browser process per client unless E2E_BROWSERS=shared.
  * Each suite's output streams through unchanged and is also saved to
  * e2e-results/<suite>[.runN].log; each writes its result file ($E2E_RESULT) to
  * e2e-results/<suite>[.runN].json. At the end: a table (suite, checks passed/total, time),
@@ -17,6 +19,8 @@
  * Flags:
  *   --only a,b      run only these suites (names as in the table: acceptance, build, …)
  *   --repeat N      run the whole list N times (a pass needs every run green)
+ *   --jobs N        run up to N suites at a time (default 1); output lines keep each suite's
+ *                   own [prefix], the per-suite logs are unaffected
  *   --with-player   also run e2e-player (its own tsx server + Vite dev client)
  *   --with-ui       also run e2e-ui against $E2E_URL (an already running server; needs E2E_ADMIN_TOKEN)
  *   --list          print the suite list and exit
@@ -59,7 +63,7 @@ const OPTIONAL = {
 // Arguments
 // ---------------------------------------------------------------------------
 function parseArgs(argv) {
-  const o = { only: null, repeat: 1, withPlayer: false, withUi: false, list: false };
+  const o = { only: null, repeat: 1, jobs: 1, withPlayer: false, withUi: false, list: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => {
@@ -70,6 +74,7 @@ function parseArgs(argv) {
     };
     if (a === '--only' || a.startsWith('--only=')) o.only = val().split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--repeat' || a.startsWith('--repeat=')) o.repeat = Number(val());
+    else if (a === '--jobs' || a.startsWith('--jobs=')) o.jobs = Number(val());
     else if (a === '--with-player') o.withPlayer = true;
     else if (a === '--with-ui') o.withUi = true;
     else if (a === '--list') o.list = true;
@@ -77,6 +82,7 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument ${a} (see the header of scripts/e2e-all.mjs)`);
   }
   if (!Number.isInteger(o.repeat) || o.repeat < 1) throw new Error('--repeat needs a whole number >= 1');
+  if (!Number.isInteger(o.jobs) || o.jobs < 1) throw new Error('--jobs needs a whole number >= 1');
   return o;
 }
 
@@ -116,17 +122,33 @@ if (opts.list) {
 }
 
 // Default ports must not collide (they did once: build and build2 both on 2634), so each suite can
-// also run standalone next to another. (Ports set in the env may repeat: this runner is sequential.)
+// also run standalone next to another, and --jobs can run them side by side. (combined also uses
+// its port + 1 for the legacy-data check.)
 {
   const seen = new Map();
   for (const s of SUITES) {
     if (!s.port) continue;
-    const p = s.port[1];
-    if (seen.has(p)) {
-      console.error(`[e2e:all] ${s.name} and ${seen.get(p)} would both use port ${p}`);
+    for (const p of s.name === 'combined' ? [s.port[1], s.port[1] + 1] : [s.port[1]]) {
+      if (seen.has(p)) {
+        console.error(`[e2e:all] ${s.name} and ${seen.get(p)} would both use port ${p}`);
+        process.exit(2);
+      }
+      seen.set(p, s.name);
+    }
+  }
+}
+
+if (opts.jobs > 1) {
+  // Ports set in the env must differ too once suites run side by side.
+  const ports = new Map();
+  for (const s of suites) {
+    if (!s.port) continue;
+    const p = Number(process.env[s.port[0]] ?? s.port[1]);
+    if (ports.has(p)) {
+      console.error(`[e2e:all] --jobs ${opts.jobs}: ${s.name} and ${ports.get(p)} would both use port ${p} (${s.port[0]})`);
       process.exit(2);
     }
-    seen.set(p, s.name);
+    ports.set(p, s.name);
   }
 }
 
@@ -188,15 +210,16 @@ if (stale.length) {
 // ---------------------------------------------------------------------------
 mkdirSync(OUT, { recursive: true });
 const startedAt = new Date().toISOString();
+const t0All = Date.now();
 const rows = [];
-let current = null;
+const current = new Set();
 let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    // The suite's own handlers stop its server; give it a moment, then write what we have.
+    // The suites' own handlers stop their servers; give them a moment, then write what we have.
     // No further suite starts (it would be orphaned when this process exits).
     stopping = true;
-    if (current) current.kill(sig);
+    for (const c of current) c.kill(sig);
     setTimeout(() => finish(sig === 'SIGINT' ? 130 : 143), 6000);
   });
 }
@@ -215,7 +238,7 @@ function runSuite(s, run) {
   const t0 = Date.now();
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    current = child;
+    current.add(child);
     child.stdout.on('data', (d) => {
       process.stdout.write(d);
       logFile.write(d);
@@ -225,7 +248,7 @@ function runSuite(s, run) {
       logFile.write(d);
     });
     child.on('close', (code, signal) => {
-      current = null;
+      current.delete(child);
       logFile.end();
       const ms = Date.now() - t0;
       let result = null;
@@ -246,18 +269,24 @@ let finished = false;
 function finish(code) {
   if (finished) return;
   finished = true;
-  const summary = mergeSummary(rows, { startedAt, finishedAt: new Date().toISOString(), argv: process.argv.slice(2) });
+  const order = (r) => r.run * 1000 + suites.findIndex((s) => s.name === r.suite);
+  rows.sort((a, b) => order(a) - order(b));
+  const summary = mergeSummary(rows, { startedAt, finishedAt: new Date().toISOString(), argv: process.argv.slice(2), jobs: opts.jobs, wallMs: Date.now() - t0All });
   writeFileSync(path.join(OUT, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
   console.log(`\n[e2e:all] summary (${path.relative(ROOT, path.join(OUT, 'summary.json'))})\n`);
   console.log(formatSummary(summary));
   process.exit(code ?? (summary.ok ? 0 : 1));
 }
 
-console.log(`[e2e:all] ${suites.map((s) => s.name).join(', ')}${opts.repeat > 1 ? ` × ${opts.repeat} runs` : ''}; results in ${path.relative(ROOT, OUT)}/`);
-run: for (let run = 1; run <= opts.repeat; run++) {
-  for (const s of suites) {
-    if (stopping) break run;
+console.log(`[e2e:all] ${suites.map((s) => s.name).join(', ')}${opts.repeat > 1 ? ` × ${opts.repeat} runs` : ''}${opts.jobs > 1 ? `, ${opts.jobs} at a time` : ''}; results in ${path.relative(ROOT, OUT)}/`);
+// One queue over every (run, suite); a run's suites may overlap the next run's with --jobs > 1.
+const queue = [];
+for (let run = 1; run <= opts.repeat; run++) for (const s of suites) queue.push([s, run]);
+async function worker() {
+  while (queue.length && !stopping) {
+    const [s, run] = queue.shift();
     rows.push(await runSuite(s, run));
   }
 }
+await Promise.all(Array.from({ length: Math.min(opts.jobs, queue.length) }, worker));
 if (!stopping) finish();

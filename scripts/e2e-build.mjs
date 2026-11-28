@@ -40,6 +40,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, PIECE_CATEGORIES, PIECE_KINDS, ROOM_NAME, buildableAt, defaultCollisionWorld, pieceColliders } from '@elsewhere/shared';
 import { SITE, hutPlan } from './lib/cottage.mjs';
@@ -167,7 +168,7 @@ async function forger(token) {
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`data dir ${DATA_DIR}; server ${BASE}`);
 await startServer();
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'build' });
 const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices['Pixel 7'] });

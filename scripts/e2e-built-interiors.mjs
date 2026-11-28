@@ -102,6 +102,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();
 async function main() {
   const { createServer } = await import('./lib/server.mjs');
   const { resultFile, shotsDir } = await import('./lib/report.mjs');
+  const { SWIFTSHADER_ARGS, launchBrowser } = await import('./lib/gfx.mjs');
   const { chromium, devices } = createRequire(import.meta.url)('playwright');
   const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const PORT = Number(process.env.BINT_PORT ?? 2641);
@@ -216,7 +217,7 @@ async function main() {
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   log(`data dir ${server.dataDir}; server ${BASE}`);
   await server.start();
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'built-interiors' });
   const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
   const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const ctxB = await browser.newContext({ ...devices['Pixel 7'] });

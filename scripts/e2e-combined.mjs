@@ -87,6 +87,7 @@ import {
 import { keyboardRoute, route } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -670,7 +671,7 @@ function sealAnalysis() {
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`data dir ${DATA_DIR}; server ${BASE}; DAY_LENGTH_MINUTES=480 (keepers on duty all run)`);
 await server.start();
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'combined' });
 const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices['Pixel 7'] });

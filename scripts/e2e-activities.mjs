@@ -42,6 +42,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { CONFIG, KEEPERS, getInteractable, getInterior, interiorAnchor, interiorAt, isWalkable } from '@elsewhere/shared';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -409,7 +410,7 @@ const online = async (page) => Number((await page.textContent('[data-testid=play
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`data dir ${DATA_DIR}; server ${BASE}; lowered thresholds WORKSHOP_STAGE_CONTRIBUTIONS=2,2 WORKSHOP_STAGE_DISTINCT=2,2`);
 await startServer();
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await launchBrowser(chromium, { args: [...SWIFTSHADER_ARGS, '--autoplay-policy=no-user-gesture-required'], shots: SHOTS, suite: 'activities' });
 const LOW_GFX = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
 const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const ctxB = await browser.newContext({ ...devices['Pixel 7'] });
