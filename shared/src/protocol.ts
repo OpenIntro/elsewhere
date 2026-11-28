@@ -447,6 +447,10 @@ export const S2C = {
   lettersWaiting: 'letters_waiting',
   /** Letters: outcome of the requester's send / delete / report / receive switch. */
   letterResult: 'letter_result',
+  /** Things by your home's door: a home's guest book (answer to opening it; pushed again to open viewers on every change). */
+  homeBook: 'home_book',
+  /** Things by your home's door: outcome of the requester's sign / remove / report. */
+  homeBookResult: 'home_book_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -776,6 +780,8 @@ export interface S2CPayloads {
   [S2C.letterRecipients]: LetterRecipientsPayload;
   [S2C.lettersWaiting]: LettersWaitingPayload;
   [S2C.letterResult]: LetterResultPayload;
+  [S2C.homeBook]: HomeBookPayload;
+  [S2C.homeBookResult]: HomeBookResultPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -1037,6 +1043,57 @@ export interface LettersWaitingPayload {
 }
 export interface LetterResultPayload {
   action: 'send' | 'delete' | 'report' | 'receive';
+  ok: boolean;
+  text: string;
+}
+
+// ---------------------------------------------------------------------------
+// Things by your home's door (cycle 04, Brief HD; server/src/homes/door.ts):
+// a letterbox only the owner opens and a guest book visitors sign, both just
+// inside the doorway (shared/src/homes.ts doorSpots), plus two more ways to
+// post a letter: from someone's player card and as a reply.
+// ---------------------------------------------------------------------------
+
+/**
+ * C2S.letterSend with a route other than the Post House desk. `card`: from a
+ * player card, to someone in the same room instance within chat proximity
+ * (server positions). `reply`: to someone whose letter is in your pigeonhole,
+ * from the pigeonholes, the desk or your own letterbox.
+ */
+export interface LetterSendViaPayload extends LetterSendPayload {
+  via?: 'card' | 'reply';
+}
+/** The one answer to every blocked signer (either way). */
+export const HOME_BOOK_REFUSED_TEXT = 'You can’t sign this book.';
+export const HOME_BOOK_MAX_LENGTH = 120;
+/** C2S.interact on "hb:<profileId>" (and "hl:<profileId>"): `action` open (default) | sign | remove | report | close. */
+export interface HomeDoorInteractPayload extends InteractPayload {
+  action?: 'open' | 'sign' | 'remove' | 'report' | 'close';
+  /** sign: the line (≤ HOME_BOOK_MAX_LENGTH characters). */
+  text?: string;
+  /** remove / report: the entry. */
+  entryId?: string;
+}
+export interface HomeBookEntryWire {
+  id: string;
+  authorProfileId: string;
+  authorName: string;
+  text: string;
+  ts: number;
+}
+export interface HomeBookPayload {
+  /** The home owner's profile id. */
+  owner: string;
+  /** Oldest first, filtered for this viewer (nobody in a block relation with them). */
+  entries: HomeBookEntryWire[];
+  /** This viewer signed this book today (world day). */
+  signedToday: boolean;
+  /** The home was cleared: the book is gone. */
+  closed?: boolean;
+}
+export interface HomeBookResultPayload {
+  owner: string;
+  action: 'sign' | 'remove' | 'report';
   ok: boolean;
   text: string;
 }

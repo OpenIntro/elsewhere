@@ -8,6 +8,7 @@ import { PCFShadowMap } from 'three';
 import { ActivityLayer } from '../activities/index.js';
 import { BuildLayer } from '../build/index.js';
 import { BuildFoundations } from '../build/Foundations.js';
+import { HomeDoor } from '../build/HomeDoor.js';
 import { World } from '../world/index.js';
 import { CameraRig, LocalPlayer, PlayerSystems, TouchControls } from '../player/index.js';
 import { useSettingsStore } from '../state/settingsStore.js';
@@ -32,6 +33,7 @@ export function GameCanvas() {
         <ActivityLayer />
         <BuildLayer />
         <BuildFoundations />
+        <HomeDoor />
         <PlayerSystems />
         <WorldOverlay />
       </Canvas>

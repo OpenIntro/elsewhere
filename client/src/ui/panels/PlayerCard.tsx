@@ -1,6 +1,7 @@
 /**
  * Player card: public profile + contextual actions (wave, dance together,
- * greet, whisper, mute, block with confirmation, report with reason + note).
+ * greet, whisper, write a letter (the card route: same room, nearby), mute,
+ * block with confirmation, report with reason + note).
  */
 import { useEffect, useId, useState } from 'react';
 import { LOCATIONS, type ReportReason } from '@elsewhere/shared';
@@ -11,6 +12,7 @@ import { useUiStore } from '../../state/uiStore.js';
 import { useChatUi, useSocialUi } from '../localState.js';
 import { Icon, type IconName } from '../icons.js';
 import { Sheet, Spinner } from '../primitives.js';
+import { LetterComposer } from './LettersPanel.js';
 import { formatMonthYear } from '../lib/format.js';
 
 export const REPORT_REASONS: Record<ReportReason, string> = {
@@ -117,7 +119,7 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
   const myProfile = useGameStore((s) => s.profile);
   const muted = useGameStore((s) => (player ? s.muted.includes(player.profileId) : false));
   const blocked = useGameStore((s) => (player ? s.blocked.includes(player.profileId) : false));
-  const [view, setView] = useState<'main' | 'block' | 'report'>(startWithReport ? 'report' : 'main');
+  const [view, setView] = useState<'main' | 'block' | 'report' | 'letter'>(startWithReport ? 'report' : 'main');
   const [lastName, setLastName] = useState(player?.name ?? '');
 
   useEffect(() => {
@@ -195,6 +197,7 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
                 <Action icon="dance" label="Dance together" onClick={() => actions.emote('dance')} />
                 <Action icon="smile" label="Greet" onClick={() => actions.reaction('👋', sessionId)} />
                 <Action icon="whisper" label="Whisper" onClick={whisper} testId="pc-whisper" />
+                <Action icon="mail" label="Write a letter" onClick={() => setView('letter')} testId="pc-letter" />
               </div>
               <div className="actions actions--quiet">
                 <Action icon="mute" label={muted ? 'Unmute' : 'Mute'} pressed={muted} onClick={() => (muted ? actions.unmute(sessionId) : actions.mute(sessionId))} />
@@ -204,6 +207,8 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
             </>
           )}
         </>
+      ) : view === 'letter' ? (
+        <LetterComposer to={player.profileId} name={player.name} via="card" onDone={() => setView('main')} />
       ) : view === 'block' ? (
         <div className="confirm" role="alertdialog" aria-label={`Block ${player.name}?`}>
           <p>

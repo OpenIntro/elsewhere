@@ -13,6 +13,8 @@ import {
   ACTIVITY_KEYS,
   CONFIG,
   DRINKS,
+  HOME_BOOK_MAX_LENGTH,
+  homeDoorIdParts,
   ITEMS,
   OPENING_HOURS,
   PIANO_NOTES,
@@ -37,7 +39,8 @@ import { actions, net } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { useUiStore } from '../state/uiStore.js';
 import { Icon, ItemGlyph } from '../ui/icons.js';
-import { LetterDeskPanel, PigeonholePanel } from '../ui/panels/LettersPanel.js';
+import { homeBookActions, useHomeBookStore, useHomesStore } from '../build/homes.js';
+import { LetterDeskPanel, LetterboxPanel, PigeonholePanel } from '../ui/panels/LettersPanel.js';
 import { Empty, Sheet } from '../ui/primitives.js';
 import { boardEntries, insideCount, leftTime, pollData, projectData, relTime, useActivity, visibleEntries, worldNow } from './model.js';
 import './activities.css';
@@ -354,6 +357,124 @@ function ShelfPanel({ onClose }: { onClose(): void }) {
 // Boards: notices, guest books, tide log
 // ---------------------------------------------------------------------------
 
+/** One entry as the guest-book view shows it. */
+export interface GuestBookViewEntry {
+  id: string;
+  /** Author profile id and name. */
+  p: string;
+  a: string;
+  t: string;
+  ts: number;
+  /** Expiry (0 = none). */
+  x?: number;
+}
+
+/**
+ * The list + form of a notice board / guest book (town boards and home guest
+ * books). `canRemove(e)`: show "Take down" instead of "Report". `form`: the
+ * signing form, or a hint line instead of it. `testPrefix` names the test ids
+ * (`board` for the town boards: board-entries / board-input / board-submit).
+ */
+export function GuestBookView({
+  entries,
+  me,
+  canRemove,
+  onRemove,
+  onReport,
+  form,
+  hint,
+  empty,
+  testPrefix = 'board',
+}: {
+  entries: readonly GuestBookViewEntry[];
+  me: string;
+  canRemove(e: GuestBookViewEntry): boolean;
+  onRemove(id: string): void;
+  onReport(id: string): void;
+  form: { label: string; placeholder: string; max: number; note: string; submit: string; onSubmit(text: string): boolean | void; clearOn?: number } | null;
+  hint?: string;
+  empty: { icon: 'pin' | 'scroll'; title: string; text: string };
+  testPrefix?: string;
+}) {
+  const [text, setText] = useState('');
+  const [reported, setReported] = useState<Record<string, boolean>>({});
+  const id = useId();
+  useEffect(() => {
+    if (form?.clearOn) setText('');
+  }, [form?.clearOn]);
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (t && form) form.onSubmit(t);
+  };
+  return (
+    <>
+      {entries.length ? (
+        <ul className="notes__list" data-testid={`${testPrefix}-entries`}>
+          {entries.map((e) => (
+            <li key={e.id} className="note" data-entry={e.id}>
+              <p className="note__text">{e.t}</p>
+              <p className="note__meta">
+                — {e.p === me ? 'you' : e.a}, {relTime(e.ts)}
+                {e.x ? ` · ${leftTime(e.x)}` : ''}
+              </p>
+              <div className="note__actions">
+                {canRemove(e) ? (
+                  <button type="button" className="btn btn--quiet btn--xs" onClick={() => onRemove(e.id)} data-testid={`${testPrefix}-remove`}>
+                    Take down
+                  </button>
+                ) : null}
+                {e.p !== me ? (
+                  reported[e.id] ? (
+                    <span className="small muted">Reported</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn--quiet btn--xs"
+                      onClick={() => {
+                        onReport(e.id);
+                        setReported((r) => ({ ...r, [e.id]: true }));
+                      }}
+                      data-testid={`${testPrefix}-report`}
+                    >
+                      Report
+                    </button>
+                  )
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty icon={empty.icon} title={empty.title}>
+          {empty.text}
+        </Empty>
+      )}
+      {hint ? (
+        <p className="field__hint" data-testid={`${testPrefix}-hint`}>
+          {hint}
+        </p>
+      ) : form ? (
+        <form className="notes__form" onSubmit={submit}>
+          <label htmlFor={id} className="field__label">
+            {form.label}
+          </label>
+          <textarea id={id} className="input input--area" rows={2} maxLength={form.max} value={text} onChange={(e) => setText(e.target.value)} placeholder={form.placeholder} data-testid={`${testPrefix}-input`} />
+          <div className="notes__row">
+            <small className="field__hint">
+              {form.note}
+              {text.length}/{form.max}
+            </small>
+            <button type="submit" className="btn btn--primary btn--sm" disabled={!text.trim()} data-testid={`${testPrefix}-submit`}>
+              {form.submit}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </>
+  );
+}
+
 function BoardPanel({ station, onClose }: { station: StationDef; onClose(): void }) {
   const boardId = station.board!;
   const notices = boardId === 'hall_notices';
@@ -363,87 +484,105 @@ function BoardPanel({ station, onClose }: { station: StationDef; onClose(): void
   const me = useGameStore((s) => s.profile?.profileId ?? '');
   const entries = useMemo(() => visibleEntries(boardEntries(a), blocked, muted).slice().reverse(), [a, blocked, muted]);
   const { last, data } = useResults([station.id]);
-  const [text, setText] = useState('');
-  const [reported, setReported] = useState<Record<string, boolean>>({});
-  const id = useId();
+  const [cleared, setCleared] = useState(0);
   const max = notices ? CONFIG.activities.noticeMaxLength : CONFIG.activities.guestbookMaxLength;
   const mine = entries.filter((e) => e.p === me).length;
   const signedToday = data.signedToday === true;
   useEffect(() => {
     if (last?.ok && (last.action === 'pin' || last.action === 'sign')) {
-      setText('');
+      setCleared(Date.now());
       actions.activity({ station: station.id, action: 'status' });
     }
     if (last?.ok && last.action === 'remove') actions.activity({ station: station.id, action: 'status' });
   }, [last, station.id]);
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const t = text.trim();
-    if (t) actions.activity({ station: station.id, action: notices ? 'pin' : 'sign', text: t });
-  };
   const title = notices ? 'Notice board' : boardId === 'book_boathouse' ? 'Tide log' : 'Guest book';
   const eyebrow = notices ? 'Town Hall · written by residents' : boardId === 'book_boathouse' ? 'Boathouse · notes from the water' : 'Visitors to this home';
+  const hint = notices && mine >= Number(data.limit ?? 2) ? `You have ${mine} notices up (the limit). Take one down to pin another.` : !notices && signedToday ? 'You signed today. Come back tomorrow to sign again.' : undefined;
   return (
     <Sheet title={title} eyebrow={eyebrow} icon={notices ? 'pin' : 'scroll'} size="reading" tone="paper" onClose={onClose} testId={notices ? 'panel-notices' : 'panel-guestbook'} peek subject={subjectOf(station.id)}>
       <div className="notes">
         <ResultLine r={last} />
-        {entries.length ? (
-          <ul className="notes__list" data-testid="board-entries">
-            {entries.map((e: BoardEntry) => (
-              <li key={e.id} className="note" data-entry={e.id}>
-                <p className="note__text">{e.t}</p>
-                <p className="note__meta">
-                  — {e.p === me ? 'you' : e.a}, {relTime(e.ts)}
-                  {e.x ? ` · ${leftTime(e.x)}` : ''}
-                </p>
-                <div className="note__actions">
-                  {e.p === me ? (
-                    <button type="button" className="btn btn--quiet btn--xs" onClick={() => actions.activity({ station: station.id, action: 'remove', entryId: e.id })}>
-                      Take down
-                    </button>
-                  ) : reported[e.id] ? (
-                    <span className="small muted">Reported</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn--quiet btn--xs"
-                      onClick={() => {
-                        actions.activity({ station: station.id, action: 'report', entryId: e.id });
-                        setReported((r) => ({ ...r, [e.id]: true }));
-                      }}
-                    >
-                      Report
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+        <GuestBookView
+          entries={entries as BoardEntry[]}
+          me={me}
+          canRemove={(e) => e.p === me}
+          onRemove={(entryId) => actions.activity({ station: station.id, action: 'remove', entryId })}
+          onReport={(entryId) => actions.activity({ station: station.id, action: 'report', entryId })}
+          {...(hint ? { hint } : {})}
+          form={{
+            label: notices ? 'Pin a notice' : 'Sign',
+            placeholder: notices ? 'Lost, found, wanted, welcome…' : 'A line for whoever lives here…',
+            max,
+            note: notices ? `Public, kept for a few days. ${Number(data.limit ?? 2)} per person. ` : 'Public to visitors. ',
+            submit: notices ? 'Pin it' : 'Sign',
+            onSubmit: (t) => void actions.activity({ station: station.id, action: notices ? 'pin' : 'sign', text: t }),
+            clearOn: cleared,
+          }}
+          empty={{ icon: notices ? 'pin' : 'scroll', title: notices ? 'Nothing pinned yet' : 'No signatures yet', text: notices ? 'Be the first to put something up.' : 'Be the first to sign.' }}
+        />
+      </div>
+    </Sheet>
+  );
+}
+
+/** A home's guest book ("hb:<owner>", server/src/homes/door.ts): entries come from S2C.homeBook, pushed live while open. */
+function HomeBookPanel({ station, onClose }: { station: string; onClose(): void }) {
+  const owner = homeDoorIdParts(station)?.profileId ?? '';
+  const me = useGameStore((s) => s.profile?.profileId ?? '');
+  const blocked = useGameStore((s) => s.blocked);
+  const muted = useGameStore((s) => s.muted);
+  const book = useHomeBookStore();
+  const ownerName = useHomesStore((s) => s.homes[owner]?.ownerName ?? '');
+  const [cleared, setCleared] = useState(0);
+  useEffect(() => {
+    homeBookActions.opened(owner);
+    return () => homeBookActions.close(owner);
+  }, [owner]);
+  useEffect(() => {
+    if (book.result?.ok && book.result.action === 'sign') setCleared(book.result.at);
+  }, [book.result]);
+  const mineBook = owner === me;
+  const entries = useMemo(
+    () =>
+      (book.owner === owner && book.entries ? book.entries : [])
+        .filter((e) => e.authorProfileId === me || (!blocked.includes(e.authorProfileId) && !muted.includes(e.authorProfileId)))
+        .map((e) => ({ id: e.id, p: e.authorProfileId, a: e.authorName, t: e.text, ts: e.ts }))
+        .reverse(),
+    [book.owner, book.entries, owner, me, blocked, muted],
+  );
+  const r = book.result && book.result.owner === owner && Date.now() - book.result.at < 15_000 ? book.result : null;
+  const hint = book.closed ? 'This house is no longer a home; its book is put away.' : mineBook ? 'Visitors sign your book. You can take any entry down.' : book.signedToday ? 'You signed today. Come back tomorrow to sign again.' : undefined;
+  return (
+    <Sheet title="Guest book" eyebrow={mineBook ? 'Your home · visitors’ lines' : `${ownerName || 'Someone'}’s home · visitors’ lines`} icon="scroll" size="reading" tone="paper" onClose={onClose} testId="panel-homebook" peek subject={subjectOf(station)}>
+      <div className="notes">
+        {r ? (
+          <p className={`act-result${r.ok ? '' : ' is-no'}`} role="status" data-testid="homebook-result" key={r.at}>
+            {r.ok ? <Icon name="check" size={15} /> : null}
+            {r.text}
+          </p>
+        ) : null}
+        {book.owner === owner && book.entries ? (
+          <GuestBookView
+            entries={entries}
+            me={me}
+            canRemove={(e) => mineBook || e.p === me}
+            onRemove={(id) => homeBookActions.remove(owner, id)}
+            onReport={(id) => homeBookActions.report(owner, id)}
+            {...(hint ? { hint } : {})}
+            form={{
+              label: 'Sign',
+              placeholder: 'A line for whoever lives here…',
+              max: HOME_BOOK_MAX_LENGTH,
+              note: 'Seen by visitors to this home. ',
+              submit: 'Sign',
+              onSubmit: (t) => homeBookActions.sign(owner, t),
+              clearOn: cleared,
+            }}
+            empty={{ icon: 'scroll', title: 'No signatures yet', text: mineBook ? 'Visitors can sign it once a day.' : 'Be the first to sign.' }}
+            testPrefix="homebook"
+          />
         ) : (
-          <Empty icon={notices ? 'pin' : 'scroll'} title={notices ? 'Nothing pinned yet' : 'No signatures yet'}>
-            {notices ? 'Be the first to put something up.' : 'Be the first to sign.'}
-          </Empty>
-        )}
-        {notices && mine >= Number(data.limit ?? 2) ? (
-          <p className="field__hint">You have {mine} notices up (the limit). Take one down to pin another.</p>
-        ) : !notices && signedToday ? (
-          <p className="field__hint">You signed today. Come back tomorrow to sign again.</p>
-        ) : (
-          <form className="notes__form" onSubmit={submit}>
-            <label htmlFor={id} className="field__label">
-              {notices ? 'Pin a notice' : 'Sign'}
-            </label>
-            <textarea id={id} className="input input--area" rows={2} maxLength={max} value={text} onChange={(e) => setText(e.target.value)} placeholder={notices ? 'Lost, found, wanted, welcome…' : 'A line for whoever lives here…'} data-testid="board-input" />
-            <div className="notes__row">
-              <small className="field__hint">
-                {notices ? `Public, kept for a few days. ${Number(data.limit ?? 2)} per person. ` : 'Public to visitors. '}
-                {text.length}/{max}
-              </small>
-              <button type="submit" className="btn btn--primary btn--sm" disabled={!text.trim()} data-testid="board-submit">
-                {notices ? 'Pin it' : 'Sign'}
-              </button>
-            </div>
-          </form>
+          <p className="muted small">Opening the book…</p>
         )}
       </div>
     </Sheet>
@@ -573,6 +712,9 @@ function ProjectPanel({ message, onClose }: { message?: string; onClose(): void 
 // ---------------------------------------------------------------------------
 
 export function ActivityPanel({ station, message, onClose }: { station: string; message?: string; onClose(): void }) {
+  // Things by a home's door (cycle 04): "hl:<owner>" letterbox, "hb:<owner>" guest book.
+  const door = homeDoorIdParts(station);
+  if (door) return door.kind === 'letterbox' ? <LetterboxPanel station={station} onClose={onClose} /> : <HomeBookPanel station={station} onClose={onClose} />;
   const it = getInteractable(station);
   if (it?.kind === 'keeper') {
     const def = getKeeper(it.keeperId);

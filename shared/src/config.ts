@@ -103,6 +103,8 @@ export const CONFIG = {
     home: { capacity: 4, refillPerSecond: 0.25 },
     /** Letters: posting from the Post House desk (server keys it per PROFILE; daily caps on top). */
     letter: { capacity: 3, refillPerSecond: 1 / 20 },
+    /** Home guest books: signing / taking down / reporting (server keys it per PROFILE; one signature per book per world-day on top). */
+    homeBook: { capacity: 4, refillPerSecond: 0.2 },
   } satisfies Record<string, RateLimitRule>,
 
   clock: {

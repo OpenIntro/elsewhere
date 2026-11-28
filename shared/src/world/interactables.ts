@@ -34,7 +34,11 @@ export type InteractableKind =
   /** A building activity (activities.ts STATIONS): piano, notice board, workbench, hearth… */
   | 'station'
   /** Talk to a building's keeper (a world character, never a player — activities.ts KEEPERS). */
-  | 'keeper';
+  | 'keeper'
+  /** A home's letterbox just inside its doorway (server/src/homes/door.ts; only the owner opens it). Never a `mailbox`. */
+  | 'home_letterbox'
+  /** A home's guest book just inside its doorway (server/src/homes/door.ts). */
+  | 'home_book';
 
 export interface Seat {
   /** Where the seated character's root is placed. */
@@ -104,8 +108,17 @@ export interface KeeperInteractable extends Base<'keeper'> {
   interiorId: string;
 }
 
+/** Things by a home's door ("hl:<profileId>" / "hb:<profileId>"), resolved from the homes, never world data. */
+export interface HomeDoorInteractable extends Base<'home_letterbox' | 'home_book'> {
+  /** The home owner's profile id. */
+  ownerProfileId: string;
+  /** The home's door piece. */
+  doorPieceId: string;
+}
+
 export type Interactable =
   | SeatInteractable
+  | HomeDoorInteractable
   | DoorInteractable
   | SignInteractable
   | InspectInteractable
@@ -427,17 +440,41 @@ export const INTERACTABLES: readonly Interactable[] = [
 const BY_ID = new Map<string, Interactable>(INTERACTABLES.map((i) => [i.id, i]));
 
 /**
- * Interactables that are not world data (player-built seats, ids "bp:<pieceId>"):
- * the building systems register a resolver on the server and on the client,
- * so seat refs, getSeat and the interaction flow work for them unchanged.
+ * Interactables that are not world data: player-built seats ("bp:<pieceId>",
+ * building registers them on the server and on the client through the legacy
+ * slot) and the things by a home's door ("hl:" / "hb:", added to the chain).
+ * Lookup order is fixed: world data, then the legacy slot, then every added
+ * resolver in the order it was added; the first answer wins.
  */
-let dynamicResolver: ((id: string) => Interactable | undefined) | null = null;
-export function registerInteractableResolver(fn: ((id: string) => Interactable | undefined) | null): void {
-  dynamicResolver = fn;
+export type InteractableResolver = (id: string) => Interactable | undefined;
+let legacyResolver: InteractableResolver | null = null;
+const resolverChain: { fn: InteractableResolver }[] = [];
+
+/** Set (or clear) the single legacy resolver slot, consulted before the chain. A second call replaces the first. */
+export function registerInteractableResolver(fn: InteractableResolver | null): void {
+  legacyResolver = fn;
+}
+
+/** Add a resolver to the end of the chain. Returns a function that removes exactly this one. */
+export function addInteractableResolver(fn: InteractableResolver): () => void {
+  const entry = { fn };
+  resolverChain.push(entry);
+  return () => {
+    const i = resolverChain.indexOf(entry);
+    if (i >= 0) resolverChain.splice(i, 1);
+  };
 }
 
 export function getInteractable(id: string): Interactable | undefined {
-  return BY_ID.get(id) ?? dynamicResolver?.(id);
+  const fixed = BY_ID.get(id);
+  if (fixed) return fixed;
+  const legacy = legacyResolver?.(id);
+  if (legacy) return legacy;
+  for (const e of resolverChain) {
+    const r = e.fn(id);
+    if (r) return r;
+  }
+  return undefined;
 }
 
 export function isSeatInteractable(i: Interactable): i is SeatInteractable {
