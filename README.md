@@ -484,8 +484,9 @@ in `client/src/build/`.
     points, landmarks, the dock, the shore). 55 of the 175 trees stay; 120 can be cleared.
   - *Regrowth:* after `BUILD_REGROW_HOURS`, only where nothing is built within 1.5 m (a tree: 3 m,
     its crown — any storey) and nobody stands on it, so it never grows into a piece or traps a
-    player; moderators can restore any. The map panel and the ground's baked shade under a tree
-    still show where it stood (see limitations).
+    player; moderators can restore any. A cleared tree is no longer drawn on the island map, and
+    a cleared tree or rock takes the ground's baked contact shade with it (the terrain re-bakes the
+    colours around it).
 - **Sloping ground:** house pieces on the ground storey (floors, walls, window walls, doorways, half
   walls, pillars) stand **level, propped on a stone foundation** — a fieldstone plinth with a capstone
   course from below the lowest ground under the piece up to its level, and stone steps down from a

@@ -53,6 +53,7 @@ import { runtime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { toasts } from '../ui/toasts.js';
 import { pickPiece, pickPieceHit, rayAtHeight, screenRay } from './picking.js';
+import { lockPlaneHeight, type Ray, type WallTop } from './lockPlane.js';
 import { pieces, useBuildStore, variantFor, type GhostState } from './store.js';
 
 let reqSeq = 0;
@@ -412,7 +413,7 @@ export function aimFromScreen(clientX: number, clientY: number): void {
 
   // Locked storey: the cursor ray at that storey's base height; a wall right below is highlighted.
   if (st.lockLevel !== null && r && g) {
-    const h = storeyBaseHeight(g, st.lockLevel);
+    const h = storeyBaseHeight(g, st.lockLevel, r);
     const p = rayAtHeight(r, h) ?? g;
     aimAt(p, st.lockLevel);
     const gh = useBuildStore.getState().ghost;
@@ -459,11 +460,11 @@ export function aimFromScreen(clientX: number, clientY: number): void {
 }
 
 /** Base height of a storey near a ground point: the top of your walls of the storey below, else ground + storeys. */
-function storeyBaseHeight(g: Vec2, level: number): number {
+function storeyBaseHeight(g: Vec2, level: number, ray: Ray | null = null): number {
   if (level <= 0) return groundAt(g);
-  let h = -Infinity;
-  for (const q of pieces.index.query({ minX: g.x - 8, maxX: g.x + 8, minZ: g.z - 8, maxZ: g.z + 8 })) if (q.level === level - 1 && PIECES[q.kind].structural) h = Math.max(h, pieceTop(q));
-  return Number.isFinite(h) ? h : groundAt(g) + level * CONFIG.building.storeyHeight;
+  const walls: WallTop[] = [];
+  for (const q of pieces.index.query({ minX: g.x - 8, maxX: g.x + 8, minZ: g.z - 8, maxZ: g.z + 8 })) if (q.level === level - 1 && PIECES[q.kind].structural) walls.push({ x: q.x, z: q.z, top: pieceTop(q) });
+  return lockPlaneHeight(walls, ray, groundAt(g) + level * CONFIG.building.storeyHeight);
 }
 function groundAt(g: Vec2): number {
   return groundHeight(g.x, g.z);
