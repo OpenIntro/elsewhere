@@ -327,7 +327,7 @@ the cutaway), A fire ring for the waterfront (where the Coastal Walk meets the S
 dressed stones, two lantern posts with hanging baskets; the fire burns and the lanterns light by the
 shared lamp clock, by day it smoulders), Lanterns for the Mossy Bridge (six, on the inner rail posts).
 The last three have no colliders and stand only where building is refused, at least 1 m from every
-interactable (`shared/test/workshopProjects.test.ts`). Their triangles together: TRIS_NOTE.
+interactable (`shared/test/workshopProjects.test.ts`). Their triangles together, measured in the dev client (`__ELSEWHERE_WORLD__.breakdown()`): 15,802 (window boxes 5,672; fire ring 6,122 with its two lanterns and flames; bridge 4,008 with the six panes), under the 20,000 budget. Screenshots: `docs/screenshots/activities/projects-*` (each outcome by day and night, and `projects-sawhorses-stages.jpg`, the three stages of each on the Workshop sawhorses).
 
 Ambient world behaviour: espresso steam while the barista works, steam over cups in hand,
 flickering hearths, wall clocks showing the world time, OPEN / CLOSED signs and keepers on duty by
