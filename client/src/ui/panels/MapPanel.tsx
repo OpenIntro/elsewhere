@@ -12,6 +12,7 @@ import { useUiPrefs } from '../localState.js';
 import { Icon } from '../icons.js';
 import { Sheet, Toggle } from '../primitives.js';
 import { useHomesStore } from '../../build/homes.js';
+import { useBuildStore } from '../../build/store.js';
 import { DISTRICT_LABEL_OFFSET, estimateWidth, fitView, fixedMapRects, isPinOnly, placeLabels, toScreen, type Measure, type Placement } from '../lib/mapLabels.js';
 
 const UNKNOWN = LOCATIONS.find((l) => l.id === 'the_unknown')!;
@@ -122,7 +123,9 @@ export function MapPanel({ onClose }: { onClose(): void }) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   const outline = useMemo(() => islandOutline(180), []);
-  const trees = useMemo(() => TREES.filter((t) => Math.hypot(t.position.x - UNKNOWN.center.x, t.position.z - UNKNOWN.center.z) > UNKNOWN.radius + 6), []);
+  // Cleared trees (players may clear trees in open land) are not drawn, as in the world.
+  const cleared = useBuildStore((s) => s.cleared);
+  const trees = useMemo(() => TREES.filter((t) => !cleared.has(t.id) && Math.hypot(t.position.x - UNKNOWN.center.x, t.position.z - UNKNOWN.center.z) > UNKNOWN.radius + 6), [cleared]);
 
   // ViewBox that fits the rotated island.
   const view = useMemo(() => fitView(outline, yaw), [outline, yaw]);
@@ -176,8 +179,8 @@ export function MapPanel({ onClose }: { onClose(): void }) {
             <polygon points={pts(outline)} className="map__shore" />
             <polygon points={pts(outline)} className="map__land" />
             <polyline points={pts(CREEK_POINTS)} className="map__creek" />
-            {trees.map((t, i) => (
-              <circle key={i} cx={t.position.x} cy={t.position.z} r={0.9 * (t.scale ?? 1)} className="map__tree" />
+            {trees.map((t) => (
+              <circle key={t.id} cx={t.position.x} cy={t.position.z} r={0.9 * (t.scale ?? 1)} className="map__tree" />
             ))}
             {PATHS.map((p) => (
               <polyline key={p.id} points={pts(p.points)} className={`map__path map__path--${p.surface}`} style={{ strokeWidth: Math.max(1.2, p.width * 0.75) }} />
