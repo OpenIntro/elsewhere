@@ -1,7 +1,9 @@
 /**
  * "Show where I can build": while building, the ground within build range is softly tinted —
  *  - green (with the faint 1 m build grid): you can build here;
- *  - muted terracotta, flat: protected (paths, the square, near benches and doors, too steep, water);
+ *  - muted terracotta, firm, with sparse light dots: protected (paths, the square, near benches and doors, water, the shore);
+ *  - amber contour lines (following the ground's height) over the same terracotta: too steep for a
+ *    foundation (the 2 x 2 m reference footprint's relief exceeds the foundation limit);
  *  - a light diagonal hatch: you could build here after clearing a bush, rock or tree.
  *
  * Approximate on purpose: the class comes from the shared predicates at the cell's centre
@@ -34,7 +36,7 @@ import { pieces, useBuildStore } from './store.js';
 // Classes (pure, Node-testable)
 // ---------------------------------------------------------------------------
 
-export type OverlayClass = 'buildable' | 'clear' | 'protected';
+export type OverlayClass = 'buildable' | 'clear' | 'protected' | 'steep';
 /** Cell size (metres): the build grid's fine step. Cell centres sit at (k + ½) · 0.5. */
 export const OVERLAY_CELL = 0.5;
 /** Side of the reference footprint whose ground relief stands in for "the foundation would fit". */
@@ -43,11 +45,11 @@ export const OVERLAY_REFERENCE = 2;
 export const OVERLAY_MOVE = 1;
 /** …but at most this often (ms). */
 export const OVERLAY_MIN_INTERVAL = 250;
-const CLASS_ID: Record<OverlayClass, number> = { buildable: 0, clear: 1, protected: 2 };
+const CLASS_ID: Record<OverlayClass, number> = { buildable: 0, clear: 1, protected: 2, steep: 3 };
 /**
  * Kept across rebuilds — the land never changes while the game runs (terrain, protected zones):
  *  - `terrain`: heights on the 0.25 m lattice;
- *  - `land`: per cell, whether `buildableAt` and the reference relief allow it (1) or not (0).
+ *  - `land`: per cell, 1 = `buildableAt` ok and the reference relief fits, 0 = protected, 2 = too steep.
  * The plant check (cleared set) and existing pieces are evaluated fresh on every rebuild.
  */
 export interface OverlayCache {
@@ -79,13 +81,14 @@ function referenceRect(c: Vec2): Rect {
  *  - `buildableAt(centre)` is ok, the 2 x 2 m reference footprint's relief ≤ maxProp and no clearable
  *    plant (not yet cleared) overlaps the cell → buildable;
  *  - the same, but a clearable plant overlaps the cell → clear first;
+ *  - `buildableAt` ok but the relief exceeds maxProp → too steep;
  *  - else → protected.
  */
 export function classifyCell(p: Vec2, cleared?: ReadonlySet<string>): OverlayClass {
   const c = cellCentre(p);
   if (buildableAt(c).code !== 'ok') return 'protected';
   const g = groundRange(referenceRect(c));
-  if (g.max - g.min > CONFIG.building.prop.maxProp + 1e-6) return 'protected';
+  if (g.max - g.min > CONFIG.building.prop.maxProp + 1e-6) return 'steep';
   return natureBlocking(cellRect(c), cleared) ? 'clear' : 'buildable';
 }
 
@@ -143,25 +146,25 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
     return v;
   };
   const maxProp = CONFIG.building.prop.maxProp + 1e-6;
-  /** buildableAt ok at the centre and the reference relief within the foundation limit. */
-  const landOk = (i: number, j: number, c: Vec2): boolean => {
+  /** 1: buildableAt ok and the reference relief within the foundation limit; 0: protected; 2: too steep. */
+  const landAt = (i: number, j: number, c: Vec2): number => {
     const key = latticeKey(i0 + i, j0 + j);
     const known = land?.get(key);
-    if (known !== undefined) return known === 1;
-    let ok = buildableAt(c).code === 'ok';
-    if (ok) {
+    if (known !== undefined) return known;
+    let v = buildableAt(c).code === 'ok' ? 1 : 0;
+    if (v === 1) {
       let mn = Infinity;
       let mx = -Infinity;
       for (let q = 0; q < w; q++)
         for (let k = 0; k < w; k++) {
-          const v = height(2 * i + k, 2 * j + q);
-          if (v < mn) mn = v;
-          if (v > mx) mx = v;
+          const hv = height(2 * i + k, 2 * j + q);
+          if (hv < mn) mn = hv;
+          if (hv > mx) mx = hv;
         }
-      ok = mx - mn <= maxProp;
+      if (mx - mn > maxProp) v = 2;
     }
-    land?.set(key, ok ? 1 : 0);
-    return ok;
+    land?.set(key, v);
+    return v;
   };
   // Clearable plants near the disc (not yet cleared): mark the cells each one could touch.
   const near = new Uint8Array(ni * nj);
@@ -178,7 +181,7 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
   const max = ni * nj;
   const xz = new Float32Array(max * 2);
   const cls = new Uint8Array(max);
-  const counts: Record<OverlayClass, number> = { buildable: 0, clear: 0, protected: 0 };
+  const counts: Record<OverlayClass, number> = { buildable: 0, clear: 0, protected: 0, steep: 0 };
   let count = 0;
   let cov = 0;
   const r2 = range * range;
@@ -192,7 +195,8 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
         cov++;
         continue;
       }
-      const k: OverlayClass = !landOk(i, j, c) ? 'protected' : near[j * ni + i] && natureBlocking(cellRect(c), cleared) ? 'clear' : 'buildable';
+      const l = landAt(i, j, c);
+      const k: OverlayClass = l === 0 ? 'protected' : l === 2 ? 'steep' : near[j * ni + i] && natureBlocking(cellRect(c), cleared) ? 'clear' : 'buildable';
       xz[count * 2] = cx;
       xz[count * 2 + 1] = cz;
       cls[count] = CLASS_ID[k];
@@ -203,7 +207,7 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
   return { xz, cls, count, counts, covered: cov };
 }
 /** Class name of a `computeOverlay` class id. */
-export const OVERLAY_CLASSES: readonly OverlayClass[] = ['buildable', 'clear', 'protected'];
+export const OVERLAY_CLASSES: readonly OverlayClass[] = ['buildable', 'clear', 'protected', 'steep'];
 
 // ---------------------------------------------------------------------------
 // Toggle (per viewer, remembered)
@@ -253,7 +257,7 @@ export function BuildOverlayToggle({ className = 'build-menu__item', onToggle }:
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span>Show buildable land</span>
-        <span style={{ fontSize: '0.8em', opacity: 0.72 }}>About: green builds, hatched after clearing</span>
+        <span style={{ fontSize: '0.8em', opacity: 0.72 }}>About: green builds · hatched: clear first · lines: too steep</span>
       </span>
     </button>
   );
@@ -288,6 +292,9 @@ uniform vec3 uGreen;
 uniform vec3 uGrid;
 uniform vec3 uTerra;
 uniform vec3 uHatch;
+uniform vec3 uContour;
+uniform vec3 uTerraNight;
+uniform vec3 uDot;
 varying vec3 vWorld;
 varying float vClass;
 void main() {
@@ -295,29 +302,45 @@ void main() {
   float fade = 1.0 - smoothstep(uRange * 0.62, uRange, d);
   vec3 col;
   float a;
+  // At night the ground goes dark: the tint follows (readable, never a glowing carpet). Refusals dim
+  // less than the green, so where you cannot build stays readable at night.
+  float night = mix(0.42, 1.0, uDaylight);
   if (vClass < 0.5) {
-    // Buildable: a soft fill and the 1 m build grid (a pattern cue, not only a hue).
+    // Buildable: a light, quiet fill and the faint 1 m build grid (a pattern cue, not only a hue).
     vec2 g = 0.5 - abs(fract(vWorld.xz) - 0.5); // distance to the nearest 1 m line
     vec2 fw = fwidth(vWorld.xz);
-    vec2 l = 1.0 - smoothstep(vec2(0.016), vec2(0.016) + fw * 1.5, g);
+    vec2 l = 1.0 - smoothstep(vec2(0.014), vec2(0.014) + fw * 1.5, g);
     float line = max(l.x, l.y);
-    col = mix(uGreen, uGrid, line * 0.6);
-    a = 0.26 + line * (0.06 + 0.08 * uDaylight);
+    col = mix(uGreen, uGrid, line * 0.6) * night;
+    a = 0.17 + line * (0.05 + 0.06 * uDaylight);
   } else if (vClass < 1.5) {
     // Clear first: light diagonal hatch.
     float t = (vWorld.x + vWorld.z) * 3.0;
     float fw = fwidth(t);
     float s = abs(fract(t) - 0.5);
     float stripe = smoothstep(0.25 + fw, 0.25 - fw, s);
-    col = uHatch;
-    a = 0.05 + stripe * 0.34;
+    col = uHatch * night;
+    a = 0.05 + stripe * 0.36;
+  } else if (vClass < 2.5) {
+    // Protected: a firm brick-red fill — by day darker than the ground, by night a lighter red than the
+    // dark ground — with a sparse pattern of light dots (one per 0.5 m cell), so it reads by lightness
+    // and pattern, not only by hue (red is dark and dull for protan / deutan eyes, above all at night).
+    vec2 q = fract(vWorld.xz * 2.0) - 0.5;
+    float r = length(q);
+    float fwd = fwidth(r);
+    float spot = 1.0 - smoothstep(0.1 - fwd, 0.1 + fwd, r);
+    col = mix(mix(uTerraNight, uTerra, uDaylight), uDot * mix(0.75, 1.0, uDaylight), spot);
+    a = mix(mix(0.36, 0.42, uDaylight), 0.6, spot);
   } else {
-    // Protected: flat, darker, quieter.
-    col = uTerra;
-    a = 0.2;
+    // Too steep for a foundation: bright contour lines every 0.25 m of height over a darker fill.
+    float t = vWorld.y * 4.0;
+    float fw = max(fwidth(t), 1e-4);
+    float c = abs(fract(t) - 0.5);
+    float lineC = smoothstep(0.36 - fw, 0.36 + fw, c); // a band about 0.07 m of height wide
+    vec3 fill = mix(uTerraNight, uTerra, uDaylight) * 0.85;
+    col = mix(fill, uContour * mix(0.8, 1.0, uDaylight), lineC);
+    a = mix(0.34, 0.64, lineC);
   }
-  // At night the ground goes dark: the tint follows (readable, but never a glowing carpet).
-  col *= mix(0.42, 1.0, uDaylight);
   gl_FragColor = vec4(col, a * fade * uOpacity);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -330,7 +353,7 @@ export const overlayStats = {
   drawn: 0,
   rebuilds: 0,
   ms: 0,
-  counts: { buildable: 0, clear: 0, protected: 0 } as Record<OverlayClass, number>,
+  counts: { buildable: 0, clear: 0, protected: 0, steep: 0 } as Record<OverlayClass, number>,
   visible: false,
 };
 
@@ -380,10 +403,13 @@ export function BuildableOverlay() {
         uRange: { value: CONFIG.building.range },
         uOpacity: { value: 0 },
         uDaylight: envUniforms.uDaylight,
-        uGreen: { value: srgb('#a8d98c') },
+        uGreen: { value: srgb('#b4e09a') },
         uGrid: { value: srgb('#eef7df') },
-        uTerra: { value: srgb('#a9594a') },
+        uTerra: { value: srgb('#7e3326') },
         uHatch: { value: srgb('#f3ead2') },
+        uContour: { value: srgb('#f2c873') },
+        uTerraNight: { value: srgb('#b85a46') },
+        uDot: { value: srgb('#f1d2c4') },
       },
       transparent: true,
       depthWrite: false,

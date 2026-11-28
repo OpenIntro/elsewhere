@@ -528,9 +528,11 @@ in `client/src/build/`.
   only the owner removes a piece, and Unstuck is always available.
 - **Buildable land:** in build mode the ground within build range is softly tinted in 0.5 m cells —
   green with the faint 1 m build grid where you can build, a light diagonal hatch where a bush, small
-  rock or tree must be cleared first, a flat muted terracotta where the land is protected (the rules
-  above, or ground whose relief under a 2 x 2 m reference footprint exceeds the 1.5 m foundation
-  limit). It is approximate — a piece's foundation depends on its own footprint and your house — so
+  rock or tree must be cleared first, a firm brick-red with sparse light dots where the land is protected (the rules
+  above), and bright contour lines (every 0.25 m of height) over the same dark red where the ground
+  is too steep for a foundation (its relief under a 2 x 2 m reference footprint exceeds the
+  foundation limit). The classes differ in lightness and pattern, not only hue (checked through a
+  deuteranopia / protanopia simulation). It is approximate — a piece's foundation depends on its own footprint and your house — so
   the piece preview (ghost) has the final say. Cells under existing pieces are not tinted. One draw
   call, rebuilt on the CPU when you move more than 1 m or pieces / cleared plants change (at most
   every 250 ms); off outside build mode, and switchable with **Show buildable land** in the dock's

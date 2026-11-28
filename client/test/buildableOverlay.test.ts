@@ -16,7 +16,7 @@ function expected(p: Vec2, cleared?: ReadonlySet<string>): OverlayClass {
   const c = cellCentre(p);
   if (buildableAt(c).code !== 'ok') return 'protected';
   const g = groundRange({ minX: c.x - 1, maxX: c.x + 1, minZ: c.z - 1, maxZ: c.z + 1 });
-  if (g.max - g.min > MAX_PROP + 1e-6) return 'protected';
+  if (g.max - g.min > MAX_PROP + 1e-6) return 'steep';
   const h = OVERLAY_CELL / 2;
   const cell: Rect = { minX: c.x - h, maxX: c.x + h, minZ: c.z - h, maxZ: c.z + h };
   return natureBlocking(cell, cleared) ? 'clear' : 'buildable';
@@ -100,7 +100,7 @@ describe('buildable overlay: cell classes', () => {
     { name: 'a bush', at: b.at, want: 'clear' },
     { name: 'a tree (standing)', at: t.at, want: 'clear' },
     { name: 'a cleared tree', at: t.at, cleared: new Set([t.id]), want: 'buildable' },
-    { name: 'a 1.9 m relief slope', at: steep(), want: 'protected' },
+    { name: 'a 1.9 m relief slope', at: steep(), want: 'steep' },
     { name: 'open meadow', at: meadow(), want: 'buildable' },
   ];
 
@@ -117,6 +117,11 @@ describe('buildable overlay: cell classes', () => {
     expect(buildableAt(cellCentre(s)).code).toBe('ok');
     expect(relief(s)).toBeGreaterThanOrEqual(1.9);
     expect(relief(s)).toBeGreaterThan(MAX_PROP);
+    // Its own class (contour lines), never mixed up with protected land: the disc around it has both,
+    // and every steep cell is land buildableAt allows.
+    const r = computeOverlay(s, RANGE, undefined, undefined, null);
+    expect(r.counts.steep).toBeGreaterThan(0);
+    for (let k = 0; k < r.count; k++) if (OVERLAY_CLASSES[r.cls[k]!] === 'steep') expect(buildableAt({ x: r.xz[k * 2]!, z: r.xz[k * 2 + 1]! }).code).toBe('ok');
   });
 
   it('the bush point is clearable land: the shared clearable map has it and natureBlocking names it', () => {
@@ -143,7 +148,7 @@ describe('buildable overlay: cell classes', () => {
     };
     for (const { at, cleared, r } of runs) {
       expect(r.count).toBeGreaterThan(900);
-      const seen: Record<OverlayClass, number> = { buildable: 0, clear: 0, protected: 0 };
+      const seen: Record<OverlayClass, number> = { buildable: 0, clear: 0, protected: 0, steep: 0 };
       for (let k = 0; k < r.count; k++) {
         const p = { x: r.xz[k * 2]!, z: r.xz[k * 2 + 1]! };
         const got = OVERLAY_CLASSES[r.cls[k]!]!;

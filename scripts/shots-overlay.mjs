@@ -8,7 +8,7 @@
  *     (files overlay-*.jpg; launched through scripts/lib/gfx.mjs launchBrowser, full quality under docs/)
  *
  * A real player joins (?autojoin=1), walks there, enters build mode and waits for the overlay:
- *  - desktop 1440x900: a path edge by day and by night, a bush patch by day and by night, a slope by day;
+ *  - desktop 1440x900: a path edge, a bush patch and a slope, each by day and by night;
  *  - phone portrait 390x844 and phone landscape 844x390 (touch): a path edge, landscape by day and night.
  * Checks on the way (exit 1 on failure or any console / page error):
  *  - snapshot().buildOverlay.calls === 1 in build mode and 0 outside it;
@@ -17,7 +17,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { assert, closeBuild, hopToward, openBuild, press, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, closeBuild, hopToward, openBuild, press, route, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT } from './lib/server.mjs';
 
@@ -32,7 +32,9 @@ const log = (...a) => console.log('[shots-overlay]', ...a);
 const PATH_EDGE = { x: 11, z: 2 }; // the square's east edge and the lane leaving it
 const PATH_EDGE_NEAR = { x: -7, z: 11 }; // a few steps from the spawn (phones)
 const BUSHES = { x: 38, z: -7 }; // open land with a bush patch, east of the Workshop
-const SLOPE = { x: 31, z: -13 }; // a bank too steep for a 1.5 m foundation, next to the bush patch
+// Open hillside south of the town: ~125 cells too steep for a foundation, buildable and protected land around,
+// few trees (scanned with computeOverlay). Reached from the spawn along a shared-collision route.
+const SLOPE = { x: 0, z: -61 };
 const DAY = 0.53;
 const NIGHT = 0.93;
 const DESK = { width: 1440, height: 900 };
@@ -118,13 +120,19 @@ try {
       await setTime(page, DAY);
       await leaveBuild(page);
     }
-    if (want('overlay-desktop-slope')) {
-      await hopToward(page, SLOPE, 1.5, 400_000);
-      await enterBuild(page);
-      await overlayShown(page, 'desktop slope');
-      await shot(page, 'overlay-desktop-slope-day');
-      await leaveBuild(page);
-    }
+    await ctx.close();
+  }
+  // Desktop: the slope (a fresh player from the spawn), day and night.
+  if (want('overlay-desktop-slope')) {
+    const ctx = await browser.newContext({ viewport: DESK, deviceScaleFactor: 1 });
+    const page = await join(ctx, 'desktop-slope');
+    const at = (await snap(page)).local;
+    for (const w of route({ x: at.x, z: at.z }, SLOPE).slice(1)) await hopToward(page, w, 1.5, 300_000);
+    await enterBuild(page);
+    await overlayShown(page, 'desktop slope');
+    await shot(page, 'overlay-desktop-slope-day');
+    await setTime(page, NIGHT);
+    await shot(page, 'overlay-desktop-slope-night');
     await ctx.close();
   }
   // Phones (touch): portrait, landscape (day and night).
