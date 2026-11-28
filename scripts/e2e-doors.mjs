@@ -69,7 +69,7 @@ const HOP_MARGIN = Number(arg('--hop-margin') ?? 0.18);
 /** Tap the door itself (walk to it and use it) as soon as it is on screen, instead of the ground. */
 const TAP_DOOR = argv.includes('--tap-door');
 
-const DOOR_ORDER = ['cafe', 'general_store', 'town_hall', 'workshop', 'house_1', 'house_2', 'boathouse'];
+const DOOR_ORDER = ['cafe', 'general_store', 'town_hall', 'workshop', 'house_1', 'house_2', 'house_3', 'boathouse'];
 const doorsWanted = arg('--doors')?.split(',').map((s) => s.trim()) ?? DOOR_ORDER;
 const DOORS = doorsWanted.map((id) => {
   const it = INTERIORS.find((i) => i.id === id);

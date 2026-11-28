@@ -381,7 +381,13 @@ try {
         placed.push(`${p.kind}@table-top y=${p.y}`);
         continue;
       }
-      const yAim = PIECES[f.kind].mount ? (await buildState(a)).pieces.find((p) => p.x === f.x && p.z === f.z && p.level === 0 && PIECES[p.kind].structural).y + 1.5 : undefined;
+      // Furniture is pointed at the boards it stands on, as a player does. (Aiming at the bare ground
+      // under them stopped working in cycle 03: the house on this gentle slope is levelled ~0.1-0.2 m
+      // above the terrain, and the ray to the ground under the boards crossed the camera-side wall's
+      // 0.95 m cut stub, so the ghost snapped onto the wall line.)
+      const st8 = await buildState(a);
+      const board = st8.pieces.find((p) => p.kind === 'floor' && p.level === 0 && Math.abs(p.x - f.x) <= 1 && Math.abs(p.z - f.z) <= 1);
+      const yAim = PIECES[f.kind].mount ? st8.pieces.find((p) => p.x === f.x && p.z === f.z && p.level === 0 && PIECES[p.kind].structural).y + 1.5 : board ? board.y + PIECES.floor.h : undefined;
       // A wall mount is pointed at the wall's inner face (the side A stands on), like a player would.
       const n = f.rot % 2 === 0 ? { x: 0, z: Math.sign(HOUSE.z - f.z) } : { x: Math.sign(HOUSE.x - f.x), z: 0 };
       const aim = PIECES[f.kind].mount ? { x: f.x + n.x * 0.14, z: f.z + n.z * 0.14 } : undefined;

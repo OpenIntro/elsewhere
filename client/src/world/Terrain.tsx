@@ -4,7 +4,7 @@
  * creek banks, baked contact AO from every collider), plus a shader pass that
  * adds hand-painted mottling, grain and procedural paving (cobbles/flagstones).
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { BufferAttribute, Color, MeshStandardMaterial, PlaneGeometry } from 'three';
 import {
   BUILDINGS,
@@ -24,6 +24,7 @@ import {
 } from '@elsewhere/shared';
 import { NOISE_GLSL } from './materials.js';
 import { uniforms } from './env.js';
+import { natureHiddenId, onNatureHiddenChange } from './natureMask.js';
 
 // --- tiny deterministic value noise (JS) --------------------------------------
 function hash2(x: number, z: number): number {
@@ -132,12 +133,16 @@ for (const c of COLLIDERS) {
     }
 }
 const treeScale = new Map(TREES.map((t) => [`col_${t.id}`, t.scale]));
+/** A tree's or rock's collider id → its nature id (players can clear those; their shading goes with them). */
+const natureOfCollider = (id: string): string | null => (id.startsWith('col_tree_') || id.startsWith('col_rock_') ? id.slice(4) : null);
 
 function contactAO(x: number, z: number): number {
   const list = aoGrid.get(`${Math.floor(x / AO_CELL)},${Math.floor(z / AO_CELL)}`);
   if (!list) return 1;
   let ao = 1;
   for (const c of list) {
+    const nid = natureOfCollider(c.id);
+    if (nid && natureHiddenId(nid)) continue; // cleared: no trunk contact or canopy shade left
     if (c.shape === 'circle') {
       const d = Math.hypot(x - c.x, z - c.z);
       const ts = treeScale.get(c.id);
@@ -402,6 +407,35 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
     g.computeBoundingSphere();
     return g;
   }, [resolution]);
+
+  // A tree or rock cleared (or grown back): re-bake the ground colour around it, so its contact and
+  // canopy shading does not stay on the bare ground.
+  useEffect(
+    () =>
+      onNatureHiddenChange((ids) => {
+        const spots: { x: number; z: number; r: number }[] = [];
+        for (const id of ids) {
+          const c = COLLIDERS.find((k) => k.id === `col_${id}`);
+          if (c && c.shape === 'circle') spots.push({ x: c.x, z: c.z, r: c.radius + 3 + 2.6 * (treeScale.get(c.id) ?? 0) });
+        }
+        if (!spots.length) return;
+        const pos = geometry.attributes.position as BufferAttribute;
+        const col = geometry.attributes.color as BufferAttribute;
+        const c = new Color();
+        const pave: Pave = { cell: 0, grain: 0, scale: 1 };
+        let touched = false;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const z = pos.getZ(i);
+          if (!spots.some((s) => Math.abs(x - s.x) <= s.r && Math.abs(z - s.z) <= s.r)) continue;
+          groundColor(x, z, pos.getY(i), c, pave);
+          col.setXYZ(i, c.r, c.g, c.b);
+          touched = true;
+        }
+        if (touched) col.needsUpdate = true;
+      }),
+    [geometry],
+  );
 
   return <mesh name="terrain" geometry={geometry} material={terrainMaterial} receiveShadow />;
 }

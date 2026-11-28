@@ -15,6 +15,16 @@ interface Slot {
 const slots = new Map<string, Slot[]>();
 const hidden = new Set<string>();
 const ZERO = new Matrix4().makeScale(0, 0, 0);
+const listeners = new Set<(ids: readonly string[]) => void>();
+function changed(ids: readonly string[]): void {
+  if (ids.length) for (const fn of listeners) fn(ids);
+}
+
+/** Terrain: told which ids were cleared or came back (it re-bakes the ground shading under them). */
+export function onNatureHiddenChange(fn: (ids: readonly string[]) => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
 
 function apply(id: string): void {
   for (const s of slots.get(id) ?? []) {
@@ -36,18 +46,26 @@ export function registerNatureSlot(id: string, mesh: InstancedMesh, index: numbe
 }
 /** Build sync: these ids are cleared (true) or back (false). */
 export function setNatureHidden(ids: readonly string[], on: boolean): void {
+  const diff: string[] = [];
   for (const id of ids) {
+    if (hidden.has(id) !== on) diff.push(id);
     if (on) hidden.add(id);
     else hidden.delete(id);
     apply(id);
   }
+  changed(diff);
 }
 /** Build sync: replace the whole cleared set (join snapshot). */
 export function resetNatureHidden(ids: readonly string[]): void {
   const before = [...hidden];
+  const next = new Set(ids);
   hidden.clear();
   for (const id of before) apply(id);
-  setNatureHidden(ids, true);
+  for (const id of ids) {
+    hidden.add(id);
+    apply(id);
+  }
+  changed([...before.filter((id) => !next.has(id)), ...ids.filter((id) => !before.includes(id))]);
 }
 /** Has this bush / rock / tree been cleared (whether or not it is drawn at this detail level)? */
 export function natureHiddenId(id: string): boolean {
