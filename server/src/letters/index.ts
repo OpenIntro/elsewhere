@@ -220,10 +220,8 @@ export function createLetters(deps: LettersDeps): LettersService {
   /** Push the unread count + switch to every session of this profile (never anyone else). */
   async function pushWaiting(profileId: string): Promise<void> {
     const targets: { ctx: RoomContext; sid: string }[] = [];
-    for (const ctx of rooms) {
-      const sid = ctx.sessionForProfile(profileId);
-      if (sid) targets.push({ ctx, sid });
-    }
+    // Every session of the profile (two tabs / devices can play one profile in one room), not only the first.
+    for (const ctx of rooms) for (const sid of ctx.sessionIds()) if (profileOf(ctx, sid)?.id === profileId) targets.push({ ctx, sid });
     if (!targets.length) return;
     const [{ rows, read }, off] = await Promise.all([visibleInbox(profileId), repo.isOff(profileId)]);
     const count = rows.filter((r) => !read.has(r.id)).length;

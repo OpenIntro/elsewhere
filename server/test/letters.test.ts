@@ -462,6 +462,22 @@ describe('letters: privacy', { timeout: 120_000 }, () => {
     expect(lastWaiting(w, back)).toEqual({ count: 1, receiving: true });
     await w.close();
   });
+
+  it('the waiting count reaches every session of the recipient’s profile in the room (two tabs), and nobody else', async () => {
+    const { w, letters } = await setup({ generousRate: true });
+    const a = await w.join('Alder', POST.x, POST.z);
+    const b1 = await w.join('Bryony', POST.x + 1, POST.z);
+    const b2 = await w.join('Bryony', 0, 0, w.ctx.getProfile(b1)!); // the same profile in a second tab, outside
+    const c = await w.join('Cress', 2, 2);
+    w.clearSent();
+    expect((await send(w, letters, a, pid(w, b1))).out.ok).toBe(true);
+    await tick();
+    expect(lastWaiting(w, b1)).toEqual({ count: 1, receiving: true });
+    expect(lastWaiting(w, b2)).toEqual({ count: 1, receiving: true });
+    expect(lastWaiting(w, a)).toBeUndefined();
+    expect(lastWaiting(w, c)).toBeUndefined();
+    await w.close();
+  });
 });
 
 describe('letters: persistence and security', { timeout: 120_000 }, () => {

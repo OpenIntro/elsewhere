@@ -22,7 +22,8 @@
  *  8. A walks in and furnishes it: bed, table, chair, wall shelf, picture, a table lamp ON the table, fireplace
  *  9. B sees every piece identically; the building's name shows to B on approach ("<name> · built by <A>")
  * 10. B sits on A's chair (touch action button); A sees B seated on it; B stands up
- * 11. B cannot clear a tree or a protected plant: the clear tool offers nothing there, and B's forged clears are refused by the server
+ * 11. B cannot clear a kept tree (The Woods, protected land, by an interactable) or a protected plant: the clear tool's card
+ *     says why and offers no Clear, and B's forged clears are refused by the server; a clearable tree is offered "Clear tree"
  * 12. A clears a small rock; B walks onto where it was (server positions)
  * 13. B by touch: builds a little hut, stacks a wall on it, and places a roof on it with the roof tool; A sees them
  * 14. after a server restart both reload: every piece (roof params, sign name, levels) and the cleared bush / rock are still so
@@ -43,7 +44,7 @@ import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { Client } from '@colyseus/sdk';
-import { CONFIG, PIECES, ROOM_NAME, TREES, clearableNature, defaultCollisionWorld, natureItem, pieceColliders } from '@elsewhere/shared';
+import { CONFIG, PIECES, ROOM_NAME, TREES, clearableNature, defaultCollisionWorld, natureItem, pieceColliders, terrainHeight } from '@elsewhere/shared';
 import { BUSH_WALL, HOUSE, twoStoreyHouse } from './lib/plans2.mjs';
 import { aimGhost, assert, buildState, choosePiece, hopToward, keyboardRoute, openBuild, placeHere, press, query, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
 
@@ -437,44 +438,64 @@ try {
     return `B tapped the chair → seat ${ref}, anim ${posOf(sa, idB).anim} on A; stood up`;
   });
 
-  await check('11. B cannot clear a tree or a protected plant (UI offers nothing; forged clears refused by the server)', async () => {
-    const sb = await snap(b);
-    const me = sb.local;
-    // A tree on screen near B.
-    // Zoom out so trees around are on screen; tap the nearest one with the clear tool: nothing is offered.
+  // Cycle 03 (tree removal): trees in open land are clearable now (3 of the daily clears); trees that are
+  // part of something (The Woods, protected land, next to an interactable) are kept. The check keeps
+  // what it protected — a kept tree is never offered in the UI and a forged clear of it is refused —
+  // and adds the new rule's other half: a clearable tree is offered (not pressed: nothing is spent).
+  await check('11. B cannot clear a kept tree or a protected plant (the card says why, no Clear; forged clears refused); a clearable tree is offered', async () => {
+    const me = (await snap(b)).local;
     await zoomOut(b, 2);
-    const me2 = me;
     await openBuild(b);
     await press(b, '[data-testid=build-tool-clear]');
     await waitSnap(b, (s) => s.build.mode === 'clear', 'B clear tool', 10_000);
-    const trees = [...TREES].sort((p, q) => Math.hypot(p.position.x - me2.x, p.position.z - me2.z) - Math.hypot(q.position.x - me2.x, q.position.z - me2.z));
-    let tree = null;
-    let pt = null;
-    for (const t of trees.slice(0, 12)) {
-      try {
-        pt = await screenOf(b, t.position.x, t.position.z, 0.8);
-        tree = t;
-        break;
-      } catch {
-        /* off screen / under the UI */
+    const near = (t) => Math.hypot(t.position.x - me.x, t.position.z - me.z);
+    const trees = [...TREES].sort((p, q) => near(p) - near(q));
+    /** Tap a tree on B's screen (trunk, then crown) with the clear tool until its card shows; null if none could be. */
+    const pickOne = async (cands) => {
+      for (const t of cands) {
+        const g = terrainHeight(t.position.x, t.position.z);
+        for (const h of [1.2, 2.2, 0.8]) {
+          const pt = await screenOf(b, t.position.x, t.position.z, g + h).catch(() => null);
+          if (!pt) continue;
+          await tapOrClick(b, pt.x, pt.y);
+          if (await waitSnap(b, (s) => s.build.selectedNature === t.id, `card for ${t.id}`, 4_000).catch(() => null)) return t;
+        }
       }
+      return null;
+    };
+    let tree = await pickOne(trees.filter((t) => !clearableNature().has(t.id)).slice(0, 8));
+    if (!tree) {
+      // None on screen from the house: B walks toward the nearest kept tree (as a player would) and tries again.
+      const k = trees.find((t) => !clearableNature().has(t.id));
+      await press(b, '[data-testid=build-done]');
+      await hopToward(b, { x: k.position.x + 2, z: k.position.z + 2.5 }, 1.5, 240_000);
+      await openBuild(b);
+      await press(b, '[data-testid=build-tool-clear]');
+      await waitSnap(b, (s) => s.build.mode === 'clear', 'B clear tool', 10_000);
+      tree = await pickOne([k]);
     }
-    assert(tree && pt, 'no tree on B’s screen');
-    await tapOrClick(b, pt.x, pt.y);
-    await sleep(1000);
-    const sel = await buildState(b);
-    assert(sel.selectedNature !== tree.id, 'a tree was offered for clearing');
-    const uiTree = `tapped ${tree.id} in the clear tool: offered ${sel.selectedNature ?? 'nothing'}`;
+    assert(tree, 'no kept tree could be picked on B’s screen');
+    const why = ((await b.textContent('[data-testid=build-nature-refusal]').catch(() => '')) ?? '').trim();
+    assert(/^This tree( (in|by|on) .+| here) can’t be cleared$/.test(why), `kept ${tree.id}: card says "${why}"`);
+    assert(!(await b.$('[data-testid=build-clear]')), `a Clear button for the kept ${tree.id}`);
+    const uiTree = `kept ${tree.id}: "${why}", no Clear`;
+    // A clearable tree on screen is offered (the button is there; not pressed).
+    const me2 = (await snap(b)).local;
+    const open = [...clearableNature().values()].filter((n) => n.kind === 'tree').sort((p, q) => Math.hypot(p.position.x - me2.x, p.position.z - me2.z) - Math.hypot(q.position.x - me2.x, q.position.z - me2.z));
+    const free = await pickOne(open.slice(0, 8));
+    assert(free, 'no clearable tree could be picked on B’s screen');
+    const btn = ((await b.textContent('[data-testid=build-clear]').catch(() => '')) ?? '').trim();
+    assert(btn === 'Clear tree', `clearable ${free.id}: button "${btn}"`);
     await press(b, '[data-testid=build-done]');
     const token = await b.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
     const f = await forger(token);
     try {
       const r1 = await f.ask('build_clear', { id: tree.id });
-      assert(!r1.ok && r1.reason === 'not_clearable', `tree: ${JSON.stringify(r1)}`);
+      assert(!r1.ok && r1.reason === 'not_clearable', `kept tree: ${JSON.stringify(r1)}`);
       const protectedBush = ['bush_64', 'bush_88', 'bush_92'].find((id) => natureItem(id) && !clearableNature().has(id));
       const r2 = await f.ask('build_clear', { id: protectedBush });
       assert(!r2.ok && r2.reason === 'not_clearable', `protected ${protectedBush}: ${JSON.stringify(r2)}`);
-      return `${uiTree}; forged: tree → ${r1.reason} ("${r1.message}"), ${protectedBush} by the Town Square → ${r2.reason}`;
+      return `${uiTree}; clearable ${free.id} offered "${btn}"; forged: ${tree.id} → ${r1.reason} ("${r1.message}"), ${protectedBush} by the Town Square → ${r2.reason}`;
     } finally {
       await f.room.leave().catch(() => undefined);
     }
