@@ -827,6 +827,11 @@ These were not checked, or were checked only in a limited way:
 - Server-side movement validation clamps speed to run speed x 1.35 plus a small budget; a
   modified client can still move at that rate, and paths are validated against shared colliders,
   not against a server-side navmesh.
+- **Walking off a seat:** walking on just after tapping a chair, before your client knows you sat,
+  no longer pulls you back: the client never enters a seat that arrives while you are steering away
+  (it asks to stand and ignores that stand's exit teleport), and the server stands you up itself once
+  a move is more than 0.15 m from the seat and 1.2 m from where you sat down (then validates the move
+  from the exit). Covered by unit and server tests only, no browser check.
 - Production builds publish source maps.
 - **Interiors:** the browser e2e walks in and out of the Café (`e2e:interiors`, `e2e:combined`) and
   into House 1, the Town Hall and the Workshop (`e2e:activities`); the General Store, House 2, the
