@@ -14,3 +14,4 @@ test-results/
 playwright-report/
 .vite/
 e2e-results/
+.claude/worktrees/
