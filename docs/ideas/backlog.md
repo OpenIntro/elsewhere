@@ -60,3 +60,4 @@ Status: proposed / approved / deferred / built / rejected / parked.
 | Joined L roofs | update | 03 | deferred | Cycle 05. |
 | Rain, stage 1 | update | 03 | deferred | Cycle 05; same weather in every instance; perf baseline before/after. |
 | Post House terrain pad and door width | maintenance | 03 | approved | Found in cycle 03 vetting: enterable buildings re-level terrain 4.4 m past the footprint and a 1.05 m door is too tight for click-to-move; both handled inside Brief PH. |
+| Fire ring is hidden behind the Boathouse at the default camera rotation (moved off the road in cycle 03 so nobody walks through the fire); find a visible protected spot or give it a small collider | update | 03 | proposed | Builder W: every other protected off-path waterfront spot failed the walk-line test. |
