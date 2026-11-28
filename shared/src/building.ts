@@ -18,8 +18,9 @@
  *    the protected zones: building footprints + door aprons (the official
  *    PROTECTED_ZONES / protectedZoneAt from world/interiors.ts, grown by
  *    PROTECTED_MARGINS.building), paths, the Town Square, a radius around
- *    every interactable (seats included) and spawn point, landmarks, decks,
- *    water and off-island.
+ *    every interactable (seats included; per kind: INTERACTABLE_MARGINS) and
+ *    spawn point, landmarks, decks, water and off-island. What may be cleared
+ *    is decided on the frozen NATURE_MARGINS (`buildableAtWith`).
  *  - Collision: only ground-level (level 0) solid pieces block movement; their
  *    colliders (`pieceColliders`) go into the shared dynamic collider layer
  *    (collision.ts) on both server and client. Doorways and gates are two
@@ -30,7 +31,7 @@ import { defaultCollisionWorld, penetration, type CollisionWorld } from './colli
 import { distanceToPolyline, rotateOffset, type Vec2 } from './math.js';
 import { BUILDINGS } from './world/buildings.js';
 import type { BoxCollider, Collider } from './world/colliders.js';
-import { INTERACTABLES, type Seat, type SeatInteractable } from './world/interactables.js';
+import { INTERACTABLES, type InteractableKind, type Seat, type SeatInteractable } from './world/interactables.js';
 import { groundHeight } from './world/ground.js';
 import { protectedZoneAt } from './world/interiors.js';
 import { LOCATIONS, locationAt } from './world/locations.js';
@@ -690,18 +691,77 @@ interface Zones {
   paths: { points: readonly Vec2[]; half: number; label: string }[];
 }
 
-/** Clearances (metres) around protected things. */
+/** Clearances (metres) around protected things (the current building rules). */
 export const PROTECTED_MARGINS = {
   /** Around every building footprint and door apron (PROTECTED_ZONES from world/interiors.ts). */
   building: 1.0,
-  path: 0.7,
+  /** Beyond each path's half width (cycle 04: 0.7 → 0.5). */
+  path: 0.5,
+  /** Around an interactable whose kind is not in INTERACTABLE_MARGINS (seats, doors, stations, pickups…). */
   interactable: 2.2,
   spawn: 3,
   landmark: 2.5,
   deck: 1,
 } as const;
 
-let zones: Zones | null = null;
+/**
+ * What a ring of walls around an interactable takes from its interaction radius: half a wall
+ * (0.12) + the player's radius (0.4) + 0.2 m slack. Outdoors the server checks only range and
+ * `sameSpace` (which knows only the town's interiors), so a thing stays usable from outside any
+ * ring of walls as long as `margin + MARGIN_USE_CLEARANCE ≤ its interaction radius`.
+ */
+export const MARGIN_USE_CLEARANCE = 0.12 + 0.4 + 0.2;
+
+/**
+ * Per-kind interactable clearances smaller than PROTECTED_MARGINS.interactable. Each obeys
+ * `margin + MARGIN_USE_CLEARANCE ≤ radius` (default radius 2.4 → at most 1.68). Kinds not listed
+ * keep 2.2 m: seats, doors, stations, keepers, the bell, archive, fountain, portal, runes, and
+ * pickups (radius 1.8) and hidden discoveries (1.6), which cannot be reduced at all.
+ */
+export const INTERACTABLE_MARGINS: Readonly<Partial<Record<InteractableKind, number>>> = {
+  mailbox: 1.6,
+  sign: 1.6,
+  inspect: 1.6,
+  newsstand: 1.6,
+  streetlight: 1.0,
+  lantern: 1.0,
+};
+
+/** A full set of clearances: PROTECTED_MARGINS plus per-kind interactable overrides. */
+export interface MarginSet {
+  readonly building: number;
+  readonly path: number;
+  readonly interactable: number;
+  readonly spawn: number;
+  readonly landmark: number;
+  readonly deck: number;
+  readonly perKind: Readonly<Partial<Record<InteractableKind, number>>>;
+}
+
+/** The margins building uses (`buildableAt`). */
+export const BUILD_MARGINS: MarginSet = Object.freeze({ ...PROTECTED_MARGINS, perKind: INTERACTABLE_MARGINS });
+
+/**
+ * A frozen copy of the margins before cycle 04 (path 0.7 m, every interactable 2.2 m). What may be
+ * cleared (`clearableNature`, `treeKeptFor`) is decided on THESE, so making room to build never
+ * changes which bushes, rocks and trees can be cleared (120 of 175 trees).
+ */
+export const NATURE_MARGINS: MarginSet = Object.freeze({
+  building: 1.0,
+  path: 0.7,
+  interactable: 2.2,
+  spawn: 3,
+  landmark: 2.5,
+  deck: 1,
+  perKind: Object.freeze({}),
+});
+
+/** The clearance around an interactable of this kind under a margin set. */
+export function interactableMargin(kind: InteractableKind, m: MarginSet = BUILD_MARGINS): number {
+  return m.perKind[kind] ?? m.interactable;
+}
+
+const zonesFor = new Map<MarginSet, Zones>();
 const buildingName = new Map(BUILDINGS.map((b) => [b.id, b.name]));
 /**
  * Protected zones other than buildings: decks, the Town Square, The Unknown,
@@ -709,9 +769,9 @@ const buildingName = new Map(BUILDINGS.map((b) => [b.id, b.name]));
  * landmarks and paths. Buildings + door aprons come from the official
  * `protectedZoneAt` export (world/interiors.ts) in `buildableAt`.
  */
-function protectedZones(): Zones {
-  if (zones) return zones;
-  const M = PROTECTED_MARGINS;
+function protectedZones(M: MarginSet): Zones {
+  const cached = zonesFor.get(M);
+  if (cached) return cached;
   const circles: CircleZone[] = [];
   const boxes: BoxZone[] = [];
   for (const d of DECKS) boxes.push({ x: d.center.x, z: d.center.z, hw: d.halfWidth + M.deck, hd: d.halfLength + M.deck, yaw: d.yaw, label: d.name });
@@ -719,13 +779,14 @@ function protectedZones(): Zones {
   if (square) circles.push({ x: square.center.x, z: square.center.z, r: square.radius, label: square.name });
   const unknown = LOCATIONS.find((l) => l.id === 'the_unknown');
   if (unknown) circles.push({ x: unknown.center.x, z: unknown.center.z, r: unknown.radius * 0.9, label: unknown.name });
-  for (const i of INTERACTABLES) circles.push({ x: i.position.x, z: i.position.z, r: M.interactable, label: i.name });
+  for (const i of INTERACTABLES) circles.push({ x: i.position.x, z: i.position.z, r: interactableMargin(i.kind, M), label: i.name });
   for (const s of SPAWN_POINTS) circles.push({ x: s.position.x, z: s.position.z, r: M.spawn, label: 'a spawn point' });
   circles.push({ x: FOUNTAIN.position.x, z: FOUNTAIN.position.z, r: FOUNTAIN.basinRadius + M.landmark, label: 'the fountain' });
   circles.push({ x: PORTAL_ARCH.position.x, z: PORTAL_ARCH.position.z, r: PORTAL_ARCH.span + M.landmark, label: 'the arch' });
   for (const s of STANDING_STONES) circles.push({ x: s.position.x, z: s.position.z, r: s.radius + M.landmark, label: 'the standing stones' });
   const paths = PATHS.map((p) => ({ points: p.points, half: p.width / 2 + M.path, label: p.name ? p.name : 'the path' }));
-  zones = { circles, boxes, paths };
+  const zones = { circles, boxes, paths };
+  zonesFor.set(M, zones);
   return zones;
 }
 
@@ -734,17 +795,22 @@ function protectedZones(): Zones {
  * predicate used by both server validation and the client preview.
  */
 export function buildableAt(p: Vec2): BuildableResult {
+  return buildableAtWith(p, BUILD_MARGINS);
+}
+
+/** `buildableAt` under another margin set (NATURE_MARGINS decides clearing; tests measure with it). */
+export function buildableAtWith(p: Vec2, margins: MarginSet): BuildableResult {
   if (p.x < WORLD_BOUNDS.minX || p.x > WORLD_BOUNDS.maxX || p.z < WORLD_BOUNDS.minZ || p.z > WORLD_BOUNDS.maxZ || !isOnIsland(p.x, p.z, 0.5)) return { code: 'out_of_bounds' };
   if (deckAt(p)) return { code: 'protected', label: 'the dock' };
   if (terrainHeight(p.x, p.z) <= WALKABLE_MIN_HEIGHT + 0.08) return { code: 'water' };
-  const pz = protectedZoneAt(p, PROTECTED_MARGINS.building);
+  const pz = protectedZoneAt(p, margins.building);
   if (pz) {
     // Mid-sentence ("Too close to …"): "The Café" → "the Café", and never "the The Café doorway".
     const raw = buildingName.get(pz.buildingId) ?? 'a building';
     const name = raw.startsWith('The ') ? `the ${raw.slice(4)}` : raw;
     return { code: 'protected', label: pz.kind === 'door_apron' ? `${name.startsWith('the ') ? '' : 'the '}${name} doorway` : name };
   }
-  const z = protectedZones();
+  const z = protectedZones(margins);
   for (const c of z.circles) {
     const dx = p.x - c.x;
     const dz = p.z - c.z;
@@ -1559,6 +1625,11 @@ export interface NatureItem {
 /** Radius a bush covers per unit of its scale. */
 export const BUSH_RADIUS = 0.42;
 
+/** The protected-land test that decides clearing: `buildableAt` on the frozen NATURE_MARGINS. */
+function natureBuildableAt(p: Vec2): BuildableResult {
+  return buildableAtWith(p, NATURE_MARGINS);
+}
+
 let natureAll: Map<string, NatureItem> | null = null;
 let natureClearable: Map<string, NatureItem> | null = null;
 function natureMaps(): { all: Map<string, NatureItem>; clearable: Map<string, NatureItem> } {
@@ -1571,7 +1642,8 @@ function natureMaps(): { all: Map<string, NatureItem>; clearable: Map<string, Na
   for (const n of natureAll.values()) {
     if (n.kind === 'rock' && n.radius > CONFIG.building.clear.maxRockRadius) continue;
     // Never anything in protected town zones (plaza planters, path verges, by doors), on the shore or off-island.
-    if (buildableAt(n.position).code !== 'ok') continue;
+    // Decided on the frozen pre-cycle-04 margins: more room to build never changes what can be cleared.
+    if (natureBuildableAt(n.position).code !== 'ok') continue;
     if (n.kind === 'tree' && treeKeptFor(n)) continue;
     natureClearable.set(n.id, n);
   }
@@ -1581,14 +1653,14 @@ function natureMaps(): { all: Map<string, NatureItem>; clearable: Map<string, Na
 /**
  * Why a tree must stay, or null when a player may clear it. Kept: trees in protected land (town
  * buildings and their doors, paths, the Town Square, The Unknown, spawn points, landmarks, the dock,
- * the shore — `buildableAt`); every tree in The Woods (the island's forest: its trails, its forest
+ * the shore — `buildableAt` on the frozen NATURE_MARGINS); every tree in The Woods (the island's forest: its trails, its forest
  * ambience and the secrets hidden there); and trees within `treeKeepNearInteractable` m of any
  * interactable — they are part of it: a hidden secret carved into a trunk (the Carved Owl), a trail
  * sign, a lantern, a pickup under a tree, a bench in the shade.
  */
 export function treeKeptFor(n: NatureItem): string | null {
   if (n.kind !== 'tree') return null;
-  const b = buildableAt(n.position);
+  const b = natureBuildableAt(n.position);
   if (b.code !== 'ok') return b.code === 'protected' && b.label ? `by ${b.label}` : b.code === 'water' || b.code === 'out_of_bounds' ? 'on the shore' : 'here';
   // The Woods are the island's forest (trails, ambience, hidden secrets): their trees stay.
   const woods = LOCATIONS.find((l) => l.id === 'woods');

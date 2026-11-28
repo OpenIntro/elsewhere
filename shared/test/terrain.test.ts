@@ -20,13 +20,16 @@ import {
   FOUNDATION_KINDS,
   PIECES,
   PieceIndex,
+  NATURE_MARGINS,
   buildableAt,
+  buildableAtWith,
   checkHouse,
   clearableNature,
   doorStairsOf,
   enclosureAt,
   fitRoof,
   footprintOf,
+  footprintSamples,
   foundationBase,
   foundationOf,
   groundRange,
@@ -96,10 +99,24 @@ describe('flat ground: the answers recorded before props stand', () => {
     }
   });
   it(`lone non-house pieces (${fx.out.filter((o) => o.site === 'lone').length}: benches, lamps, crates, fences…) answer exactly as before, anywhere`, () => {
+    const released: string[] = [];
     for (const o of fx.out.filter((o) => o.site === 'lone')) {
       const now = validatePlacement(o.req, ctx(new PieceIndex()));
-      expect(now, `${o.req.kind}@${o.req.x},${o.req.z}`).toEqual(o.res);
+      const what = `${o.req.kind}@${o.req.x},${o.req.z}`;
+      const recordedLabel = (o.res as { label?: string }).label;
+      if (!o.res.ok && o.res.reason === 'protected' && (now.ok || (now.reason === 'protected' && now.label !== recordedLabel))) {
+        // Cycle 04 (more room to build) shrank some margins: a refusal recorded then may now be allowed
+        // (or refused by the next protected thing along), but only where the pre-cycle-04 margins
+        // (NATURE_MARGINS) still refuse it, with the recorded label.
+        const old = footprintSamples(footprintOf({ kind: o.req.kind as PieceLike['kind'], x: o.req.x as number, z: o.req.z as number, rot: o.req.rot as number })).map((s) => buildableAtWith(s, NATURE_MARGINS));
+        expect(old.some((b) => b.code === 'protected' && b.label === recordedLabel), what).toBe(true);
+        if (now.ok) released.push(what);
+        continue;
+      }
+      expect(now, what).toEqual(o.res);
     }
+    // Only a handful of the 120 move (pieces right at a path verge or a small thing).
+    expect(released.length, released.join(' ')).toBeLessThanOrEqual(6);
   });
 });
 

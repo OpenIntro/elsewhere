@@ -516,13 +516,22 @@ in `client/src/build/`.
   upper floors and roofs rest on walls/pillars of the storey below, furniture upstairs on an upper
   floor. Upper pieces may only rest on **your own** pieces.
 - **Where:** open land of the island only. Refused: off-island and water, building footprints and
-  door aprons (`PROTECTED_ZONES` from the interiors data, plus 1 m), paths (+0.7 m), the Town
-  Square, The Unknown, 2.2 m around every interactable (benches, signs, mailboxes…), 3 m around
+  door aprons (`PROTECTED_ZONES` from the interiors data, plus 1 m), paths (+0.5 m), the Town
+  Square, The Unknown, a margin around every interactable that fits the thing
+  (`INTERACTABLE_MARGINS`: 1.6 m around mailboxes, signs, inspect points and the newsstand, 1.0 m
+  around streetlights and lanterns, 2.2 m around everything else: seats, doors, stations, keepers,
+  the bell, pickups, hidden things…; each reduced margin keeps margin + 0.72 m ≤ the interaction
+  radius, so a ring of walls never makes a thing unusable from outside), 3 m around
   spawn points, landmarks (fountain, arch, standing stones), the dock and bridge, ground too steep
   for a foundation (below), trees/rocks/props (bushes, small rocks and most trees: clear them first),
   other pieces of the same layer, a
   solid piece over any player (in any room
-  instance), and anything further than `BUILD_RANGE` from you.
+  instance), and anything further than `BUILD_RANGE` from you. What may be cleared is still decided
+  on the old margins (`NATURE_MARGINS`: path 0.7 m, 2.2 m around every interactable), so the
+  clearable set is unchanged (120 of 175 trees).
+  Measured (cycle 04, `shared/test/margins.test.ts`, 0.5 m grid over the island's 43,307 land
+  points): buildable **27,850 → 28,643 points (64.31 % → 66.14 %)**, +793 points ≈ +198 m²
+  (+2.8 % relative); nothing buildable before is refused now.
 - **Anti-grief:** per-profile rate limit, per-player and per-world caps, no building within 4 m of
   pieces of someone you blocked or who blocked you, banned and build-banned players cannot build,
   only the owner removes a piece, and Unstuck is always available.
