@@ -195,7 +195,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:interiors` | walk-in interiors: own production server (port `INT_PORT`, default 2631), a desktop and a phone browser; 9 named checks — click-to-move into the Café through its door, keyboard walking in and out, cutaway open inside / closed outside, name tags + speech bubble + interaction prompt indoors, an indoor chair seen seated by the other client, walls hold, zero console errors |
 | `npm run build && npm run e2e:build` | player building: own production server (port `BUILD_PORT`, default 2634, fresh temp data dir), a desktop and a phone (Pixel 7, touch) browser through the real build UI; 11 named checks — palette, a hut built by A (floor, walls, doorway, window, roof, lamp, sign with text) seen identically by B, a protected spot and a spot on another player refused with a visible reason, B cannot remove A's piece and forged remove/place messages are refused by the server, B blocked by A's wall but walking in through A's doorway (server positions), B builds by touch, A removes a piece and B sees it go, everything still there after a server restart, a late joiner receives every piece, zero console errors. Screenshots with `BUILD_SHOTS=<dir>` |
 | `npm run build && npm run e2e:combined` | cross-feature checks (interiors × building × activities): own production server (port `COMB_PORT`, default 2636, fresh temp data dir, `DAY_LENGTH_MINUTES=480` so the keepers stay on duty for the whole run), a desktop and a phone browser; named checks — build mode refuses interiors, door aprons, keeper routes and stations with a visible reason (UI and forged messages; plus a rulebook sweep), a wall line by the Café door does not seal it (click-to-move in and out; no door of any building can be sealed by legal pieces), inside the Café the keeper's KEEPER tag + a player's tag and speech bubble + online count 2, build mode toggled indoors then E on the barista, a drink held through build mode, a server restart with pieces / notice / workshop progress / lit hearth and exactly the server's migrations on the fresh DB (1-6; the id list is read from `server/dist/persistence/migrations.js`), phone layouts 390x844 + 844x390 hit-tested (screenshots to `docs/screenshots/combined/`, `COMB_SHOTS=0` disables), HTML in a sign and a notice shown as text, zero console errors. `COMB_LEGACY_DATA_DIR=<dir>` adds a check that a DB made by an older server migrates to that list (with `qa-token.txt`, `qa-profile.txt` and `qa-secret.txt` in that dir it also checks that the saved guest resumes its profile) |
-| `npm run build && npm run e2e:build2` | building round 2: own production server (port `BUILD2_PORT`, default 2635), a desktop and a phone (touch) browser through the real UI; 16 named checks — the "Clear bush" offer and clearing, a two-storey house built with stacking, the run and the storey control (stacking checked at all four camera rotations), one gable roof from the roof tool, a name board over the door, furnishing incl. a table lamp on the table, identical pieces on both, the name prompt on approach, sitting on a built chair seen by the other, tree / protected plant not clearable (UI + forged), a cleared rock walked through (server positions), a hut + roof + stacked wall by touch, restart persistence (pieces and cleared plants), late joiner, zero console errors. Screenshots with `BUILD2_SHOTS=<dir>` |
+| `npm run build && npm run e2e:build2` | building round 2: own production server (port `BUILD2_PORT`, default 2635), a desktop and a phone (touch) browser through the real UI; 16 named checks — the "Clear bush" offer and clearing, a two-storey house built with stacking, the run and the storey control (stacking checked at all four camera rotations), one gable roof from the roof tool, a name board over the door, furnishing incl. a table lamp on the table, identical pieces on both, the name prompt on approach, sitting on a built chair seen by the other, a kept tree (The Woods) / protected plant not clearable with its reason (UI + forged) while a clearable tree is offered "Clear tree", a cleared rock walked through (server positions), a hut + roof + stacked wall by touch, restart persistence (pieces and cleared plants), late joiner, zero console errors. Screenshots with `BUILD2_SHOTS=<dir>` |
 | `npm run build && npm run e2e:roofs` | roofs attach: walls staged through the real server path, then the production server restarts with its DEFAULT settings (port `ROOFS_PORT`, default 2674, fresh temp data dir); a desktop (mouse) and a phone (touch) browser; 14 named checks — 10 ordinary houses roofed in one click / one tap + Place (one and two storeys aimed at the ground floor, doors + windows in every side from inside, an odd 3 m side with its gap with the storey control locked on the wrong storey, a wall left out, an open porch from inside by touch, 2x2 and 2x3, a 6x4 with a neighbour's west wall and a garden wall at a corner, a 2x2 next to House 1 with shortened eaves) at all four camera rotations, the other client sees each roof; a hip roof put on with the dock's Hip choice, seen by both, with the build layer's triangle count before and after; the exact reason shown for two sides only, half walls, someone else's walls and too far (nothing placed); zero console errors. Screenshots with `ROOFS_SHOTS=<dir>` |
 | `npm run build && npm run e2e:terrain` | removing trees and building on slopes: own production server (port `TERRAIN_PORT`, default 2676, fresh temp data dir, default settings), a desktop (mouse) and a phone (touch) browser; 7 named checks — the phone clears a tree by touch (clear tool → tap the tree → Clear tree) and both see it gone (not drawn, collider off), the desktop walks onto its trunk's spot (server position) and the phone builds a crate there; the desktop builds a 2x2 hut on a 0.57 m slope through the UI (the ghost green and propped, every piece on one level, stone foundation drawn on both), roofs it in one click and walks in up the steps onto the floor (standing on the boards); a kept tree in The Woods says why and offers no Clear, a too-steep spot says how high its foundation would be (nothing sent); a server restart keeps the hut, its level and the cleared tree; zero console errors. Screenshots with `TERRAIN_SHOTS=<dir>`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:built-interiors` | built interiors: own production server (port `BINT_PORT`, default 2641, fresh temp data dir), a desktop and a phone (touch) browser; a 4 x 4 hut (doorway, window wall, house roof, bed, rug, table + lamp, a picture on a far wall and one on a camera-facing wall) and a two-storey hut built and furnished through the real UI; 11 named checks — walking in opens the room (camera-side walls cut, roof gone) while the other player outside sees it whole, the cut follows four camera rotations, the camera-side picture hides with its wall while the far picture and the furniture stay, doorway hysteresis (≤ 1 toggle in 3 s on the threshold), everything back within 1 s of walking out, the phone player gets it by tap-to-move, the upper storey of the two-storey hut hidden from its ground floor, a table lamp placed on a table seen through a cut wall, draw calls inside = outside = before the feature (`BINT_BASELINE_DRAWCALLS`, 19), zero console errors. Screenshots with `BINT_SHOTS=<dir>` |
@@ -317,9 +317,19 @@ failure. That is one full pass, not three, so the default is left at 1. `E2E_GFX
 (one browser per client): on the cycle 02 tree build2 went 16/16 in 14m 37s at full quality (vs 5m 08s
 with `?gfx=test`); on the cycle 03 tree roofs 14/14 in 12m 58s (frame p50 A 214 / B 101 ms) and build2
 13/16 in 11m 47s (check 11 still expects trees to be unclearable; check 8 aimed the table ghost one cell
-off inside the house and check 10 follows from it: left to cycle 03 QA). The
-cycle 03 suites (`posthouse`, `terrain`) launch through `scripts/lib/gfx.mjs` too; they were not in
-these timings.
+off inside the house and check 10 follows from it: fixed in cycle 03 QA, below). The
+cycle 03 suites (`posthouse`, `terrain`) launch through `scripts/lib/gfx.mjs` too.
+
+**Cycle 03 combined tree (cycle 03 QA).** `npm run e2e:all --jobs 2` with all thirteen suites and
+`COMB_LEGACY_DATA_DIR` (a DB made by 7ea9bbf's server): **140/140 green in 28m 36s** wall-clock (54m 58s of
+suite time) on an otherwise idle 4-core machine: acceptance 17/17 4m 21s, interiors 9/9 1m 20s, activities
+12/12 4m 25s, build 11/11 3m 14s, build2 16/16 6m 11s, roofs 14/14 8m 23s, combined 10/10 4m 39s,
+built-interiors 15/15 5m 03s, phone 11/11 4m 05s, camera 9/9 3m 26s, homes 9/9 4m 42s, posthouse 5/5
+2m 16s, terrain 7/7 2m 53s (frame p50 A 64-107 / B 46-58 ms). No failure appeared only at `--jobs 2` (the
+same tree's suites run one at a time and three times over for build, build2 and phone were green too), and
+no 429: each suite has its own server, so the guest-session bucket (10 per IP) is per suite. Two full
+`--jobs 2` passes (cycles 02 and 03) have now been green; the default stays 1 until someone changes it on
+purpose. At full quality (`E2E_GFX=full`): terrain 7/7 in 5m 01s, build2 16/16 in 13m 09s.
 
 ## Controls
 
@@ -643,8 +653,21 @@ the screen edges.
 | Town Square (`?cam=town_square`) | 133 → 122 (−8 %) | 155 → 155 | 520,210 → 520,210 | 623 → 545 |
 | Island corner (`?cam=-62,-74,30`) | 35 → 22 (−37 %) | 36 → 36 | 129,228 → 129,228 | 156 → 138 |
 
-Measured with `npm run perf:baseline` on cycle 02's tree plus only this change (`docs/perf/baseline.json`; the cycle 03 combined QA re-writes it on the combined tree, where the Post House and other work change the scene);
-whole-frame calls also move with the keepers' routes. The brief's target (−30 % default, −20 % Town Square)
+Measured with `npm run perf:baseline` on cycle 02's tree plus only this change; whole-frame calls also move
+with the keepers' routes. **On the combined cycle 03 tree** (cycle 03 QA, `--write`, then a green compare run
+with identical counts) `docs/perf/baseline.json` reads:
+
+| View (2,000 pieces) | pieces in view | build shadow-pass calls | build camera calls | visible build triangles | whole-frame calls |
+|---|---|---|---|---|---|
+| Default spawn | 25 | 101 | 125 | 431,204 | 367 |
+| Town Square (`?cam=town_square`) | 381 | 127 | 166 | 578,686 | 566 |
+| Island corner (`?cam=-62,-74,30`) | 0 | 19 | 44 | 111,652 | 147 |
+
+The seeded scene itself changed: the seeding clears every clearable plant first, and trees are clearable
+now, so the same 2,000-piece plan lands partly on former tree spots (212 build groups instead of 204, all
+build triangles 704,904 → 706,376, 5 more pieces in the default view and 44 more in the Town Square). Against
+the isolated tree's file the Town Square's visible build triangles were +11.2 % (over the 10 % gate) for that
+reason alone, so the reference was re-written; compare runs against the new file pass with identical counts. The brief's target (−30 % default, −20 % Town Square)
 was withdrawn by the cycle 03 orchestrator: the shadow pass already drew about the groups the camera draws
 (default 98 vs 97, Town Square 122 vs 122 solid groups), and groups in view must cast, so culling whole
 48 m groups cannot reach it. Finer-grained culling (per instance, or smaller cells for large groups) is in
@@ -830,10 +853,11 @@ These were not checked, or were checked only in a limited way:
   not against a server-side navmesh.
 - Production builds publish source maps.
 - **Interiors:** the browser e2e walks in and out of the Café (`e2e:interiors`, `e2e:combined`) and
-  into House 1, the Town Hall and the Workshop (`e2e:activities`); the General Store, House 2, the
-  Post House (the letters suite walks in once letters land) and the Boathouse are covered by unit
-  tests (reachability of every anchor and seat through its door, walls blocking, click-to-move
-  paths) and screenshots, not by browser walks. Doors are open
+  into House 1, the Town Hall and the Workshop (`e2e:activities`) and the Post House
+  (`e2e:posthouse`); the General Store, House 2 and the Boathouse are covered by unit tests
+  (reachability of every anchor and seat through its door, walls blocking, click-to-move paths),
+  screenshots and the door audit (`e2e:doors`), not by a suite. Cycle 03 QA walked into all eight
+  once by click-to-move (cutaway open at four rotations, closed outside) with a one-off script. Doors are open
   passages: the door leaf swings open when someone is near, and a "closed" door does not block.
   Outdoor trees are not faded by the cutaway and can hide part of a room at some rotations.
 - **Built interiors** open only for the room you stand in: a neighbouring building (built or
