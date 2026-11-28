@@ -523,7 +523,9 @@ to a home shows a quiet label, "Fern Cottage · Ivy’s home", and "· 2 inside"
 stand in it (counted from the positions this room instance syncs, like the online count; nothing is
 shown for 0). The Home panel shows your home's name and place, **Show my home on the map** (off by
 default: others then see a quiet pin "Fern Cottage · Ivy" on the island map, never whether you are
-online) and **Stop calling this home**, or how to make one, and your letters (below); a letterbox at home, building with friends,
+online; its label sits beside the pin on whichever side is free of the district names and other
+pins (`client/src/ui/lib/mapLabels.ts`), falls back to the home's name alone, and in a tight spot
+the pin goes unlabelled and a tap shows its name) and **Stop calling this home**, or how to make one, and your letters (below); a letterbox at home, building with friends,
 decorating, shops and a currency stay "Planned" cards.
 
 - **The rule** (`shared/src/homes.ts`, `checkHouse` / `houseFor`): the room is found with the
