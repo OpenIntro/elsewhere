@@ -43,8 +43,8 @@ const log = (...a) => console.log('[terrain]', ...a);
 /** Sites (found by scanning the island; see shared/test/terrain.test.ts): a 2x2 hut on 0.57 m of slope, the tree 3 m north of it. */
 const HUT = { x: -12, z: -12 };
 const TREE = 'tree_80';
-/** A floor here would need a 2.1 m foundation (The Woods' edge); a kept tree of The Woods nearby. */
-const STEEP = { x: -40, z: -32 };
+/** A floor here would need a 1.6 m foundation (the whole spot in view of the default camera). */
+const STEEP = { x: -8, z: -50 };
 
 const results = [];
 const resultOut = resultFile('terrain', () => pageErrors);
@@ -171,6 +171,8 @@ try {
     const crate = await placeHere(b, cx, cz, undefined, { level: 0 });
     await waitSnap(a, (s) => s.build.pieces.some((p) => p.id === crate.id), 'A sees the crate', 20_000);
     await leaveBuild(b);
+    // B steps well clear of the hut site (nobody may build on a player).
+    await hopToward(b, { x: HUT.x + 5, z: HUT.z + 5 }, 1.5, 120_000);
     return `"${btn.trim()}" → gone on both (not drawn, col_${TREE} off); A at server (${qa.x.toFixed(2)}, ${qa.z.toFixed(2)}) on the trunk's spot; crate ${crate.id} at (${crate.x}, ${crate.z})`;
   });
 
@@ -244,12 +246,35 @@ try {
 
   await check('5. refusals: a kept tree says why (no Clear); a too-steep spot says how high its foundation would be; nothing is sent', async () => {
     const out = [];
-    await hopToward(a, { x: STEEP.x + 1, z: STEEP.z + 3.5 }, 1.5, 300_000);
-    await enterBuild(a);
+    // A kept tree of The Woods (the nearest to the hut): its card says why, and offers no Clear.
+    const kept = [...TREES].filter((t) => !clearableNature().has(t.id)).sort((p, q) => Math.hypot(p.position.x - HUT.x, p.position.z - HUT.z) - Math.hypot(q.position.x - HUT.x, q.position.z - HUT.z));
+    let picked = null;
+    for (const t of kept.slice(0, 4)) {
+      try {
+        await leaveBuild(a).catch(() => undefined);
+        await hopToward(a, { x: t.position.x + 2, z: t.position.z + 2.5 }, 1.5, 240_000);
+        await enterBuild(a);
+        await press(a, '[data-testid=build-tool-clear]');
+        await waitSnap(a, (q) => q.build.mode === 'clear', 'clear tool', 10_000);
+        await pickTree(a, t.id);
+        picked = t.id;
+        break;
+      } catch {
+        /* that one was out of reach / view: the next */
+      }
+    }
+    assert(picked, 'no kept tree could be picked');
+    const why = (await a.textContent('[data-testid=build-nature-refusal]')) ?? '';
+    assert(why === 'This tree in The Woods can’t be cleared', `card says "${why}"`);
+    assert(!(await a.$('[data-testid=build-clear]')), 'a Clear button for a kept tree');
+    await shot(a, 'terrain-5-kept-tree');
+    out.push(`${picked}: "${why}"`);
+    await leaveBuild(a);
     // Too steep.
+    await hopToward(a, { x: STEEP.x + 1.5, z: STEEP.z + 3.5 }, 1.5, 300_000);
+    await enterBuild(a);
     await choosePiece(a, 'floor', { category: 'structure' });
     const before = (await buildState(a)).stats.results;
-    // Aim at the spot's ground (the same projection the client uses), nudging until the ghost sits on it.
     let s = null;
     let sp = null;
     for (const [dx, dz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
@@ -268,29 +293,6 @@ try {
     const after = (await buildState(a)).stats.results;
     assert(after.ok === before.ok && after.refused === before.refused, 'something was sent');
     out.push(`"${s.build.ghost.message}"`);
-    // A kept tree of The Woods.
-    await press(a, '[data-testid=build-tool-clear]');
-    await waitSnap(a, (q) => q.build.mode === 'clear', 'clear tool', 10_000);
-    const me = (await snap(a)).local;
-    const kept = [...TREES]
-      .filter((t) => !clearableNature().has(t.id))
-      .sort((p, q) => Math.hypot(p.position.x - me.x, p.position.z - me.z) - Math.hypot(q.position.x - me.x, q.position.z - me.z));
-    let picked = null;
-    for (const t of kept.slice(0, 6)) {
-      try {
-        await pickTree(a, t.id);
-        picked = t.id;
-        break;
-      } catch {
-        /* off screen: the next one */
-      }
-    }
-    assert(picked, 'no kept tree on screen');
-    const why = (await a.textContent('[data-testid=build-nature-refusal]')) ?? '';
-    assert(why === 'This tree in The Woods can’t be cleared', `card says "${why}"`);
-    assert(!(await a.$('[data-testid=build-clear]')), 'a Clear button for a kept tree');
-    await shot(a, 'terrain-5-kept-tree');
-    out.push(`${picked}: "${why}"`);
     await leaveBuild(a);
     return out.join('; ');
   });
