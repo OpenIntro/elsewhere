@@ -8,8 +8,8 @@ const v = (k: string) => PIECES[k as 'wall'].variants[0]!.id;
 let sites = 0;
 // 1) Whole huts (floors, walls, a doorway, a window) on FLAT ground: the 6x6 window around the hut rises <= 0.05 m.
 for (let cx = Math.ceil(WORLD_BOUNDS.minX) + 4; cx < WORLD_BOUNDS.maxX - 4 && sites < 8; cx += 3) for (let cz = Math.ceil(WORLD_BOUNDS.minZ) + 4; cz < WORLD_BOUNDS.maxZ - 4 && sites < 8; cz += 3) {
-  if (rise(cx - 2.2, cz - 2.2, cx + 2.2, cz + 2.2) > 0.06) continue;
-  let ok = true; for (let x = cx - 3; x <= cx + 3; x += 0.5) for (let z = cz - 3; z <= cz + 3; z += 0.5) if (buildableAt({ x, z }).code !== 'ok') ok = false;
+  const hr = rise(cx - 2.2, cz - 2.2, cx + 2.2, cz + 2.2); if (hr > 0.12) continue;
+  let ok = true; for (let x = cx - 2.2; x <= cx + 2.2; x += 0.55) for (let z = cz - 2.2; z <= cz + 2.2; z += 0.55) if (buildableAt({ x, z }).code !== 'ok') ok = false;
   if (!ok) continue;
   sites++;
   const ix = new PieceIndex(); let n = 0;
@@ -21,7 +21,7 @@ for (let cx = Math.ceil(WORLD_BOUNDS.minX) + 4; cx < WORLD_BOUNDS.maxX - 4 && si
   plan.push({ kind: 'fence', variant: v('fence'), x: cx + 3, z: cz + 3.5, rot: 0, level: 0 });
   for (const r of plan) {
     const res = validatePlacement(r, { index: ix, builderId: 'me', builderPos: null, players: [], cleared: C });
-    out.push({ site: `flat hut ${cx},${cz}`, req: r, res });
+    out.push({ site: `flat hut ${cx},${cz} rise ${hr.toFixed(3)}`, req: r, res });
     if (res.ok) ix.add({ id: 'p' + n++, kind: res.kind, x: res.x, z: res.z, rot: res.rot, level: res.level, y: res.y, ownerId: 'me' } as PieceLike);
   }
 }

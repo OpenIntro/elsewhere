@@ -281,26 +281,42 @@ const frames = (page, n) =>
 const HOME = SPAWN_POINTS[1].position;
 
 /**
- * The server hands out spawn points by join order. Join and leave with protocol clients until one gets the
- * spawn point before HOME: the next join (the measuring browser) then spawns at HOME.
+ * The server hands out spawn points by join order (WorldRoom.joinCounter). Join and leave with protocol clients
+ * until one gets the spawn point before HOME: the next join (the measuring browser) then spawns at HOME.
+ *
+ * The counter lives in the room instance, and an empty room is disposed: if the room emptied between the
+ * last probe leaving and the browser joining (the warm-up page's 20 s reconnection grace was all that kept it
+ * open), the browser joined a NEW room at counter 0 and spawned at SPAWN_POINTS[0] (-4.5, -0.6) instead of
+ * HOME, a race lost in some runs. So a holder client joins first and stays until the browser has joined
+ * (`release()`, called by the first view): the room cannot empty in between.
  */
 async function alignSpawn(base) {
   const prev = SPAWN_POINTS[0].position;
-  for (let i = 0; i < SPAWN_POINTS.length * 2; i++) {
-    const c = await builderClient(base, { name: `Probe ${i + 1}` });
-    let me = null;
-    for (let t = 0; t < 200 && !me; t++) {
-      me = c.room.state?.players?.get(c.room.sessionId) ?? null;
-      if (!me) await sleep(25);
+  const holder = await builderClient(base, { name: 'Spawn holder' });
+  try {
+    for (let i = 0; i < SPAWN_POINTS.length * 2; i++) {
+      const c = await builderClient(base, { name: `Probe ${i + 1}` });
+      let me = null;
+      for (let t = 0; t < 200 && !me; t++) {
+        me = c.room.state?.players?.get(c.room.sessionId) ?? null;
+        if (!me) await sleep(25);
+      }
+      const at = me ? { x: me.x, z: me.z } : null;
+      await c.leave();
+      if (at && Math.hypot(at.x - prev.x, at.z - prev.z) < 0.5) {
+        let held = true;
+        return { probes: i + 1, release: async () => held && ((held = false), await holder.leave()) };
+      }
     }
-    const at = me ? { x: me.x, z: me.z } : null;
-    await c.leave();
-    if (at && Math.hypot(at.x - prev.x, at.z - prev.z) < 0.5) return i + 1;
+  } catch (err) {
+    await holder.leave();
+    throw err;
   }
+  await holder.leave();
   throw new Error('could not line up the spawn point');
 }
 
-async function measureView(ctx, view, expect) {
+async function measureView(ctx, view, expect, onJoined = async () => undefined) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => consoleErrors.push(`${view.name} pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && consoleErrors.push(`${view.name}: ${m.text()}`));
@@ -314,6 +330,7 @@ async function measureView(ctx, view, expect) {
       expect,
       { timeout: 240_000, polling: 250 },
     );
+    await onJoined();
     // Alone in the room: the previous view's player stays for the reconnection grace (and would be drawn).
     await page.waitForFunction(() => window.__ELSEWHERE__.snapshot().players.length === 1, null, { timeout: 120_000, polling: 500 });
     // Settle: camera ease, fades, shadow maps, first-use shader compiles.
@@ -402,16 +419,17 @@ try {
   record('seeded the piece mix through the real server path', expect >= N * 0.98, `${expect} of ${seeding.planned} planned placed in ${seeding.ms} ms; refused ${JSON.stringify(seeding.refused)}`);
 
   // One profile for every view (it resumes where it stood), starting at HOME.
-  const probes = await alignSpawn(base);
+  const { probes, release } = await alignSpawn(base);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.addInitScript(MEDIUM);
   const views = {};
   for (const v of VIEWS) {
     const t0 = Date.now();
-    views[v.name] = await measureView(ctx, v, expect);
+    views[v.name] = await measureView(ctx, v, expect, release);
     const m = views[v.name];
     record(`view ${v.name} measured`, m.pieces >= expect, `${Math.round((Date.now() - t0) / 1000)} s; pieces ${m.pieces}; build all ${m.build.all.drawCalls} calls / ${m.build.all.triangles} tris; visible ${m.build.visible.drawCalls} calls / ${m.build.visible.triangles} tris / ${m.build.visible.pieces} pieces; frame ${m.frame.calls} calls (${m.frame.callsRange.join('-')}; build ${m.frame.build.main} + ${m.frame.build.shadow} shadow) / ${m.frame.triangles} tris`);
   }
+  await release();
   await ctx.close();
   const away = Object.entries(views).filter(([, m]) => Math.hypot(m.local.x - HOME.x, m.local.z - HOME.z) > 0.3);
   record('the player stood at the same spawn point in every view', away.length === 0, `(${HOME.x.toFixed(2)}, ${HOME.z.toFixed(2)}) after ${probes} probe join(s)${away.length ? `; elsewhere in ${away.map(([n, m]) => `${n} (${m.local.x}, ${m.local.z})`).join(', ')}` : ''}`);

@@ -879,7 +879,7 @@ export function refusalText(reason: BuildRefusal, label?: string): string {
     case 'bad_params':
       return `Roofs span ${CONFIG.building.roof.minSpan}–${CONFIG.building.roof.maxSpan} m between walls`;
     case 'nature':
-      return label === 'a rock' ? 'A small rock is in the way — clear it first' : 'A bush is in the way — clear it first';
+      return label === 'a rock' ? 'A small rock is in the way — clear it first' : label === 'a tree' ? 'A tree is in the way — clear it first' : 'A bush is in the way — clear it first';
     case 'not_clearable':
       return label ? `${label.charAt(0).toUpperCase()}${label.slice(1)} can’t be cleared` : 'That can’t be cleared';
     case 'already_cleared':
@@ -1179,7 +1179,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   if (level === 0 && !d.mount) {
     // A clearable bush or small rock in the way: say so (the client offers "Clear").
     const n = natureBlocking(fp, ctx.cleared);
-    if (n) return { ok: false, reason: 'nature', label: n.kind === 'rock' ? 'a rock' : 'a bush', natureId: n.id };
+    if (n) return { ok: false, reason: 'nature', label: n.kind === 'rock' ? 'a rock' : n.kind === 'tree' ? 'a tree' : 'a bush', natureId: n.id };
     if (staticObstacleAt(fp, ctx.collision)) return { ok: false, reason: 'obstructed' };
   }
 
@@ -1381,10 +1381,12 @@ export interface NatureItem {
   id: string;
   kind: 'bush' | 'rock' | 'tree';
   position: Vec2;
-  /** Footprint radius (placement blocking). */
+  /** Footprint radius (placement blocking; a tree: its trunk). */
   radius: number;
-  /** Shared collision collider id (rocks), if any. */
+  /** Shared collision collider id (rocks, trees), if any. */
   colliderId?: string;
+  /** Trees: overall scale (the canopy spans about 2.2 × scale m around the trunk). */
+  scale?: number;
 }
 /** Radius a bush covers per unit of its scale. */
 export const BUSH_RADIUS = 0.42;
@@ -1395,19 +1397,39 @@ function natureMaps(): { all: Map<string, NatureItem>; clearable: Map<string, Na
   if (natureAll && natureClearable) return { all: natureAll, clearable: natureClearable };
   natureAll = new Map();
   natureClearable = new Map();
-  for (const t of TREES) natureAll.set(t.id, { id: t.id, kind: 'tree', position: t.position, radius: t.trunkRadius, colliderId: `col_${t.id}` });
+  for (const t of TREES) natureAll.set(t.id, { id: t.id, kind: 'tree', position: t.position, radius: t.trunkRadius, colliderId: `col_${t.id}`, scale: t.scale });
   for (const r of ROCKS) natureAll.set(r.id, { id: r.id, kind: 'rock', position: r.position, radius: r.radius, colliderId: `col_${r.id}` });
   for (const b of BUSHES) natureAll.set(b.id, { id: b.id, kind: 'bush', position: b.position, radius: BUSH_RADIUS * b.scale });
   for (const n of natureAll.values()) {
-    if (n.kind === 'tree') continue;
     if (n.kind === 'rock' && n.radius > CONFIG.building.clear.maxRockRadius) continue;
     // Never anything in protected town zones (plaza planters, path verges, by doors), on the shore or off-island.
     if (buildableAt(n.position).code !== 'ok') continue;
+    if (n.kind === 'tree' && treeKeptFor(n)) continue;
     natureClearable.set(n.id, n);
   }
   return { all: natureAll, clearable: natureClearable };
 }
-/** Every bush and small rock a player may clear (open, buildable land only). */
+
+/**
+ * Why a tree must stay, or null when a player may clear it. Kept: trees in protected land (town
+ * buildings and their doors, paths, the Town Square, The Unknown, spawn points, landmarks, the dock,
+ * the shore — `buildableAt`), and trees within `treeKeepNearInteractable` m of any interactable:
+ * those are part of something — a hidden secret carved into a trunk (the Carved Owl in the woods),
+ * a trail sign, a lantern, a bench in the shade.
+ */
+export function treeKeptFor(n: NatureItem): string | null {
+  if (n.kind !== 'tree') return null;
+  const b = buildableAt(n.position);
+  if (b.code !== 'ok') return b.code === 'protected' && b.label ? `by ${b.label}` : b.code === 'water' || b.code === 'out_of_bounds' ? 'on the shore' : 'here';
+  const keep = CONFIG.building.clear.treeKeepNearInteractable;
+  for (const i of INTERACTABLES) if (Math.hypot(i.position.x - n.position.x, i.position.z - n.position.z) < keep) return `by ${i.name}`;
+  return null;
+}
+/** How much of the daily clearing allowance clearing this costs (a tree: CONFIG.building.clear.treeCost). */
+export function clearCost(n: Pick<NatureItem, 'kind'> | undefined): number {
+  return n?.kind === 'tree' ? CONFIG.building.clear.treeCost : 1;
+}
+/** Every bush, small rock and tree a player may clear (open, buildable land; trees: not part of anything). */
 export function clearableNature(): ReadonlyMap<string, NatureItem> {
   return natureMaps().clearable;
 }
@@ -1416,7 +1438,7 @@ export function natureItem(id: string): NatureItem | undefined {
   return natureMaps().all.get(id);
 }
 
-/** The first clearable bush/rock (not yet cleared) overlapping a footprint. */
+/** The first clearable bush / rock / tree trunk (not yet cleared) overlapping a footprint. */
 export function natureBlocking(r: Rect, cleared?: ReadonlySet<string>): NatureItem | null {
   for (const n of natureMaps().clearable.values()) {
     if (cleared?.has(n.id)) continue;
@@ -1432,15 +1454,22 @@ export type ClearResult = { ok: true; item: NatureItem } | { ok: false; reason: 
 export function validateClear(id: unknown, ctx: { builderPos: Vec2 | null; range?: number; cleared?: ReadonlySet<string> }): ClearResult {
   const n = typeof id === 'string' ? natureItem(id) : undefined;
   if (!n) return { ok: false, reason: 'not_found' };
-  if (!natureMaps().clearable.has(n.id)) return { ok: false, reason: 'not_clearable', label: n.kind === 'tree' ? 'a tree' : n.kind === 'rock' ? (n.radius > CONFIG.building.clear.maxRockRadius ? 'a big rock' : 'this rock') : 'this plant' };
+  if (!natureMaps().clearable.has(n.id)) {
+    const why = treeKeptFor(n);
+    return { ok: false, reason: 'not_clearable', label: n.kind === 'tree' ? `this tree ${why ?? ''}`.trim() : n.kind === 'rock' ? (n.radius > CONFIG.building.clear.maxRockRadius ? 'a big rock' : 'this rock') : 'this plant' };
+  }
   if (ctx.cleared?.has(n.id)) return { ok: false, reason: 'already_cleared' };
   if (ctx.builderPos && Math.hypot(ctx.builderPos.x - n.position.x, ctx.builderPos.z - n.position.z) > (ctx.range ?? CONFIG.building.range)) return { ok: false, reason: 'too_far' };
   return { ok: true, item: n };
 }
 
-/** Regrow rule: a cleared plant comes back only if no built piece stands within the clearance and nobody stands on it. */
+/**
+ * Regrow rule: a cleared plant comes back only if no built piece (any storey) stands within the
+ * clearance — a tree's: its canopy, `treeRegrowClearance` — and nobody stands where its trunk / stem
+ * would be. So regrowth never lands on a piece or traps a player.
+ */
 export function canRegrow<P extends PieceLike>(index: PieceIndex<P>, n: NatureItem, players: readonly Vec2[]): boolean {
-  const c = CONFIG.building.clear.regrowClearance;
+  const c = n.kind === 'tree' ? Math.max(CONFIG.building.clear.treeRegrowClearance, CONFIG.building.clear.regrowClearance) : CONFIG.building.clear.regrowClearance;
   const near = index.query({ minX: n.position.x - c, maxX: n.position.x + c, minZ: n.position.z - c, maxZ: n.position.z + c });
   for (const q of near) {
     const f = footprintOf(q);

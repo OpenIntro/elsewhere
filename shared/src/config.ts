@@ -270,11 +270,32 @@ export const CONFIG = {
       regrowMs: 24 * 3_600_000,
       /** …unless a built piece stands within this radius of it (or a player stands on it). */
       regrowClearance: 1.5,
-      /** Rocks up to this radius count as small (bigger ones and trees are never clearable). */
+      /** Rocks up to this radius count as small (bigger ones are never clearable). */
       maxRockRadius: 0.6,
+      /** A tree uses this many of the daily clears (a bush or small rock uses one). */
+      treeCost: 3,
+      /** A cleared tree comes back only if nothing is built within this radius of its trunk (its canopy). */
+      treeRegrowClearance: 3,
+      /** Trees within this distance of an interactable (a secret, a sign, a bench…) are part of it and stay. */
+      treeKeepNearInteractable: 3.5,
     },
     /** Longest building name on a facade sign. */
     nameMaxLength: 24,
+    /**
+     * Building on slopes: ground-storey house pieces stand level on a stone foundation. Its base is the
+     * level of the house it joins (the touching pieces of yours), else the highest ground within
+     * `lookahead` m around it, and it may stand at most `maxProp` m above the lowest ground under it.
+     */
+    prop: {
+      /** Highest foundation (metres above the lowest ground under the piece). */
+      maxProp: 1.5,
+      /** The ground may rise this far above the house's floor level under a new piece (hidden under the boards). */
+      groundTolerance: 0.15,
+      /** A first house piece levels to the highest ground this far around it, so the rest of a small house fits. */
+      lookahead: 2,
+      /** Height differences up to this are treated as flat (the old rule's answer stands). */
+      flatEpsilon: 0.03,
+    },
   },
 } as const;
 

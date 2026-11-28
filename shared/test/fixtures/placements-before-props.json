@@ -1,7 +1,865 @@
 {
  "note": "validatePlacement answers recorded before building on slopes (props) — flat huts and lone non-foundation pieces; must stay identical",
- "sites": 0,
+ "sites": 3,
  "out": [
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -26,
+    "z": 21,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -26,
+    "z": 21,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -24,
+    "z": 21,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -24,
+    "z": 21,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -26,
+    "z": 23,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -26,
+    "z": 23,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -24,
+    "z": 23,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -24,
+    "z": 23,
+    "rot": 0,
+    "level": 0,
+    "y": 1.7
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -26,
+    "z": 20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -26,
+    "z": 20,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "doorway",
+    "variant": "cream",
+    "x": -26,
+    "z": 24,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "doorway",
+    "variant": "cream",
+    "x": -26,
+    "z": 24,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 20,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall_window",
+    "variant": "cream",
+    "x": -24,
+    "z": 24,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall_window",
+    "variant": "cream",
+    "x": -24,
+    "z": 24,
+    "rot": 0,
+    "level": 0,
+    "y": 1.7
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -27,
+    "z": 21,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -27,
+    "z": 21,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 21,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 21,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -27,
+    "z": 23,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -27,
+    "z": 23,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 23,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 23,
+    "rot": 1,
+    "level": 0,
+    "y": 1.7
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "table",
+    "variant": "oak",
+    "x": -25,
+    "z": 22,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "table",
+    "variant": "oak",
+    "x": -25,
+    "z": 22,
+    "rot": 0,
+    "level": 0,
+    "y": 1.88
+   }
+  },
+  {
+   "site": "flat hut -25,22 rise 0.014",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -22,
+    "z": 25.5,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -22,
+    "z": 25.5,
+    "rot": 0,
+    "level": 0,
+    "y": 1.86
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -23,
+    "z": 18,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -23,
+    "z": 18,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -21,
+    "z": 18,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -21,
+    "z": 18,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -23,
+    "z": 20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -23,
+    "z": 20,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -21,
+    "z": 20,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -21,
+    "z": 20,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 17,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -23,
+    "z": 17,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "doorway",
+    "variant": "cream",
+    "x": -23,
+    "z": 21,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "doorway",
+    "variant": "cream",
+    "x": -23,
+    "z": 21,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -21,
+    "z": 17,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -21,
+    "z": 17,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall_window",
+    "variant": "cream",
+    "x": -21,
+    "z": 21,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall_window",
+    "variant": "cream",
+    "x": -21,
+    "z": 21,
+    "rot": 0,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 18,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 18,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -20,
+    "z": 18,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -20,
+    "z": 18,
+    "rot": 1,
+    "level": 0,
+    "y": 1.63
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 20,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -24,
+    "z": 20,
+    "rot": 1,
+    "level": 0,
+    "y": 1.68
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -20,
+    "z": 20,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -20,
+    "z": 20,
+    "rot": 1,
+    "level": 0,
+    "y": 1.66
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "table",
+    "variant": "oak",
+    "x": -22,
+    "z": 19,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "table",
+    "variant": "oak",
+    "x": -22,
+    "z": 19,
+    "rot": 0,
+    "level": 0,
+    "y": 1.86
+   }
+  },
+  {
+   "site": "flat hut -22,19 rise 0.069",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -19,
+    "z": 22.5,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -19,
+    "z": 22.5,
+    "rot": 0,
+    "level": 0,
+    "y": 1.78
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -8,
+    "z": 27,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -8,
+    "z": 27,
+    "rot": 0,
+    "level": 0,
+    "y": 1.49
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -6,
+    "z": 27,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "floor",
+    "variant": "planks",
+    "x": -6,
+    "z": 27,
+    "rot": 0,
+    "level": 0,
+    "y": 1.52
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -8,
+    "z": 29,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "floor",
+    "variant": "planks",
+    "x": -6,
+    "z": 29,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -8,
+    "z": 26,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -8,
+    "z": 26,
+    "rot": 0,
+    "level": 0,
+    "y": 1.5
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "doorway",
+    "variant": "cream",
+    "x": -8,
+    "z": 30,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -6,
+    "z": 26,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -6,
+    "z": 26,
+    "rot": 0,
+    "level": 0,
+    "y": 1.53
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall_window",
+    "variant": "cream",
+    "x": -6,
+    "z": 30,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": false,
+    "reason": "obstructed"
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -9,
+    "z": 27,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -9,
+    "z": 27,
+    "rot": 1,
+    "level": 0,
+    "y": 1.5
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -5,
+    "z": 27,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -5,
+    "z": 27,
+    "rot": 1,
+    "level": 0,
+    "y": 1.53
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -9,
+    "z": 29,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -9,
+    "z": 29,
+    "rot": 1,
+    "level": 0,
+    "y": 1.44
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "wall",
+    "variant": "cream",
+    "x": -5,
+    "z": 29,
+    "rot": 1,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "wall",
+    "variant": "cream",
+    "x": -5,
+    "z": 29,
+    "rot": 1,
+    "level": 0,
+    "y": 1.52
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "table",
+    "variant": "oak",
+    "x": -7,
+    "z": 28,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "table",
+    "variant": "oak",
+    "x": -7,
+    "z": 28,
+    "rot": 0,
+    "level": 0,
+    "y": 1.7
+   }
+  },
+  {
+   "site": "flat hut -7,28 rise 0.115",
+   "req": {
+    "kind": "fence",
+    "variant": "oak",
+    "x": -4,
+    "z": 31.5,
+    "rot": 0,
+    "level": 0
+   },
+   "res": {
+    "ok": true,
+    "kind": "fence",
+    "variant": "oak",
+    "x": -4,
+    "z": 31.5,
+    "rot": 0,
+    "level": 0,
+    "y": 1.61
+   }
+  },
   {
    "site": "lone",
    "req": {
