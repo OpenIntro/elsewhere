@@ -55,6 +55,7 @@ import { STRIP_QUERY, dockEvent, pieces, useBuildStore, variantFor } from './sto
 import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from './homes.js';
 import './build.css';
 import { BuildOverlayToggle } from './BuildableOverlay.js';
+import { helperNameOf } from '../ui/panels/HomeHelpers.js';
 
 /**
  * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
@@ -377,7 +378,9 @@ function SelectionCard() {
   const [draft, setDraft] = useState('');
   if (!p) return null;
   const mine = p.ownerId === me;
-  return <SelectionCardBody key={p.id} p={p} mine={mine} draft={draft} setDraft={setDraft} editing={editing} />;
+  // A helper added it for you (you host it, shared/src/helpers.ts): you may always remove it.
+  const hosted = !mine && !!me && p.hostId === me;
+  return <SelectionCardBody key={p.id} p={p} mine={mine} hosted={hosted} draft={draft} setDraft={setDraft} editing={editing} />;
 }
 
 /** Homes on the selection card: Make this my home / This is your home + Stop calling this home, and the server's answer. */
@@ -412,7 +415,17 @@ function HomeControls({ pieceId }: { pieceId: string }) {
   );
 }
 
-function SelectionCardBody({ p, mine, draft, setDraft, editing }: { p: NonNullable<ReturnType<typeof pieces.index.get>>; mine: boolean; draft: string; setDraft(v: string): void; editing: string | null }) {
+/** "Built by …", or for helper pieces "Added by <helper> for you / for <owner>". */
+function builtByText(p: NonNullable<ReturnType<typeof pieces.index.get>>, mine: boolean, hosted: boolean): string {
+  if (hosted) return `Added by ${p.ownerName || 'a helper'} for you`;
+  if (p.hostId) {
+    const host = helperNameOf(p.hostId) || 'a neighbour';
+    return mine ? `Added by you for ${host}` : `Added by ${p.ownerName || 'a helper'} for ${host}`;
+  }
+  return mine ? 'Built by you' : `Built by ${p.ownerName || 'someone'}`;
+}
+
+function SelectionCardBody({ p, mine, hosted = false, draft, setDraft, editing }: { p: NonNullable<ReturnType<typeof pieces.index.get>>; mine: boolean; hosted?: boolean; draft: string; setDraft(v: string): void; editing: string | null }) {
   const def = PIECES[p.kind];
   const variant = def.variants.find((v) => v.id === p.variant)?.name;
   const max = def.textMax ?? CONFIG.building.signMaxLength;
@@ -434,13 +447,13 @@ function SelectionCardBody({ p, mine, draft, setDraft, editing }: { p: NonNullab
     );
   }
   return (
-    <div className="build-card" data-testid="build-selected" data-owner={mine ? 'me' : 'other'} style={{ flexWrap: 'wrap' }}>
+    <div className="build-card" data-testid="build-selected" data-owner={mine ? 'me' : 'other'} data-hosted={hosted ? 'yes' : undefined} style={{ flexWrap: 'wrap' }}>
       <div className="build-card__text">
         <span className="build-card__title">
           {def.name}
           {variant ? <span className="build-card__sub"> · {variant}</span> : null}
         </span>
-        <span className="build-card__by">{mine ? 'Built by you' : `Built by ${p.ownerName || 'someone'}`}</span>
+        <span className="build-card__by" data-testid="build-by">{builtByText(p, mine, hosted)}</span>
         {p.text ? <span className="build-card__quote">“{p.text}”</span> : null}
       </div>
       {mine ? <HomeControls pieceId={p.id} /> : null}
@@ -457,15 +470,16 @@ function SelectionCardBody({ p, mine, draft, setDraft, editing }: { p: NonNullab
           Edit words
         </button>
       ) : null}
-      {mine ? (
+      {mine || hosted ? (
         <button type="button" className="btn btn--danger btn--sm" onClick={() => removePiece(p.id)} data-testid="build-remove">
           Remove
         </button>
-      ) : (
+      ) : null}
+      {!mine ? (
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => reportPiece(p.id)} data-testid="build-report">
           <Icon name="flag" size={16} /> Report
         </button>
-      )}
+      ) : null}
     </div>
   );
 }

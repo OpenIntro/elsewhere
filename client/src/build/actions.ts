@@ -56,6 +56,9 @@ import { useUiStore } from '../state/uiStore.js';
 import { toasts } from '../ui/toasts.js';
 import { pickPiece, pickPieceHit, rayAtHeight, screenRay } from './picking.js';
 import { lockPlaneHeight, type Ray, type WallTop } from './lockPlane.js';
+// Help build my home (shared/src/helpers.ts): the homes you help with, and who may remove a piece.
+import { mayRemove } from '@elsewhere/shared';
+import { helpingRooms } from '../ui/panels/HomeHelpers.js';
 import { pieces, useBuildStore, variantFor, type DragCellView, type DragView, type GhostState } from './store.js';
 import { DRAG_MAX, aimRequest, dragCountLabel, dragShape, planDrag, type DragMode, type DragPlan } from './dragPlan.js';
 import { floorThisRoom, nearestRoomSide, planFloorThisRoom, planRoomDrag, roomApplies, roomCountLabel, roomRect } from './dragPlan.js';
@@ -164,7 +167,8 @@ function myId(): string {
 
 function placementContext() {
   const lp = runtime.localPlayer;
-  return { index: pieces.index, builderId: myId(), builderPos: lp.ready ? { x: lp.x, z: lp.z } : null, players: playerPositions(), cleared: useBuildStore.getState().cleared };
+  const helping = helpingRooms();
+  return { index: pieces.index, builderId: myId(), builderPos: lp.ready ? { x: lp.x, z: lp.z } : null, players: playerPositions(), cleared: useBuildStore.getState().cleared, ...(helping.length ? { helping } : {}) };
 }
 
 function setGhost(res: PlacementResult, at: { x: number; z: number; level: number; rot: number }, extra: Partial<GhostState> = {}): void {
@@ -624,7 +628,8 @@ export function selectAt(clientX: number, clientY: number): void {
 
 export function removePiece(id: string): boolean {
   const p = pieces.index.get(id);
-  if (!p) return false;
+  // Yours, or one a helper added for you (you host it): the server decides, this only avoids a pointless request.
+  if (!p || !mayRemove(myId(), p)) return false;
   if (!sendBuild(C2S.buildRemove, { reqId: ++reqSeq, id })) return false;
   const st = useBuildStore.getState();
   st.set({ pending: st.pending + 1, selected: null });

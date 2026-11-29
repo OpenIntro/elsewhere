@@ -234,6 +234,8 @@ export const C2S = {
   letterRecipients: 'letter_recipients',
   /** Letters: switch receiving letters on / off. */
   lettersReceive: 'letters_receive',
+  /** Help build my home (server/src/homes/helpers.ts): invite / accept / decline / uninvite / leave / list. */
+  homeHelper: 'home_helper',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -391,6 +393,7 @@ export interface C2SPayloads {
   [C2S.letterReport]: LetterReportPayload;
   [C2S.letterRecipients]: Record<string, never>;
   [C2S.lettersReceive]: LettersReceivePayload;
+  [C2S.homeHelper]: HomeHelperPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +454,10 @@ export const S2C = {
   homeBook: 'home_book',
   /** Things by your home's door: outcome of the requester's sign / remove / report. */
   homeBookResult: 'home_book_result',
+  /** Help build my home: your helpers, the homes you help with and the invitations waiting for you (your own sessions only). */
+  homeHelpers: 'home_helpers',
+  /** Help build my home: outcome of the requester's C2S.homeHelper. */
+  homeHelperResult: 'home_helper_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -655,13 +662,16 @@ export interface PieceView {
   text?: string;
   /** Parametric pieces (house roof): compact JSON of RoofParams. */
   params?: string;
+  /** Helper pieces (shared/src/helpers.ts): the home owner it was placed for. */
+  hostId?: string;
 }
 
 /**
- * Compact snapshot row: [id, kindIndex, variantIndex, x*2, z*2, rot, level, y in cm, ownerIndex, text].
+ * Compact snapshot row: [id, kindIndex, variantIndex, x*2, z*2, rot, level, y in cm, ownerIndex, text, params, hostId].
  * kindIndex / variantIndex index PIECE_KINDS / the piece's `variants`; ownerIndex indexes `owners`.
+ * params ('' when none) is present when params or hostId is; hostId only for helper pieces.
  */
-export type PieceWire = [string, number, number, number, number, number, number, number, number, string, string?];
+export type PieceWire = [string, number, number, number, number, number, number, number, number, string, string?, string?];
 
 export interface BuildSnapshotPayload {
   /** First chunk: drop everything known so far. */
@@ -782,6 +792,8 @@ export interface S2CPayloads {
   [S2C.letterResult]: LetterResultPayload;
   [S2C.homeBook]: HomeBookPayload;
   [S2C.homeBookResult]: HomeBookResultPayload;
+  [S2C.homeHelpers]: HomeHelpersPayload;
+  [S2C.homeHelperResult]: HomeHelperResultPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -1095,5 +1107,58 @@ export interface HomeBookResultPayload {
   owner: string;
   action: 'sign' | 'remove' | 'report';
   ok: boolean;
+  text: string;
+}
+
+// ---------------------------------------------------------------------------
+// Help build my home, stage 1 (server/src/homes/helpers.ts; the rules are shared/src/helpers.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * C2S.homeHelper. `invite` a nearby player (`target`: their sessionId; same room instance, within chat
+ * proximity by server positions); `accept` / `decline` an invitation (`profileId`: the owner);
+ * `uninvite` one of your helpers (`profileId`: the helper); `leave` a home you help with (`profileId`:
+ * the owner); `list` asks for S2C.homeHelpers again.
+ */
+export interface HomeHelperPayload {
+  action: 'invite' | 'accept' | 'decline' | 'uninvite' | 'leave' | 'list';
+  target?: string;
+  profileId?: string;
+}
+export type HomeHelperRefusal = 'rate_limited' | 'bad_request' | 'no_home' | 'not_nearby' | 'cap' | 'already' | 'not_found' | 'expired' | 'banned' | 'self' | 'internal';
+export interface HomeHelperEntry {
+  profileId: string;
+  name: string;
+  /** Invited (waiting for an answer) or helping (accepted). */
+  status: 'invited' | 'helping';
+  invitedAt: number;
+  /** Invitations only: when it runs out unanswered. */
+  expiresAt?: number;
+}
+export interface HomeHelpingEntry {
+  ownerId: string;
+  ownerName: string;
+}
+export interface HomeHelperInvite {
+  ownerId: string;
+  ownerName: string;
+  invitedAt: number;
+  expiresAt: number;
+}
+/** Your side of every helper relation (sent only to your own sessions). */
+export interface HomeHelpersPayload {
+  /** As a home owner: your helpers and invitations out. */
+  helpers: HomeHelperEntry[];
+  /** As a helper: the homes you help with (accepted). */
+  helping: HomeHelpingEntry[];
+  /** Invitations waiting for your answer. */
+  invites: HomeHelperInvite[];
+  /** Helpers one home may have. */
+  max: number;
+}
+export interface HomeHelperResultPayload {
+  action: HomeHelperPayload['action'];
+  ok: boolean;
+  reason?: HomeHelperRefusal;
   text: string;
 }

@@ -105,6 +105,8 @@ export const CONFIG = {
     letter: { capacity: 3, refillPerSecond: 1 / 20 },
     /** Home guest books: signing / taking down / reporting (server keys it per PROFILE; one signature per book per world-day on top). */
     homeBook: { capacity: 4, refillPerSecond: 0.2 },
+    /** Help build my home: invite / accept / decline / uninvite / leave / list (server keys it per PROFILE). */
+    homeHelper: { capacity: 6, refillPerSecond: 0.25 },
   } satisfies Record<string, RateLimitRule>,
 
   clock: {
@@ -300,6 +302,14 @@ export const CONFIG = {
       /** Height differences up to this are treated as flat (the old rule's answer stands). */
       flatEpsilon: 0.03,
     },
+  },
+
+  /** Help build my home, stage 1 (shared/src/helpers.ts, server/src/homes/helpers.ts). */
+  helpers: {
+    /** Helpers (invited or accepted) one home may have. */
+    maxPerHome: 4,
+    /** An invitation nobody answers runs out after this long. */
+    inviteTtlMs: 24 * 3_600_000,
   },
 } as const;
 
