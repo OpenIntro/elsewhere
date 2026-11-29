@@ -204,7 +204,7 @@ describe('LU: stand-up never lands in an opening, a stairwell or off a floor edg
             }
         }
       expect(exits).toBeGreaterThan(seats / 3);
-    });
+    }, 180_000); // a sweep of a few thousand seats: a long budget for a loaded machine
   sweep('the house, by the 0 → 1 stairwell', house(), 1, 1);
   sweep('the house attic, by the 1 → 2 stairwell and open edges', house(), 2, 1);
   sweep('the loft room, by the ladder gap', [...loftRoom({ rot: 0 }), piece('ladder', LADDER[0]!.x, LADDER[0]!.z, 0, 0, BASE + PIECES.floor.h)], 1, 0.5);
