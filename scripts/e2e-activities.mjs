@@ -34,23 +34,23 @@
  *
  * Env: ACT_PORT, ACT_DATA_DIR, ACT_SHOTS (screenshot dir; default none), ACT_VERBOSE=1.
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { CONFIG, KEEPERS, getInteractable, getInterior, interiorAnchor, interiorAt, isWalkable } from '@elsewhere/shared';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.ACT_PORT ?? 2633);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.ACT_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-activities-'));
+const DATA_DIR = process.env.ACT_DATA_DIR ?? tempDir('elsewhere-activities-');
 const SHOTS = shotsDir(process.env.ACT_SHOTS, null, ROOT);
 const SECRET = randomBytes(32).toString('hex');
 const SERVER_ENV = { NODE_ENV: 'production', PORT: String(PORT), DATA_DIR, SESSION_SECRET: SECRET, WORKSHOP_STAGE_CONTRIBUTIONS: '2,2', WORKSHOP_STAGE_DISTINCT: '2,2' };

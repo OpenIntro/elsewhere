@@ -32,12 +32,12 @@
  * prebuilt client from the spawned server, no Vite), E2E_URL, E2E_VERBOSE=1.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resultFile } from './lib/report.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 async function loadPlaywright() {
   try {
@@ -63,7 +63,7 @@ const PAGE_URL = (() => {
 })();
 /** Init script: persist settings.graphics = 'low' before the app boots (zustand persist format). */
 const LOW_GRAPHICS = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
-const DATA_DIR = mkdtempSync(path.join(tmpdir(), 'elsewhere-e2e-'));
+const DATA_DIR = tempDir('elsewhere-e2e-');
 
 const log = (...a) => console.log('[e2e]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -32,9 +32,8 @@
  * Env: DOORS_PORT, DOORS_DATA_DIR, DOORS_VERBOSE=1 (server output), DOORS_OUT (output dir,
  * default e2e-results).
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { INTERIORS, SPAWN_POINTS, getBuilding, zoneContains } from '@elsewhere/shared';
@@ -42,12 +41,13 @@ import { onCanvas, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { detectStalls, polylineLength } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.DOORS_PORT ?? 2643);
-const DATA_DIR = process.env.DOORS_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-doors-'));
+const DATA_DIR = process.env.DOORS_DATA_DIR ?? tempDir('elsewhere-doors-');
 const OUT = path.resolve(ROOT, process.env.DOORS_OUT ?? 'e2e-results');
 const SHOTS = path.join(OUT, 'doors');
 const PHONE = 'Pixel 7';

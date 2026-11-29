@@ -23,9 +23,8 @@
  * HELPERS2_CLIENT_DIST (serve another client build), HELPERS2_VERBOSE=1, E2E_RESULT.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PIECES, natureBlocking } from '@elsewhere/shared';
 import { assert, buildState, choosePiece, closeBuild, hopToward, openBuild, placeHere, press, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap } from './lib/browser.mjs';
@@ -34,12 +33,13 @@ import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { builderClient } from './lib/seed.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.HELPERS2_PORT ?? 2695);
 const SHOTS = shotsDir(process.env.HELPERS2_SHOTS, null, ROOT);
 const VERBOSE = !!process.env.HELPERS2_VERBOSE;
-const DATA_DIR = process.env.HELPERS2_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-helpers2-'));
+const DATA_DIR = process.env.HELPERS2_DATA_DIR ?? tempDir('elsewhere-helpers2-');
 const SECRET = randomBytes(32).toString('hex');
 const clientEnv = process.env.HELPERS2_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.HELPERS2_CLIENT_DIST) } : {};
 for (const k of ['BUILD_RANGE', 'BUILD_RATE_CAPACITY', 'BUILD_RATE_PER_SECOND', 'BUILD_MAX_PER_PLAYER']) delete process.env[k];

@@ -24,20 +24,20 @@
  * Env: TERRAIN_PORT, TERRAIN_DATA_DIR, TERRAIN_SHOTS (screenshot dir), TERRAIN_VERBOSE=1,
  *      CLIENT_DIST (serve another client build).
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PIECES, TREES, clearableNature, footprintOf, groundRange, natureItem, terrainHeight } from '@elsewhere/shared';
 import { assert, buildState, choosePiece, closeBuild, hopToward, onCanvas, openBuild, placeHere, press, query, rotateTo, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { resultFile } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.TERRAIN_PORT ?? 2676);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.TERRAIN_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-terrain-'));
+const DATA_DIR = process.env.TERRAIN_DATA_DIR ?? tempDir('elsewhere-terrain-');
 const SHOTS = process.env.TERRAIN_SHOTS ? path.resolve(ROOT, process.env.TERRAIN_SHOTS) : null;
 const log = (...a) => console.log('[terrain]', ...a);
 

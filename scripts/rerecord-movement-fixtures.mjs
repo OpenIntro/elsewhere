@@ -29,9 +29,9 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tempDir } from './lib/tempdir.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RULE_METRES = 1.5;
@@ -49,7 +49,7 @@ if (!dry && !reason) {
 }
 
 function hooks(env) {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'moves-fixtures-'));
+  const out = tempDir('moves-fixtures-');
   const res = spawnSync('npx', ['vitest', 'run', ...FILES, '-t', 're-record'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env, MOVES_FIXTURE_REPORT: out }, encoding: 'utf8' });
   if (res.status !== 0) {
     process.stderr.write(res.stdout + res.stderr);

@@ -232,7 +232,12 @@ Every production-server suite starts its server through `scripts/lib/server.mjs`
 dir, random `SESSION_SECRET`, waits for `/api/health`, stops it on exit or Ctrl-C). If a suite was
 killed uncleanly and left its server running, the next start on that port stops that stale server
 (it is recorded in `<tmp>/elsewhere-e2e-servers/<port>.json`) and says so; anything else holding the
-port fails at once with a message naming it. With `E2E_RESULT=<file>` any suite also writes
+port fails at once with a message naming it. A temp data dir a script makes for itself (every
+suite's fresh data dir, `perf:baseline`'s, combined's legacy copy, the fixture re-record's reports;
+`scripts/lib/tempdir.mjs`) is removed when the script ends, whether it passed, failed or was stopped
+with Ctrl-C; a dir you pass in (`DATA_DIR`, a suite's `*_DATA_DIR`) is never removed, and
+`E2E_KEEP_DATA=1` keeps the made ones too (each is printed) for looking into a failed run. Only a
+SIGKILL leaves one behind. With `E2E_RESULT=<file>` any suite also writes
 `{ suite, ok, ms, checks: [{ name, ok, ms, detail }], consoleErrors }` (its console output is unchanged).
 Every `*_SHOTS` variable takes a directory, or `0` / `false` / `off` for no screenshots (an empty
 value means the suite's default: none, or `docs/screenshots/<suite>/` for acceptance, combined,

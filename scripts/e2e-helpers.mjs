@@ -25,9 +25,8 @@
  * HELPERS_CLIENT_DIST (serve another client build), HELPERS_VERBOSE=1, E2E_RESULT.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, HELPER_REFUSAL_TEXT, PIECES, ROOM_NAME, natureBlocking } from '@elsewhere/shared';
@@ -37,12 +36,13 @@ import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { builderClient } from './lib/seed.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.HELPERS_PORT ?? 2692);
 const SHOTS = shotsDir(process.env.HELPERS_SHOTS, null, ROOT);
 const VERBOSE = !!process.env.HELPERS_VERBOSE;
-const DATA_DIR = process.env.HELPERS_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-helpers-'));
+const DATA_DIR = process.env.HELPERS_DATA_DIR ?? tempDir('elsewhere-helpers-');
 const SECRET = randomBytes(32).toString('hex');
 const clientEnv = process.env.HELPERS_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.HELPERS_CLIENT_DIST) } : {};
 for (const k of ['BUILD_RANGE', 'BUILD_RATE_CAPACITY', 'BUILD_RATE_PER_SECOND', 'BUILD_MAX_PER_PLAYER']) delete process.env[k];

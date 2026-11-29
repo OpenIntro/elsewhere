@@ -22,9 +22,8 @@
  *
  * Env: DRAG_PORT, DRAG_DATA_DIR, DRAG_SHOTS (screenshot dir), DRAG_VERBOSE=1.
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, PIECE_KINDS, ROOM_NAME, groundHeight } from '@elsewhere/shared';
@@ -33,11 +32,12 @@ import { touchDrag } from './lib/phone.mjs';
 import { resultFile } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.DRAG_PORT ?? 2677);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.DRAG_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-drag-'));
+const DATA_DIR = process.env.DRAG_DATA_DIR ?? tempDir('elsewhere-drag-');
 const SHOTS = process.env.DRAG_SHOTS ? path.resolve(ROOT, process.env.DRAG_SHOTS) : null;
 const log = (...a) => console.log('[drag]', ...a);
 

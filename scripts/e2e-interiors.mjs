@@ -25,22 +25,22 @@
  * Env: INT_PORT, INT_DATA_DIR, INT_SHOTS (screenshot dir; default: none), INT_VERBOSE=1.
  * Nothing here simulates players: every action is a real input in a real page.
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { CONFIG, getInteractable, getInterior, interiorAnchor, interiorAt, isWalkable, rotateOffset } from '@elsewhere/shared';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.INT_PORT ?? 2631);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.INT_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-interiors-'));
+const DATA_DIR = process.env.INT_DATA_DIR ?? tempDir('elsewhere-interiors-');
 const SHOTS = shotsDir(process.env.INT_SHOTS, null, ROOT);
 const T = 90_000;
 

@@ -55,10 +55,9 @@
  * The forged messages in check 1 come from a protocol client holding A's own
  * session token — exactly what a modified client could send.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@colyseus/sdk';
@@ -88,6 +87,7 @@ import { keyboardRoute, route } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -95,7 +95,7 @@ const { chromium, devices } = require('playwright');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.COMB_PORT ?? 2636);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.COMB_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-combined-'));
+const DATA_DIR = process.env.COMB_DATA_DIR ?? tempDir('elsewhere-combined-');
 const SHOTS = shotsDir(process.env.COMB_SHOTS, 'docs/screenshots/combined', ROOT);
 const SECRET = randomBytes(32).toString('hex');
 const SERVER_ENV = { NODE_ENV: 'production', DATA_DIR, SESSION_SECRET: SECRET, DAY_LENGTH_MINUTES: '480' };
@@ -1144,7 +1144,7 @@ try {
 
   if (process.env.COMB_LEGACY_DATA_DIR) {
     await check(`6b. a DB created by an older server migrates cleanly to ${MIGRATION_RANGE} and its profile resumes`, async () => {
-      const legacy = mkdtempSync(path.join(tmpdir(), 'elsewhere-legacy-'));
+      const legacy = tempDir('elsewhere-legacy-');
       cpSync(process.env.COMB_LEGACY_DATA_DIR, legacy, { recursive: true });
       const before = await migrationsIn(legacy);
       const secretFile = path.join(process.env.COMB_LEGACY_DATA_DIR, 'qa-secret.txt');

@@ -19,13 +19,13 @@
  * and the differing-pixel counts).
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PIECES, PieceIndex, WORLD_BOUNDS, clearableNature, validatePlacement } from '@elsewhere/shared';
 import { builderClient } from './lib/seed.mjs';
+import { beforeTempDirRemoval, tempDir } from './lib/tempdir.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER_PORT = Number(process.env.SHOTS_SERVER_PORT ?? 2672);
@@ -35,7 +35,7 @@ const N = 2000;
 const SEEDERS = 8;
 const ZOOM = 24; // ZOOM_MIN: the widest view
 const settings = (zoom) => `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium', controls: { cameraZoom: ${zoom} } }, version: 1 })); } catch {}`;
-const DATA_DIR = mkdtempSync(path.join(tmpdir(), 'elsewhere-shots-'));
+const DATA_DIR = tempDir('elsewhere-shots-');
 const log = (...a) => console.log('[shots]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -56,6 +56,7 @@ function killAll() {
   }
 }
 process.on('exit', killAll);
+beforeTempDirRemoval(killAll); // stop the server before its data dir goes
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
 async function waitHttp(url, timeout = 90_000) {
   const t0 = Date.now();
