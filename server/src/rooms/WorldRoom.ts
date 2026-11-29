@@ -316,6 +316,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         portalAwakenings: facts.portalAwakenings,
         portalAwakeUntil: portal?.active ? (facts.portalAwakeUntil ?? 0) : 0,
       },
+      // Brief ST: the client learns BUILD_UPSTAIRS here (off: it predicts nobody climbing).
+      upstairs: this.upstairs.enabled,
     });
     for (const h of this.svc.hooks) await h.onPlayerJoin?.(this.ctx, client.sessionId);
 
