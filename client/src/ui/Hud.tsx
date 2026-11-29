@@ -20,9 +20,25 @@ import { PlayerCard } from './panels/PlayerCard.js';
 import { DiscoveryPanel, MailboxPanel, ReadingPanel } from './panels/ReadingPanels.js';
 import { SettingsPanel } from './panels/SettingsPanel.js';
 import { HomePanel, InventoryPanel } from './panels/SimplePanels.js';
-import { InviteToast } from './panels/HomeHelpers.js';
+import { InviteToast, useHelpersStore } from './panels/HomeHelpers.js';
 import { toasts, useToasts } from './toasts.js';
 import { Spinner } from './primitives.js';
+import { useLettersStore } from '../net/letters.js';
+import { registerDebugSection } from '../net/index.js';
+import { myHome } from '../build/homes.js';
+import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
+
+// "You have a letter" (Brief ML): computed here, on the recipient's own client, from their own lettersWaiting.
+installLetterNotice({
+  letters: useLettersStore,
+  helpers: useHelpersStore,
+  inviteShowing: (h) => h.invites.some((i) => !h.dismissed.includes(i.ownerId)),
+  hasHome: () => !!myHome(),
+});
+registerDebugSection('letterNotice', () => {
+  const n = useLetterNote.getState();
+  return { note: n.note ? { ...n.note } : null, posted: n.posted, deferred: n.deferred, badge: badgeCount(useLettersStore.getState()) };
+});
 
 // Heavier, rarely-opened panels are split out of the main bundle.
 const GazettePanel = lazy(() => import('./panels/GazettePanel.js').then((m) => ({ default: m.GazettePanel })));
@@ -150,6 +166,7 @@ function BottomNav() {
   const panel = useUiStore((s) => s.panel);
   const chatOpen = useUiStore((s) => s.chatOpen);
   const { count, mention } = useChatUnread();
+  const letters = useLettersStore(badgeCount);
   const narrow = useIsNarrow();
   // While building, the build dock takes the nav's place.
   const building = useBuildStore((s) => s.mode !== 'off');
@@ -180,6 +197,11 @@ function BottomNav() {
               {n.id === 'chat' && count > 0 && !chatOpen ? (
                 <span className={`nav__badge${mention ? ' is-mention' : ''}`} aria-label={`${count} unread`}>
                   {count > 9 ? '9+' : count}
+                </span>
+              ) : null}
+              {n.id === 'home' && letters > 0 ? (
+                <span className="nav__badge nav__badge--letters" aria-label={`${letters} unread ${letters === 1 ? 'letter' : 'letters'}`} data-testid="nav-home-badge">
+                  {badgeLabel(letters)}
                 </span>
               ) : null}
             </span>
@@ -269,6 +291,7 @@ function Toasts() {
   return (
     <div className="toasts" aria-live="polite" aria-atomic="false" data-testid="toasts">
       <InviteToast />
+      <LetterToast />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
@@ -284,6 +307,34 @@ function Toasts() {
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The one-time letter note (letterNotice.ts posts it; it waits while the helpers invite shows). No sender, no text. */
+function LetterToast() {
+  const note = useLetterNote((s) => s.note);
+  const dismiss = useLetterNote((s) => s.dismiss);
+  const narrow = useIsNarrow();
+  if (!note) return null;
+  const showMe = () => {
+    dismiss();
+    const ui = useUiStore.getState();
+    if (narrow) ui.setChatOpen(false);
+    ui.openPanel({ kind: 'map' });
+  };
+  return (
+    <div className="toast toast--info toast--letter" role="status" data-testid="letter-toast" data-note={note.id}>
+      <Icon name="mail" size={18} className="toast__icon" />
+      <div className="toast__body">
+        <p className="toast__text">{note.text}</p>
+      </div>
+      <button type="button" className="btn btn--primary btn--xs toast__action" onClick={showMe} data-testid="letter-toast-show">
+        Show me
+      </button>
+      <button type="button" className="toast__x" aria-label="Dismiss" onClick={dismiss}>
+        <Icon name="close" size={14} />
+      </button>
     </div>
   );
 }

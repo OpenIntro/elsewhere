@@ -1019,7 +1019,14 @@ would reveal people you cannot see).
   'card'}`). **Reply** on a letter (pigeonhole or home letterbox) uses the reply route only, from the
   pigeonholes, the desk or your own letterbox (`via: 'reply'`). Your home's letterbox lists your
   letters through the same `letterList` path as the pigeonholes (marks them read everywhere).
-- Not yet: an arrival toast.
+- **You have a letter** (cycle 07): when a letter arrives you get a note, a badge on Home and a mark
+  on the map; only you see them. All of it comes from your own `lettersWaiting` on your own client
+  (`client/src/ui/letterNotice.ts`; no server change): a note "You have a letter waiting at the Post
+  House" ("…or your letterbox" with a home) with **Show me** (opens the map) once per increase and
+  never while **Receive letters** is off (it waits while a helpers invite shows); the unread count on
+  the **Home** button; the Post House always labelled on the map, with an envelope on it and on your
+  own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
+  always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
 
 ## Moderation and admin
 
