@@ -145,3 +145,54 @@ export function meadowSeaHeight(x: number, z: number, v: number, s: number, seab
   const h = COAST_H + (plateauAt(x, z) - COAST_H) * edge * seam - hollow;
   return Math.max(seabed, h);
 }
+
+// ---------------------------------------------------------------------------
+// Cove Meadow stage 2 (cycle 06): the entrance
+// ---------------------------------------------------------------------------
+
+/** A gatepost or lantern post of the meadow's entrance (its collider: `meadowDecorColliders()`, colliders.ts). */
+export interface MeadowDecor {
+  id: string;
+  kind: 'gatepost' | 'lantern';
+  position: { x: number; z: number };
+  /** Facing: the Meadow Trail's direction there (atan2(dx, dz)); a box collider's local z runs along it. */
+  yaw: number;
+  /** Collider: a box for a fieldstone gatepost, a circle for a lantern post's footing. */
+  shape: { type: 'box'; halfWidth: number; halfDepth: number } | { type: 'circle'; radius: number };
+  /** Height of the post (m). */
+  height: number;
+}
+
+/**
+ * Two low fieldstone gateposts where the Meadow Trail leaves the Residential loop (beside House 3's
+ * garden fence) and five lantern posts along the trail to the meadow's north tip, lit from dusk by
+ * `lightsShouldBeOn` (halos only, no point lights).
+ *
+ * NOT in decor.ts on purpose: decor joins DECOR_OBSTACLES, which nature generation uses, so every later
+ * tree / rock / bush id would shift. Nothing here protects ground or feeds nature generation. Every post
+ * stands inside ground the cycle 05 trail band (half width 0.7 + 0.5 m) already protects: 0.75 / 0.86 m
+ * off the trail's centreline, its collider + the 0.05 m placement margin ≤ 1.0 m out
+ * (shared/test/meadowDecor.test.ts). Literal positions: meadow.ts cannot import paths.ts (import cycle).
+ *
+ * Collision: see MEADOW_DECOR_SOLID (off). The posts stand at the trail's edge, off its walking line.
+ */
+export const MEADOW_DECOR: readonly MeadowDecor[] = [
+  { id: 'meadow_gatepost_n', kind: 'gatepost', position: { x: -44.44, z: 20.06 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.2, halfDepth: 0.2 }, height: 1.05 },
+  { id: 'meadow_gatepost_s', kind: 'gatepost', position: { x: -44.5, z: 21.56 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.2, halfDepth: 0.2 }, height: 1.05 },
+  { id: 'meadow_lantern_1', kind: 'lantern', position: { x: -47.19, z: 19.79 }, yaw: -1.652, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
+  { id: 'meadow_lantern_2', kind: 'lantern', position: { x: -50.42, z: 21.25 }, yaw: -1.652, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
+  { id: 'meadow_lantern_3', kind: 'lantern', position: { x: -53.51, z: 19.58 }, yaw: -1.498, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
+  { id: 'meadow_lantern_4', kind: 'lantern', position: { x: -55.4, z: 21.86 }, yaw: -0.588, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
+  { id: 'meadow_lantern_5', kind: 'lantern', position: { x: -58.44, z: 23.32 }, yaw: -0.588, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
+];
+
+/**
+ * Whether the entrance's colliders (`meadowDecorColliders()` in colliders.ts) join COLLIDERS. OFF in cycle 06:
+ * cycle 05's meadow.test.ts pins walkability cell by cell (0.5 m grid, player radius 0.4) — the spawn
+ * flood-fill hash over the old land and "every non-walkable meadow cell is under the signpost" — and any
+ * collider at all blocks at least one such cell (no point is more than 0.354 m from a grid point), so a
+ * solid post anywhere but on the signpost would change a pinned test. Turning this on is a one-line
+ * change plus re-recording those two pins; meadowDecor.test.ts already proves, against a world WITH these
+ * colliders, that no placement verdict changes, nothing is cut off and the walking line stays ≥ 0.9 m free.
+ */
+export const MEADOW_DECOR_SOLID = false;

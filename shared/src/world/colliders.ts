@@ -10,6 +10,10 @@ import { INTERACTABLES, type Interactable } from './interactables.js';
 import { ROCKS, TREES } from './nature.js';
 import { FOUNTAIN, PROPS, STANDING_STONES, archPillars } from './structures.js';
 import { DECOR, FENCES, FENCE_HALF_THICKNESS } from './decor.js';
+import { MEADOW_DECOR, MEADOW_DECOR_SOLID } from './meadow.js';
+
+// Cove Meadow's entrance (cycle 06) is exported from here: terrain.ts re-exports meadow.ts by name.
+export { MEADOW_DECOR, MEADOW_DECOR_SOLID, type MeadowDecor } from './meadow.js';
 
 export type ColliderSource = 'building' | 'wall' | 'furniture' | 'tree' | 'rock' | 'structure' | 'prop' | 'interactable';
 
@@ -104,7 +108,19 @@ function build(): Collider[] {
   }
   for (const t of TREES) out.push(circle(`col_${t.id}`, 'tree', t.position, t.trunkRadius));
   for (const r of ROCKS) out.push(circle(`col_${r.id}`, 'rock', r.position, r.radius));
+  // Cycle 06 (appended last, so every earlier collider keeps its place): Cove Meadow's gateposts and lantern
+  // posts — only while MEADOW_DECOR_SOLID is on (it is off: see meadow.ts).
+  if (MEADOW_DECOR_SOLID) out.push(...meadowDecorColliders());
   return out;
+}
+
+/** The colliders Cove Meadow's gateposts and lantern posts would have (in COLLIDERS only if MEADOW_DECOR_SOLID). */
+export function meadowDecorColliders(): Collider[] {
+  return MEADOW_DECOR.map((d): Collider =>
+    d.shape.type === 'circle'
+      ? circle(`col_${d.id}`, 'prop', d.position, d.shape.radius)
+      : { id: `col_${d.id}`, shape: 'box', source: 'prop', x: d.position.x, z: d.position.z, halfWidth: d.shape.halfWidth, halfDepth: d.shape.halfDepth, yaw: d.yaw },
+  );
 }
 
 export const COLLIDERS: readonly Collider[] = build();
