@@ -185,14 +185,6 @@ export function stairsRule<P extends PieceLike>(req: PlaceRequest, ctx: Placemen
     const zone = doorwayZone(q);
     if (rectsOverlap(fp, zone) || rectsOverlap(entry, zone)) return refuse(STAIRS_TEXT.doorway);
   }
-  // The entry must be walkable: on this level's ground or floor, clear of walls, furniture and the island's things.
-  const world = ctx.collision ?? defaultCollisionWorld();
-  const solids = ctx.index.query(entry, 0.5).filter((q) => q.level === level && PIECES[q.kind].solid && q.kind !== 'stairs');
-  for (const p of samples(entry, 0.25, 0.15)) {
-    const ground = level === 0 ? world.groundWalkable(p) : floorsAt(ctx.index, level, p).length > 0;
-    const blocked = solids.some((q) => boxesOf(q).some((b) => penetration(p, 0.1, b))) || (level === 0 && staticAt(world, p));
-    if (!ground || blocked) return refuse(STAIRS_TEXT.doorway);
-  }
   // An opening above: nothing of the storey above over the flight.
   for (const q of ctx.index.query(fp)) if (q.level === level + 1 && covers(q.kind) && rectsOverlap(fp, footprintOf(q))) return refuse(STAIRS_TEXT.opening);
   // Your floor to land on, all along the top end.
@@ -205,6 +197,15 @@ export function stairsRule<P extends PieceLike>(req: PlaceRequest, ctx: Placemen
   // Nothing solid in the first metre of the landing.
   for (const q of ctx.index.query(landing)) if (q.level === level + 1 && PIECES[q.kind].solid && boxesOf(q).some((b) => samples(landing, 0.25, 0.02).some((p) => penetration(p, 0.02, b)))) return refuse(STAIRS_TEXT.opening);
 
+  // Last (it alone reads the island's colliders, so a refusal above never depends on them):
+  // The entry must be walkable: on this level's ground or floor, clear of walls, furniture and the island's things.
+  const world = ctx.collision ?? defaultCollisionWorld();
+  const solids = ctx.index.query(entry, 0.5).filter((q) => q.level === level && PIECES[q.kind].solid && q.kind !== 'stairs');
+  for (const p of samples(entry, 0.25, 0.15)) {
+    const ground = level === 0 ? world.groundWalkable(p) : floorsAt(ctx.index, level, p).length > 0;
+    const blocked = solids.some((q) => boxesOf(q).some((b) => penetration(p, 0.1, b))) || (level === 0 && staticAt(world, p));
+    if (!ground || blocked) return refuse(STAIRS_TEXT.doorway);
+  }
   return null;
 }
 

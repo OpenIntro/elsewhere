@@ -218,9 +218,17 @@ describe('ST level-0 micro-benchmark (the flag on, a built flight in the world; 
     };
     let bl = Infinity;
     let bb = Infinity;
-    for (let k = 0; k < 25; k++) {
-      bb = Math.min(bb, time(() => moves.forEach((m) => resolveMovement(m.from, m.to, R, ground))));
-      bl = Math.min(bl, time(() => moves.forEach((m) => levelMove(worlds, stairs, 0, m.from, m.to, R, ground))));
+    // Interleaved (alternating order), best of 60: load on the machine slows both alike and the minimum filters it out.
+    const base = () => moves.forEach((m) => resolveMovement(m.from, m.to, R, ground));
+    const lv = () => moves.forEach((m) => levelMove(worlds, stairs, 0, m.from, m.to, R, ground));
+    for (let k = 0; k < 60; k++) {
+      if (k % 2) {
+        bl = Math.min(bl, time(lv));
+        bb = Math.min(bb, time(base));
+      } else {
+        bb = Math.min(bb, time(base));
+        bl = Math.min(bl, time(lv));
+      }
     }
     console.log(`[ST bench] resolveMovement ${((bb * 1000) / moves.length).toFixed(2)} us/move, levelMove at level 0 ${((bl * 1000) / moves.length).toFixed(2)} us/move (${((bl / bb - 1) * 100).toFixed(1)}%)`);
     expect(bl / bb).toBeLessThan(1.1);
