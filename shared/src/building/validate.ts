@@ -18,7 +18,7 @@ import { FOUNDATION_KINDS, foundationBase, floorUnder } from './foundation.js';
 import { restsOn, notYourSupport, helperRefusal, helperWorkUnder, homePropped, helperUnderOthers } from './helperRules.js';
 import { natureBlocking } from './clearing.js';
 import { getProject } from '../activities.js';
-import { stairsRule } from './stairs.js';
+import { ladderRule, stairsRule } from './stairs.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -321,7 +321,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   const z = req.z;
   const rot = req.rot;
   const level = req.level;
-  if (kind === 'stairs' || level > 0) { const s = stairsRule(req, ctx); if (s) return s; } // Brief ST
+  if (kind === 'stairs' || kind === 'ladder' || level > 0) { const s = ladderRule(req, ctx) ?? stairsRule(req, ctx); if (s) return s; } // Brief ST (+ LD: the ladder)
   let params: string | undefined;
   if (d.param === 'roof') {
     const r = parseRoofParams(req.params);

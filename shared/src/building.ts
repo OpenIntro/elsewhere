@@ -207,7 +207,24 @@ import {
   stairsOf,
   routeDownExists,
   safeDropFor,
+  // Brief LD (cycle 07): the Loft ladder
+  LADDER_TEXT,
+  LADDER_OPENING_MARGIN,
+  LADDER_MAX_GAP,
+  LADDER_USE_RADIUS,
+  ladderOpening,
+  ladderFootStrip,
+  ladderLanding,
+  landingEdge,
+  laddersOf,
+  ladderOfPiece,
+  levelLinks,
+  ladderRule,
+  ladderSpotOn,
+  ladderInteractable,
 } from './building/stairs.js';
+import type { LevelLink } from './building/stairs.js';
+export type { LevelLink };
 export {
   STAIRS_TEXT,
   STAIRS_ENTRY,
@@ -222,4 +239,18 @@ export {
   stairsOf,
   routeDownExists,
   safeDropFor,
+  LADDER_TEXT,
+  LADDER_OPENING_MARGIN,
+  LADDER_MAX_GAP,
+  LADDER_USE_RADIUS,
+  ladderOpening,
+  ladderFootStrip,
+  ladderLanding,
+  landingEdge,
+  laddersOf,
+  ladderOfPiece,
+  levelLinks,
+  ladderRule,
+  ladderSpotOn,
+  ladderInteractable,
 };

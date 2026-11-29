@@ -411,6 +411,7 @@ export function createInteractions(deps: InteractionDeps): InteractionService {
         case 'keeper':
         case 'home_letterbox':
         case 'home_book':
+        case 'ladder': // Brief LD: built ladders go to the building service's ladder branch
           // Routed to the activities service / homes door module by WorldRoom; never reaches here.
           return { id: target.id, ok: false, error: 'not_implemented' };
 

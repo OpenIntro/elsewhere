@@ -15,6 +15,7 @@ import { useGameStore } from '../state/gameStore.js';
 import { isHiddenIndoors } from '../world/cutawayRuntime.js';
 import { runtime } from '../state/runtime.js';
 import { extraInteractables } from './extraInteractables.js';
+import { interactableAnchorY, interactableLevel } from './interaction.js';
 
 export const view3d: { camera: Camera | null; canvas: HTMLElement | null } = { camera: null, canvas: null };
 
@@ -95,10 +96,6 @@ export function pickStorey<P extends PieceLike>(o: { x: number; y: number; z: nu
   }
   return best;
 }
-/** Brief ST: a built seat's level (its piece's), else the ground. */
-function levelOfTarget(id: string): number {
-  return id.startsWith(PIECE_INTERACT_PREFIX) ? (pieces.index.get(pieceIdOfInteract(id) ?? '')?.level ?? 0) : 0;
-}
 const inRect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, p: Vec2) => p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ;
 
 /** Project a world point to client pixels. Returns null when behind the camera / no camera. */
@@ -126,9 +123,9 @@ export function pickAt(clientX: number, clientY: number, pointerType: string): P
   const extra = lp.ready ? extraInteractables(lp.x, lp.z, 30) : [];
   for (const it of extra.length ? [...INTERACTABLES, ...extra] : INTERACTABLES) {
     if (it.kind === 'hidden') continue; // secrets are found by walking up to them, not by clicking
-    if (levelOfTarget(it.id) !== (lp.level ?? 0)) continue; // Brief ST: only things on your own level
+    if (interactableLevel(it.id) !== (lp.level ?? 0)) continue; // Brief ST: only things on your own level (LD: a ladder is on two)
     if (it.kind !== 'door' && isHiddenIndoors(it.position.x, it.position.z)) continue; // under a closed roof
-    const y = groundHeight(it.position.x, it.position.z) + 0.7;
+    const y = interactableAnchorY(it) + 0.7;
     if (!worldToScreen(it.position.x, y, it.position.z, scr)) continue;
     const d = Math.hypot(scr.x - clientX, scr.y - clientY);
     if (d < bestD) {

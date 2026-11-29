@@ -38,7 +38,9 @@ export type InteractableKind =
   /** A home's letterbox just inside its doorway (server/src/homes/door.ts; only the owner opens it). Never a `mailbox`. */
   | 'home_letterbox'
   /** A home's guest book just inside its doorway (server/src/homes/door.ts). */
-  | 'home_book';
+  | 'home_book'
+  /** Brief LD: a built Loft ladder ("bp:<pieceId>"), at its spot on the level you are on (shared/src/building/stairs.ts). */
+  | 'ladder';
 
 export interface Seat {
   /** Where the seated character's root is placed. */
@@ -121,8 +123,16 @@ export interface HomeDoorInteractable extends Base<'home_letterbox' | 'home_book
   doorPieceId: string;
 }
 
+/** Brief LD: a built Loft ladder, as seen from one of its two levels (`level`): `position` is its spot there. */
+export interface LadderInteractable extends Base<'ladder'> {
+  pieceId: string;
+  /** The level this view of the ladder is for (its own level: climb up; one above: climb down). */
+  level: number;
+}
+
 export type Interactable =
   | SeatInteractable
+  | LadderInteractable
   | HomeDoorInteractable
   | DoorInteractable
   | SignInteractable
