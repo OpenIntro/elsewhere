@@ -8,7 +8,9 @@
  * The active camera + canvas are registered by PlayerSystems.
  */
 import { Raycaster, Vector2, Vector3, type Camera } from 'three';
-import { INTERACTABLES, groundHeight, type Interactable, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, INTERACTABLES, PIECES, PIECE_INTERACT_PREFIX, pieceIdOfInteract, footprintOf, groundHeight, pieceTop, type Interactable, type PieceIndex, type PieceLike, type Vec2 } from '@elsewhere/shared';
+import { cutawayView } from '../build/builtCutaway.js';
+import { pieces } from '../build/store.js';
 import { useGameStore } from '../state/gameStore.js';
 import { isHiddenIndoors } from '../world/cutawayRuntime.js';
 import { runtime } from '../state/runtime.js';
@@ -52,6 +54,53 @@ export function groundFromScreen(clientX: number, clientY: number, out: Vec2 = {
   return null;
 }
 
+/**
+ * Brief ST: the walkable spot under a screen point on the storey it hits. The camera ray is tested
+ * against the tops of the built floors (levels 1 and up, the analytic equivalent of raycasting the
+ * floor instances) and the ground; the nearest visible hit wins. A floor counts when the cutaway
+ * does not hide it, it is no higher than one storey above you, and (above your storey) nothing
+ * built covers it. Without upper floors this is `groundFromScreen` at level 0.
+ */
+export function storeyFromScreen(clientX: number, clientY: number): (Vec2 & { level: number }) | null {
+  const g = groundFromScreen(clientX, clientY);
+  const index = pieces.index;
+  if (!index.size) return g ? { x: g.x, z: g.z, level: 0 } : null;
+  const o = ray.ray.origin;
+  const d = ray.ray.direction;
+  const lp = runtime.localPlayer;
+  return pickStorey({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, index, lp.level ?? 0, g, cutawayView.hidden, lp.ready ? { x: lp.x, z: lp.z } : g);
+}
+
+/** The pure part of `storeyFromScreen` (tests): ray origin / direction, your level, the ground hit, ids the cutaway hides. */
+export function pickStorey<P extends PieceLike>(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, index: PieceIndex<P>, myLevel: number, ground: Vec2 | null, hidden: ReadonlySet<string>, near: Vec2 | null): (Vec2 & { level: number }) | null {
+  let best: (Vec2 & { level: number }) | null = ground ? { x: ground.x, z: ground.z, level: 0 } : null;
+  let bestT = ground ? (ground.x - o.x) * d.x + (groundHeight(ground.x, ground.z) - o.y) * d.y + (ground.z - o.z) * d.z : Infinity;
+  if (!near || d.y >= 0) return best;
+  const top = Math.min(CONFIG.building.maxLevel, myLevel + 1);
+  const heights = new Map<string, { level: number; h: number }>();
+  for (const q of index.query({ minX: near.x - 30, maxX: near.x + 30, minZ: near.z - 30, maxZ: near.z + 30 })) {
+    if (q.kind !== 'floor' || q.level < 1 || q.level > top) continue;
+    const h = pieceTop(q);
+    heights.set(`${q.level}:${h}`, { level: q.level, h });
+  }
+  for (const { level, h } of heights.values()) {
+    const t = (h - o.y) / d.y;
+    if (!(t > 0) || t >= bestT) continue;
+    const p = { x: o.x + d.x * t, z: o.z + d.z * t };
+    const tile = index.query({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z }, 0.01).find((q) => q.kind === 'floor' && q.level === level && Math.abs(pieceTop(q) - h) < 1e-6 && inRect(footprintOf(q), p));
+    if (!tile || hidden.has(tile.id)) continue;
+    if (level > myLevel && index.query({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z }, 0.01).some((q) => q.level > level && (q.kind === 'floor' || PIECES[q.kind].layer === 'roof') && !hidden.has(q.id) && inRect(footprintOf(q), p))) continue;
+    best = { x: p.x, z: p.z, level };
+    bestT = t;
+  }
+  return best;
+}
+/** Brief ST: a built seat's level (its piece's), else the ground. */
+function levelOfTarget(id: string): number {
+  return id.startsWith(PIECE_INTERACT_PREFIX) ? (pieces.index.get(pieceIdOfInteract(id) ?? '')?.level ?? 0) : 0;
+}
+const inRect = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, p: Vec2) => p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ;
+
 /** Project a world point to client pixels. Returns null when behind the camera / no camera. */
 export function worldToScreen(x: number, y: number, z: number, out: { x: number; y: number } = { x: 0, y: 0 }): { x: number; y: number } | null {
   const cam = view3d.camera;
@@ -77,6 +126,7 @@ export function pickAt(clientX: number, clientY: number, pointerType: string): P
   const extra = lp.ready ? extraInteractables(lp.x, lp.z, 30) : [];
   for (const it of extra.length ? [...INTERACTABLES, ...extra] : INTERACTABLES) {
     if (it.kind === 'hidden') continue; // secrets are found by walking up to them, not by clicking
+    if (levelOfTarget(it.id) !== (lp.level ?? 0)) continue; // Brief ST: only things on your own level
     if (it.kind !== 'door' && isHiddenIndoors(it.position.x, it.position.z)) continue; // under a closed roof
     const y = groundHeight(it.position.x, it.position.z) + 0.7;
     if (!worldToScreen(it.position.x, y, it.position.z, scr)) continue;

@@ -17,7 +17,7 @@ import { installInput, installPointer } from './input.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
 import { navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
-import { groundFromScreen, pickAt, view3d, worldToScreen } from './picking.js';
+import { groundFromScreen, pickAt, storeyFromScreen, view3d, worldToScreen } from './picking.js';
 
 /** Frame-time ring for the debug hook / load tests. */
 const FRAMES = 600;
@@ -67,8 +67,9 @@ export function PlayerSystems() {
           interactWith(pick.target.id);
           return;
         }
-        const g = groundFromScreen(x, y);
-        if (g) walkTo(g);
+        // Brief ST: the spot on the storey the tap hits (a storey above or below walks via the stairs).
+        const g = storeyFromScreen(x, y);
+        if (g) walkTo({ x: g.x, z: g.z }, { level: g.level });
       },
       pan(dx, dy) {
         const zoom = cameraRuntime.zoom * cameraRuntime.viewportScale;
@@ -108,6 +109,7 @@ export function PlayerSystems() {
     registerDebugSection('navReady', () => navGrid().ready);
     registerDebugQuery('worldToScreen', (x: number, z: number, y?: number) => worldToScreen(x, y ?? groundHeight(x, z), z, { x: 0, y: 0 }));
     registerDebugQuery('groundFromScreen', (x: number, y: number) => groundFromScreen(x, y, { x: 0, z: 0 }));
+    registerDebugQuery('storeyFromScreen', (x: number, y: number) => storeyFromScreen(x, y)); // Brief ST
     registerDebugQuery('isWalkable', (x: number, z: number) => isWalkable({ x, z }));
     registerDebugQuery('interactable', (id: string) => INTERACTABLES.find((i) => i.id === id) ?? null);
     // On-screen height of the local character (px) vs the canvas height — used to tune default framing.

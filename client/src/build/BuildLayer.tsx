@@ -47,7 +47,7 @@ import { registerDebugQuery, registerDebugSection } from '../net/index.js';
 import { runtime } from '../state/runtime.js';
 import { makeBillboards } from '../world/billboard.js';
 import { env } from '../world/env.js';
-import { CUT_STUB, planCutaway } from './builtCutaway.js';
+import { CUT_STUB, cutawayView, planCutaway, storeyProbeY } from './builtCutaway.js';
 import { shadowBoxReachesView, shadowReachesView } from './shadowCull.js';
 import { CUT_OFFSET, GHOST_BAD, GHOST_BAD_EMISSIVE, GHOST_OK, GHOST_OK_EMISSIVE, ghostMaterial, lampGlassMaterial, pieceDepthMaterial, pieceGlassMaterial, pieceMaterial } from './materials.js';
 import { SIGN_FACE, templateFor, templateTriangles, type Bucket } from './meshes.js';
@@ -744,7 +744,8 @@ export function BuildLayer() {
     // Built interior: the room of built pieces the local player stands in (doorway hysteresis in the tracker).
     const cs = cutaway.current;
     const was = track.current.active;
-    track.current = lp.ready ? trackEnclosure(pieces.index, { x: lp.x, z: lp.z, y: lp.y }, track.current) : NO_ENCLOSURE;
+    // Brief ST: the room's storey is the local player's level (from that storey's wall base).
+    track.current = lp.ready ? trackEnclosure(pieces.index, { x: lp.x, z: lp.z, y: storeyProbeY(pieces.index, lp, lp.level ?? 0) }, track.current) : NO_ENCLOSURE;
     if (track.current.active !== was) cs.toggles++;
     const enc = track.current.active ? track.current.enclosure : null;
     const plan = enc ? planCutaway(pieces.index, enc, runtime.view.yaw, { x: lp.x, z: lp.z }) : null;
@@ -752,6 +753,8 @@ export function BuildLayer() {
     cs.hidden = new Set(plan?.hidden);
     cs.room = new Set(enc ? [...enc.walls, ...enc.inner].map((w) => w.id) : []);
     cs.storey = enc?.storey ?? 0;
+    cutawayView.hidden = cs.hidden;
+    cutawayView.storey = cs.storey;
     const hiddenKey = plan ? plan.hidden.join(',') : '';
     const hiddenChanged = hiddenKey !== cs.hiddenKey;
     cs.hiddenKey = hiddenKey;

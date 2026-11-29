@@ -12,6 +12,8 @@
  * The server re-validates range; this is UX only.
  */
 import {
+  PIECE_INTERACT_PREFIX,
+  pieceIdOfInteract,
   CONFIG,
   INTERACTABLES,
   S2C,
@@ -31,6 +33,13 @@ import { onAction } from './input.js';
 import { interactErrorNotice } from './interactionMessages.js';
 import { extraInteractables } from './extraInteractables.js';
 import { cancelPath, hasPath, walkToInteract } from './navigation.js';
+import { pieces } from '../build/store.js';
+
+/** Brief ST: the level a target is on — a built seat its piece's level, everything else the ground. */
+export function interactableLevel(id: string): number {
+  if (!id.startsWith(PIECE_INTERACT_PREFIX)) return 0;
+  return pieces.index.get(pieceIdOfInteract(id) ?? '')?.level ?? 0;
+}
 
 /** Players closer than this can be targeted. */
 export const PLAYER_TARGET_RADIUS = 2.2;
@@ -49,6 +58,8 @@ export interface TargetState {
 export const target: TargetState = { kind: 'none', id: '', x: 0, y: 0, z: 0, height: 0 };
 
 function eligible(it: Interactable): boolean {
+  // Brief ST: only things on your own level (the server refuses the rest).
+  if (interactableLevel(it.id) !== (runtime.localPlayer.level ?? 0)) return false;
   const obj = useGameStore.getState().objects[it.id];
   if (it.kind === 'pickup' && obj && (!obj.active || obj.holder)) return false;
   // Keepers can be talked to only while on duty (their building is open).

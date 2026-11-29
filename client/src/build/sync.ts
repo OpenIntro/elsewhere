@@ -33,6 +33,7 @@ import { foundationStats } from './Foundations.js';
 import { runtime } from '../state/runtime.js';
 import { natureVisible, resetNatureHidden, setNatureHidden } from '../world/natureMask.js';
 import { markDirty, pieces, useBuildStore } from './store.js';
+import { setUpstairsEnabled } from './stairsState.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
 import { installHomeHelpers } from '../ui/panels/HomeHelpers.js';
 
@@ -168,6 +169,9 @@ export function installBuildSync(): () => void {
         net.send(C2S.buildSync, {});
       }
     }),
+    // Brief ST: the stairs switch (BUILD_UPSTAIRS) comes with `welcome`; the client's stairs list and
+    // level worlds (stairsState.ts) follow every snapshot and delta through `pieces.version`.
+    net.on(S2C.welcome, (w) => setUpstairsEnabled(w.upstairs !== false)),
     net.on(S2C.buildSnapshot, (s) => {
       if (s.reset || !incoming) {
         incoming = [];

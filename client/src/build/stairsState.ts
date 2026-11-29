@@ -1,0 +1,67 @@
+/**
+ * Brief ST: the client's stairs — the flights of its piece index (shared `stairsOf`) and the cached
+ * level worlds built from them (shared `cachedLevelWorlds`), refreshed whenever the piece index
+ * changes (`pieces.version`: the snapshot and every delta). Prediction, the per-storey nav grids,
+ * storey picking and the cutaway all read these, so they agree with the server's rules.
+ */
+import { cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelSurfaceAt, setStairsEnabled, stairsOf, type LevelWorlds, type StairsPlacement } from '@elsewhere/shared';
+import { setStoreySource } from '../player/navigation.js';
+import { pieces } from './store.js';
+import { standHeight } from './surface.js';
+
+let seen = -1;
+let list: StairsPlacement[] = [];
+let enabled = true;
+
+/** BUILD_UPSTAIRS as the server said in `welcome` (absent: on). Off: everyone stays on level 0. */
+export function setUpstairsEnabled(on: boolean): void {
+  enabled = on;
+  setStairsEnabled(on);
+}
+export function upstairsEnabled(): boolean {
+  return enabled;
+}
+
+/** The flights the client knows about (empty with the switch off: nobody climbs). */
+export function clientStairs(): readonly StairsPlacement[] {
+  if (pieces.version !== seen) {
+    seen = pieces.version;
+    invalidateLevelWorlds(pieces.index);
+    list = stairsOf(pieces.index);
+  }
+  return enabled ? list : EMPTY;
+}
+const EMPTY: readonly StairsPlacement[] = [];
+
+/** The level worlds over the client's pieces and flights. */
+export function clientLevelWorlds(): LevelWorlds {
+  return cachedLevelWorlds(pieces.index, clientStairs());
+}
+
+/** Where a character's feet are at (x, z) on `level`: the floor or flight there, else the ground surface. */
+export function levelStandHeight(x: number, z: number, level: number): number {
+  const stairs = clientStairs();
+  if (level > 0 || stairs.length) {
+    const h = levelSurfaceAt(pieces.index, { x, z }, level, stairs);
+    if (h !== null) return h;
+  }
+  return standHeight(x, z);
+}
+
+// The per-storey nav grids (player/navigation.ts) read the client's pieces through this source.
+setStoreySource({
+  get worlds() {
+    return clientLevelWorlds();
+  },
+  get stairs() {
+    return clientStairs();
+  },
+  get version() {
+    return pieces.version;
+  },
+  floorsNear(level, p, reach) {
+    const out: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+    for (const q of pieces.index.query({ minX: p.x - reach, maxX: p.x + reach, minZ: p.z - reach, maxZ: p.z + reach }, 0.01)) if (q.level === level && q.kind === 'floor') out.push(footprintOf(q));
+    return out;
+  },
+});

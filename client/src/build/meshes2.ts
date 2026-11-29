@@ -10,6 +10,7 @@
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Matrix4, Quaternion, Vector3 } from 'three';
 import { CONFIG, PIECES, ROOF_OVERHANG, ROOF_PITCH_SLOPE, WALL_HALF, parseRoofParams, roofOutlineRects, roofRise, type PieceKind, type Rect, type RoofOutline, type RoofParams } from '@elsewhere/shared';
 import { gableEnds, roof } from '../world/arch/kit.js';
+import { stairsMesh } from './stairsMesh.js';
 import { GeoBuilder, T, box, cone, cyl, gableWall, rbox, sphere as sphereHi, type AddOpts, type ColorLike } from '../world/geom.js';
 
 type C = Readonly<Record<string, string>>;
@@ -1392,6 +1393,9 @@ export function buildRound2(B: GeoBuilder, kind: PieceKind, c: C, variant: strin
       return true;
     case 'record_player':
       recordPlayer(B, c);
+      return true;
+    case 'stairs':
+      stairsMesh(B, c); // Brief ST (client/src/build/stairsMesh.ts)
       return true;
     default:
       return false;
