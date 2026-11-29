@@ -25,6 +25,10 @@
  *     gets the notice and can walk away; A's removal succeeded
  *  5. restart with A upstairs: A resumes on level 1 at the same spot; zero console errors (both pages)
  *
+ * With BUILD_UPSTAIRS=0 / false in the environment the suite runs ONE check instead: stairs placed in the
+ * staged house are refused with "Stairs are switched off", the clients know the switch, everyone stays on
+ * the ground, zero console errors.
+ *
  * Env: STAIRS_PORT, STAIRS_DATA_DIR, STAIRS_SHOTS (screenshot dir, e.g. docs/screenshots/stairs),
  * STAIRS_VERBOSE=1.
  */
@@ -119,6 +123,9 @@ async function stager(base, token) {
 }
 
 // --- server, browsers, checks ------------------------------------------------------------------
+// BUILD_UPSTAIRS=0 / false (e.g. a whole `e2e:all` run with stairs switched off): this suite then runs one
+// check instead of five — placing stairs is refused with "Stairs are switched off" — rather than failing.
+const OFF = ['0', 'false'].includes(String(process.env.BUILD_UPSTAIRS ?? '').trim());
 for (const k of ['BUILD_UPSTAIRS']) delete process.env[k];
 const server = createServer({
   port: PORT,
@@ -127,7 +134,7 @@ const server = createServer({
   tmpPrefix: 'elsewhere-stairs-',
   logPrefix: '[stairs] server: ',
   // A short day, so the night screenshot does not wait long; a long build range so the staging client reaches the site.
-  env: { BUILD_RANGE: '400', BUILD_RATE_CAPACITY: '1000', BUILD_RATE_PER_SECOND: '1000', DAY_LENGTH_MINUTES: '3' },
+  env: { BUILD_RANGE: '400', BUILD_RATE_CAPACITY: '1000', BUILD_RATE_PER_SECOND: '1000', DAY_LENGTH_MINUTES: '3', ...(OFF ? { BUILD_UPSTAIRS: '0' } : {}) },
   ...(process.env.STAIRS_DATA_DIR ? { dataDir: process.env.STAIRS_DATA_DIR } : {}),
 });
 const BASE = server.url;
@@ -280,6 +287,32 @@ try {
   tokenA = await a.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
   assert(tokenA, 'no session token in A');
 
+  if (OFF) {
+    await check('BUILD_UPSTAIRS=0: stairs are switched off — a flight in a staged house is refused with "Stairs are switched off" and nobody leaves the ground; zero console errors', async () => {
+      const st = await stager(BASE, tokenA);
+      const refused = [];
+      let r;
+      try {
+        for (const p of housePlan()) {
+          let q = await st.place(p);
+          if (!q.ok && q.natureId) {
+            await st.clear(q.natureId);
+            q = await st.place(p);
+          }
+          if (!q.ok) refused.push(`${p.kind}@${p.x},${p.z}L${p.level} ${q.reason}`);
+        }
+        r = await st.place(FLIGHT);
+      } finally {
+        await st.leave();
+      }
+      assert(refused.length === 0, `staging refused: ${refused.join('; ')}`);
+      assert(!r.ok && r.message === 'Stairs are switched off', `stairs: ${JSON.stringify(r)}`);
+      const sa = await snap(a);
+      assert(sa.stairs.enabled === false && sa.stairs.flights === 0 && me(sa)?.level === 0, `A: ${JSON.stringify({ enabled: sa.stairs.enabled, flights: sa.stairs.flights, level: me(sa)?.level })}`);
+      assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
+      return `refused: ${r.message}; client enabled=${sa.stairs.enabled}, level 0; 0 console errors`;
+    });
+  } else {
   await check('1. A places the Stairs through the real build UI (Build tab); B sees the flight', async () => {
     // Stage the house with A's own session (the real server path: every rule validated).
     const st = await stager(BASE, tokenA);
@@ -445,6 +478,7 @@ try {
     await keyboardWalk(a, [BOTTOM, ENTRY, INSIDE], { reach: 0.4, timeout: 60_000 }).catch(() => undefined);
     await shotIn(a, 'flight-night-desktop', true);
     await shotIn(a, 'flight-day-desktop', false);
+  }
   }
 } catch (err) {
   console.error('[stairs] fatal', err);
