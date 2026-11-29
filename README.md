@@ -118,7 +118,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_RATE_CAPACITY` / `BUILD_RATE_PER_SECOND` | `8` / `2` | Per-profile token bucket for place, remove, clear and edit (survives reconnects). |
 | `BUILD_CLEAR_DAILY` | `20` | Clears one profile may make per real day: a bush or small rock uses 1, a tree 3. |
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
-| `BUILD_UPSTAIRS` | on | Stairs you can build and climb. `0`/`false` switches them off: placing stairs is refused ("Stairs are switched off"), existing stairs stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
+| `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
