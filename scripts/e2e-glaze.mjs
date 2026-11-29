@@ -25,7 +25,7 @@
  * Env: GLAZE_PORT, GLAZE_SHOTS (screenshot dir, default none; docs/screenshots/glaze for the review set: the
  * swatches locked and unlocked, then — after the checks — two more houses in the other new colours staged the
  * same way and a house in each colour by day and after dusk), GLAZE_DAY_MINUTES (world day length; default
- * the server's, 30 when GLAZE_SHOTS is set so dusk comes during the run), GLAZE_CLIENT_DIST (serve another
+ * the server's, 120 when GLAZE_SHOTS is set: the run ends by day and dusk follows), GLAZE_SHOTS_TOD (day, night or day,night), GLAZE_CLIENT_DIST (serve another
  * client build; the static server refuses paths containing `.claude/`, so a worktree build is served from a
  * copy outside it), GLAZE_VERBOSE=1, E2E_RESULT.
  */
@@ -46,7 +46,9 @@ const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.GLAZE_PORT ?? 2696);
 const SHOTS = shotsDir(process.env.GLAZE_SHOTS, null, ROOT);
 const VERBOSE = !!process.env.GLAZE_VERBOSE;
-const DAY_MIN = process.env.GLAZE_DAY_MINUTES ?? (SHOTS ? '30' : undefined);
+const DAY_MIN = process.env.GLAZE_DAY_MINUTES ?? (SHOTS ? '120' : undefined);
+/** Review shots: 'day', 'night' or both (default). */
+const SHOTS_TOD = ['day', 'night'].filter((t) => (process.env.GLAZE_SHOTS_TOD ?? 'day,night').split(',').includes(t));
 const SECRET = randomBytes(32).toString('hex');
 const log = (...x) => console.log('[glaze]', ...x);
 
@@ -117,7 +119,8 @@ async function shot(page, name) {
   if (!SHOTS) return;
   await page.screenshot({ path: path.join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 86 }).catch(() => undefined);
 }
-const LOW = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: '${SHOTS ? 'high' : 'low'}' }, version: 1 })); } catch {}`;
+const gfxInit = (q) => `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: '${q}' }, version: 1 })); } catch {}`;
+const LOW = gfxInit('low');
 const ready = (s) => s?.local?.ready && s.navReady && s.build?.synced && s.connection === 'connected';
 
 async function enterBuild(page) {
@@ -329,17 +332,30 @@ try {
       { label: 'seagreen', at: { x: CENTRE.x + 1, z: HOUSE.z1 + 4.5 } },
       ...SHOT_HOUSES.map((h) => ({ label: h.label, at: { x: (h.box.x0 + h.box.x1) / 2 + 1, z: h.box.z1 + 4.5 } })),
     ];
-    for (const tod of ['day', 'night']) {
-      if (tod === 'night') await waitSnap(a, (s) => s.meadow?.clock?.lightsOn, 'dusk', Number(DAY_MIN ?? 48) * 60_000 + 60_000);
+    // The review shots in high graphics: two more viewers of their own (the checks above ran in low).
+    const shooters = [];
+    for (const opts of [{ viewport: { width: 1440, height: 900 } }, { ...devices['Pixel 7'] }]) {
+      const ctx = await browser.newContext(opts);
+      await ctx.addInitScript(gfxInit('high'));
+      const page = await ctx.newPage();
+      page.__touch = !!opts.hasTouch;
+      watch(page, page.__touch ? 'shots(phone)' : 'shots(desktop)');
+      await page.goto(`${BASE}/?autojoin=1`);
+      await waitSnap(page, ready, 'shooter joined', 180_000);
+      shooters.push(page);
+    }
+    const [sd, sp] = shooters;
+    for (const tod of SHOTS_TOD) {
+      if (tod === 'night') await waitSnap(sd, (s) => s.meadow?.clock?.lightsOn, 'dusk', Number(DAY_MIN ?? 48) * 60_000 + 60_000);
       for (const v of views) {
-        await hopToward(a, v.at, 1.2, 240_000);
-        await cameraSettled(a);
-        await sleep(1500);
-        await shot(a, `house-${v.label}-${tod}-desktop`);
+        await hopToward(sd, v.at, 1.2, 300_000);
+        await cameraSettled(sd);
+        await sleep(2500);
+        await shot(sd, `house-${v.label}-${tod}-desktop`);
       }
-      await hopToward(b, views[2].at, 1.2, 300_000);
-      await sleep(1500);
-      await shot(b, `house-${views[2].label}-${tod}-phone`);
+      await hopToward(sp, views[2].at, 1.2, 400_000);
+      await sleep(2500);
+      await shot(sp, `house-${views[2].label}-${tod}-phone`);
     }
   }
 
