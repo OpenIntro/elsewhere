@@ -86,7 +86,7 @@ describe('workshop: more projects after the bunting', { timeout: 120_000 }, () =
     try {
       const w = await makeWorld({ persistence: createPersistence({ dataDir: dir }), activityTunables: FAST });
       const a = await w.join('Alice', anvil.x, anvil.z);
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < PROJECTS.length; k++) {
         expect(proj(w).projectId).toBe(PROJECTS[k]!.id);
         expect(tinkererLines(proj(w))).not.toContain('Every project on the list is done');
         await work(w, a, 3);
@@ -101,7 +101,7 @@ describe('workshop: more projects after the bunting', { timeout: 120_000 }, () =
       const more = await w.interact(a, 'station_workshop_anvil');
       expect(more.ui && 'message' in more.ui ? more.ui.message : '').toMatch(/Every project on the list is finished/);
       expect(proj(w).total).toBe(done.total);
-      expect((await w.memory.list({ kind: 'project_completed' })).length).toBe(6);
+      expect((await w.memory.list({ kind: 'project_completed' })).length).toBe(PROJECTS.length);
       await w.dispose();
       await w.close();
 

@@ -90,8 +90,8 @@ function footprints(): Record<string, { pts: Vec2[] }> {
 }
 
 describe('workshop projects', () => {
-  it('six projects in order: the original three unchanged and first, then the three new ones', () => {
-    expect(PROJECTS.map((p) => p.id)).toEqual(['square_lanterns', 'store_vane', 'dock_bunting', 'hall_windowboxes', 'waterfront_firering', 'bridge_lanterns']);
+  it('six projects in order: the original three unchanged and first, then the three new ones (then the glazes, Brief GZ)', () => {
+    expect(PROJECTS.map((p) => p.id)).toEqual(['square_lanterns', 'store_vane', 'dock_bunting', 'hall_windowboxes', 'waterfront_firering', 'bridge_lanterns', 'glazes']);
     expect(new Set(PROJECTS.map((p) => p.id)).size).toBe(PROJECTS.length);
     for (const p of PROJECTS) {
       expect(p.stageNames.length).toBe(3);
@@ -122,7 +122,8 @@ describe('workshop projects', () => {
 
   it('each new outcome stands where building is refused and at least 1 m from every interactable', () => {
     const fp = footprints();
-    expect(Object.keys(fp)).toEqual(PROJECTS.slice(3).map((p) => p.id));
+    // (project 7, the glazes, changes the build palette, not the outdoors: shared/test/glaze.test.ts)
+    expect(Object.keys(fp)).toEqual(PROJECTS.slice(3, 6).map((p) => p.id));
     for (const [id, { pts }] of Object.entries(fp)) {
       expect(pts.length).toBeGreaterThan(10);
       const buildable = pts.filter((p) => buildableAt(p).code === 'ok');

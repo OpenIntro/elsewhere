@@ -101,6 +101,11 @@ export interface PieceVariant {
   name: string;
   /** Named colours the renderer reads (main, trim, accent…), CSS hex, warm and muted. */
   colors: Readonly<Record<string, string>>;
+  /**
+   * Made at the Workshop (Brief GZ): the id of the town project whose completion unlocks this style for
+   * every builder (shared/src/activities.ts PROJECTS `unlocks`). Absent = always available.
+   */
+  unlockedBy?: string;
 }
 
 export interface PieceDef {
@@ -192,6 +197,15 @@ const ROOF_HOUSE: readonly PieceVariant[] = [
   { id: 'slate', name: 'Slate', colors: { main: '#66707a', trim: '#474e56', accent: '#8a939b' } },
   { id: 'moss', name: 'Moss', colors: { main: '#6f7f58', trim: '#4f5a40', accent: '#93a274' } },
   { id: 'thatch', name: 'Thatch', colors: { main: '#c4a46a', trim: '#93784a', accent: '#dcc390' } },
+  // Brief GZ: glazed roof tiles from the Workshop's last project (appended: the wire sends variant indices).
+  { id: 'seagreen', name: 'Sea-green glaze', unlockedBy: 'glazes', colors: { main: '#5b8a7c', trim: '#3c6158', accent: '#86b0a1' } },
+  { id: 'honey', name: 'Honey glaze', unlockedBy: 'glazes', colors: { main: '#c98a3f', trim: '#8c5f2a', accent: '#e3b46e' } },
+];
+/** Wall kinds (wall, window, doorway, half wall): the plasters, then the Workshop's two painted colours (Brief GZ). */
+const WALL_PAINT: readonly PieceVariant[] = [
+  ...PLASTER,
+  { id: 'painted_sage', name: 'Painted sage', unlockedBy: 'glazes', colors: { main: '#9cab8b', trim: '#5d5e47', accent: '#bfc9ad', shutter: '#7d5a43' } },
+  { id: 'oxblood', name: 'Oxblood', unlockedBy: 'glazes', colors: { main: '#86423a', trim: '#552c26', accent: '#a65f52', shutter: '#d8c7a5' } },
 ];
 const BRICK: readonly PieceVariant[] = [
   { id: 'brick', name: 'Brick', colors: { main: '#a8705a', trim: '#7e5242', accent: '#c4917a' } },
@@ -259,10 +273,10 @@ const def = (d: Omit<PieceDef, 'minLevel' | 'maxLevel' | 'snap'> & Partial<Pick<
 
 export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   floor: def({ kind: 'floor', name: 'Floor', category: 'structure', w: 2, d: 2, h: 0.18, layer: 'base', solid: false, structural: false, variants: FLOOR, hint: 'A 2 m tile. Upstairs it rests on walls below.' }),
-  wall: def({ kind: 'wall', name: 'Wall', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, variants: PLASTER, hint: 'One storey, 2 m long.' }),
-  wall_window: def({ kind: 'wall_window', name: 'Window', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, variants: PLASTER, hint: 'A wall with a window that glows at night.' }),
-  doorway: def({ kind: 'doorway', name: 'Doorway', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, colliders: POSTS_2M, variants: PLASTER, hint: 'A wall you can walk through.' }),
-  half_wall: def({ kind: 'half_wall', name: 'Half wall', category: 'structure', w: 2, d: 0.24, h: 1.05, layer: 'solid', solid: true, structural: false, variants: PLASTER, hint: 'Waist-high; good for porches.' }),
+  wall: def({ kind: 'wall', name: 'Wall', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, variants: WALL_PAINT, hint: 'One storey, 2 m long.' }),
+  wall_window: def({ kind: 'wall_window', name: 'Window', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, variants: WALL_PAINT, hint: 'A wall with a window that glows at night.' }),
+  doorway: def({ kind: 'doorway', name: 'Doorway', category: 'structure', w: 2, d: 0.24, h: H, layer: 'solid', solid: true, structural: true, colliders: POSTS_2M, variants: WALL_PAINT, hint: 'A wall you can walk through.' }),
+  half_wall: def({ kind: 'half_wall', name: 'Half wall', category: 'structure', w: 2, d: 0.24, h: 1.05, layer: 'solid', solid: true, structural: false, variants: WALL_PAINT, hint: 'Waist-high; good for porches.' }),
   pillar: def({ kind: 'pillar', name: 'Pillar', category: 'structure', w: 0.4, d: 0.4, h: H, layer: 'solid', solid: true, structural: true, variants: WOOD, hint: 'Holds up a roof or a floor.' }),
   roof_flat: def({ kind: 'roof_flat', name: 'Flat roof tile', category: 'roof', w: 2, d: 2, h: 0.3, layer: 'roof', solid: false, structural: false, minLevel: 1, maxLevel: ML, variants: ROOF, hint: 'Sits on top of walls.' }),
   roof_slope: def({ kind: 'roof_slope', legacy: true, name: 'Roof slope tile', category: 'roof', w: 2, d: 2, h: 1.25, layer: 'roof', solid: false, structural: false, minLevel: 1, maxLevel: ML, variants: ROOF, hint: 'Two facing each other make a gable roof.' }),

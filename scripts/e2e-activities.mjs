@@ -54,6 +54,7 @@ const DATA_DIR = process.env.ACT_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'el
 const SHOTS = shotsDir(process.env.ACT_SHOTS, null, ROOT);
 const SECRET = randomBytes(32).toString('hex');
 const SERVER_ENV = { NODE_ENV: 'production', PORT: String(PORT), DATA_DIR, SESSION_SECRET: SECRET, WORKSHOP_STAGE_CONTRIBUTIONS: '2,2', WORKSHOP_STAGE_DISTINCT: '2,2' };
+SERVER_ENV.WORKSHOP_MIN_PROFILE_AGE_MINUTES = '0'; // Brief GZ: fresh guest profiles count as distinct Workshop contributors here
 const T = 90_000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

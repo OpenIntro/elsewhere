@@ -21,7 +21,7 @@
  * The ··· menu also holds the buildable-land overlay toggle (BuildableOverlay.tsx's BuildOverlayToggle).
  */
 import { useEffect, useRef, useState } from 'react';
-import { CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
+import { ACTIVITY_KEYS, CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useGameStore } from '../state/gameStore.js';
 import { useIsTouch, useMediaQuery } from '../ui/hooks.js';
@@ -56,6 +56,7 @@ import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from 
 import './build.css';
 import { BuildOverlayToggle } from './BuildableOverlay.js';
 import { helperNameOf } from '../ui/panels/HomeHelpers.js';
+import { projectData, useActivity } from '../activities/model.js';
 
 /**
  * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
@@ -334,26 +335,58 @@ function RoofOptions() {
   );
 }
 
+/** Brief GZ: how far the town is with the Workshop project that unlocks a style ("stage n of 3"). */
+function useLockText(): (unlockId: string) => string {
+  const project = projectData(useActivity(ACTIVITY_KEYS.project));
+  return (unlockId) => {
+    const stages = Math.max(1, project.stages || 3);
+    // The project being made now: its current stage; not reached yet: its first.
+    const n = project.projectId === unlockId ? Math.min(project.stage + 1, stages) : 1;
+    return `Made at the Workshop — stage ${n} of ${stages}`;
+  };
+}
+
 function Variants({ kind }: { kind: PieceKind }) {
   useBuildStore((s) => s.variants[kind]);
+  const unlocked = useBuildStore((s) => s.unlocked);
+  const lockText = useLockText();
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => setWhy(null), [kind]);
   const cur = variantFor(kind);
+  const locked = (v: { unlockedBy?: string }) => !!v.unlockedBy && !unlocked.has(v.unlockedBy);
   return (
-    <div className="build-swatches" role="radiogroup" aria-label="Style">
-      {PIECES[kind].variants.map((v) => (
-        <button
-          key={v.id}
-          type="button"
-          role="radio"
-          aria-checked={v.id === cur}
-          aria-label={v.name}
-          title={v.name}
-          className={`build-swatch${v.id === cur ? ' is-on' : ''}`}
-          style={{ background: `linear-gradient(135deg, ${v.colors.main} 0 58%, ${v.colors.trim} 58% 100%)` }}
-          onClick={() => selectVariant(kind, v.id)}
-          data-testid={`build-variant-${v.id}`}
-        />
-      ))}
-    </div>
+    <>
+      <div className="build-swatches" role="radiogroup" aria-label="Style">
+        {PIECES[kind].variants.map((v) => {
+          const off = locked(v);
+          const name = off ? `${v.name} — ${lockText(v.unlockedBy!)}` : v.name;
+          return (
+            <button
+              key={v.id}
+              type="button"
+              role="radio"
+              aria-checked={v.id === cur}
+              aria-disabled={off || undefined}
+              aria-label={name}
+              title={name}
+              className={`build-swatch${v.id === cur ? ' is-on' : ''}`}
+              style={{
+                background: `linear-gradient(135deg, ${v.colors.main} 0 58%, ${v.colors.trim} 58% 100%)`,
+                ...(off ? { filter: 'grayscale(0.85)', opacity: 0.45, cursor: 'not-allowed', boxShadow: 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.35)' } : {}),
+              }}
+              onClick={() => (off ? setWhy(lockText(v.unlockedBy!)) : (setWhy(null), selectVariant(kind, v.id)))}
+              data-testid={`build-variant-${v.id}`}
+              data-locked={off ? 'true' : undefined}
+            />
+          );
+        })}
+      </div>
+      {why ? (
+        <span className="build-bar__note" role="status" data-testid="build-variant-locked">
+          {why}
+        </span>
+      ) : null}
+    </>
   );
 }
 

@@ -109,6 +109,8 @@ export interface BuildUiState {
   editing: string | null;
   /** Cleared bushes / rocks (ids), mirrored from the server. */
   cleared: ReadonlySet<string>;
+  /** Brief GZ: unlock ids the town has earned at the Workshop (catalog `unlockedBy`), mirrored from the server. */
+  unlocked: ReadonlySet<string>;
   /** Landscape phone strip: the palette is open over the strip (see dockReducer). */
   paletteOpen: boolean;
   /** Drag to build: Single (one piece, as always), Line (a run of walls / fences), Area (a rectangle of floors / rugs), Room (walls round a rectangle). */
@@ -196,6 +198,7 @@ export const useBuildStore = create<BuildUiState>()((set) => ({
   roofPitch: 1,
   editing: null,
   cleared: new Set<string>(),
+  unlocked: new Set<string>(),
   paletteOpen: false,
   dragMode: 'single',
   drag: null,
