@@ -106,8 +106,9 @@ const APPROACH = { x: -17.6, z: 6.0 };
 const DOORSTEP = { x: -18.8, z: 5.4 };
 /** Where A goes once it leaves (well outside the room). */
 const AWAY_A = { x: -13.5, z: 4.5 };
-/** B's own floor tile for the forged request: the first spot near B that the shared rules accept (open meadow). */
-function floorSpotNear(p, pieces) {
+/** B's own floor tile for the forged request: every spot near B that the shared rules accept (open meadow), nearest first. */
+function floorSpotsNear(p, pieces) {
+  const out = [];
   const index = new PieceIndex();
   for (const q of pieces) index.add(q);
   const variant = PIECES.floor.variants[0].id;
@@ -117,9 +118,9 @@ function floorSpotNear(p, pieces) {
   for (const c of cands) {
     if (Math.hypot(c.x - p.x, c.z - p.z) < 2) continue; // not under B's feet
     const v = validatePlacement({ kind: 'floor', variant, x: c.x, z: c.z, rot: 0, level: 0 }, { index, builderId: 'B', builderPos: p, players: [p], collision: defaultCollisionWorld() });
-    if (v.ok) return { kind: 'floor', x: c.x, z: c.z, variant };
+    if (v.ok) out.push({ kind: 'floor', x: c.x, z: c.z, variant });
   }
-  throw new Error(`no buildable floor spot near (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`);
+  return out;
 }
 const findPiece = (pieces, p) => pieces.find((q) => q.kind === p.kind && q.x === p.x && q.z === p.z && q.level === (p.level ?? 0) && (p.rot === undefined || q.rot === p.rot));
 const homesOf = (s) => s?.homes?.homes ?? [];
@@ -496,7 +497,17 @@ try {
     // B lays a floor tile by touch (its own piece, no house), on open land beside it.
     await openBuild(b);
     const sb0 = await snap(b);
-    const B_FLOOR = floorSpotNear(sb0.local, sb0.build.pieces);
+    // The nearest spot whose screen point is on the canvas (not under the joystick or the dock): a player
+    // taps where they can see the ground (cycle 05 QA: the nearest spot once fell under B's joystick).
+    let B_FLOOR = null;
+    for (const c of floorSpotsNear(sb0.local, sb0.build.pieces)) {
+      const sp = await query(b, 'worldToScreen', c.x, c.z);
+      if (sp && (await onCanvas(b, sp.x, sp.y))) {
+        B_FLOOR = c;
+        break;
+      }
+    }
+    assert(B_FLOOR, `no buildable floor spot on screen near B (${sb0.local.x.toFixed(1)}, ${sb0.local.z.toFixed(1)})`);
     await choosePiece(b, B_FLOOR.kind, { category: PIECES.floor.category, variant: B_FLOOR.variant });
     const floor = await placeHere(b, B_FLOOR.x, B_FLOOR.z, undefined, { level: 0 });
     await press(b, '[data-testid=build-done]');
