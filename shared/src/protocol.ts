@@ -525,7 +525,8 @@ export interface CorrectionPayload {
   y: number;
   /** Last move seq the server processed. */
   seq: number;
-  reason: 'speed' | 'collision' | 'seated' | 'teleport' | 'invalid';
+  /** Brief LD (appended): `climb` — the server moved you up or down a ladder (clients draw the climb). */
+  reason: 'speed' | 'collision' | 'seated' | 'teleport' | 'invalid' | 'climb';
   /** Brief ST (appended): the level the server has you on (absent: 0, the ground). */
   level?: number;
 }

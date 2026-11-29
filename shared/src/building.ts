@@ -221,6 +221,7 @@ import {
   levelLinks,
   ladderRule,
   ladderSpotOn,
+  ladderInteractable,
 } from './building/stairs.js';
 import type { LevelLink } from './building/stairs.js';
 export type { LevelLink };
@@ -251,4 +252,5 @@ export {
   levelLinks,
   ladderRule,
   ladderSpotOn,
+  ladderInteractable,
 };

@@ -88,6 +88,13 @@ import {
   stairsOf,
   standsOnLevel,
   type StairsPlacement,
+  LADDER_CLIMB_MS,
+  LADDER_TEXT,
+  LADDER_USE_RADIUS,
+  ladderOfPiece,
+  ladderSpots,
+  laddersOf,
+  stairsEnabled,
 } from '@elsewhere/shared';
 import type { MemoryService } from '../memory/index.js';
 import type { ModerationService } from '../moderation/index.js';
@@ -239,6 +246,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   const index = new PieceIndex<PieceRecord>();
   const limiter = new RateLimiter({ build: opts.rate }, now);
   const rooms = new Set<RoomContext>();
+  /** Brief LD: when each session last climbed a ladder (one climb per climb's length). */
+  const lastClimb = new Map<string, number>();
   let placedTotal = 0;
   const vstats = { count: 0, total: 0, max: 0 };
   const loop = monitorEventLoopDelay({ resolution: 10 });
@@ -455,6 +464,48 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     }
   }
 
+  /**
+   * Brief LD: climb a ladder — up from its level (at its bottom spot) or down from the level above (at
+   * its top spot). The server decides: BUILD_UPSTAIRS, your level and reach, a landing, a destination
+   * you can stand on with nobody on it, and one climb per climb's length; then it moves you there
+   * (`ctx.teleport(..., 'climb', level)`). The client's claim plays no part.
+   */
+  function climb(ctx: RoomContext, sid: string, piece: PieceRecord, id: string): InteractResult {
+    const p = ctx.getPlayer(sid);
+    if (!p) return { id, ok: false, error: 'not_found' };
+    const refuse = (error: InteractResult['error'], text?: string): InteractResult => {
+      if (text) ctx.notice(sid, { level: 'info', code: 'ladder', text });
+      return { id, ok: false, error };
+    };
+    if (!stairsEnabled()) return refuse('forbidden', LADDER_TEXT.off);
+    if (p.seat) return refuse('forbidden');
+    const level = p.level ?? 0;
+    const l = laddersOf(index).find((q) => q.id === piece.id);
+    if (!l) return refuse('not_found');
+    const { bottom, top } = ladderSpots(l);
+    const up = level === l.level;
+    if (!up && level !== l.level + 1) return refuse('too_far');
+    if (!top) return refuse('forbidden', LADDER_TEXT.noLanding);
+    const from = up ? bottom : top;
+    if (Math.hypot(p.x - from.x, p.z - from.z) > LADDER_USE_RADIUS + CONFIG.interaction.serverSlack) return refuse('too_far');
+    const t = now();
+    if (t - (lastClimb.get(sid) ?? -Infinity) < LADDER_CLIMB_MS) return refuse('cooldown');
+    const to = up ? top : bottom;
+    const toLevel = up ? l.level + 1 : l.level;
+    const stairs = stairsOf(index);
+    const r = CONFIG.movement.playerRadius;
+    if (!standsOnLevel(cachedLevelWorlds(index, stairs), stairs, toLevel, to, r, collision)) return refuse('forbidden', LADDER_TEXT.blocked);
+    for (const c of rooms)
+      for (const other of c.sessionIds()) {
+        const q = c.getPlayer(other);
+        if (!q || other === sid || (q.level ?? 0) !== toLevel) continue;
+        if (Math.hypot(q.x - to.x, q.z - to.z) < 0.5) return refuse('occupied', LADDER_TEXT.occupied);
+      }
+    lastClimb.set(sid, t);
+    ctx.teleport(sid, to.x, to.z, 'climb', toLevel);
+    return { id, ok: true };
+  }
+
   const service: BuildingService = {
     index,
 
@@ -499,6 +550,9 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     },
     onRoomDispose(ctx) {
       rooms.delete(ctx);
+    },
+    onPlayerLeave(_ctx, sid) {
+      lastClimb.delete(sid);
     },
     onPlayerJoin(ctx, sid) {
       service.sendSnapshot(ctx, sid);
@@ -655,14 +709,18 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const worlds = cachedLevelWorlds(index, stairs);
       const r = CONFIG.movement.playerRadius;
       const gone: StairsPlacement[] = removed.filter((q) => q.kind === 'stairs').map((q) => ({ id: q.id, x: q.x, z: q.z, rot: q.rot, level: q.level, y: q.y }));
+      // Brief LD: ladders count as a way down (routeDownExists reads the index's ladders); a ladder just
+      // removed still leaves its foot to be helped down to.
+      const ladders = laddersOf(index);
+      const goneLadders = removed.filter((q) => q.kind === 'ladder').map(ladderOfPiece);
       let moved = 0;
       for (const ctx of rooms) {
         for (const sid of ctx.sessionIds()) {
           const p = ctx.getPlayer(sid);
           if (!p || !(p.level >= 1)) continue;
           const at = { x: p.x, z: p.z };
-          if (standsOnLevel(worlds, stairs, p.level, at, r, collision) && routeDownExists(index, stairs, at, p.level, worlds)) continue;
-          const drop = safeDropFor(index, stairs, at, p.level, { removed: gone, ground: collision });
+          if (standsOnLevel(worlds, stairs, p.level, at, r, collision) && routeDownExists(index, stairs, at, p.level, worlds, ladders)) continue;
+          const drop = safeDropFor(index, stairs, at, p.level, { removed: gone, removedLadders: goneLadders, ground: collision });
           p.level = 0;
           ctx.teleport(sid, drop.x, drop.z); // on the ground, with a correction to their client
           ctx.notice(sid, { level: 'info', code: 'helped_down', text: STAIRS_TEXT.helpedDown });
@@ -763,6 +821,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     interact(ctx, sid, target) {
       const pid = pieceIdOfInteract(target.id);
       const piece = pid ? index.get(pid) : undefined;
+      if (piece?.kind === 'ladder') return climb(ctx, sid, piece, target.id);
       const it = piece ? pieceSeatInteractable(piece) : null;
       const p = ctx.getPlayer(sid);
       if (!it || !p || !piece) return { id: target.id, ok: false, error: 'not_found' };

@@ -469,6 +469,8 @@ export function buildInteractable(B: GeoBuilder, i: Interactable): void {
     case 'home_letterbox':
     case 'home_book':
       return; // never world data: client/src/build/HomeDoor.tsx
+    case 'ladder':
+      return; // Brief LD: a built piece, never world data (client/src/build/ladderMesh.ts)
     default: {
       const never: never = i;
       void never;

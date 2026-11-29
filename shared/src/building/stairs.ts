@@ -22,10 +22,13 @@ import { helperHomeAt } from '../helpers.js';
 import { cachedLevelWorlds, flightAt, LADDER_DEPTH, LADDER_WIDTH, ladderPoint, ladderSpots, onStairs, STAIRS_LENGTH, STAIRS_RAIL_INNER, STAIRS_WIDTH, stairsFootprint, type LadderPlacement, type StairsPlacement } from '../levels.js';
 import { rotateOffset, type Vec2 } from '../math.js';
 import type { BoxCollider } from '../world/colliders.js';
+import type { LadderInteractable } from '../world/interactables.js';
+import { locationAt } from '../world/locations.js';
 import { pickSpawnPoint } from '../world/spawn.js';
 import { PIECES, isPieceKind, type PieceKind } from './catalog.js';
 import { expand, footprintOf, pieceTop, rectContains, rectsOverlap, yawOfRot, type PieceLike, type Rect } from './geometry.js';
 import type { PieceIndex } from './pieceIndex.js';
+import { pieceInteractId } from './seats.js';
 import type { PlaceRequest, PlacementContext, PlacementResult } from './validate.js';
 
 /** Refusal texts (the client shows them by the ghost; the server sends them with the refusal). */
@@ -353,6 +356,7 @@ export const LADDER_TEXT = {
   keepGap: 'Keep the gap over the ladder open',
   noLanding: 'This ladder leads nowhere now',
   occupied: 'Someone is in the way at the other end',
+  blocked: 'Something is in the way at the other end',
   climbUp: 'Climb up',
   climbDown: 'Climb down',
 } as const;
@@ -534,4 +538,30 @@ export const LADDER_USE_RADIUS = 1.6;
 export function ladderSpotOn(l: LadderPlacement, level: number): Vec2 | null {
   const s = ladderSpots(l);
   return level === l.level ? s.bottom : level === l.level + 1 ? s.top : null;
+}
+
+/**
+ * Brief LD: a built ladder as an interactable ("bp:<pieceId>") seen from `level`: on its own level its
+ * bottom spot ("Climb up"), one level up its top spot ("Climb down"); null from any other level, for a
+ * piece that is not a ladder, or (from above) without a landing. Both the server's ladder branch and
+ * the client's targeting use it.
+ */
+export function ladderInteractable<P extends PieceLike>(index: PieceIndex<P>, p: P, level: number): LadderInteractable | null {
+  if (p.kind !== 'ladder') return null;
+  const spot = ladderSpotOn(asLadder(index, p), level);
+  if (!spot) return null;
+  const up = level === p.level;
+  return {
+    id: pieceInteractId(p.id),
+    kind: 'ladder',
+    name: PIECES.ladder.name,
+    locationId: (locationAt(spot)?.id ?? 'town_square') as LadderInteractable['locationId'],
+    position: spot,
+    yaw: yawOfRot(p.rot),
+    prompt: up ? LADDER_TEXT.climbUp : LADDER_TEXT.climbDown,
+    synced: false,
+    radius: LADDER_USE_RADIUS,
+    pieceId: p.id,
+    level,
+  };
 }
