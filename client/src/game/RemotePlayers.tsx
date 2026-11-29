@@ -11,12 +11,16 @@
  *  - Publishes the drawn pose in runtime.remotes[id].render (labels,
  *    targeting, picking, audio read it).
  * Shadows only for players near the camera focus (cheap with 50 remotes).
+ * Brief LD: a remote who climbs a ladder arrives at the other end in one patch (a storey up or down);
+ * that patch starts the same 0.6 s climb the climber sees (up the rungs, then onto the landing), so
+ * nobody is drawn passing through a floor.
  */
 import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { CONFIG, angleDelta, getSeat, groundHeight, type AnimState } from '@elsewhere/shared';
+import { CONFIG, angleDelta, getSeat, groundHeight, yawOfRot, type AnimState } from '@elsewhere/shared';
 import { standHeight } from '../build/surface.js';
+import { climbBetween, climbPose, type Climb } from '../build/ladderClimb.js';
 import { Character } from '../characters/index.js';
 import { sampleRemote } from '../net/index.js';
 import { useGameStore, type PlayerInfo } from '../state/gameStore.js';
@@ -67,6 +71,12 @@ const RemotePlayer = memo(function RemotePlayer({ id, cached, leavingAt }: { id:
     seatBlend: 0,
     shadowCheck: 0,
     anim: 'idle' as AnimState,
+    /** Brief LD: the newest snapshot seen (a climb is a storey's jump between two of them) and the climb drawn. */
+    lastT: -1,
+    lastX: 0,
+    lastY: 0,
+    lastZ: 0,
+    climb: null as Climb | null,
   });
   const infoRef = useRef(info);
   infoRef.current = info;
@@ -94,7 +104,30 @@ const RemotePlayer = memo(function RemotePlayer({ id, cached, leavingAt }: { id:
     const seat = cur.seat ? getSeat(cur.seat) : null;
 
     const has = r ? sampleRemote(id, sample.current, now) : false;
-    if (has) {
+    // Brief LD: a new snapshot a storey above or below the last one, between a ladder's two spots: a climb.
+    const newest = r?.buffer[r.buffer.length - 1];
+    if (newest && newest.t !== s.lastT) {
+      if (s.lastT >= 0 && Math.abs(newest.y - s.lastY) > 1) {
+        const c = climbBetween({ x: s.lastX, z: s.lastZ }, newest, now);
+        if (c) s.climb = c;
+      }
+      s.lastT = newest.t;
+      s.lastX = newest.x;
+      s.lastY = newest.y;
+      s.lastZ = newest.z;
+    }
+    const climbing = s.climb ? climbPose(s.climb, now) : null;
+    if (s.climb && !climbing) s.climb = null;
+    if (has && climbing && s.init) {
+      out.x = climbing.x;
+      out.y = climbing.y;
+      out.z = climbing.z;
+      out.rot += angleDelta(out.rot, yawOfRot(s.climb!.ladder.rot) + Math.PI) * (1 - Math.exp(-dt * CONFIG.movement.turnSpeed));
+      out.speed = 1;
+      s.px = out.x;
+      s.pz = out.z;
+      s.teleportSeq = r!.teleportSeq ?? 0;
+    } else if (has) {
       const p = sample.current;
       const snap = !s.init || (r!.teleportSeq ?? 0) !== s.teleportSeq;
       s.teleportSeq = r!.teleportSeq ?? 0;

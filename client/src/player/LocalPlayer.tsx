@@ -14,12 +14,15 @@
  *    the synced `seat` is set; moving / Space asks the server to stand. A seat
  *    that arrives after we already walked off it is never entered (no snap back).
  * Sends C2S.move at CONFIG.movement.sendRateHz while the pose changes.
+ * Brief LD: a `climb` correction (the server moved us up or down a ladder) plays a 0.6 s climb along the
+ * ladder (vertical first, then over onto the landing); input, paths and moves wait until it ends.
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
+import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, yawOfRot, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
 import { clientStairs, levelStandHeight, predictMove } from '../build/stairsState.js';
+import { climbBetween, climbPose, type Climb } from '../build/ladderClimb.js';
 import { Character } from '../characters/index.js';
 import { perfAdd } from '../game/perf.js';
 import { net, registerDebugSection } from '../net/index.js';
@@ -76,6 +79,8 @@ const motion = {
   replans: 0,
   pathVersion: -1,
   frozen: false,
+  /** Brief LD: the ladder climb being drawn (null: none). */
+  climb: null as Climb | null,
 };
 
 /** Recent sent moves (seq → predicted position) for correction re-basing. */
@@ -94,6 +99,7 @@ function resetMotion(): void {
   motion.leaving = '';
   motion.leaveSeq = -1;
   motion.leaveUntil = 0;
+  motion.climb = null;
   histSeq.fill(-1);
   cancelPath();
 }
@@ -124,6 +130,22 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
   if (c.reason === 'teleport' && c.seq <= motion.leaveSeq && nowMs < motion.leaveUntil) {
     // The exit of a seat we walked off before we knew we sat: snapping there is the pull-back.
     // The server validates our next move from that exit, so just tell it where we are now.
+    motion.forceSend = true;
+    return;
+  }
+  if (c.reason === 'climb') {
+    // Brief LD: up or down a ladder — the server has us at the other end already; draw the climb there.
+    const from = { x: lp.x, z: lp.z };
+    lp.x = c.x;
+    lp.z = c.z;
+    lp.level = c.level ?? 0;
+    lp.y = levelStandHeight(c.x, c.z, lp.level);
+    motion.ox = motion.oz = 0;
+    motion.vx = motion.vz = 0;
+    motion.climb = climbBetween(from, lp, nowMs);
+    if (motion.climb) lp.rot = yawOfRot(motion.climb.ladder.rot) + Math.PI; // facing the rungs
+    else motion.ryInit = false;
+    cancelPath();
     motion.forceSend = true;
     return;
   }
@@ -203,6 +225,7 @@ export function LocalPlayer() {
       offset: Math.hypot(motion.ox, motion.oz),
       seat: motion.seatRef,
       level: runtime.localPlayer.level ?? 0, // Brief ST
+      climbing: !!motion.climb, // Brief LD
       y: runtime.localPlayer.y,
       path: nav.goal
         ? {
@@ -260,6 +283,29 @@ export function LocalPlayer() {
     }
     const seatRef = motion.leaving ? '' : syncedSeat;
     const seat = seatRef ? getSeat(seatRef) : null;
+
+    // --- Brief LD: a ladder climb plays out before anything else moves us ------------------------
+    if (motion.climb) {
+      const pose = climbPose(motion.climb, performance.now());
+      if (pose) {
+        if (nav.goal) cancelPath();
+        lp.vx = lp.vz = lp.speed = 0;
+        motion.ry = pose.y;
+        motion.ryInit = true;
+        if (g) {
+          g.visible = true;
+          g.position.set(pose.x, pose.y, pose.z);
+          g.rotation.y = lp.rot;
+        }
+        if (animRef.current !== 'walk') {
+          animRef.current = 'walk';
+          setAnim('walk');
+        }
+        return;
+      }
+      motion.climb = null;
+      motion.ry = levelStandHeight(lp.x, lp.z, lp.level ?? 0);
+    }
 
     if (manual) {
       if (nav.goal) cancelPath();
