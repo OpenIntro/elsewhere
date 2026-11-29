@@ -2,8 +2,8 @@
  * Cycle 06, Brief S0 — `shared/src/building.ts` split into `shared/src/building/*` with no
  * behaviour change.
  *
- *  - the public API is exactly the one recorded before the move: the building barrel's runtime
- *    exports (by kind) and type exports, and `@elsewhere/shared`'s runtime exports (by kind);
+ *  - the public API recorded before the move is kept: every runtime export (by kind) and type
+ *    export of the building barrel, and every runtime export (by kind) of `@elsewhere/shared`;
  *  - the barrel re-exports by name (no `export *`, so names a submodule exports for its siblings
  *    stay internal);
  *  - every submodule loads first in a fresh module graph (no temporal-dead-zone error from an
@@ -123,14 +123,6 @@ function kindOf(v: unknown): string {
   if (typeof v !== 'function') return 'const';
   return /^class[\s{]/.test(Function.prototype.toString.call(v)) ? 'class' : 'function';
 }
-function sorted(g: Record<string, string[]>): Record<string, string[]> {
-  return Object.fromEntries(Object.keys(g).sort().map((k) => [k, [...g[k]!].sort()]));
-}
-function byKind(mod: Record<string, unknown>): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const n of Object.keys(mod)) (out[kindOf(mod[n])] ??= []).push(n);
-  return sorted(out);
-}
 
 const barrelSource = readFileSync(fileURLToPath(new URL('../src/building.ts', import.meta.url)), 'utf8');
 
@@ -138,13 +130,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('building API snapshot (unchanged by the split)', () => {
-  it('the building barrel exports exactly the recorded runtime names, by kind', async () => {
+/** Every recorded name is still exported with the same kind (additions allowed: removals and kind changes fail). */
+function expectKept(mod: Record<string, unknown>, recorded: Record<string, string[]>): void {
+  const now = Object.fromEntries(Object.keys(mod).map((n) => [n, kindOf(mod[n])]));
+  const lost = Object.entries(recorded).flatMap(([kind, names]) => names.filter((n) => now[n] !== kind).map((n) => `${n} (${kind} → ${now[n] ?? 'missing'})`));
+  expect(lost).toEqual([]);
+}
+
+// Superset, not equality: later briefs (SE, H2, GZ, ST) add exports on parallel branches, and an exact snapshot would conflict on every merge.
+describe('building API snapshot (kept by the split)', () => {
+  it('the building barrel still exports every recorded runtime name, with the same kind', async () => {
     const b = (await import('../src/building.js')) as Record<string, unknown>;
-    expect(byKind(b)).toEqual(sorted(BUILDING_VALUES));
+    expectKept(b, BUILDING_VALUES);
   });
 
-  it('the building barrel re-exports by name exactly the recorded values and types (no export *)', () => {
+  it('the building barrel re-exports by name every recorded value and type (no export *)', () => {
     expect(barrelSource).not.toMatch(/export\s*\*/);
     const types: string[] = [];
     const values: string[] = [];
@@ -152,13 +152,13 @@ describe('building API snapshot (unchanged by the split)', () => {
       expect(SUBMODULES as readonly string[]).toContain(m[3]);
       for (const n of m[2]!.split(',').map((x) => x.trim()).filter(Boolean)) (m[1] ? types : values).push(n);
     }
-    expect(types.sort()).toEqual([...BUILDING_TYPES].sort());
-    expect(values.sort()).toEqual(Object.values(BUILDING_VALUES).flat().sort());
+    expect(BUILDING_TYPES.filter((n) => !types.includes(n))).toEqual([]);
+    expect(Object.values(BUILDING_VALUES).flat().filter((n) => !values.includes(n))).toEqual([]);
   });
 
-  it('@elsewhere/shared exports exactly the recorded runtime names, by kind', async () => {
+  it('@elsewhere/shared still exports every recorded runtime name, with the same kind', async () => {
     const s = (await import('../src/index.js')) as Record<string, unknown>;
-    expect(byKind(s)).toEqual(sorted(SHARED_VALUES));
+    expectKept(s, SHARED_VALUES);
   });
 });
 
