@@ -454,3 +454,259 @@ H (finer culling), then stairs 2b part 2 (helper stairs; overlay, map and pickin
 clearable meadow nature, doors stage 1, helper roofs, T/U roofs and the legacy roof tile migration,
 rain, a second land patch, the world-wide online count. **Needs the owner:** real-device readings
 and a hosted database.
+
+---
+
+## Owner request: Brief JP — Jump (stage 1), M
+
+> "We want to add that when you press the spacebar on desktop or when you double-tap the screen on
+> mobile, it will cause the player to jump, and they can jump forward onto things."
+
+Read against:
+- the LD branch (`cycle7-brief-ld`, `a314ca6`): `levelLinks`, `ctx.teleport(…, level)`, the `climb`
+  correction, ladder interactables;
+- `shared/src/levels.ts` (`levelMove`), `shared/src/collision.ts`;
+- `WorldRoom.handleMove` (seated branch, budget, `upstairsMove`);
+- `client/src/player/input.ts` (Space today; tap slop 6 / 12 px, `TAP_MAX_MS` 650; `dblclick`
+  prevented on the canvas);
+- `LocalPlayer.tsx`, `interaction.ts`, `picking.ts`, `TouchControls.tsx`, `RemotePlayers.tsx`;
+- the catalog heights in `shared/src/building/catalog.ts`.
+
+### Decisions
+
+**1. Space on desktop.** Today Space is "contextual: interact › stand up › wave"
+(`input.ts` l.7/l.90). The owner's request takes it:
+- **Space = jump** when standing.
+- **Seated:** Space still stands you up (unchanged), so it never jumps out of a seat.
+- **Interact stays on E** (and click / tap).
+- **Wave moves to `G`** (free in every mode; the emote buttons remain).
+- Ignored while a text field has focus (chat, signs, letters: `textInputFocused`), as today for all
+  movement keys.
+- **No jump in build mode** in stage 1: building keeps its keys, and a stray jump while placing is
+  worse than none.
+
+**2. Double-tap on touch.**
+- **What counts.** Two taps on the **world canvas**, each a tap by today's definition (≤ 12 px slop,
+  ≤ 650 ms press). The second starts ≤ 300 ms after the first ended, ≤ 40 px from it.
+- **Fingers.** Only one world pointer may be down; the joystick is its own element and does **not**
+  count. So a joystick thumb plus a right-thumb double-tap jumps.
+- **The first tap** does exactly what it does today (tap-to-move starts at once, no delay). The
+  second tap cancels that walk and **jumps toward the tapped point**. If the tapped point is on a
+  standable top within reach, it aims to land there.
+- **Taps that never count.** A tap that hits an interactable, a player, a keeper or any UI is never
+  part of a double-tap: interacting and player cards are unchanged.
+- **Build mode.** No touch jump (taps aim the ghost).
+- **Gestures.** Two-finger gestures (pinch, twist) and drags (pan) are never taps, as today.
+- **No jump button** in stage 1. It would be new HUD over the world (minimal UI), and the owner
+  named the gesture; the joystick-plus-thumb case is covered above. QA reports whether a button is
+  needed (stage 2).
+
+**3. "Jump forward onto things" in stage 1.**
+
+A jump is a short hop forward: up to **1.6 m** horizontally, apex at least 0.5 m and always 0.25 m
+above the landing top, lasting 0.5-0.65 s. It **can land on the top of these player-built,
+ground-storey pieces**, if the top is ≤ **1.0 m** above where you take off:
+
+| Piece | Top height |
+|---|---|
+| Crate | 0.72 m |
+| Chest | 0.58 m |
+| Barrel | 0.9 m |
+| Table | 0.78 m |
+| Dining table | 0.76 m |
+| Desk | 0.76 m |
+| Kitchen counter | 0.92 m |
+| Shop counter | 1.0 m |
+| Dresser | 0.95 m |
+
+This is catalog data, a `standTop` flag. A landing spot covered by a table-top piece (a lamp, a
+plant, the record player) is not standable.
+
+**Not standable**, on purpose:
+- walls, half walls, fences, gates and pillars: they are boundaries, and standing on one is how you
+  would cross it;
+- seats (bench, stool, sofa, armchair, bed): they are for sitting;
+- planters, roofs, stairs and ladders.
+
+**Perched.** While on a top you can turn, emote, interact (2D range as on the ground) and move
+within that top. Moving or jumping off it steps you down onto the walkable ground beside it. Walking
+straight from one top to an adjacent one waits for stage 2; jump between them.
+
+**4. Server authority.** A new `C2S.jump {seq, yaw}`, rate-limited (bucket 2, 1.5 per second).
+
+The server refuses it when:
+- the switch is off;
+- the player is seated, climbing, on a flight or a ladder, or still in the air (`airUntil`).
+
+The server computes the landing:
+- **On a top:** along the facing direction from 0.6 m to 1.6 m, the first standable top within
+  +1.0 m whose footprint (inset 0.05 m) contains the landing point, and the straight hop to it is
+  clear of **every other collider** (`resolveMovement` in the ground world without that piece).
+- **Otherwise on the ground:** a hop resolved by the same `resolveMovement` as walking, or by
+  `levelMove` upstairs.
+
+The distance **consumes the move budget** like walking (no speed gain). Moves that arrive while
+airborne are not applied. The result is written as `x / z / y` with `anim: 'jump'` and `animSeq++`,
+and a `jump` correction goes to the client when its prediction differs.
+
+**5. Upstairs (level ≥ 1).** A hop only, resolved by `levelMove` (floor edges and stairwell and
+ladder openings are walls). No perching upstairs in stage 1. No jumping on a flight or a ladder.
+
+**6. A switch.** `PLAYER_JUMP` (default on; `0` / `false` turns it off). With it off the server
+refuses jumps, and the client, told through `welcome.jump`, does nothing on Space or double-tap.
+
+### What the player gets
+
+- **Space** (desktop) or a **double-tap** (phone): your character crouches, hops forward in an arc
+  and lands with a soft sound.
+- **Onto things:** hop onto a crate, chest, barrel, table, desk, counter or dresser that someone
+  built, and stand on it. Walk off the edge, or hop again, to get down.
+- **Seen by everyone:** other players see the arc and see you standing on top.
+
+### Hard constraints (each has a test)
+
+1. **No crossing anything.** A jump never passes through a wall, fence, gate, closed room, the
+   shore or the sea edge, a town building's wall, or a built house's walls. The hop is resolved by
+   the same collision as walking, minus only the piece being landed on.
+2. **No new way into or out of anything.** No standable piece is a boundary. A perched player who
+   leaves a top lands outside its collider on walkable ground. If no such spot exists next to it,
+   they stay perched (a correction), and Unstuck always works.
+3. **Nobody is trapped and nobody is griefed.**
+   - Removing a piece someone is standing on is **never refused**: they are put down on the nearest
+     walkable ground (no fall, no damage).
+   - "A solid piece over any player" still refuses placing on a perched player, because their
+     position is in the list.
+   - Upstairs, the existing "helped down" rule runs unchanged.
+4. **No speed or teleport cheat.** A jump consumes the move budget. The rate limit holds. A forged
+   yaw or a jump while airborne, seated, climbing or on a flight is refused. The server ignores any
+   client-claimed landing.
+5. **Ground walking unchanged.** With no jump and no perch, `handleMove` takes exactly today's path:
+   MF's re-recorded movement fixtures (shared, server room, unseated) pass **unchanged**. The
+   perched branch is a separate function.
+6. **Back-compat.**
+   - Saved positions are `x, z` only. A player saved while perched resumes on the ground through the
+     existing `resumePosition` nearest-walkable rule (tested).
+   - The protocol is additive (`C2S.jump`, the `'jump'` anim state, the `jump` correction reason,
+     `welcome.jump`).
+   - No migration.
+7. **Inputs don't break.**
+   - Tap-to-move, tap-to-interact, player cards, build-mode tap + Place, camera pan, pinch and twist
+     behave exactly as before for single taps and gestures.
+   - E still interacts. Space still stands you up from a seat.
+   - Nothing fires while typing.
+
+### Ownership (JP builds after LU merges and merges last)
+
+| Where | JP owns | Goes second (or third) after |
+|---|---|---|
+| new `shared/src/jump.ts` | `planJump(…)` (pure landing rule), `perchMove(…)` (moves on a top), `standTopOf(piece)`, the constants | — |
+| `shared/src/building/catalog.ts` | a `standTop: true` flag on the nine kinds above (no other field) | after LD's appended `ladder` |
+| `shared/src/protocol.ts`, `shared/src/config.ts` | append `C2S.jump`, `'jump'` in `ANIM_STATES`, the `jump` correction reason, `welcome.jump`, `rateLimits.jump`, `CONFIG.jump` | after LD / LU appends |
+| `server/src/rooms/WorldRoom.ts` | the `C2S.jump` registration and a new `handleJump`; in `handleMove`, one early branch into a new `handlePerchedMove` when the player is perched or airborne | after LU (which edits `handleMove`'s seated branch); JP adds a branch and does not touch LU's |
+| `server/src/building/index.ts` | a new `dropPerched()` called next to `relocateStranded` after every committed removal | after LD |
+| `server/src/env.ts`, `.env.example` | `PLAYER_JUMP` | — |
+| `client/src/player/input.ts` | the Space → jump binding, `G` → wave, and double-tap detection in the pointer handlers | after LU, if LU's routes edit the tap handler: JP wraps the existing tap callback and does not change LU's route logic |
+| `client/src/player/LocalPlayer.tsx` | jump prediction (the shared `planJump`), the arc and the perched state | after LD's climb tween |
+| `client/src/game/RemotePlayers.tsx` | the jump arc branch (keyed by `anim 'jump'` + `animSeq`; the synced `y` is the landing) | after LD (climb) and LU (seated); a separate branch |
+| `client/src/characters/` (procedural rig) | the jump pose (crouch, stretch, tuck); no new art | — |
+| `client/src/audio/sfx.ts` | `jump` / `land` procedural recipes | — |
+| new tests and `scripts/e2e-jump.mjs` | all | — |
+
+**JP may not touch:** `seats.ts`, `navigation.ts` / `pathfinding.ts` (LU), the ladder and stairs
+functions (LD / ST), `validate.ts`, `BuildUi.tsx`, `actions.ts`.
+
+**Existing e2e scripts that press Space to interact:** none found at `e0c34b6` (`scripts/*.mjs`).
+If LD or LU added one, JP changes that keypress to `E` with the check unchanged.
+
+### Scope out (stage 2 or later)
+
+- **World props:** town crates and barrels, benches, the fountain rim, rocks, dock posts. Statics
+  have no top-height data yet.
+- **More perching:** walking from one top to an adjacent one, and perching upstairs.
+- **Jumping in build mode.**
+- **A jump button.**
+- **Moves in the air:** double jumps, jumping while running for extra distance, fall damage.
+
+### Acceptance criteria
+
+1. **`shared/test/jump.test.ts`** (pure `planJump` / `perchMove`), at four facings:
+   - landing:
+     - lands on each standable kind within 1.6 m and +1.0 m;
+     - not on a top > 1.0 m above the takeoff;
+     - not on a spot covered by a table lamp;
+     - not on any non-standable kind (wall, half wall, fence, gate, pillar, bench, sofa, bed,
+       planter);
+   - no crossing:
+     - a jump at a wall, fence, half wall or gate ends this side of it, as a walk would;
+     - a jump toward a crate behind a fence does not land on it;
+     - at the shore, it ends where walking would;
+   - perched moves:
+     - a move within the top stays perched;
+     - a move off the edge lands outside the piece's collider on walkable ground;
+     - off an edge against a wall, it stays perched;
+   - upstairs: a hop at a floor edge, a stairwell or a ladder opening is stopped like a walk.
+2. **`shared/test/jumpFixture.test.ts`:** 500 seeded jumps in a fixture yard (crates, tables,
+   barrels, walls, fences, a house) and the town, recorded at JP's commit as the jump golden
+   (`fixtures/jumps.json`, re-recorded only by the cycle 07 procedure). The ground fixtures from MF
+   pass unchanged.
+3. **`server/test/jump.test.ts`:**
+   - Space-equivalent `C2S.jump`: lands on a crate (server `y` = 0.72 + ground) and steps off;
+   - refused: seated, airborne, on a flight or a ladder, flag off, over the rate limit;
+   - a forged yaw toward a wall gives no crossing;
+   - the move budget is consumed: 10 jumps in a row are not faster than running;
+   - removing the crate under a perched player puts them on walkable ground, and the removal
+     succeeds;
+   - placing a crate onto a perched player is refused;
+   - restart with a player saved while perched resumes on the ground;
+   - Unstuck while perched → the Town Square.
+4. **`client/test/jumpInput.test.ts`** (pure input logic):
+   - double-tap windows: 300 ms / 40 px yes; 350 ms no; 60 px no;
+   - not counted: a tap on an interactable or a player, two pointers on the canvas (but joystick +
+     canvas yes), build mode;
+   - Space while typing does nothing; Space seated stands up; E interacts; G waves.
+5. `npm test` and typecheck are green. Every existing test passes unchanged, except tests that
+   asserted Space's old contextual interact, rewritten to E.
+6. **`npm run e2e:jump`** (new, `JUMP_PORT` **2700**, desktop A + Pixel 7 touch B, `launchBrowser`;
+   registered in `e2e-all.mjs`) passes twice in a row with **five checks**:
+   1. A presses Space on open ground. The server shows a hop, and B's snapshot shows A's arc (`y`
+      rises above the ground and returns) and the jump anim.
+   2. A, facing a built crate 1 m away, presses Space and lands on it: the server `y` is the crate
+      top, and B sees A on top. A walks off the edge and is back on the ground.
+   3. B (phone) double-taps toward a table. The first tap starts a walk, the second jumps, and B
+      lands on the table. A single tap afterwards still walks, and a tap on a bench still sits.
+   4. A, facing a built wall 0.5 m away, presses Space. The server position stays on A's side
+      (refused crossing).
+   5. Zero console errors on both pages.
+7. **Screenshots** (`docs/screenshots/jump/`): mid-arc and perched on a crate, desktop and phone.
+8. **Docs.**
+   - README: Controls rows (Space = jump, G = wave, double-tap = jump, E = interact), a short "Jump"
+     paragraph with the standable list, the `PLAYER_JUMP` env row.
+   - `.env.example`.
+   - ARCHITECTURE: "Jump", with the rule, the perched branch and the fixture.
+
+### Regressions QA must watch
+
+| What | Where |
+|---|---|
+| Ground movement and tap-to-move (the fixtures; jitter-free walking) | `e2e-player`, the load test (40 clients, 0 corrections) |
+| Interact without Space, standing up with Space, wave on G | `e2e:acceptance`, `e2e:interiors`, `e2e:activities`, `e2e-ui` |
+| Phone gestures: tap, pinch, twist, pan, joystick, build tap + Place | `e2e:phone`, `e2e:camera`, `e2e:build2`, `e2e:drag`, `e2e:roomdrag` |
+| Upstairs, stairs and ladders unaffected | `e2e:stairs`, `e2e:ladder`, `e2e:upstairs` |
+| Removal under perched players; homes; helpers | `e2e:build`, `e2e:homes`, `e2e:helpers2` |
+| Switch off | one `e2e:all` with `PLAYER_JUMP=0` |
+
+### Merge order (cycle 07, updated)
+
+**MF → LD → LU → JP.** JP branches from the commit where LU has merged; it rebases if QA fixes land
+first.
+
+### For the orchestrator to rule on
+
+1. **Space no longer interacts.** It was "interact › stand up › wave". JP makes it "stand up if
+   seated, else jump", with E for interact and G for wave. This changes a documented control. The
+   alternative, "interact if something is highlighted, else jump", would make jumping unreliable
+   anywhere near a bench, mailbox or keeper, so it is not recommended.
+2. **No jump button on phones in stage 1.** Recommended for minimal UI; revisit with QA's phone
+   notes.
+3. **Stage 1 stands on player-built pieces only.** Town props wait for stage 2. Players will try the
+   store's crates.
