@@ -869,3 +869,184 @@ merged geometry; the map marker covers it).
 `e2e:homedoor`, `e2e:posthouse` (with the `fix-indoor-click` check), `e2e:homes` (map pins
 unchanged for others), `e2e:phone` (HUD layout), `e2e:helpers` (`InviteToast` together with the
 letter note).
+
+---
+
+## Owner request: Brief MN — A menu board for your building (S-M)
+
+> "When building, we would like the option to add a menu that lists items and prices."
+
+### What exists today (checked at `40c8db5`)
+
+- **Player-written text on pieces.** `PIECES[kind].text` / `textMax` (`shared/src/building/catalog.ts`
+  l.135-140): the signpost (40 characters) and the name board, hanging sign and plaque (24 / 18).
+  - Stored in `build_pieces.text` and sent to every client in the build snapshot.
+  - Rendered as canvas textures (`BuildLayer.tsx` `signTexture` / `nameTexture`).
+  - **Placing** (`server/src/building/index.ts` l.626-635) and **Edit words** (`editText` l.790):
+    `sanitizeText`, a length cap, refused while chat-muted, `filterText`, the per-profile `build`
+    rate limit, refused while banned or build-banned, owner-only edit.
+  - **Report** on someone else's piece (with its text as evidence) and **admin removal**
+    (`GET/DELETE /api/admin/build/pieces`) already cover every text piece.
+- **No currency and no prices anywhere.** D4 (cycle 02): no currency for now; drinks and
+  curiosities are "on the house, for now". The barista's "order a drink" is a free keeper action.
+
+### Committee calls (reversible; the owner can change any of them)
+
+1. **Two pieces, one menu format.**
+   - **Menu board:** a chalkboard in a painted frame that mounts on a wall face, like a picture. It
+     works inside or outside a house, one per height band per face, and on any storey.
+   - **A-frame menu:** a standing chalkboard sign on open buildable land or a floor, like a
+     signpost (solid, small).
+2. **Content.**
+   - An optional **title** (≤ 24 characters).
+   - **1 to 8 lines**, each an **item** (≤ 24 characters, required) and a **price** (≤ 8
+     characters, optional).
+   - The price is **free display text**, for example "2", "3 shells", "free" or "ask me".
+3. **Nothing is bought or charged.** The game has no currency, and MN adds none. The read panel's
+   footer says so plainly: *"Just for show — nothing is bought or sold in Elsewhere."* The board
+   itself shows only the menu.
+4. **Who edits:** the piece's builder only, like every sign today. Helpers may hang a menu board on
+   the owner's wall (it is a mount, which stage 1 helpers may place); the host can always remove
+   it, and cannot edit a helper's words.
+5. **Reading.** Walk up and press E, click it, or tap it ("Read the menu"): a paper-tone panel
+   (`Sheet`, peek on phones) lists the title and lines. The board also shows the title and the first
+   lines in chalk lettering in the world.
+
+### Not the owner's question unless they want it
+
+Nothing here spends money, adds an external service or removes anything the owner asked for. **Real
+buying** (a currency, payments, a till) remains the owner's decision under D4: the board is built so
+that adding one later changes nothing about it, but MN does not start one.
+
+### Design
+
+- **Storage: no migration.** The menu is stored in the existing `build_pieces.text` column as a
+  compact JSON string `{"t":"…","l":[["item","price"],…]}`. It is ≤ about 330 characters by the caps,
+  and goes through the same snapshot, `S2C.buildUpdated` and report paths. `BuildPlacePayload.text`
+  / `BuildEditTextPayload.text` already carry a string, so there is **no protocol change**.
+  - Old saves are untouched: new kinds are appended.
+  - Removing the piece removes its text with the row, as today.
+- **Pure rule:** new `shared/src/building/menu.ts`.
+  - `parseMenu(text)` returns `Menu | null`; `encodeMenu(menu)` is canonical.
+  - `validateMenu(raw)` returns `{ ok, menu } | { ok: false, reason, field }`.
+  - Caps are in `CONFIG.building.menu` (append): title 24, item 24, price 8, lines 8.
+  - The kinds carry `text: true` and `textFormat: 'menu'`, a new optional catalog field.
+- **Server** (`server/src/building/index.ts`; MN owns new function `cleanMenu()` and one branch in
+  the place text block and in `editText`, plus a menu branch in `interact`):
+  - every field goes through `sanitizeText`, then its cap, then `filterText` (title, items and
+    prices separately);
+  - at least one item is required;
+  - refused while chat-muted, banned or build-banned;
+  - the `build` rate limit;
+  - the stored text is re-encoded by the server (the client's JSON is never stored as sent);
+  - a refusal names the field ("Line 3: the price is too long").
+- **Client.**
+  - A new `MenuEditor.tsx`, a form (title plus up to 8 item/price rows, add and remove row), shown
+    where the sign-text input is today when a menu kind is chosen, and by **Edit words** on your own
+    menu.
+  - A new `MenuPanel.tsx`, the read view.
+  - The chalk texture in `BuildLayer.tsx` (a new `menuTexture`, the same per-piece canvas pattern
+    as `signTexture`).
+  - Meshes: a `case` line in `meshes2.ts` and a new `menuMesh.ts` (≤ 200 triangles each).
+  - Read interactables for menu pieces through the `bp:` resolver (a new `pieceMenuInteractable`
+    in `menu.ts`; one line in the server resolver and one in the client `sync.ts` resolver).
+
+### Hard constraints (each has a test)
+
+1. **No economy.** No balance, cost, deduction or "buy" anywhere, server or client. The panel
+   footer is always shown. A test asserts the menu kinds add nothing to the protocol and that the
+   read panel has no button but Close / Report.
+2. **Server authority over text.** The server stores only its own re-encoding of validated fields.
+   Malformed JSON, extra keys, more than 8 lines, an over-long field, an empty menu or HTML: each is
+   refused, or shown as plain text after sanitising, never stored raw.
+3. **Moderation parity with signs:**
+   - the filter on every field;
+   - a muted player can't write;
+   - ban and build-ban are refused;
+   - rate-limited;
+   - Report carries the whole decoded menu as evidence;
+   - admin removal works;
+   - only the builder edits.
+4. **No private data to clients:** the menu holds only what the builder wrote. The builder's name
+   is shown as on any piece ("Built by …").
+5. **Compatibility:**
+   - no migration;
+   - existing sign pieces and their text are unchanged (their tests are untouched);
+   - unknown `textFormat` values never break the snapshot.
+6. **Untouched:** movement fixtures, meadow files, stairs, ladder and seat rules; `validatePlacement`
+   gets no edit (the new kinds are ordinary mount / solid pieces).
+
+### Ownership and order
+
+| File | MN owns |
+|---|---|
+| `shared/src/building/catalog.ts` | append `menu_board`, `menu_aframe` and the optional `textFormat` field (after JP's `standTop` flags) |
+| new `shared/src/building/menu.ts` (+ barrel export) | all |
+| `shared/src/config.ts` | append `CONFIG.building.menu` |
+| `server/src/building/index.ts` | new `cleanMenu()`, its call in the place text block and in `editText`, a menu branch in `interact`, one resolver line (JP's `dropPerched` untouched) |
+| `server/src/http/admin.ts` | none expected (the pieces list already shows text); decoding for display is optional |
+| `client/src/build/BuildUi.tsx` | mount `MenuEditor` where the sign text input is, and on **Edit words** for menus |
+| new `client/src/build/MenuEditor.tsx`, `client/src/ui/panels/MenuPanel.tsx` (+ the panel switch line) | all |
+| `client/src/build/BuildLayer.tsx` | new `menuTexture`, and its use where sign textures are made |
+| `client/src/build/meshes2.ts` (`case` lines) + new `client/src/build/menuMesh.ts` | the mesh |
+| `client/src/build/sync.ts` | one resolver line |
+| new tests, `scripts/e2e-menu.mjs`, README, ARCHITECTURE | all |
+
+**Must not touch:** `shared/test/fixtures/*`, the meadow files, `levels.ts`, `stairs.ts`,
+`seats.ts`, `validate.ts`, `WorldRoom.ts`, the input, `LocalPlayer` and `RemotePlayers` (JP), and
+letters (ML).
+
+**Order:** MN shares `catalog.ts`, `config.ts` and `server/src/building/index.ts` with JP (different
+entries and functions), so it **builds after JP merges**, from that commit.
+
+### Scope out
+
+- Prices that do anything, currency, trading, a till.
+- Images or emoji on boards.
+- Per-line colours or fonts.
+- Menus on town buildings or keepers.
+- Translations.
+- More than 8 lines.
+
+### Acceptance criteria
+
+1. **`shared/test/menu.test.ts`:**
+   - `encodeMenu(parseMenu(x))` round-trips;
+   - malformed JSON or extra keys → null;
+   - each cap ±1;
+   - 0 lines → refused, 8 lines ok, 9 lines refused;
+   - an empty price is ok;
+   - `pieceMenuInteractable` only for menu kinds;
+   - the existing sign kinds are unchanged (`textFormat` absent).
+2. **`server/test/menu.test.ts`:**
+   - place with a valid menu → the stored text is the server's re-encoding;
+   - each field is filtered (a masked word in an item and in a price);
+   - HTML comes back as text;
+   - over-long, empty or 9-line menus are refused with the field named;
+   - muted, banned or build-banned → refused;
+   - rate limit;
+   - **Edit words** by a non-builder → `not_owner`;
+   - Report evidence contains the decoded menu;
+   - admin removal deletes it;
+   - restart keeps it;
+   - a late joiner gets it in the snapshot.
+3. `npm test` and typecheck are green. Every existing test passes unchanged.
+4. **`npm run e2e:menu`** (new, `MENU_PORT` **2701**, desktop A + Pixel 7 touch B, `launchBrowser`;
+   registered in `e2e-all.mjs`) passes twice in a row with **four checks**:
+   1. A places a menu board on a wall through the real build UI, with a title and 3 lines (one
+      without a price). B sees the chalk board.
+   2. B (touch) taps it and reads the panel: title, 3 lines, the "Just for show" footer and no
+      buy control.
+   3. A edits it to 4 lines with **Edit words**; B's panel updates live. An over-long price is
+      refused with the field named.
+   4. B reports it (the server records the decoded menu); zero console errors.
+5. Screenshots (`docs/screenshots/menu/`): the board and the A-frame by day and night, the read
+   panel on desktop and phone, and the editor.
+6. README: a "Menu boards" paragraph under Player building (the content limits and "just for show;
+   nothing is bought or sold"), plus the Testing row. ARCHITECTURE: the menu text format.
+
+### Regressions QA must watch
+
+`e2e:build`, `e2e:build2` (signs, mounts, **Edit words**), `e2e:helpers` (a helper's mount on the
+owner's wall), `e2e:combined` (HTML in a sign shown as text), `e2e-ui` (reports), `e2e:jump` (the
+catalog after JP).
