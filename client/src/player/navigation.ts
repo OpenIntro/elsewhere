@@ -3,7 +3,7 @@
  * background after load), the active path, and an optional "interact on
  * arrival" target. Module-level, read by LocalPlayer every frame.
  */
-import { CONFIG, LADDER_CLIMB_MS, getInteractable, isSeatInteractable, pieceInteractId, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, LADDER_CLIMB_MS, flightAt, getInteractable, isSeatInteractable, pieceInteractId, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { NavGrid, findPath, pathLength, type PathResult } from './pathfinding.js';
@@ -213,6 +213,21 @@ interface RouteState {
  * Null when the goal's storey cannot be reached within `maxLinks`.
  */
 export function planLevelRoute(from: Vec2, fromLevel: number, to: Vec2, toLevel: number, ground: NavGrid, src: StoreySource | null = storeySource, maxLinks = MAX_ROUTE_LINKS): LevelRoute | null {
+  // Starting on a flight (a re-plan part-way up or down it): off its foot on this storey, or over its top
+  // onto the storey above, whichever route is shorter (no storey grid covers the run itself).
+  const onFlight = src ? flightAt(src.stairs, from, fromLevel) : undefined;
+  if (onFlight) {
+    const foot = stairsFoot(onFlight);
+    const top = stairsTop(onFlight);
+    const viaFoot = planLevelRoute(foot, fromLevel, to, toLevel, ground, src, maxLinks);
+    const viaTop = maxLinks >= 1 ? planLevelRoute(top, fromLevel + 1, to, toLevel, ground, src, maxLinks - 1) : null;
+    const len = (start: Vec2, r: LevelRoute | null) => (r ? Math.hypot(start.x - from.x, start.z - from.z) + pathLength(start, r.steps.flatMap((s) => s.points)) + (r.exact ? 0 : 1e6) : Infinity);
+    const a = len(foot, viaFoot);
+    const b = len(top, viaTop);
+    if (a === Infinity && b === Infinity) return null;
+    if (a <= b) return { ...viaFoot!, steps: [{ kind: 'walk', level: fromLevel, toLevel: fromLevel, points: [foot] }, ...viaFoot!.steps] };
+    return { ...viaTop!, steps: [{ kind: 'stairs', level: fromLevel, toLevel: fromLevel + 1, points: [top], linkId: onFlight.id }, ...viaTop!.steps], links: viaTop!.links + 1 };
+  }
   const gridOf = (level: number, near: Vec2) => (level === 0 ? ground : storeyGrid(level, near, src));
   const walks = new Map<string, PathResult | null>();
   const walk = (level: number, a: Vec2, b: Vec2): PathResult | null => {

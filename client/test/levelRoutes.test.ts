@@ -195,6 +195,21 @@ describe('LU: routes across storeys', () => {
     expect(planLevelRoute({ x: -17, z: -5.5 }, 0, { x: -17, z: 2 }, 1, t.ground, t.src)).toBeNull();
   });
 
+  it('from part-way up a flight (a re-plan on the run): on over its top, or back off its foot', () => {
+    const s = site(twoFlights());
+    const mid = { x: FLIGHT_A.x, z: FLIGHT_A.z + 0.3 }; // on flight A, its own level 0
+    const up = planLevelRoute(mid, 0, { x: -15, z: 4 }, 1, s.ground, s.src)!;
+    expect(up).toBeTruthy();
+    expect(up.steps[0]).toMatchObject({ kind: 'stairs', level: 0, toLevel: 1 });
+    expect(follow(s, mid, 0, up).level).toBe(1);
+    const down = planLevelRoute(mid, 0, { x: -17, z: -5.5 }, 0, s.ground, s.src)!;
+    expect(down).toBeTruthy();
+    expect(down.steps[0]).toMatchObject({ kind: 'walk', level: 0 });
+    const end = follow(s, mid, 0, down);
+    expect(end.level).toBe(0);
+    expect(Math.hypot(end.at.x + 17, end.at.z + 5.5)).toBeLessThan(0.05);
+  });
+
   it('the same storey: a direct path when it reaches the point (no links)', () => {
     const s = site(twoFlights());
     const r = planLevelRoute({ x: -17, z: -1.5 }, 1, { x: -15, z: 4 }, 1, s.ground, s.src)!;
