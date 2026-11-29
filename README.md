@@ -360,6 +360,18 @@ meadow 4/4 3m 44s, roomdrag 3/3 3m 48s, helpers 5/5 2m 38s. The pass before it w
 a floor tile under the phone's joystick; the suite now picks the nearest spot on screen, then 3/3 alone). At full
 quality: meadow 4/4 in 4m 23s, roomdrag 3/3 in 5m 09s, roofs 15/15 in 13m 47s.
 
+**Cycle 06 tree, first half (S0, LL, M2, SE merged; QA).** Nineteen suites (with `meadow2`), `--jobs 2`, no
+legacy data dir (combined 9/9): **171/171 green in 58m 55s** wall-clock (117m 47s of suite time) while three
+builders shared the 4-core machine (load average 25-29): acceptance 17/17 5m 01s, interiors 9/9 1m 24s,
+activities 12/12 4m 46s, build 11/11 5m 35s, build2 16/16 10m 12s, roofs 15/15 13m 16s, combined 9/9 7m 13s,
+built-interiors 15/15 8m 18s, phone 11/11 6m 58s, camera 9/9 5m 10s, homes 9/9 9m 45s, posthouse 5/5 3m 17s,
+terrain 7/7 5m 21s, drag 5/5 5m 23s, homedoor 5/5 3m 12s, meadow 4/4 5m 57s, roomdrag 3/3 6m 13s, helpers 5/5
+5m 57s, meadow2 4/4 4m 47s (and 4/4 again alone in 3m 25s). The cycle 05 line above lists 168 checks in its
+rows, not 187. `e2e-player` (opt-in) is 14/14 at load average ~5, but under load average 10-13 about one
+run in three fails one timing check (the remote client renders at 3 fps); the cycle 05 tree fails the same way
+under the same load. The 40-client load test (flag off) gives 0-18 corrections under that load, the cycle 05
+tree 0-36, so it is the machine, not the stairs engine.
+
 ## Controls
 
 | Input | Action |
