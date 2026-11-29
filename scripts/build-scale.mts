@@ -106,7 +106,9 @@ function planPieces(): Order[] {
   const out: Order[] = [];
   let n = 0;
   const tryPut = (seeder: number, kind: PieceKind, x: number, z: number, rot = 0, level = 0, params?: { w: number; d: number; style: 'gable' | 'hip'; pitch: 0 | 1 }, text?: string): boolean => {
-    const variant = PIECES[kind].variants[(x + z + level) % PIECES[kind].variants.length | 0]?.id ?? PIECES[kind].variants[0]!.id;
+    // Only the styles every builder has (the Workshop's glazes are locked on a fresh server): the same choice as before them.
+    const open = PIECES[kind].variants.filter((v) => !v.unlockedBy);
+    const variant = open[(x + z + level) % open.length | 0]?.id ?? open[0]!.id;
     const v = validatePlacement({ kind, variant, x, z, rot, level, ...(params ? { params } : {}) }, { index: ix, builderId: `s${seeder}`, builderPos: null, players: [], cleared: CLEARED });
     if (!v.ok) return false;
     ix.add({ id: `l${n++}`, kind, x, z, rot, level, y: v.y, ownerId: `s${seeder}`, ...(v.params ? { params: v.params } : {}) } as PieceLike);

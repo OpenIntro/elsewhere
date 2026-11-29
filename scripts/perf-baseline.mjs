@@ -197,7 +197,9 @@ function planPieces() {
   let n = 0;
   const tryPut = (seeder, kind, x, z, rot = 0, level = 0, params, text) => {
     if (!onOldIsland(kind, x, z, rot, level)) return false;
-    const variant = PIECES[kind].variants[(x + z + level) % PIECES[kind].variants.length | 0]?.id ?? PIECES[kind].variants[0].id;
+    // Only the styles every builder has (the Workshop's glazes are locked on a fresh server): the same choice as before them.
+    const open = PIECES[kind].variants.filter((v) => !v.unlockedBy);
+    const variant = open[(x + z + level) % open.length | 0]?.id ?? open[0].id;
     const v = validatePlacement({ kind, variant, x, z, rot, level, ...(params ? { params } : {}) }, { index: ix, builderId: `s${seeder}`, builderPos: null, players: [], cleared: CLEARED });
     if (!v.ok && v.reason === 'protected' && (v.label === MEADOW_TRAIL?.name || v.label === MEADOW_SIGN?.name) && onMeadowTrail(kind, x, z, rot, level)) {
       out.push({ placeholder: true });
