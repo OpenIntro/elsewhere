@@ -18,6 +18,12 @@
  *  3. B signs A's book from inside; A (book open) sees it live and takes it down; it is gone on B
  *  4. A blocks B; B's next signing is refused with "You can’t sign this book."
  *  5. zero console / page errors on every page
+ *  6. (Brief ML) B writes to A (A has a home): A gets the letter note once, A's Home badge reads 1, A's map
+ *     labels the Post House and marks it and A's home, A's own letterbox flag is up on A's screen; on B's
+ *     screen A's flag is down and B's map marks nothing
+ *  7. (Brief ML) A writes to B (phone, no home): B's note covers none of the joystick, the action button or
+ *     the camera buttons (elementFromPoint at 390x844 and 844x390); B reads at the Post House pigeonholes;
+ *     B's badge and markers clear within 2 s; zero console / page errors
  *
  * The server runs with BUILD_RANGE=400 (the staging client does not walk) and
  * DAY_LENGTH_MINUTES=1: check 4 needs B's once-a-world-day signature back, so
@@ -45,7 +51,8 @@ const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.HOMEDOOR_PORT ?? 2678);
 const SHOTS = shotsDir(process.env.HOMEDOOR_SHOTS, null, ROOT);
-const env = { BUILD_RANGE: '400', DAY_LENGTH_MINUTES: '1', ...(process.env.HOMEDOOR_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.HOMEDOOR_CLIENT_DIST) } : {}) };
+// LETTERS_PER_PAIR_PER_DAY: check 6 sends B → A a second time the same day (the cap itself is server-tested).
+const env = { BUILD_RANGE: '400', DAY_LENGTH_MINUTES: '1', LETTERS_PER_PAIR_PER_DAY: '3',...(process.env.HOMEDOOR_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.HOMEDOOR_CLIENT_DIST) } : {}) };
 const server = createServer({ port: PORT, env, label: 'homedoor', verbose: !!process.env.HOMEDOOR_VERBOSE, tmpPrefix: 'elsewhere-homedoor-', ...(process.env.HOMEDOOR_DATA_DIR ? { dataDir: process.env.HOMEDOOR_DATA_DIR } : {}) });
 const BASE = server.url;
 
@@ -323,6 +330,172 @@ try {
   await check('5. zero console / page errors on every page', async () => {
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
     return 'none';
+  });
+  // --- Brief ML: "You have a letter" (recipient-only signals from lettersWaiting) ---------------------
+  /** B (touch) stands within a couple of metres of A, so B's round action button is up ("Say hi"). */
+  const besideA = async () => {
+    const sa = await snap(a);
+    await hop(b, { x: sa.local.x + 1.3, z: sa.local.z + 0.9 }, 0.6, 240_000);
+  };
+  /** Write `body` from `from`'s player card of `toSid` and wait for "Posted.". */
+  async function writeFromCard(from, toSid, body) {
+    await openPlayerCard(from, toSid);
+    await press(from, '[data-testid=pc-letter]');
+    await from.waitForSelector('[data-testid=letter-compose-card]', { timeout: 10_000 });
+    await from.fill('[data-testid=letter-compose-input]', body);
+    const before = (await snap(from)).letters.result?.at ?? 0;
+    await press(from, '[data-testid=letter-compose-send]');
+    const done = await waitSnap(from, (x) => x.letters?.result?.action === 'send' && x.letters.result.at > before, 'an answer to the letter', 20_000);
+    assert(done.letters.result.ok && done.letters.result.text === LETTER_POSTED_TEXT, `answer ${JSON.stringify(done.letters.result)}`);
+    await closePanel(from);
+  }
+  const letterMarks = (page) => page.$$eval('[data-testid^=map-letter-]', (els) => els.map((e) => e.getAttribute('data-testid')));
+  async function openMap(page) {
+    await press(page, '[data-testid=nav-map]');
+    await page.waitForSelector('[data-testid=panel-map] [data-testid=map-post-house]', { timeout: 15_000 });
+  }
+  /** Every control's centre hits the control, and the letter note's box meets none of them. */
+  const controlsClear = (page) =>
+    page.evaluate(() => {
+      const note = document.querySelector('[data-testid=letter-toast]')?.getBoundingClientRect() ?? null;
+      const out = { note: !!note, ok: [], bad: [], missing: [] };
+      for (const sel of ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=camera-buttons] button']) {
+        const els = [...document.querySelectorAll(sel)];
+        if (!els.length) out.missing.push(sel);
+        for (const el of els) {
+          const r = el.getBoundingClientRect();
+          if (r.width < 2 || r.height < 2) continue;
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const hit = document.elementFromPoint(cx, cy);
+          const name = el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? sel;
+          if (hit && (hit === el || el.contains(hit))) out.ok.push(name);
+          else out.bad.push(`${name} @${Math.round(cx)},${Math.round(cy)} hit ${hit?.closest('[data-testid]')?.getAttribute('data-testid') ?? hit?.tagName}`);
+          if (note && note.left < r.right && r.left < note.right && note.top < r.bottom && r.top < note.bottom) out.bad.push(`the note overlaps ${name}`);
+        }
+      }
+      return out;
+    });
+
+  await check('6. B writes to A: A gets the note once, the Home badge, the map marks and A\'s own flag up; B sees none of it', async () => {
+    assert(pidA, 'no home from check 1');
+    // Check 4 left A blocking B: lift it (A's own token) so B's letter reaches A.
+    const f = await forger(tokenA);
+    try {
+      await sleep(500);
+      f.room.send('unblock', { target: sidB });
+      for (let i = 0; i < 100 && !f.got.some((g) => g.type === 'moderation' && g.m.action === 'unblocked'); i++) await sleep(50);
+      assert(f.got.some((g) => g.type === 'moderation' && g.m.action === 'unblocked'), 'no unblock ack');
+    } finally {
+      await f.leave();
+    }
+    await closePanel(a);
+    await closePanel(b);
+    await hop(a, DOORSTEP, 0.9, 180_000);
+    await besideA();
+    const sa0 = await snap(a);
+    assert(sa0.letters.waiting === 0, `A already has ${sa0.letters.waiting} waiting`);
+    assert(!(await a.$('[data-testid=nav-home-badge]')), 'A has a Home badge with nothing waiting');
+    const posted0 = sa0.letterNotice.posted;
+    await writeFromCard(b, sidA, 'A second letter, for your letterbox. — B');
+    await waitSnap(a, (x) => x.letters?.waiting === 1, 'A: 1 waiting', 20_000);
+    await waitSnap(a, (x) => x.letterNotice?.posted === posted0 + 1 && x.letterNotice.note, 'A gets the note', 10_000);
+    await a.waitForSelector('[data-testid=letter-toast]', { timeout: 5000 });
+    const note = await text(a, '[data-testid=letter-toast] .toast__text');
+    assert(note === 'You have a letter waiting at the Post House or your letterbox', `A's note: "${note}"`);
+    const badge = await text(a, '[data-testid=nav-home] [data-testid=nav-home-badge]');
+    assert(badge === '1', `A's Home badge "${badge}"`);
+    const flagA = (await snap(a)).letterFlag;
+    const lb = doorThings.get(`hl:${pidA}`).position;
+    assert(flagA.owner === pidA && flagA.raised && flagA.at && Math.hypot(flagA.at.x - lb.x, flagA.at.z - lb.z) < 0.02, `A's flag ${JSON.stringify(flagA)}`);
+    await shot(a, 'letters-toast-desktop');
+    // "Show me" opens the map: the Post House labelled, an envelope on it and on A's home.
+    await press(a, '[data-testid=letter-toast-show]');
+    await a.waitForSelector('[data-testid=panel-map] [data-testid=map-post-house]', { timeout: 15_000 });
+    const label = await text(a, '[data-testid=map-post-house]');
+    assert(label === 'Post House', `Post House label "${label}"`);
+    const marksA = (await letterMarks(a)).sort();
+    assert(JSON.stringify(marksA) === JSON.stringify(['map-letter-my_home', 'map-letter-post_house']), `A's map marks ${JSON.stringify(marksA)}`);
+    assert(!(await a.$('[data-testid=letter-toast]')), 'the note stayed after "Show me"');
+    await shot(a, 'letters-map-desktop');
+    await closePanel(a);
+    if (SHOTS) {
+      // Screenshots only: A steps inside, by the letterbox (its flag up on A's screen), zoomed in; then back out.
+      await hop(a, DOORSTEP, 0.9, 120_000);
+      await hop(a, INSIDE_B, 1.0, 120_000);
+      await a.mouse.move(720, 450);
+      for (let i = 0; i < 4; i++) await a.mouse.wheel(0, -240).then(() => sleep(150));
+      await sleep(1200);
+      await shot(a, 'letters-flag-up-desktop');
+      for (let i = 0; i < 4; i++) await a.mouse.wheel(0, 240).then(() => sleep(150));
+      await hop(a, DOORSTEP, 0.9, 180_000);
+    }
+    // B: A's letterbox flag down, no marks, no badge, no footprint of A's home.
+    const sb = await snap(b);
+    assert(!sb.letterFlag.raised && sb.letterFlag.owner !== pidA && sb.letterFlag.down === sb.homeDoor.rendered.letterboxes && sb.homeDoor.rendered.letterboxes >= 1, `B's flags ${JSON.stringify(sb.letterFlag)} of ${sb.homeDoor.rendered.letterboxes}`);
+    assert(!(await b.$('[data-testid=nav-home-badge]')), 'B has a Home badge');
+    await openMap(b);
+    const marksB = await letterMarks(b);
+    assert(!marksB.length && !(await b.$(`[data-testid=map-home-${pidA}]`)) && !(await b.$('[data-testid=map-own-home]')), `B's map marks ${JSON.stringify(marksB)}`);
+    await closePanel(b);
+    // Once: nothing more while the count stays.
+    await sleep(2500);
+    const after = (await snap(a)).letterNotice.posted;
+    assert(after === posted0 + 1, `A got ${after - posted0} notes`);
+    return `note "${note}" once; badge ${badge}; marks ${marksA.join(', ')}; A's flag up at (${flagA.at.x.toFixed(2)}, ${flagA.at.z.toFixed(2)}); B: ${sb.letterFlag.down}/${sb.homeDoor.rendered.letterboxes} flags down, no marks`;
+  });
+
+  await check('7. A writes to B (phone, no home): the note covers no control; B reads at the pigeonholes; badge and marks clear within 2 s; no errors', async () => {
+    await closePanel(a);
+    await closePanel(b);
+    await besideA();
+    // The round action button is up next to A ("Say hi").
+    await b.waitForSelector('[data-testid=touch-action]', { timeout: 15_000 });
+    const posted0 = (await snap(b)).letterNotice.posted;
+    await writeFromCard(a, sidB, 'Thank you for the letters! — A');
+    await waitSnap(b, (x) => x.letters?.waiting === 1 && x.letterNotice?.posted === posted0 + 1, 'B gets the note', 20_000);
+    await b.waitForSelector('[data-testid=letter-toast]', { timeout: 5000 });
+    const note = await text(b, '[data-testid=letter-toast] .toast__text');
+    assert(note === 'You have a letter waiting at the Post House', `B's note: "${note}"`);
+    const pixel = b.viewportSize();
+    const seen = [];
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 844, height: 390 },
+    ]) {
+      await b.setViewportSize(vp);
+      await sleep(700);
+      const r = await controlsClear(b);
+      assert(r.note, `no note on screen at ${vp.width}x${vp.height}`);
+      assert(!r.missing.length && !r.bad.length, `${vp.width}x${vp.height}: missing ${JSON.stringify(r.missing)} bad ${JSON.stringify(r.bad)}`);
+      seen.push(`${vp.width}x${vp.height}: ${r.ok.length} controls clear`);
+      await shot(b, `letters-toast-phone-${vp.width}x${vp.height}`);
+    }
+    await b.setViewportSize(pixel);
+    await sleep(500);
+    const badge = await text(b, '[data-testid=nav-home-badge]');
+    assert(badge === '1', `B's Home badge "${badge}"`);
+    await shot(b, 'letters-badge-phone');
+    await openMap(b);
+    const marks = await letterMarks(b);
+    assert(JSON.stringify(marks) === JSON.stringify(['map-letter-post_house']), `B's map marks ${JSON.stringify(marks)}`);
+    await shot(b, 'letters-map-phone');
+    await closePanel(b);
+    // B reads it at the Post House pigeonholes.
+    await useThing(b, 'station_post_pigeonholes', { panel: 'panel-letters-slots', timeout: 240_000 });
+    await waitSnap(b, (x) => x.letters?.waiting === 0, 'B read it', 20_000);
+    const t0 = Date.now();
+    await b.waitForSelector('[data-testid=nav-home-badge]', { state: 'detached', timeout: 2000 });
+    const gone = Date.now() - t0;
+    const sb = await snap(b);
+    assert(sb.letterNotice.badge === 0 && !sb.letterFlag.raised, `B after reading ${JSON.stringify(sb.letterNotice)}`);
+    await closePanel(b);
+    await openMap(b);
+    const left = await letterMarks(b);
+    assert(!left.length, `B's map still marks ${JSON.stringify(left)}`);
+    await closePanel(b);
+    assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
+    return `note "${note}"; ${seen.join('; ')}; read at the pigeonholes; badge gone ${gone} ms after the read; no marks; no errors`;
   });
 } catch (err) {
   record('script', false, String(err?.stack ?? err));
