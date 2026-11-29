@@ -872,140 +872,211 @@ letter note).
 
 ---
 
-## Owner request: Brief MN — A menu board for your building (S-M)
+## Owner request: Brief MN — A menu board for your shop, and ordering from it (M)
 
 > "When building, we would like the option to add a menu that lists items and prices."
+>
+> Follow-up: "And I would like to make it so that if there is a menu, when somebody goes into the
+> shop, they can order from the menu."
 
-### What exists today (checked at `40c8db5`)
+### What exists today (checked at `9a601db`)
 
 - **Player-written text on pieces.** `PIECES[kind].text` / `textMax` (`shared/src/building/catalog.ts`
   l.135-140): the signpost (40 characters) and the name board, hanging sign and plaque (24 / 18).
-  - Stored in `build_pieces.text` and sent to every client in the build snapshot.
-  - Rendered as canvas textures (`BuildLayer.tsx` `signTexture` / `nameTexture`).
+  - Stored in `build_pieces.text`, sent to every client in the build snapshot, and rendered as
+    canvas textures (`BuildLayer.tsx` `signTexture` / `nameTexture`).
   - **Placing** (`server/src/building/index.ts` l.626-635) and **Edit words** (`editText` l.790):
     `sanitizeText`, a length cap, refused while chat-muted, `filterText`, the per-profile `build`
     rate limit, refused while banned or build-banned, owner-only edit.
-  - **Report** on someone else's piece (with its text as evidence) and **admin removal**
+  - **Report** (with the text as evidence) and **admin removal**
     (`GET/DELETE /api/admin/build/pieces`) already cover every text piece.
+- **The keeper's "order a drink"** (`server/src/activities/index.ts` `orderDrink` l.416-438) is the
+  model:
+  - range + same space (`inReach`), "hands full" unless you hold a drink, a 20 s per-profile
+    cooldown, then `p.held = <cup item>`;
+  - a per-session drink state (`sips`, `until`) with `sip` / `finishDrink` and expiry in the tick;
+  - a one-shot `activityEvent` (`cup`) to players nearby (a sound plus the cup appearing in hand,
+    with no text);
+  - a result line to the orderer;
+  - the client `DrinkChip` ("Sip your …").
+
+  Held items are synced as an `ItemId` (`PlayerState.held`), so everyone sees the cup in hand.
 - **No currency and no prices anywhere.** D4 (cycle 02): no currency for now; drinks and
-  curiosities are "on the house, for now". The barista's "order a drink" is a free keeper action.
+  curiosities are "on the house, for now".
 
 ### Committee calls (reversible; the owner can change any of them)
 
 1. **Two pieces, one menu format.**
    - **Menu board:** a chalkboard in a painted frame that mounts on a wall face, like a picture. It
-     works inside or outside a house, one per height band per face, and on any storey.
-   - **A-frame menu:** a standing chalkboard sign on open buildable land or a floor, like a
-     signpost (solid, small).
+     can go on any storey, one per height band per face.
+   - **A-frame menu:** a standing chalkboard on open buildable land or a floor, like a signpost
+     (solid, small).
 2. **Content.**
    - An optional **title** (≤ 24 characters).
-   - **1 to 8 lines**, each an **item** (≤ 24 characters, required) and a **price** (≤ 8
-     characters, optional).
-   - The price is **free display text**, for example "2", "3 shells", "free" or "ask me".
-3. **Nothing is bought or charged.** The game has no currency, and MN adds none. The read panel's
-   footer says so plainly: *"Just for show — nothing is bought or sold in Elsewhere."* The board
-   itself shows only the menu.
-4. **Who edits:** the piece's builder only, like every sign today. Helpers may hang a menu board on
-   the owner's wall (it is a mount, which stage 1 helpers may place); the host can always remove
-   it, and cannot edit a helper's words.
-5. **Reading.** Walk up and press E, click it, or tap it ("Read the menu"): a paper-tone panel
-   (`Sheet`, peek on phones) lists the title and lines. The board also shows the title and the first
-   lines in chalk lettering in the world.
+   - **1 to 8 lines**, each an **item** (≤ 24 characters, required), a **price** (≤ 8 characters,
+     optional, free display text such as "2", "3 shells", "free") and a **serving**: a *cup* or a
+     *parcel* (default parcel). The serving is what you hold when you order it.
+3. **Orders are free, prices are for show.** There is no currency and MN adds none. Ordering hands
+   you the item at no cost, and nobody's balance changes because there is none.
+   - The read panel's footer: *"Orders are free — prices are for show. There is no money in
+     Elsewhere."*
+   - **Charging real prices would need a currency. That is the owner's decision (D4) and is not
+     started here.**
+4. **"In the shop."** A menu takes orders only when it stands **inside a built room** of its
+   builder's own pieces: the owner-only room rule homes use (`shared/src/homes.ts`, the room found
+   by `enclosureAt` over one owner's pieces, roofed or walled).
+   - A wall board counts on the room side of its wall.
+   - To order you must be **inside that same room** (its rect parts + 0.3 m), **on the board's
+     storey**, and within **6 m** of the board.
+   - A menu outside any room (an A-frame on open land, a board on an outside wall) is **for reading
+     only**. Its panel says "Put this menu inside your shop to take orders."
+   - The room need not be a home; it can be any room you built.
+   - Town buildings' keepers keep their own counters, unchanged.
+5. **Self-service, any time.** The board's builder need not be present, as there are no opening
+   hours for player shops (a keeper's café has hours). The result reads "You take a Fig cake from
+   Ivy's menu." It never pretends someone served you.
+6. **Who edits:** the builder only, like every sign. Helpers may hang a menu board on the owner's
+   wall (a mount), and its orders count on the helper's menu. The host can always remove it but not
+   edit it.
+7. **What the shop owner sees.**
+   - In their own read panel, a tally per line for **today** (world-day): "Fig cake ×3".
+   - When online, a gentle note at most once a minute per menu: "2 orders from your menu" (counts
+     only, no names).
+   - Nothing about orders goes to anyone else, the Gazette or World Memory.
 
-### Not the owner's question unless they want it
+### What ordering is (exact reuse and new)
 
-Nothing here spends money, adds an external service or removes anything the owner asked for. **Real
-buying** (a currency, payments, a till) remains the owner's decision under D4: the board is built so
-that adding one later changes nothing about it, but MN does not start one.
+- **Reused from the café order:**
+  - the held-item mechanics: `p.held`, a per-session state with uses and `until`, the "use" action
+    and expiry in the activities tick, finishing;
+  - "hands full" and the per-profile cooldown pattern (`onCooldown`);
+  - the one-shot `activityEvent` to nearby players (sound and the object in hand, **no text**);
+  - the result line to the orderer;
+  - the client chip.
+- **New:**
+  - **Two held items** appended to `ItemId` / `ITEMS`: `order_cup` (shape `cup`) and `order_parcel`
+    (shape `trinket`, a little wrapped parcel). They are held only and never collected. Existing
+    shapes are used, so there is no new art dependency.
+  - **The ordered item's name** (player text, already filtered when the menu was stored) appears in
+    **only two places**, both private:
+    - the orderer's own result line and chip ("Enjoy your fig cake");
+    - the shop owner's own tally.
 
-### Design
+    It is never broadcast, never in chat, bubbles, the Gazette or World Memory. Others nearby see the
+    cup or parcel in hand (the synced `held`) and hear the sound, as with a café drink. Report
+    already covers the menu text, so every place a name can appear is covered by the menu's
+    existing report path.
+  - **Messages** (protocol append):
+    - `C2S.menuOrder {pieceId, line, rev}`, where `rev` is a short hash of the stored menu text the
+      client read;
+    - `S2C.menuResult` (to the orderer);
+    - `S2C.menuTally` (to the board's builder only: a refresh of today's counts, plus the
+      once-a-minute note).
+  - **`activities.serveTreat(ctx, sid, item, label)`**, a new exported function in the activities
+    service, gives the held item through the drink machinery. The building service calls it after
+    validating the order.
 
-- **Storage: no migration.** The menu is stored in the existing `build_pieces.text` column as a
-  compact JSON string `{"t":"…","l":[["item","price"],…]}`. It is ≤ about 330 characters by the caps,
-  and goes through the same snapshot, `S2C.buildUpdated` and report paths. `BuildPlacePayload.text`
-  / `BuildEditTextPayload.text` already carry a string, so there is **no protocol change**.
-  - Old saves are untouched: new kinds are appended.
-  - Removing the piece removes its text with the row, as today.
-- **Pure rule:** new `shared/src/building/menu.ts`.
-  - `parseMenu(text)` returns `Menu | null`; `encodeMenu(menu)` is canonical.
-  - `validateMenu(raw)` returns `{ ok, menu } | { ok: false, reason, field }`.
-  - Caps are in `CONFIG.building.menu` (append): title 24, item 24, price 8, lines 8.
-  - The kinds carry `text: true` and `textFormat: 'menu'`, a new optional catalog field.
-- **Server** (`server/src/building/index.ts`; MN owns new function `cleanMenu()` and one branch in
-  the place text block and in `editText`, plus a menu branch in `interact`):
-  - every field goes through `sanitizeText`, then its cap, then `filterText` (title, items and
-    prices separately);
-  - at least one item is required;
-  - refused while chat-muted, banned or build-banned;
-  - the `build` rate limit;
-  - the stored text is re-encoded by the server (the client's JSON is never stored as sent);
-  - a refusal names the field ("Line 3: the price is too long").
-- **Client.**
-  - A new `MenuEditor.tsx`, a form (title plus up to 8 item/price rows, add and remove row), shown
-    where the sign-text input is today when a menu kind is chosen, and by **Edit words** on your own
-    menu.
-  - A new `MenuPanel.tsx`, the read view.
-  - The chalk texture in `BuildLayer.tsx` (a new `menuTexture`, the same per-piece canvas pattern
-    as `signTexture`).
-  - Meshes: a `case` line in `meshes2.ts` and a new `menuMesh.ts` (≤ 200 triangles each).
-  - Read interactables for menu pieces through the `bp:` resolver (a new `pieceMenuInteractable`
-    in `menu.ts`; one line in the server resolver and one in the client `sync.ts` resolver).
+### Safety
+
+1. **Server validation** of an order, in order:
+   - the piece exists and is a menu → else "That menu is gone.";
+   - `rev` equals the stored text's hash → else "The menu just changed — have another look.";
+   - `line` is an integer index into the stored, server-parsed menu;
+   - the board is inside a room of its builder;
+   - the orderer is inside that room, on its storey, within 6 m;
+   - not in a block relation with the builder either way → the neutral "This menu isn't taking your
+     order.";
+   - hands free (or holding a drink or order item);
+   - per-profile cooldown 20 s (`CONFIG.building.menu.orderCooldownMs`);
+   - per-orderer per-menu limit 10 per world-day;
+   - per-menu limit 300 per world-day;
+   - the `activity` rate limit.
+2. **Server authority:** the client never sends a name or price. The server takes them from its
+   stored menu.
+3. **No spam surface:**
+   - orders produce no text on anyone else's screen;
+   - the owner's note is rate-limited to one a minute per menu, with counts only;
+   - muted players may order (it writes nothing); banned players cannot be online;
+   - writing a menu keeps every sign rule (filter, mute, ban / build-ban, rate limit, report, admin
+     removal).
+4. **Edited or removed mid-order:** a stale `rev` is refused (above), and a removed piece answers
+   "That menu is gone." An order already in hand stays until used up, like a café drink. Removing
+   the board deletes its tally keys.
+5. **No private data to clients:** the tally goes only to the builder's sessions, as counts per
+   line.
+6. **No fabricated activity:** only real players' accepted orders count. There are no simulated
+   orders, and tallies start at 0 each world-day.
+
+### Storage
+
+- **The menu:** the existing `build_pieces.text` column, as a compact JSON string
+  `{"t":"…","l":[["item","price","p"|"c"],…]}`. It is ≤ about 350 characters by the caps, and the
+  server stores only its own re-encoding. `BuildPlacePayload.text` / `BuildEditTextPayload.text`
+  already carry a string.
+- **Tallies:** the existing world kv (`persistence.forWorld`), keys
+  `menu:tally:<pieceId>:<worldDay>`, holding a count per line. A tally is persisted across
+  restarts, shown for the current world-day only, and older days are pruned on the day roll. The
+  keys are deleted when the piece is removed, including cascades and admin removal.
+- **No migration** (#8 stays free). Saved games are untouched: new kinds and items are appended,
+  and old clients of the same deploy are not a concern.
 
 ### Hard constraints (each has a test)
 
-1. **No economy.** No balance, cost, deduction or "buy" anywhere, server or client. The panel
-   footer is always shown. A test asserts the menu kinds add nothing to the protocol and that the
-   read panel has no button but Close / Report.
-2. **Server authority over text.** The server stores only its own re-encoding of validated fields.
-   Malformed JSON, extra keys, more than 8 lines, an over-long field, an empty menu or HTML: each is
-   refused, or shown as plain text after sanitising, never stored raw.
-3. **Moderation parity with signs:**
-   - the filter on every field;
-   - a muted player can't write;
-   - ban and build-ban are refused;
-   - rate-limited;
-   - Report carries the whole decoded menu as evidence;
-   - admin removal works;
-   - only the builder edits.
-4. **No private data to clients:** the menu holds only what the builder wrote. The builder's name
-   is shown as on any piece ("Built by …").
-5. **Compatibility:**
+1. **No economy.** No balance, cost or deduction anywhere. The panel footer is always shown, and an
+   order never changes any profile field except the held item and a `stats.orders` counter. Tested
+   across a full order.
+2. **Server authority.**
+   - The stored menu is the server's re-encoding.
+   - The line index, `rev`, room, storey and distance are all checked server-side.
+   - Forged `pieceId`, `line` or `rev`, and orders from outside the room, another storey or beyond
+     6 m, are refused.
+3. **Item names stay private.** After an order, no message to a third client (nearby or not)
+   contains the item name. Asserted on every message sent in the server test.
+4. **Moderation parity with signs** for the menu text, and the neutral refusal for blocks.
+5. **Limits:** the cooldown, per-orderer and per-menu daily caps, and the rate limit, each tested.
+6. **Compatibility:**
    - no migration;
-   - existing sign pieces and their text are unchanged (their tests are untouched);
-   - unknown `textFormat` values never break the snapshot.
-6. **Untouched:** movement fixtures, meadow files, stairs, ladder and seat rules; `validatePlacement`
+   - existing signs and their text unchanged;
+   - the café drink flow unchanged (its tests pass unchanged);
+   - `held` drink items unaffected.
+7. **Untouched:** movement fixtures, meadow files, stairs, ladder and seat rules; `validatePlacement`
    gets no edit (the new kinds are ordinary mount / solid pieces).
 
 ### Ownership and order
 
 | File | MN owns |
 |---|---|
-| `shared/src/building/catalog.ts` | append `menu_board`, `menu_aframe` and the optional `textFormat` field (after JP's `standTop` flags) |
-| new `shared/src/building/menu.ts` (+ barrel export) | all |
-| `shared/src/config.ts` | append `CONFIG.building.menu` |
-| `server/src/building/index.ts` | new `cleanMenu()`, its call in the place text block and in `editText`, a menu branch in `interact`, one resolver line (JP's `dropPerched` untouched) |
-| `server/src/http/admin.ts` | none expected (the pieces list already shows text); decoding for display is optional |
-| `client/src/build/BuildUi.tsx` | mount `MenuEditor` where the sign text input is, and on **Edit words** for menus |
-| new `client/src/build/MenuEditor.tsx`, `client/src/ui/panels/MenuPanel.tsx` (+ the panel switch line) | all |
-| `client/src/build/BuildLayer.tsx` | new `menuTexture`, and its use where sign textures are made |
-| `client/src/build/meshes2.ts` (`case` lines) + new `client/src/build/menuMesh.ts` | the mesh |
+| `shared/src/building/catalog.ts` | append `menu_board`, `menu_aframe` and the optional `textFormat` field |
+| new `shared/src/building/menu.ts` (+ barrel export) | `parseMenu`, `encodeMenu`, `validateMenu`, `menuRev`, `pieceMenuInteractable`, `menuRoomOf` (via `homes.ts`'s owner-only room helper, read only) |
+| `shared/src/world/items.ts` | append `order_cup`, `order_parcel` |
+| `shared/src/activities.ts` | append `isTreatItem` (drinks + order items); `isDrinkItem` unchanged |
+| `shared/src/config.ts`, `shared/src/protocol.ts` | append `CONFIG.building.menu` (caps, cooldown, daily caps), `C2S.menuOrder`, `S2C.menuResult`, `S2C.menuTally` |
+| `server/src/building/index.ts` | new `cleanMenu()`, its calls in the place text block and `editText`, new `orderFromMenu()` + message registration, the tally keys' cleanup in the removal path (a new call next to the existing post-removal hooks), one resolver line |
+| `server/src/activities/index.ts` | new exported `serveTreat()`, and `sip` / tick accepting treat items (`isTreatItem`) |
+| `client/src/build/BuildUi.tsx` | mount `MenuEditor` where the sign text input is and on **Edit words** |
+| new `client/src/build/MenuEditor.tsx`, `client/src/ui/panels/MenuPanel.tsx` (+ the panel switch line), `client/src/net/menu.ts` | all |
+| `client/src/activities/Panels.tsx` `DrinkChip` | accept treat items, with the label from the order result |
+| `client/src/build/BuildLayer.tsx` | new `menuTexture` and its use |
+| `client/src/build/meshes2.ts` (`case` lines) + new `client/src/build/menuMesh.ts` | — |
 | `client/src/build/sync.ts` | one resolver line |
 | new tests, `scripts/e2e-menu.mjs`, README, ARCHITECTURE | all |
 
 **Must not touch:** `shared/test/fixtures/*`, the meadow files, `levels.ts`, `stairs.ts`,
-`seats.ts`, `validate.ts`, `WorldRoom.ts`, the input, `LocalPlayer` and `RemotePlayers` (JP), and
-letters (ML).
+`seats.ts`, `validate.ts`, `WorldRoom.ts` (its existing message routing is not edited; MN registers
+its message from the building service's hook), the input, `LocalPlayer` and `RemotePlayers` (JP),
+and letters (ML).
 
-**Order:** MN shares `catalog.ts`, `config.ts` and `server/src/building/index.ts` with JP (different
-entries and functions), so it **builds after JP merges**, from that commit.
+**Order:** MN shares `catalog.ts`, `config.ts`, `protocol.ts` and `server/src/building/index.ts`
+with JP (different entries and functions), so it **builds after JP merges**, from that commit.
 
 ### Scope out
 
-- Prices that do anything, currency, trading, a till.
-- Images or emoji on boards.
-- Per-line colours or fonts.
-- Menus on town buildings or keepers.
-- Translations.
+- Real prices, currency, a till, trading, receipts.
+- Orders when the builder is away being "closed": no opening hours.
+- Food or drink effects.
+- Images or emoji on boards; per-line colours or fonts.
+- Ordering at town keepers from player menus.
+- Delivery to another room.
 - More than 8 lines.
 
 ### Acceptance criteria
@@ -1015,38 +1086,67 @@ entries and functions), so it **builds after JP merges**, from that commit.
    - malformed JSON or extra keys → null;
    - each cap ±1;
    - 0 lines → refused, 8 lines ok, 9 lines refused;
-   - an empty price is ok;
-   - `pieceMenuInteractable` only for menu kinds;
-   - the existing sign kinds are unchanged (`textFormat` absent).
-2. **`server/test/menu.test.ts`:**
-   - place with a valid menu → the stored text is the server's re-encoding;
-   - each field is filtered (a masked word in an item and in a price);
+   - an empty price ok; the serving defaults to parcel;
+   - `menuRev` changes on any edit;
+   - `menuRoomOf`: a board on the inside of the builder's room → that room; on an outside wall or on
+     open land → null; a room partly of someone else's walls → null;
+   - existing sign kinds unchanged.
+2. **`server/test/menu.test.ts`**, writing:
+   - the stored text is the server's re-encoding;
+   - each field is filtered;
    - HTML comes back as text;
    - over-long, empty or 9-line menus are refused with the field named;
-   - muted, banned or build-banned → refused;
+   - muted, banned or build-banned writers are refused;
    - rate limit;
-   - **Edit words** by a non-builder → `not_owner`;
-   - Report evidence contains the decoded menu;
-   - admin removal deletes it;
-   - restart keeps it;
-   - a late joiner gets it in the snapshot.
-3. `npm test` and typecheck are green. Every existing test passes unchanged.
-4. **`npm run e2e:menu`** (new, `MENU_PORT` **2701**, desktop A + Pixel 7 touch B, `launchBrowser`;
-   registered in `e2e-all.mjs`) passes twice in a row with **four checks**:
-   1. A places a menu board on a wall through the real build UI, with a title and 3 lines (one
-      without a price). B sees the chalk board.
-   2. B (touch) taps it and reads the panel: title, 3 lines, the "Just for show" footer and no
-      buy control.
-   3. A edits it to 4 lines with **Edit words**; B's panel updates live. An over-long price is
-      refused with the field named.
-   4. B reports it (the server records the decoded menu); zero console errors.
-5. Screenshots (`docs/screenshots/menu/`): the board and the A-frame by day and night, the read
-   panel on desktop and phone, and the editor.
-6. README: a "Menu boards" paragraph under Player building (the content limits and "just for show;
-   nothing is bought or sold"), plus the Testing row. ARCHITECTURE: the menu text format.
+   - Edit words by a non-builder → `not_owner`;
+   - Report evidence holds the decoded menu;
+   - admin removal deletes the piece and its tally keys;
+   - restart keeps the menu;
+   - a late joiner gets it.
+3. **`server/test/menuOrder.test.ts`**, ordering:
+   - inside the room, same storey, ≤ 6 m → the orderer holds the right `order_*` item, and the
+     result names the line's item;
+   - refused, each with its text: outside the room, another storey, > 6 m, a menu outside any room,
+     a stale `rev`, a removed menu, a forged `line`, hands full, cooldown, per-orderer and per-menu
+     caps, the rate limit;
+   - a block either way → the neutral text;
+   - the builder's tally counts only accepted orders and resets on the world-day;
+   - the note to the builder is at most one a minute;
+   - **no message to a third session contains the item name**;
+   - no profile field changes but `held` and `stats.orders`;
+   - the existing café drink tests pass unchanged.
+4. `npm test` and typecheck are green. Every existing test passes unchanged.
+5. **`npm run e2e:menu`** (new, `MENU_PORT` **2701**, desktop A shop builder + Pixel 7 touch B
+   customer, `launchBrowser`, registered in `e2e-all.mjs`) passes twice in a row with **five
+   checks**:
+   1. A's 4x4 room (walls and doorway staged through the server path). A places a menu board on an
+      inside wall through the real build UI: a title and 3 lines (one cup, two parcels, one without
+      a price). B sees the chalk board.
+   2. B (touch), standing **outside** the doorway, taps the board: the panel reads, with the footer.
+      Tapping a line is refused with "Step inside the shop to order."
+   3. B walks in and orders a line. B's server `held` is the `order_*` item and B's chip names it.
+      A sees B holding the cup / parcel. A's panel tally shows ×1, and A got the note. No item text
+      appears in A's chat or bubbles.
+   4. A edits the menu (**Edit words**). B's next order from the old panel is refused with "The
+      menu just changed". After reopening, B orders again (after the cooldown) and it succeeds.
+   5. B reports the menu (the server records the decoded menu); zero console errors on both pages.
+6. Screenshots (`docs/screenshots/menu/`):
+   - the board inside a shop and the A-frame, by day and night;
+   - the read panel with order buttons (desktop and phone);
+   - a customer holding an order;
+   - the owner's tally;
+   - the editor.
+7. README:
+   - "Menu boards and orders" under Player building: the content limits, "orders are free; prices
+     are for show", "there is no money in Elsewhere", the in-the-shop rule;
+   - the Testing row;
+   - the limitations line "No currency exists; charging prices would need one (owner decision)".
+
+   ARCHITECTURE: the menu text format, the order flow and the tally keys.
 
 ### Regressions QA must watch
 
-`e2e:build`, `e2e:build2` (signs, mounts, **Edit words**), `e2e:helpers` (a helper's mount on the
-owner's wall), `e2e:combined` (HTML in a sign shown as text), `e2e-ui` (reports), `e2e:jump` (the
-catalog after JP).
+`e2e:activities` (café drinks, the drink chip), `e2e:build`, `e2e:build2` (signs, mounts,
+**Edit words**), `e2e:helpers` (a helper's mount), `e2e:combined` (HTML in a sign shown as text),
+`e2e-ui` (reports), `e2e:jump` (catalog and protocol after JP), `e2e:homes` (the room rule read
+from homes).
