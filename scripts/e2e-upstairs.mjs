@@ -216,10 +216,16 @@ async function climbByKeys(page, entry, bottom, level, upstairs) {
 async function tapWalk(page, cand, level, near = 0.6, timeout = 90_000) {
   const kind = page.__touch ? 'touch' : 'mouse';
   const y = level ? tops[level] : undefined;
-  await cameraSettled(page);
   let p = null;
   let sp = null;
   const tried = [];
+  // The camera eases after the player, and the cutaway follows a step behind: aim once both have settled
+  // (a few tries, as a player looks again before tapping).
+  for (let attempt = 0; attempt < 6 && !p; attempt++) {
+  if (attempt) await sleep(500);
+  await cameraSettled(page);
+  const s0 = await snap(page);
+  tried.push(`[try ${attempt + 1}: at (${s0.local.x.toFixed(2)}, ${s0.local.z.toFixed(2)}) level ${s0.stairs.level}, cutaway ${s0.builtCutaway?.active ? `storey ${s0.builtCutaway.storey}` : 'off'}]`);
   for (const c of Array.isArray(cand) ? cand : [cand]) {
     const q = await query(page, 'worldToScreen', c.x, c.z, ...(y === undefined ? [] : [y]));
     if (!q || !(await onCanvas(page, q.x, q.y))) {
@@ -235,6 +241,7 @@ async function tapWalk(page, cand, level, near = 0.6, timeout = 90_000) {
     p = c;
     sp = q;
     break;
+  }
   }
   assert(p, `no tap point for level ${level}: ${tried.join('; ')}`);
   if (page.__touch) await page.touchscreen.tap(sp.x, sp.y);
