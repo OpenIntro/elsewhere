@@ -12,6 +12,7 @@ import {
   CONFIG,
   INTERACTABLES,
   PIECES,
+  PieceIndex,
   S2C,
   SPAWN_POINTS,
   STAIRS_TEXT,
@@ -35,7 +36,7 @@ import {
 } from '@elsewhere/shared';
 import type { StoredProfile } from '../src/persistence/index.js';
 import type { RoomContext } from '../src/rooms/RoomContext.js';
-import { WorldRoom } from '../src/rooms/WorldRoom.js';
+import { WorldRoom, resumeLevel } from '../src/rooms/WorldRoom.js';
 import { makeWorld, type World } from './helpers.js';
 import { BASE, FLIGHT_A, H, SITE, piece, stairsHouse } from '../../shared/test/stairsFixture.js';
 
@@ -342,6 +343,21 @@ describe('ST: restart / reconnect', { timeout: 120_000 }, () => {
     expect(isWalkable({ x: down.x, z: down.z }, R)).toBe(true);
     expect(down.y).toBeCloseTo(groundHeight(down.x, down.z), 5);
     await t.close();
+  });
+});
+
+describe('ST: resume upstairs next to a wall', () => {
+  it('a saved spot that grazes a wall (centimetre rounding) is nudged onto the floor, not dropped to the ground', () => {
+    const pieces = [...stairsHouse(), piece('stairs', FLIGHT_A.x, FLIGHT_A.z, 0, 0, BASE + PIECES.floor.h)];
+    const index = new PieceIndex<PieceRecord>();
+    for (const p of pieces) index.add(p);
+    const stairs = stairsOf(index);
+    // The west wall's inner face is at SITE.x - 3.88; a character's centre can come within its radius of it.
+    const saved = { x: SITE.x - 3.88 + R - 0.004, z: SITE.z + 3, level: 1 };
+    const r = resumeLevel(saved, index, stairs)!;
+    expect(r).toMatchObject({ level: 1 });
+    expect(Math.hypot(r.x - saved.x, r.z - saved.z)).toBeLessThan(0.3);
+    expect(resumeLevel({ ...saved, x: SITE.x - 3.88 + R + 0.2 }, index, stairs)).toMatchObject({ level: 1, x: SITE.x - 3.88 + R + 0.2 });
   });
 });
 

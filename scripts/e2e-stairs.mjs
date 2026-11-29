@@ -34,7 +34,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, ROOM_NAME, footprintOf, groundRange } from '@elsewhere/shared';
-import { assert, buildState, choosePiece, hopToward, keyboardWalk, onCanvas, openBuild, closeBuild, placeHere, query, rotateTo, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, buildState, choosePiece, hopToward, keyboardWalk, onCanvas, openBuild, closeBuild, placeHere, query, rotateTo, sleep, snap, waitSnap, zoomOut } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -64,6 +64,8 @@ const DOOR = at(1, 8);
 const FLIGHT = { kind: 'stairs', ...at(3, 3.5), rot: 2, level: 0, variant: 'oak' };
 const ENTRY = at(3, 5.75);
 const BOTTOM = at(3, 4.8);
+/** Points up the flight's centre line (keyboard and joystick walks keep to it). */
+const MID_FLIGHT = [at(3, 4), at(3, 3), at(3, 2.2)];
 const LANDING = at(3, 1.3);
 const UPSTAIRS_B = at(5, 1.4);
 const UPSTAIRS_A = at(1, 1.4);
@@ -197,12 +199,26 @@ async function joystickWalk(page, waypoints, { reach = 0.35, timeout = 60_000 } 
         // Ease off near the waypoint (a part push walks slower).
         const push = d < 0.8 ? 30 : 48;
         await touch('touchMove', [{ x: cx + (sx / n) * push, y: cy + (sy / n) * push }]);
-        await sleep(120);
+        // Short pushes, then let go and look again: at a few fps under load a long push overshoots.
+        await sleep(d < 1 ? 150 : 260);
+        await touch('touchMove', [{ x: cx, y: cy }]);
+        await sleep(60);
       }
     }
   } finally {
     await touch('touchEnd', []);
   }
+}
+
+/**
+ * Up the flight with the keyboard: tap-to-move to the entry, then keys straight along the flight's
+ * centre line (one key pair at the default camera, so no zigzag between the rails), then on upstairs.
+ */
+async function climbByKeys(page, upstairs) {
+  await hopToward(page, ENTRY, 0.3, 120_000);
+  await keyboardWalk(page, [{ x: FLIGHT.x, z: ENTRY.z }], { reach: 0.3, timeout: 20_000 }).catch(() => undefined);
+  await keyboardWalk(page, [BOTTOM, ...MID_FLIGHT], { reach: 0.35, timeout: 60_000 });
+  await keyboardWalk(page, upstairs, { reach: 0.6, timeout: 60_000 });
 }
 
 /** A tap (click) on the canvas at a world point, aimed where nothing pickable is. */
@@ -291,8 +307,7 @@ try {
     // camera (so the landing is in the middle of the phone's narrow screen).
     const yawB = (await snap(b)).view.yaw;
     await hopToward(b, { x: LANDING.x + Math.sin(yawB) * 8, z: LANDING.z + Math.cos(yawB) * 8 }, 1.2, 180_000);
-    await hopToward(a, ENTRY, 0.5, 60_000);
-    await keyboardWalk(a, [ENTRY, BOTTOM, LANDING], { reach: 0.4, timeout: 60_000 });
+    await climbByKeys(a, [LANDING]);
     const sa = await serverLevel(a, 1, 'A on level 1 (server)');
     const mine = me(sa);
     assert(Math.abs(mine.y - floorTop) < 0.02, `server y ${mine.y} vs floor top ${floorTop}`);
@@ -335,7 +350,7 @@ try {
   await check("3. B (phone, joystick) walks up: A's cutaway is unaffected outside; B's cutaway hides the roof and keeps the upper floor", async () => {
     await hopToward(b, { x: DOOR.x, z: DOOR.z + 1.4 }, 0.8);
     await hopToward(b, ENTRY, 0.5, 120_000);
-    await joystickWalk(b, [ENTRY, BOTTOM, LANDING, UPSTAIRS_B]);
+    await joystickWalk(b, [ENTRY, BOTTOM, ...MID_FLIGHT, LANDING, UPSTAIRS_B], { timeout: 120_000 });
     const sb = await serverLevel(b, 1, 'B on level 1 (server)');
     const pieces = sb.build.pieces;
     const roof = pieces.find((p) => p.kind === 'house_roof');
@@ -381,8 +396,7 @@ try {
     assert(r.ok, `re-placing the stairs refused: ${r.reason} ${r.message ?? ''}`);
     await waitSnap(a, (s) => s.stairs.flights === 1, 'A knows the flight again', 15_000);
     await hopToward(a, { x: DOOR.x, z: DOOR.z + 1.4 }, 0.8);
-    await hopToward(a, ENTRY, 0.5, 120_000);
-    await keyboardWalk(a, [ENTRY, BOTTOM, LANDING, UPSTAIRS_A], { reach: 0.4, timeout: 60_000 });
+    await climbByKeys(a, [LANDING, UPSTAIRS_A]);
     const before = me(await serverLevel(a, 1, 'A upstairs before the restart'));
     await sleep(3500); // the position flush (every 2 s)
     restarting = true;
@@ -408,7 +422,8 @@ try {
     const roof = (await buildState(a)).pieces.find((p) => p.kind === 'house_roof');
     if (roof) await st.remove(roof.id);
     await st.leave();
-    await sleep(1500);
+    await zoomOut(b, 2).catch(() => undefined);
+    await sleep(2500);
     await shot(b, 'remote-upstairs-outside');
     await keyboardWalk(a, [LANDING], { reach: 0.4, timeout: 60_000 }).catch(() => undefined);
     await keyboardWalk(a, [BOTTOM, ENTRY, INSIDE], { reach: 0.4, timeout: 60_000 }).catch(() => undefined);

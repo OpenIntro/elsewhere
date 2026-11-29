@@ -114,9 +114,16 @@ export function resumeLevel(saved: { x: number; z: number; level?: unknown } | n
   if (!saved || !isFiniteNumber(saved.x) || !isFiniteNumber(saved.z) || !index) return null;
   const level = saved.level;
   if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > CONFIG.building.maxLevel) return null;
-  const at = { x: saved.x, z: saved.z };
+  let at = { x: saved.x, z: saved.z };
   const r = CONFIG.movement.playerRadius;
-  if (!isWalkableUpper(at, r, levelWorld(index, level, stairs, moveBounds(at, at, r)))) return null;
+  if (!isWalkableUpper(at, r, levelWorld(index, level, stairs, moveBounds(at, at, r)))) {
+    // Brief ST: a saved spot rounded to the centimetre can graze a wall someone stood against: nudge it
+    // (at most 0.3 m, on that level), rather than dropping them to the ground.
+    const world = levelWorld(index, level, stairs, moveBounds(at, at, r + 0.4));
+    const q = world ? findNearestWalkable(at, r, 0.3, world) : null;
+    if (!q) return null;
+    at = q;
+  }
   // Brief ST: and only with a flight down within walking reach (nobody resumes trapped upstairs).
   if (!routeDownExists(index, stairs, at, level)) return null;
   const y = levelSurfaceAt(index, at, level, stairs);
