@@ -4,7 +4,7 @@
  * changes (`pieces.version`: the snapshot and every delta). Prediction, the per-storey nav grids,
  * storey picking and the cutaway all read these, so they agree with the server's rules.
  */
-import { cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelSurfaceAt, setStairsEnabled, stairsOf, type LevelWorlds, type StairsPlacement } from '@elsewhere/shared';
+import { CONFIG, cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelMove, levelSurfaceAt, resolveMovement, setStairsEnabled, stairsOf, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { setStoreySource } from '../player/navigation.js';
 import { pieces } from './store.js';
 import { standHeight } from './surface.js';
@@ -36,6 +36,17 @@ const EMPTY: readonly StairsPlacement[] = [];
 /** The level worlds over the client's pieces and flights. */
 export function clientLevelWorlds(): LevelWorlds {
   return cachedLevelWorlds(pieces.index, clientStairs());
+}
+
+/**
+ * One predicted step with levels (LocalPlayer): the server's `upstairsMove` runs the same shared
+ * `levelMove` on the same pieces and flights. With no flights and level 0 it is exactly
+ * `resolveMovement(from, to)`, as before.
+ */
+export function predictMove(from: Vec2, to: Vec2, level: number): { at: Vec2; level: number } {
+  const stairs = clientStairs();
+  if (!stairs.length && !level) return { at: resolveMovement(from, to), level: 0 };
+  return levelMove(clientLevelWorlds(), stairs, level, from, to, CONFIG.movement.playerRadius);
 }
 
 /** Where a character's feet are at (x, z) on `level`: the floor or flight there, else the ground surface. */

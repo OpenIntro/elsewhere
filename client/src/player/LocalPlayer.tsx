@@ -18,8 +18,8 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, levelMove, resolveMovement, type AnimState, type LocomotionAnim, type Vec2 } from '@elsewhere/shared';
-import { clientLevelWorlds, clientStairs, levelStandHeight } from '../build/stairsState.js';
+import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
+import { clientStairs, levelStandHeight, predictMove } from '../build/stairsState.js';
 import { Character } from '../characters/index.js';
 import { perfAdd } from '../game/perf.js';
 import { net, registerDebugSection } from '../net/index.js';
@@ -115,17 +115,6 @@ export function leaveSeat(seatRef: string, seq: number, nowMs: number): void {
   motion.leaving = seatRef;
   motion.leaveSeq = seq;
   motion.leaveUntil = nowMs + 2000;
-}
-
-/**
- * Brief ST: one predicted step with levels — the server's `upstairsMove` runs the same shared
- * `levelMove` on the same pieces and flights. With no flights and level 0 it is exactly
- * `resolveMovement(from, to)`, as before.
- */
-export function predictMove(from: Vec2, to: Vec2, level: number): { at: Vec2; level: number } {
-  const stairs = clientStairs();
-  if (!stairs.length && !level) return { at: resolveMovement(from, to), level: 0 };
-  return levelMove(clientLevelWorlds(), stairs, level, from, to, CONFIG.movement.playerRadius);
 }
 
 export function applyCorrection(c: { x: number; z: number; y: number; seq: number; reason: string; level?: number }, nowMs = performance.now()): void {

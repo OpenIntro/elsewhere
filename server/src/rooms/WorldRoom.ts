@@ -49,6 +49,7 @@ import {
   isWalkableUpper,
   cachedLevelWorlds,
   levelMove,
+  PIECES,
   pieceIdOfInteract,
   routeDownExists,
   safeDropFor,
@@ -585,18 +586,18 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private async handleInteract(sid: string, m: C2SPayloads['interact']): Promise<void> {
     const p = this.state.players.get(sid);
     if (!p) return;
+    // Brief ST: a target is on one level (the island's things and ground pieces 0, built seats their
+    // piece's level) and only reachable from it. Seats upstairs come in stage 2b.
+    const built = typeof m.id === 'string' && m.id.startsWith(PIECE_INTERACT_PREFIX) ? this.svc.building?.index.get(pieceIdOfInteract(m.id) ?? '') : undefined;
+    const targetLevel = built?.level ?? 0;
+    if (built && targetLevel > 0 && PIECES[built.kind].seats) {
+      this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'forbidden' });
+      this.ctx.notice(sid, { level: 'info', code: 'sit_upstairs', text: STAIRS_TEXT.sitUpstairs });
+      return;
+    }
     const target = typeof m.id === 'string' ? getInteractable(m.id) : undefined;
     if (!target) {
       this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'not_found' });
-      return;
-    }
-    // Brief ST: a target is on one level (the island's things and ground pieces 0, built seats their
-    // piece's level) and only reachable from it. Seats upstairs come in stage 2b.
-    const built = target.id.startsWith(PIECE_INTERACT_PREFIX) ? this.svc.building?.index.get(pieceIdOfInteract(target.id) ?? '') : undefined;
-    const targetLevel = built?.level ?? 0;
-    if (built && targetLevel > 0) {
-      this.sendTo(sid, S2C.interactResult, { id: target.id, ok: false, error: 'forbidden' });
-      this.ctx.notice(sid, { level: 'info', code: 'sit_upstairs', text: STAIRS_TEXT.sitUpstairs });
       return;
     }
     if ((p.level ?? 0) !== targetLevel) {
