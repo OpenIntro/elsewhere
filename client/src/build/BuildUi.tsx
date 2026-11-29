@@ -240,12 +240,26 @@ const DRAG_MODES: readonly { id: DragMode; name: string; hint: string }[] = [
 /** Does drag mode `m` drag the chosen piece? */
 const modeApplies = (m: DragMode, kind: PieceKind) => (m === 'room' ? roomApplies(kind) : dragShape(kind) !== null);
 
-/** Single · Line · Area · Room (+ the Floors checkbox in Room). In Line / Area / Room a drag on the ground builds; the view still pans with a right / middle drag or two fingers. */
-function DragModeToggle() {
+/**
+ * Single · Line · Area · Room (+ the Floors checkbox in Room, for the pieces that drag a room). In Line /
+ * Area / Room a drag on the ground builds; the view still pans with a right / middle drag or two fingers.
+ * Not shown for a piece that only ever goes one at a time (signs, name boards, the roof tool…): every
+ * mode would place it singly. `inline` (the desktop dock) puts the Floors checkbox inside the pill, so
+ * the bar stays one row with a four-swatch wall in Room mode (1440 x 900).
+ */
+function DragModeToggle({ inline = false }: { inline?: boolean }) {
   const mode = useBuildStore((s) => s.dragMode);
   const kind = useBuildStore((s) => s.kind);
   const floors = useBuildStore((s) => s.roomFloors);
   const applies = modeApplies(mode === 'single' ? 'line' : mode, kind);
+  if (!modeApplies('line', kind) && !modeApplies('room', kind)) return null;
+  const floorsBox =
+    mode === 'room' && roomApplies(kind) ? (
+      <label className="build-roomfloors" title="Floor tiles inside the room even on flat ground (on a slope they always come)">
+        <input type="checkbox" checked={floors} onChange={(e) => setRoomFloors(e.target.checked)} data-testid="build-room-floors" />
+        <span>Floors</span>
+      </label>
+    ) : null;
   return (
     <>
       <div className="build-seg build-dragmode" role="group" aria-label="Drag to build" data-testid="build-drag-mode" data-mode={mode} data-applies={applies ? 'yes' : 'no'}>
@@ -262,13 +276,9 @@ function DragModeToggle() {
             {m.name}
           </button>
         ))}
+        {inline ? floorsBox : null}
       </div>
-      {mode === 'room' ? (
-        <label className="build-roomfloors" title="Floor tiles inside the room even on flat ground (on a slope they always come)">
-          <input type="checkbox" checked={floors} onChange={(e) => setRoomFloors(e.target.checked)} data-testid="build-room-floors" />
-          <span>Floors</span>
-        </label>
-      ) : null}
+      {inline ? null : floorsBox}
     </>
   );
 }
@@ -571,7 +581,10 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
   const dragPending = useBuildStore((s) => s.drag?.phase === 'pending' && s.drag.cells.some((c) => c.ok));
   const isRoof = PIECES[kind].param === 'roof';
   useBuildStore((s) => s.version);
-  const repeat = canRepeat();
+  // Next (one more along the run) is for one-at-a-time building; in Line / Area / Room the drag makes the
+  // run, so the dock leaves it out there (N still works) and the bar stays one row.
+  const dragMode = useBuildStore((s) => s.dragMode);
+  const repeat = canRepeat() && !(dragMode !== 'single' && modeApplies(dragMode, kind));
   const canUndo = useBuildStore((s) => s.undo.some((id) => pieces.index.get(id)));
   const [more, setMore] = useState(false);
 
@@ -588,12 +601,12 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
             <>
               <Variants kind={kind} />
               {PIECES[kind].text ? <SignInput /> : null}
-              <DragModeToggle />
+              <DragModeToggle inline={!touch} />
               <StoreyControl />
             </>
           ) : (
             <span className="build-bar__note">
-              {mode === 'clear' ? 'Bushes, small rocks and trees on open land (a tree uses 3 clears). The Woods and the town’s gardens stay.' : 'Only your own pieces can be removed. Pieces holding others up go last.'}
+              {mode === 'clear' ? 'Bushes, small rocks and trees on open land (a tree uses 3 clears). The Woods and the town’s gardens stay.' : 'Remove your own pieces, and pieces helpers added for you. A piece holding up more of yours goes last; anyone else’s resting on it goes with it.'}
             </span>
           )}
           <div className="build-actions">

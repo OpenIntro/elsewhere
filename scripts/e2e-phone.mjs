@@ -25,7 +25,8 @@
  *  7. B plays three notes; A (in the Café) receives them
  *  8. the drag handle takes the piano to full and back to peek; ✕ and Esc close it and the camera eases back (no jump)
  *  9. B opens the notice board in peek, starts writing: the sheet goes full; the pinned notice shows on A
- * 10. desktop A's dock and piano sheet rects equal the before values (docs/screenshots/phone/before.json)
+ * 10. desktop A's dock and piano sheet rects equal the before values (docs/screenshots/phone/before.json); the desktop
+ *     bar is one row with that same dock rect for the widest pieces and modes too (cycle 5 QA: wall in Line and Room)
  * 11. zero console / page errors on both pages
  *
  * PHONE_MODE=before: measure only (dock and piano coverage at 844x390 / 915x412 / 390x844, desktop rects) and write
@@ -213,9 +214,44 @@ async function desktopDockRects() {
   await a.mouse.move(2, 2);
   await sleep(800);
   const r = { dock: await rectOf(a, '[data-testid=build-dock]'), panel: await rectOf(a, '[data-testid=build-dock] .build-panel') };
+  if (MODE !== 'before') r.cases = await desktopBarCases();
   await press(a, '[data-testid=build-done]');
   await waitSnap(a, (s) => s.build?.mode === 'off', 'A build off', 15_000);
   return r;
+}
+/**
+ * Cycle 5 QA: the desktop bar stays ONE row for the widest pieces and modes too (a four-swatch wall in
+ * Line and in Room with Floors, a name board with its words, the roof tool, a fence in Room), each with
+ * the default piece's dock rect. Afterwards the default piece and Single mode are chosen again.
+ */
+const BAR_CASES = [
+  ['wall', 'single'],
+  ['wall', 'line'],
+  ['wall', 'room'],
+  ['wall_window', 'room'],
+  ['fence', 'room'],
+  ['name_board', null],
+  ['sign', null],
+  ['house_roof', null],
+];
+async function desktopBarCases() {
+  const first = (await buildState(a))?.kind;
+  const out = [];
+  for (const [kind, mode] of BAR_CASES) {
+    await choosePiece(a, kind, { category: PIECES[kind].category });
+    if (mode) await press(a, `[data-testid=build-drag-${mode}]`);
+    await a.mouse.move(2, 2);
+    await sleep(300);
+    const m = await a.evaluate(() => {
+      const bar = document.querySelector('[data-testid=build-dock] .build-bar');
+      const mids = new Set([...bar.children].map((c) => c.getBoundingClientRect()).filter((b) => b.width > 0).map((b) => Math.round(b.top + b.height / 2)));
+      return { rows: mids.size };
+    });
+    out.push({ kind, mode, rows: m.rows, panel: await rectOf(a, '[data-testid=build-dock] .build-panel') });
+  }
+  if (await a.$('[data-testid=build-drag-single]')) await press(a, '[data-testid=build-drag-single]');
+  if (first) await choosePiece(a, first, { category: PIECES[first].category });
+  return out;
 }
 async function measureDock(page, tag) {
   await page.setViewportSize(tag === '390x844' ? PORTRAIT : tag === '844x390' ? { width: 844, height: 390 } : LAND);
@@ -628,7 +664,9 @@ try {
       assert(same(desktopDock.dock, before.dock), `dock ${JSON.stringify(desktopDock.dock)} vs before ${JSON.stringify(before.dock)}`);
       assert(same(desktopDock.panel, before.panel), `dock panel ${JSON.stringify(desktopDock.panel)} vs before ${JSON.stringify(before.panel)}`);
       assert(same(desktopPiano, before.piano), `piano ${JSON.stringify(desktopPiano)} vs before ${JSON.stringify(before.piano)}`);
-      return `dock ${JSON.stringify(desktopDock.dock)}, panel ${JSON.stringify(desktopDock.panel)}, piano ${JSON.stringify(desktopPiano)} — identical`;
+      const wide = (desktopDock.cases ?? []).filter((c) => c.rows !== 1 || !same(c.panel, before.panel));
+      assert(desktopDock.cases?.length === BAR_CASES.length && !wide.length, `bar not one row / dock panel moved: ${JSON.stringify(wide.length ? wide : desktopDock.cases)}`);
+      return `dock ${JSON.stringify(desktopDock.dock)}, panel ${JSON.stringify(desktopDock.panel)}, piano ${JSON.stringify(desktopPiano)} — identical; one-row bar for ${desktopDock.cases.map((c) => `${c.kind}${c.mode ? `/${c.mode}` : ''}`).join(', ')}`;
     });
   }
 

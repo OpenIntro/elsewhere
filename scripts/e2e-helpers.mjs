@@ -32,7 +32,7 @@ import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, HELPER_REFUSAL_TEXT, PIECES, ROOM_NAME, natureBlocking } from '@elsewhere/shared';
 import { assert, aimGhost, buildState, choosePiece, closeBuild, hopToward, openBuild, placeHere, press, screenOf, sleep, snap, tapOrClick, waitSnap } from './lib/browser.mjs';
-import { closePanel } from './lib/phone.mjs';
+import { closePanel, rectOf } from './lib/phone.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { builderClient } from './lib/seed.mjs';
@@ -224,6 +224,12 @@ try {
     await b.waitForSelector('[data-testid=helper-invite-toast]', { timeout: 15_000 });
     const toast = ((await b.textContent('[data-testid=helper-invite-toast]')) ?? '').replace(/\s+/g, ' ');
     assert(toast.includes(`${nameA} invites you to help build their home`), `toast: ${toast}`);
+    // The toast stays clear of the touch joystick and action button (it sits in the HUD's top toast stack).
+    const tr = await rectOf(b, '[data-testid=helper-invite-toast]');
+    for (const sel of ['[data-testid=joystick]', '[data-testid=touch-action]']) {
+      const r = await rectOf(b, sel);
+      if (r && r.w > 0) assert(tr.x + tr.w <= r.x || r.x + r.w <= tr.x || tr.y + tr.h <= r.y || r.y + r.h <= tr.y, `invite toast ${JSON.stringify(tr)} overlaps ${sel} ${JSON.stringify(r)}`);
+    }
     await shot(b, 'helpers-1-B-toast');
     await press(b, '[data-testid=helper-toast-accept]');
     const sb = await waitSnap(b, (s) => s.helpers.helping.some((h) => h.ownerId === pidA) && s.helpers.rooms.length === 1, 'B helps A (room known)', 15_000);

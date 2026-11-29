@@ -141,7 +141,12 @@ describe('planRoom: a whole room in one drag', () => {
       expect(r.cells).toEqual([]);
       expect(r.message).toBe(ROOM_TOO_BIG);
     }
-    expect(ROOM_TOO_BIG).toBe('Too big for one drag — 5 x 4 at most with floors');
+    expect(ROOM_TOO_BIG).toBe('Too big for one drag — 6 x 4 m at most with floors');
+    // The text names the real limit: the room it names fits with floors, one 2 m step more either way does not.
+    const [, tw, td] = /(\d+) x (\d+) m/.exec(ROOM_TOO_BIG)!.map(Number) as [number, number, number];
+    expect(planRoom(FLAT, corner(FLAT, tw, td), 'wall', 0, true).cells.length).toBeGreaterThan(0);
+    expect(planRoom(FLAT, corner(FLAT, tw + 2, td), 'wall', 0, true).cells).toEqual([]);
+    expect(planRoom(FLAT, corner(FLAT, tw, td + 2), 'wall', 0, true).cells).toEqual([]);
     const plan = planRoomDrag(FLAT, corner(FLAT, 6, 6), 'wall', variant('wall'), variant('floor'), 0, true, null, ctxOf(), groundHeight)!;
     expect(plan.cells).toEqual([]);
     expect(plan.message).toBe(ROOM_TOO_BIG);

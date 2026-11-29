@@ -174,23 +174,31 @@ describe('buildable overlay: cell classes', () => {
     const at = meadow();
     computeOverlay(at, RANGE, undefined, undefined, null); // warm up the JIT and the shared zone tables
     const runs: number[] = [];
-    for (let k = 0; k < 5; k++) {
-      const c = { x: at.x + (k - 2) * 3, z: at.z + (k % 2) * 3 };
+    for (let k = 0; k < 9; k++) {
+      const c = { x: at.x + ((k % 5) - 2) * 3, z: at.z + (k % 2) * 3 + Math.floor(k / 5) * 1.5 };
       const t0 = performance.now();
       const r = computeOverlay(c, RANGE, undefined, undefined, null);
       runs.push(performance.now() - t0);
       expect(r.count).toBeGreaterThan(900);
     }
     const cold = Math.min(...runs);
-    const median = [...runs].sort((a, b) => a - b)[2]!;
-    // The usual rebuild: walked a little more than 1 m from a disc already shown.
-    const cache: OverlayCache = { terrain: new Map(), land: new Map() };
-    computeOverlay(at, RANGE, undefined, undefined, cache);
-    const t0 = performance.now();
-    computeOverlay({ x: at.x + 1.2, z: at.z }, RANGE, undefined, undefined, cache);
-    const warm = performance.now() - t0;
-    console.log(`[buildableOverlay] full-disc rebuild (${RANGE} m, ${OVERLAY_CELL} m cells, ~1000 cells): cold ${runs.map((v) => v.toFixed(1)).join(' / ')} ms (best ${cold.toFixed(1)}, median ${median.toFixed(1)}), after a 1.2 m step ${warm.toFixed(2)} ms`);
-    // Best of five cold rebuilds (the machine may be shared with other runs); the step rebuild is far cheaper.
+    const median = [...runs].sort((a, b) => a - b)[4]!;
+    // The usual rebuild: walked a little more than 1 m from a disc already shown (best of five, each
+    // from its own fresh cache, so every run really is a step rebuild).
+    const steps: number[] = [];
+    for (let k = 0; k < 5; k++) {
+      const cache: OverlayCache = { terrain: new Map(), land: new Map() };
+      const c = { x: at.x + (k - 2) * 2, z: at.z };
+      computeOverlay(c, RANGE, undefined, undefined, cache);
+      const t0 = performance.now();
+      computeOverlay({ x: c.x + 1.2, z: c.z }, RANGE, undefined, undefined, cache);
+      steps.push(performance.now() - t0);
+    }
+    const warm = Math.min(...steps);
+    console.log(`[buildableOverlay] full-disc rebuild (${RANGE} m, ${OVERLAY_CELL} m cells, ~1000 cells): cold ${runs.map((v) => v.toFixed(1)).join(' / ')} ms (best ${cold.toFixed(1)}, median ${median.toFixed(1)}), after a 1.2 m step ${steps.map((v) => v.toFixed(2)).join(' / ')} ms (best ${warm.toFixed(2)})`);
+    // Best of nine cold rebuilds and best of five step rebuilds: the machine may be shared with other
+    // runs (a parallel vitest pool), and a single busy slice must not fail it; a genuinely slow
+    // rebuild is slow in every run and still fails. The step rebuild is far cheaper.
     expect(cold).toBeLessThan(25);
     expect(warm).toBeLessThan(25);
   });

@@ -7,11 +7,10 @@
  *    from the homes list), so the ghost previews exactly what the server will accept.
  *  - <HomeHelpersSection/>: the Home panel section — invite someone standing near you, your helpers
  *    (Remove), the homes you help with (Stop helping) and invitations (Accept / Decline).
- *  - The invite toast: Accept / Decline on any screen (its own small root, above the HUD).
+ *  - The invite toast: Accept / Decline on any screen (first in the HUD's toast stack at the top, clear of the touch controls).
  * The server decides everything; nothing here grants anything.
  */
 import { useEffect, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { create } from 'zustand';
 import { C2S, CONFIG, S2C, type HelperHome, type HomeHelperPayload, type HomeHelperResultPayload, type HomeHelpersPayload } from '@elsewhere/shared';
 import { useHomesStore } from '../../build/homes.js';
@@ -194,8 +193,12 @@ export function HomeHelpersSection({ hasHome }: { hasHome: boolean }) {
 
 const rowStyle = { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } as const;
 
-/** The invite toast: the newest invitation not dismissed, with Accept / Decline. */
-function InviteToast() {
+/**
+ * The invite toast: the newest invitation not dismissed, with Accept / Decline. Rendered first in the
+ * HUD's toast stack (client/src/ui/Hud.tsx `Toasts`), at the top of the screen, clear of the touch
+ * joystick and action button at the bottom.
+ */
+export function InviteToast() {
   const invites = useHelpersStore((s) => s.invites);
   const dismissed = useHelpersStore((s) => s.dismissed);
   const pending = useHelpersStore((s) => s.pending > 0);
@@ -239,18 +242,6 @@ function InviteToast() {
   );
 }
 
-let toastRoot: Root | null = null;
-function mountInviteToast(): void {
-  if (toastRoot || typeof document === 'undefined') return;
-  const el = document.createElement('div');
-  el.className = 'helper-invite-host';
-  el.setAttribute('data-testid', 'helper-invite-host');
-  Object.assign(el.style, { position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: 'calc(env(safe-area-inset-bottom, 0px) + 132px)', width: 'min(460px, calc(100vw - 32px))', zIndex: '60', pointerEvents: 'none', display: 'flex', justifyContent: 'center' });
-  document.body.appendChild(el);
-  toastRoot = createRoot(el);
-  toastRoot.render(<InviteToast />);
-}
-
 const stats = { states: 0, results: { ok: 0, refused: 0 } };
 
 /** Net handlers + debug section (called from build/sync.ts installBuildSync). Returns an uninstall. */
@@ -263,7 +254,6 @@ export function installHomeHelpers(): () => void {
       stats.states++;
       const st = useHelpersStore.getState();
       st.set({ helpers: s.helpers, helping: s.helping, invites: s.invites, max: s.max, synced: true, dismissed: st.dismissed.filter((id) => s.invites.some((i) => i.ownerId === id)) });
-      if (s.invites.length) mountInviteToast();
     }),
     net.on(S2C.homeHelperResult, (r) => {
       if (r.ok) stats.results.ok++;

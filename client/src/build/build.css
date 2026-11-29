@@ -335,6 +335,26 @@
 @media (min-width: 721px) {
   .build-dock:not(.is-touch) .build-actions .build-act:not(.build-act--quiet) { width: 48px; }
 }
+/* (Cycle 5 QA: and one row for EVERY piece and mode, e.g. a four-swatch wall in Room mode with Floors —
+   the 780 px dock holds 754 px of bar. Tighter gaps and controls on the mouse dock only; heights are
+   unchanged, so the default piece's dock keeps its rect. Measured per piece and mode in e2e:phone
+   check 10.) */
+@media (min-width: 721px) {
+  .build-dock:not(.is-touch) .build-bar { gap: 5px; }
+  .build-dock:not(.is-touch) .build-swatches { gap: 5px; padding-left: 2px; }
+  .build-dock:not(.is-touch) .build-swatch { width: 24px; height: 24px; }
+  .build-dock:not(.is-touch) .build-actions { gap: 2px; }
+  .build-dock:not(.is-touch) .build-actions .build-act:not(.build-act--quiet) { width: 44px; }
+  .build-dock:not(.is-touch) .build-act--quiet { width: 32px; }
+  .build-dock:not(.is-touch) .build-done { padding: 0 12px; margin-left: 2px; }
+  .build-dock:not(.is-touch) .build-storey__btn { width: 26px; }
+  .build-dock:not(.is-touch) .build-storey__label { min-width: 56px; padding: 0 4px; }
+  .build-dock:not(.is-touch) .build-dragmode .build-seg__btn { padding: 0 4px; font-size: 11.5px; }
+  .build-dock:not(.is-touch) .build-sign { flex: 1 1 96px; min-width: 96px; }
+  /* Floors inside the drag pill (DragModeToggle inline): no pill of its own, a hairline before it. */
+  .build-dock:not(.is-touch) .build-dragmode .build-roomfloors { height: 28px; margin-left: 2px; padding: 0 7px 0 6px; gap: 4px; font-size: 11.5px; background: transparent; box-shadow: inset 1px 0 0 var(--fill-2); border-radius: 0 999px 999px 0; }
+  .build-dock:not(.is-touch) .build-dragmode .build-roomfloors:has(input:checked) { background: rgba(235, 187, 118, 0.14); }
+}
 .build-dragmode .build-seg__btn.is-on { background: rgba(235, 187, 118, 0.16); }
 .build-dragmode[data-applies='no'] .build-seg__btn.is-on:not([data-testid='build-drag-single']) { color: var(--text-3); box-shadow: inset 0 0 0 1px var(--fill-2); }
 .is-touch .build-dragmode .build-seg__btn { height: 36px; padding: 0 14px; }

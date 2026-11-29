@@ -217,6 +217,47 @@ describe('1. placement', () => {
   });
 });
 
+describe('1b. joined L roofs (cycle 05 LR) and helper work (merged in cycle 5 QA)', () => {
+  // An L house: bounding box x −26..−18, z 16..22, the notch in the +X+Z corner (4 x 2 m).
+  const LWALLS: (Omit<PlaceRequest, 'variant'> & { kind: PieceKind })[] = [
+    ...[-25, -23, -21, -19].map((x, i) => ({ kind: (i === 0 ? 'doorway' : 'wall') as PieceKind, x, z: 16, rot: 0, level: 0 })),
+    ...[17, 19].map((z) => ({ kind: 'wall' as PieceKind, x: -18, z, rot: 1, level: 0 })),
+    ...[-21, -19].map((x) => ({ kind: 'wall' as PieceKind, x, z: 20, rot: 0, level: 0 })),
+    { kind: 'wall' as PieceKind, x: -22, z: 21, rot: 1, level: 0 },
+    ...[-25, -23].map((x) => ({ kind: 'wall' as PieceKind, x, z: 22, rot: 0, level: 0 })),
+    ...[17, 19, 21].map((z) => ({ kind: 'wall' as PieceKind, x: -26, z, rot: 1, level: 0 })),
+  ];
+  const LROOM: Rect = { minX: -26, maxX: -18, minZ: 16, maxZ: 22 };
+  const lRoof = (level: number) => ({ kind: 'house_roof' as PieceKind, x: -22, z: 19, rot: 0, level, params: { w: 8, d: 6, style: 'gable', pitch: 1, outline: [0, 4, 2] } });
+  const ownerL = (ix: Ix) => LWALLS.map((w) => put(ix, OWNER, w));
+
+  it('the owner’s L roof on the owner’s own walls goes on as one L piece; a helper’s L roof is refused with the helper reason', () => {
+    const ix: Ix = new PieceIndex();
+    ownerL(ix);
+    expect(attempt(ix, HELPER, lRoof(1), home(LROOM))).toMatchObject({ ok: false, label: HELPER_REFUSAL_TEXT.helper_roof });
+    const r = attempt(ix, OWNER, lRoof(1));
+    expect(r).toMatchObject({ ok: true, kind: 'house_roof', level: 1 });
+    expect(r.ok && r.params).toContain('"l":[0,4,2]');
+  });
+
+  it('an L roof resting on helper-built walls is refused with HP’s words (whole storey, and one helper wall in an owner storey)', () => {
+    const ix: Ix = new PieceIndex();
+    const base = ownerL(ix);
+    const storey = base.map((w) => put(ix, HELPER, { kind: 'wall', x: w.x, z: w.z, rot: w.rot, level: 1 }, home(LROOM)));
+    expect(storey.every((p) => p.hostId === OWNER)).toBe(true);
+    expect(attempt(ix, OWNER, lRoof(2))).toEqual({ ok: false, reason: 'not_your_support', label: OWNER_ROOF_ON_HELPER_TEXT });
+    // Mixed: the owner's own upper storey but one wall a helper added.
+    const mixed: Ix = new PieceIndex();
+    const base2 = ownerL(mixed);
+    base2.forEach((w, i) => put(mixed, i === 3 ? HELPER : OWNER, { kind: 'wall', x: w.x, z: w.z, rot: w.rot, level: 1 }, i === 3 ? home(LROOM) : undefined));
+    expect(attempt(mixed, OWNER, lRoof(2))).toEqual({ ok: false, reason: 'not_your_support', label: OWNER_ROOF_ON_HELPER_TEXT });
+    // Without the helper wall the same L roof goes on.
+    const own: Ix = new PieceIndex();
+    ownerL(own).forEach((w) => put(own, OWNER, { kind: 'wall', x: w.x, z: w.z, rot: w.rot, level: 1 }));
+    expect(attempt(own, OWNER, lRoof(2))).toMatchObject({ ok: true, level: 2 });
+  });
+});
+
 describe('2. removal', () => {
   it('the owner removing a supporting wall takes the helper’s pieces with it — also after the home is cleared and after uninvite', () => {
     for (const after of ['home', 'cleared', 'uninvited'] as const) {

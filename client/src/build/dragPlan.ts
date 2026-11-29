@@ -254,7 +254,7 @@ export function dragCountLabel(kind: PieceKind, n: number): string {
 // ---------------------------------------------------------------------------
 
 /** The status text of a room that does not fit one drag (the plan is then empty). */
-export const ROOM_TOO_BIG = 'Too big for one drag — 5 x 4 at most with floors';
+export const ROOM_TOO_BIG = 'Too big for one drag — 6 x 4 m at most with floors';
 
 /** Wall kinds that drag a room, and the opening each gets (a fence pen gets a gate). */
 const ROOM_DOOR: Partial<Record<PieceKind, PieceKind>> = { wall: 'doorway', wall_window: 'doorway', fence: 'gate' };

@@ -323,9 +323,10 @@ describe('AC2: the meadow takes nothing over', () => {
   // (fire ring stones + posts, window boxes on the Town Hall front, lanterns on the Mossy Bridge) and the
   // water props in Life.tsx (the moored rowboat, the three buoys; the dock itself is DECKS).
   const PROJECT_POINTS: Vec2[] = [
-    { x: -0.8, z: 44.8 },
-    { x: -1.72, z: 43.88 },
-    { x: -0.46, z: 43.54 },
+    // the fire ring as moved by cycle 05 FP (shore sand east of the dock, by the east shore bench)
+    { x: 19.1, z: 47.35 },
+    { x: 20.59, z: 47.55 },
+    { x: 17.99, z: 47.81 },
     ...DECKS.filter((d) => d.id === 'deck_mossy_bridge').map((d) => d.center),
     ...BUILDINGS.filter((b) => b.id === 'town_hall').map((b) => b.position),
   ];
