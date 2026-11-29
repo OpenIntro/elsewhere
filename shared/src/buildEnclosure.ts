@@ -9,7 +9,8 @@
  *      the point (house roofs, legacy roof tiles, upper floor tiles), grown
  *      across overlapping covers and across touching ones that no wall
  *      separates (so an L house with two roofs is one room, but two huts that
- *      share a wall stay two), or
+ *      share a wall stay two). A cover counts by `footprintPartsOf`: an L roof
+ *      is its two wings, so the empty notch beside it is not under it; or
  *  (b) "walled": with nothing over the point, the rectangle of walls around it
  *      (rays to the nearest wall line on each side, ≥ 3 sides at least 70%
  *      walled; walls of any owner — stricter than, and independent of, the
@@ -17,7 +18,7 @@
  * Either way at most 12 × 12 m (the largest house roof).
  */
 import { CONFIG } from './config.js';
-import { PIECES, WALL_KINDS, footprintOf, type PieceIndex, type PieceKind, type PieceLike, type Rect } from './building.js';
+import { PIECES, WALL_KINDS, footprintOf, footprintPartsOf, type PieceIndex, type PieceKind, type PieceLike, type Rect } from './building.js';
 import type { Vec2 } from './math.js';
 
 /** Largest room (metres, each side) — the house-roof maximum span. */
@@ -150,35 +151,42 @@ function overlapping(a: Rect, b: Rect, m = 0.05): boolean {
 
 /** (a) The roofed room over p: covers containing p, grown across overlaps and unwalled shared edges. */
 function roofedRoom<P extends PieceLike>(index: PieceIndex<P>, p: Vec2, storey: number): Rect[] | null {
-  const seeds = index.query({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z }, 0.01).filter((q) => isCover(q, storey) && within(footprintOf(q), p));
+  // Each cover is the rectangles it really covers (one, or an L roof's two wings — always together: one roof, one room).
+  const seeds = index.query({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z }, 0.01).filter((q) => isCover(q, storey) && inParts(footprintPartsOf(q), p));
   if (!seeds.length) return null;
-  const parts = new Map<string, Rect>();
+  const parts = new Map<string, Rect[]>();
+  const all = () => [...parts.values()].flat();
   const queue: P[] = [];
   for (const s of seeds) {
-    const f = footprintOf(s);
-    if (!spanOk2(bbox([...parts.values(), f]))) continue;
+    const f = footprintPartsOf(s);
+    if (!spanOk2(bbox([...all(), ...f]))) continue;
     parts.set(s.id, f);
     queue.push(s);
   }
   if (!parts.size) return null;
   while (queue.length && parts.size < 64) {
     const q = queue.pop()!;
-    const fq = parts.get(q.id)!;
-    for (const n of index.query(fq, 0.1)) {
+    const fqs = parts.get(q.id)!;
+    for (const n of index.query(bbox(fqs), 0.1)) {
       if (parts.has(n.id) || !isCover(n, storey)) continue;
-      const fn = footprintOf(n);
-      let joins = overlapping(fq, fn);
-      if (!joins) {
-        const e = sharedEdge(fq, fn);
-        // Touching covers join unless a wall of this storey separates them (two huts sharing a wall).
-        if (e) joins = lineCover(index, e.horizontal, e.line, e.lo, e.hi, storey, (k) => BOUNDING.has(k)) < 0.5;
-      }
-      if (!joins || !spanOk2(bbox([...parts.values(), fn]))) continue;
-      parts.set(n.id, fn);
+      const fns = footprintPartsOf(n);
+      let joins = false;
+      for (const fq of fqs)
+        for (const fn of fns) {
+          if (joins) break;
+          joins = overlapping(fq, fn);
+          if (!joins) {
+            const e = sharedEdge(fq, fn);
+            // Touching covers join unless a wall of this storey separates them (two huts sharing a wall).
+            if (e) joins = lineCover(index, e.horizontal, e.line, e.lo, e.hi, storey, (k) => BOUNDING.has(k)) < 0.5;
+          }
+        }
+      if (!joins || !spanOk2(bbox([...all(), ...fns]))) continue;
+      parts.set(n.id, fns);
       queue.push(n);
     }
   }
-  return [...parts.values()];
+  return all();
 }
 /** Size cap only (covers smaller than the minimum span, like one roof tile, are fine). */
 const spanOk2 = (r: Rect) => r.maxX - r.minX <= ENCLOSURE_MAX_SPAN + 1e-6 && r.maxZ - r.minZ <= ENCLOSURE_MAX_SPAN + 1e-6;
@@ -275,13 +283,15 @@ export function enclosureAt<P extends PieceLike>(index: PieceIndex<P>, p: P3): E
     if (q.level > storey) {
       // Above this storey: inside the room when its anchor (a mount's wall centre) is within the outline,
       // or most of its footprint is.
-      const f = footprintOf(q);
+      // (An L roof by its wings: its first wing's centre, and the area it really covers.)
+      const fs = footprintPartsOf(q);
+      const f = fs[0]!;
       const anchor = PIECES[q.kind].mount ? { x: q.x, z: q.z } : { x: (f.minX + f.maxX) / 2, z: (f.minZ + f.maxZ) / 2 };
       let inside = inParts(parts, anchor, 0.3);
       if (!inside) {
-        const area = Math.max(1e-6, (f.maxX - f.minX) * (f.maxZ - f.minZ));
+        const area = Math.max(1e-6, fs.reduce((a, g) => a + (g.maxX - g.minX) * (g.maxZ - g.minZ), 0));
         let shared = 0;
-        for (const r of parts) shared += Math.max(0, Math.min(f.maxX, r.maxX) - Math.max(f.minX, r.minX)) * Math.max(0, Math.min(f.maxZ, r.maxZ) - Math.max(f.minZ, r.minZ));
+        for (const g of fs) for (const r of parts) shared += Math.max(0, Math.min(g.maxX, r.maxX) - Math.max(g.minX, r.minX)) * Math.max(0, Math.min(g.maxZ, r.maxZ) - Math.max(g.minZ, r.minZ));
         inside = shared / area >= 0.5;
       }
       if (inside) above.push(q.id);

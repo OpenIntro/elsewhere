@@ -28,7 +28,10 @@
  *  13. every deliberately invalid case shows its specific reason in the build
  *      status (two sides only, half walls, someone else's walls, too far) and
  *      clicking places nothing
- *  14. zero console / page errors in both clients
+ *  14. an L-shaped house (6x6 with a 2x2 notch, propped on a slope) roofed in
+ *      ONE click with ONE roof piece (the joined L roof, cycle 05); the other
+ *      client sees that one piece with the same params
+ *  15. zero console / page errors in both clients
  *
  * Env: ROOFS_PORT (default 2674), ROOFS_DATA_DIR, ROOFS_SHOTS (screenshot dir), ROOFS_VERBOSE=1.
  */
@@ -39,6 +42,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, buildState, choosePiece, closeBuild, hopToward, onCanvas, openBuild, press, query, sleep, snap, waitSnap, zoomOut } from './lib/browser.mjs';
+import { footprintOf, groundRange } from '@elsewhere/shared';
 import { builderClient } from './lib/seed.mjs';
 import { ROOF_HOUSES, ROOF_REFUSALS, rectWalls } from './lib/roofPlans.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
@@ -57,6 +61,29 @@ const STOREY = 2.6;
 const log = (...a) => console.log('[roofs]', ...a);
 /** A 4x4 house of A's for the hip roof check (an open site beside build-screenshots2's hip cottage). */
 const HIP_HOUSE = { id: 'hip', box: { x0: -6, z0: 17, x1: -2, z1: 21 }, build: (b) => rectWalls(b, { kindAt: (s, i) => (s === 's' && i === 0 ? 'doorway' : 'wall') }), by: 'A' };
+/**
+ * An L house of A's (cycle 05 L roofs): bounding box x -39..-33, z -7..-1, the notch x -35..-33, z -3..-1 (south-east),
+ * a doorway in the north wall; on sloping ground (about 0.8 m of rise), so it stands propped on its foundation. Walls
+ * are staged from the highest ground down, so the whole house takes one level (built from the low side, a wall on
+ * higher ground stands on its own ground — the slope rule, not the roof's).
+ */
+const L_HOUSE = {
+  id: 'ell',
+  box: { x0: -39, z0: -7, x1: -33, z1: -1 },
+  outline: [0, 2, 2],
+  build: (b) =>
+    [
+      ...[1, 3, 5].map((x) => ({ kind: x === 1 ? 'doorway' : 'wall', x: b.x0 + x, z: b.z0, rot: 0 })),
+      ...[1, 3].map((z) => ({ kind: 'wall', x: b.x1, z: b.z0 + z, rot: 1 })),
+      { kind: 'wall', x: b.x0 + 5, z: b.z0 + 4, rot: 0 },
+      { kind: 'wall', x: b.x0 + 4, z: b.z0 + 5, rot: 1 },
+      ...[1, 3].map((x) => ({ kind: 'wall_window', x: b.x0 + x, z: b.z1, rot: 0 })),
+      ...[1, 3, 5].map((z) => ({ kind: 'wall', x: b.x0, z: b.z0 + z, rot: 1 })),
+    ]
+      .map((w) => ({ ...w, level: 0, variant: 'cream', owner: 'A' }))
+      .sort((p, q) => groundRange(footprintOf(q)).max - groundRange(footprintOf(p)).max),
+  by: 'A',
+};
 const vlog = (...a) => VERBOSE && log(...a);
 
 // --- checks -------------------------------------------------------------------
@@ -224,7 +251,7 @@ try {
   const stagers = { A: await builderClient(BASE, { token: tokens.A }), B: await builderClient(BASE, { token: tokens.B }) };
   let staged = 0;
   const stageRefused = [];
-  for (const h of [...ROOF_HOUSES, ...ROOF_REFUSALS, HIP_HOUSE])
+  for (const h of [...ROOF_HOUSES, ...ROOF_REFUSALS, HIP_HOUSE, L_HOUSE])
     for (const w of h.build(h.box)) {
       const c = stagers[w.owner];
       let r = await c.place(w);
@@ -378,6 +405,39 @@ try {
     }
     await closeBuild(a);
     return out.join('; ');
+  });
+
+  await check(`${n++}. an L-shaped house (propped on a slope): ONE roof piece in one click, the joined L roof; the other client sees it`, async () => {
+    const h = L_HOUSE;
+    const c = centre(h);
+    await leaveBuild(a).catch(() => undefined);
+    await hopToward(a, { x: c.x - 1, z: h.box.z1 + 2.4 }, 1.3, 240_000);
+    await turnCameraTo(a, 0);
+    await enterBuild(a);
+    await choosePiece(a, 'house_roof', { category: 'roof' });
+    const expect = { x: c.x, z: c.z, level: 1 };
+    const aimed = await aimRoof(a, h, expect);
+    const gp = aimed.ghost.params ? JSON.parse(aimed.ghost.params) : null;
+    assert(gp && JSON.stringify(gp.l) === JSON.stringify(h.outline), `the ghost is not the L roof: ${aimed.ghost.params}`);
+    const roofsIn = (st) => st.pieces.filter((p) => p.kind === 'house_roof' && p.x >= h.box.x0 && p.x <= h.box.x1 && p.z >= h.box.z0 && p.z <= h.box.z1);
+    const s0 = await snap(a);
+    assert(roofsIn(s0.build).length === 0, 'already roofed');
+    await a.mouse.click(aimed.screen.x, aimed.screen.y);
+    const s1 = await waitSnap(a, (q) => q.build.stats.results.ok + q.build.stats.results.refused > s0.build.stats.results.ok + s0.build.stats.results.refused, 'server answer', 20_000);
+    assert(s1.build.stats.results.ok === s0.build.stats.results.ok + 1, `not placed: ${JSON.stringify(s1.build.refusal)}`);
+    const mine = roofsIn(s1.build);
+    assert(mine.length === 1, `${mine.length} roof pieces over the L`);
+    const roof = mine[0];
+    const params = JSON.parse(roof.params);
+    assert(params.w === 6 && params.d === 6 && JSON.stringify(params.l) === JSON.stringify(h.outline) && roof.rot === 0, `roof ${roof.params} rot ${roof.rot}`);
+    const walls = await wallsOf(a, h);
+    assert(new Set(walls.map((w) => w.y)).size === 1 && Math.abs(roof.y - walls[0].y - STOREY) < 0.011, `roof y ${roof.y} on walls at ${[...new Set(walls.map((w) => w.y))].join(',')}`);
+    const seen = await waitSnap(b, (q) => q.build.pieces.some((p) => p.id === roof.id), 'B sees the L roof', 20_000);
+    const onB = roofsIn(seen.build);
+    assert(onB.length === 1 && onB[0].params === roof.params && onB[0].rot === roof.rot && onB[0].y === roof.y, `B has ${JSON.stringify(onB)} vs A ${JSON.stringify(roof)}`);
+    await leaveBuild(a);
+    await shot(a, 'roof-ell');
+    return `${roof.params} at (${roof.x}, ${roof.z}) storey ${roof.level} y ${roof.y} (walls propped at y ${walls[0].y}); aimed at ${aimed.point.label}; B sees the one piece`;
   });
 
   await check(`${n++}. zero console / page errors in both clients`, async () => {
