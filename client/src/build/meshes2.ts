@@ -8,9 +8,9 @@
  * budget: small parts are plain boxes, spheres are low-segment.
  */
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, Matrix4, Quaternion, Vector3 } from 'three';
-import { CONFIG, PIECES, ROOF_OVERHANG, WALL_HALF, parseRoofParams, roofRise, type PieceKind, type RoofParams } from '@elsewhere/shared';
+import { CONFIG, PIECES, ROOF_OVERHANG, ROOF_PITCH_SLOPE, WALL_HALF, parseRoofParams, roofOutlineRects, roofRise, type PieceKind, type Rect, type RoofOutline, type RoofParams } from '@elsewhere/shared';
 import { gableEnds, roof } from '../world/arch/kit.js';
-import { GeoBuilder, T, box, cone, cyl, rbox, sphere as sphereHi, type AddOpts, type ColorLike } from '../world/geom.js';
+import { GeoBuilder, T, box, cone, cyl, gableWall, rbox, sphere as sphereHi, type AddOpts, type ColorLike } from '../world/geom.js';
 
 type C = Readonly<Record<string, string>>;
 const FLAT: AddOpts = { ao: false, jitter: 0.03 };
@@ -46,6 +46,8 @@ function glow(B: GeoBuilder, w: number, h: number, d: number, x: number, y: numb
 
 export function houseRoof(B: GeoBuilder, c: C, params: string | undefined): void {
   const r = parseRoofParams(params) ?? { w: 4, d: 4, style: 'gable' as const, pitch: 1 as const, overhang: ROOF_OVERHANG };
+  // One roof over an L-shaped house (params with an outline); every rectangle roof as before.
+  if (r.outline) return lRoof(B, c, r as RoofParams & { outline: RoofOutline });
   const rise = roofRise(r);
   const color = c.main!;
   // Wall plate / fascia band over the wall tops so the eaves meet the walls cleanly.
@@ -292,6 +294,560 @@ function hipRoof(B: GeoBuilder, r: RoofParams, color: ColorLike): void {
   // A small finial at each ridge end (one at the peak of a square roof).
   const ends: [number, number][] = ridge > 0.01 ? [[f.rl, f.rd], [-f.rl, -f.rd]] : [[0, 0]];
   for (const [ex, ez] of ends) B.add('solid', sphereHi(0.14, 8, 6), shade(cap, 0.95), T(ex, top + 0.08, ez), NO_AO);
+}
+
+// --- L roofs (cycle 05 LR) -------------------------------------------------------------
+//
+// One roof over an L: two wings (shared `roofOutlineRects`), each a gable or
+// hip roof over its own eave rectangle (the wing's walls + the overhang on
+// every side), at ONE slope. The roof is the upper envelope of the wings'
+// height fields: where both wings stand, the higher wins, so the slopes that
+// run towards the inner corner meet in a valley. Gable: the wider wing (A on
+// a tie) runs its full length with a gable at each end, the other wing runs
+// from its far gable to the main ridge (beyond that it would only lie under
+// the main roof). Hip: both wings whole (the max of two hip fields is the
+// straight skeleton of the L).
+//
+// Every facet is planar (no bow, unlike the rectangle roofs' 0.1 m), so the
+// envelope is cut exactly: each facet's plan polygon minus the convex region
+// where the other wing is higher, in convex pieces; every vertex lying on
+// another piece's edge is inserted into that edge (no T-junctions) and every
+// piece is fanned from its centroid. So neighbouring facets share their edges
+// exactly — no gaps, and no two triangles over the same ground (no
+// z-fighting). Eave datum and slope as the rectangle roof of the wider wing.
+
+/**
+ * Gable L: the surface is lifted by this much over the rectangle gable's nominal line (the slope carried
+ * through the wall tops) so the walls' outer faces (0.12 m out) stay under the tiles — the rectangle gable's
+ * thick bevelled slab covers them the same way (its top runs ~0.07 m above that line).
+ */
+export function lGableLift(slope: number): number {
+  return 0.12 * slope + 0.03;
+}
+
+/** y = a·x + b·z + c (local frame). */
+interface Plane {
+  a: number;
+  b: number;
+  c: number;
+}
+type P2 = { x: number; z: number };
+/** A half-plane L(p) = a·x + b·z + c ≥ 0. */
+type Half = Plane;
+interface LFacet {
+  wing: number;
+  plane: Plane;
+  /** Convex plan polygon (before the other wing is taken out). */
+  poly: P2[];
+  /** Downslope direction (axis-aligned unit) and the run from the eave to the top of this facet. */
+  down: P2;
+  /** Coordinate of the eave line along `down` (dist from eave = down·(eave) − down·p … see facetDist). */
+  eave: number;
+  run: number;
+}
+interface LWing {
+  /** Eave rectangle (local frame). */
+  rect: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** Extra domain limit (the minor gable wing stops at the main ridge). */
+  clip: Half | null;
+  ridgeAlongX: boolean;
+  facets: LFacet[];
+}
+export interface LRoofFrame {
+  style: 'gable' | 'hip';
+  /** Common slope dy/dx of every facet, eave height (local y at the eave line) and overhang. */
+  slope: number;
+  eaveY: number;
+  overhang: number;
+  wings: LWing[];
+  /** Gable ends (gable style): wall-line position, the wing's span across, its ridge height above the wall tops, its face normal. */
+  gables: { at: P2; span: number; rise: number; normal: P2 }[];
+  /** Local rectangles (wall centre lines). */
+  rects: ReturnType<typeof roofOutlineRects>;
+}
+const evalPlane = (p: Plane, x: number, z: number) => p.a * x + p.b * z + p.c;
+
+/** The L roof's wings, facets and slope (local frame). Exported for tests. */
+export function lRoofFrame(r: RoofParams & { outline: RoofOutline }): LRoofFrame {
+  const rects = roofOutlineRects(r);
+  const o = r.overhang;
+  const spanA = rects.a.maxZ - rects.a.minZ; // across wing A (ridge along X)
+  const spanB = rects.b.maxX - rects.b.minX; // across wing B (ridge along Z)
+  const wide = Math.max(spanA, spanB);
+  const rise = roofRise(r);
+  const hip = r.style === 'hip';
+  // Gable: the rectangle gable's pitch (rise over the half span, eaves dropping below the wall tops); hip: the
+  // rectangle hip's (eaves at HIP_EAVE_Y, the ridge roofRise above them over the wider wing's half span + eaves).
+  const slope = hip ? rise / (wide / 2 + o) : ROOF_PITCH_SLOPE[r.pitch];
+  const eaveY = hip ? HIP_EAVE_Y : -slope * o + lGableLift(slope);
+  const grow = (q: Rect) => ({ minX: q.minX - o, maxX: q.maxX + o, minZ: q.minZ - o, maxZ: q.maxZ + o });
+  const ea = grow(rects.a);
+  const eb = grow(rects.b);
+  // Facet from its eave: down (outward), the eave line coordinate along down, plane y = eaveY + slope·(eave − down·p).
+  const facet = (wing: number, down: P2, eave: number, run: number, poly: P2[]): LFacet => ({
+    wing,
+    down,
+    eave,
+    run,
+    poly,
+    plane: { a: -slope * down.x, b: -slope * down.z, c: eaveY + slope * eave },
+  });
+  const wingFacets = (wing: number, e: { minX: number; maxX: number; minZ: number; maxZ: number }, ridgeAlongX: boolean): LFacet[] => {
+    const cx = (e.minX + e.maxX) / 2;
+    const cz = (e.minZ + e.maxZ) / 2;
+    const hw = (e.maxX - e.minX) / 2;
+    const hd = (e.maxZ - e.minZ) / 2;
+    if (!hip) {
+      return ridgeAlongX
+        ? [
+            facet(wing, { x: 0, z: -1 }, -e.minZ, hd, [{ x: e.minX, z: e.minZ }, { x: e.maxX, z: e.minZ }, { x: e.maxX, z: cz }, { x: e.minX, z: cz }]),
+            facet(wing, { x: 0, z: 1 }, e.maxZ, hd, [{ x: e.minX, z: cz }, { x: e.maxX, z: cz }, { x: e.maxX, z: e.maxZ }, { x: e.minX, z: e.maxZ }]),
+          ]
+        : [
+            facet(wing, { x: -1, z: 0 }, -e.minX, hw, [{ x: e.minX, z: e.minZ }, { x: cx, z: e.minZ }, { x: cx, z: e.maxZ }, { x: e.minX, z: e.maxZ }]),
+            facet(wing, { x: 1, z: 0 }, e.maxX, hw, [{ x: cx, z: e.minZ }, { x: e.maxX, z: e.minZ }, { x: e.maxX, z: e.maxZ }, { x: cx, z: e.maxZ }]),
+          ];
+    }
+    const run = Math.min(hw, hd);
+    const rl = hw - run;
+    const rd = hd - run;
+    const R0 = { x: cx - rl, z: cz - rd };
+    const R1 = { x: cx + rl, z: cz + rd };
+    const poly = (pts: P2[]) => pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1]!.x, p.z - pts[i - 1]!.z) > 1e-9).filter((p, i, a) => i < a.length - 1 || Math.hypot(p.x - a[0]!.x, p.z - a[0]!.z) > 1e-9);
+    return [
+      facet(wing, { x: 0, z: 1 }, e.maxZ, run, poly([{ x: e.minX, z: e.maxZ }, { x: R0.x, z: R1.z }, { x: R1.x, z: R1.z }, { x: e.maxX, z: e.maxZ }])),
+      facet(wing, { x: 0, z: -1 }, -e.minZ, run, poly([{ x: e.maxX, z: e.minZ }, { x: R1.x, z: R0.z }, { x: R0.x, z: R0.z }, { x: e.minX, z: e.minZ }])),
+      facet(wing, { x: 1, z: 0 }, e.maxX, run, poly([{ x: e.maxX, z: e.maxZ }, { x: R1.x, z: R1.z }, { x: R1.x, z: R0.z }, { x: e.maxX, z: e.minZ }])),
+      facet(wing, { x: -1, z: 0 }, -e.minX, run, poly([{ x: e.minX, z: e.minZ }, { x: R0.x, z: R0.z }, { x: R0.x, z: R1.z }, { x: e.minX, z: e.maxZ }])),
+    ];
+  };
+  const wings: LWing[] = [
+    { rect: ea, clip: null, ridgeAlongX: true, facets: wingFacets(0, ea, true) },
+    { rect: eb, clip: null, ridgeAlongX: false, facets: wingFacets(1, eb, false) },
+  ];
+  const gables: LRoofFrame['gables'] = [];
+  if (!hip) {
+    // The notch's side of the bounding box: wing B lies beyond A towards it (z), A beyond B (x).
+    const notchZ = rects.notch.minZ > rects.a.minZ ? 1 : -1;
+    const notchX = rects.notch.minX > rects.b.minX ? 1 : -1;
+    const main = spanB > spanA ? 1 : 0;
+    const zcA = (ea.minZ + ea.maxZ) / 2;
+    const xcB = (eb.minX + eb.maxX) / 2;
+    const riseA = (spanA / 2) * slope;
+    const riseB = (spanB / 2) * slope;
+    if (main === 0) {
+      // B stops at A's ridge (keeps the side towards the notch: notchZ·(z − zcA) ≥ 0).
+      wings[1]!.clip = { a: 0, b: notchZ, c: -notchZ * zcA };
+      for (const sx of [-1, 1]) gables.push({ at: { x: (sx * r.w) / 2, z: (rects.a.minZ + rects.a.maxZ) / 2 }, span: spanA, rise: riseA, normal: { x: sx, z: 0 } });
+      gables.push({ at: { x: (rects.b.minX + rects.b.maxX) / 2, z: (notchZ * r.d) / 2 }, span: spanB, rise: riseB, normal: { x: 0, z: notchZ } });
+    } else {
+      wings[0]!.clip = { a: notchX, b: 0, c: -notchX * xcB };
+      for (const sz of [-1, 1]) gables.push({ at: { x: (rects.b.minX + rects.b.maxX) / 2, z: (sz * r.d) / 2 }, span: spanB, rise: riseB, normal: { x: 0, z: sz } });
+      gables.push({ at: { x: (notchX * r.w) / 2, z: (rects.a.minZ + rects.a.maxZ) / 2 }, span: spanA, rise: riseA, normal: { x: notchX, z: 0 } });
+    }
+    for (const w of wings) if (w.clip) for (const f of w.facets) f.poly = clipPoly(f.poly, w.clip);
+  }
+  return { style: r.style, slope, eaveY, overhang: o, wings, gables, rects };
+}
+
+/** Sutherland–Hodgman: the part of a convex polygon where h ≥ 0. */
+function clipPoly(poly: readonly P2[], h: Half): P2[] {
+  const out: P2[] = [];
+  const E = 1e-9;
+  for (let i = 0; i < poly.length; i++) {
+    const u = poly[i]!;
+    const v = poly[(i + 1) % poly.length]!;
+    const lu = evalPlane(h, u.x, u.z);
+    const lv = evalPlane(h, v.x, v.z);
+    if (lu >= -E) out.push(u);
+    if ((lu > E && lv < -E) || (lu < -E && lv > E)) {
+      const t = lu / (lu - lv);
+      out.push({ x: u.x + (v.x - u.x) * t, z: u.z + (v.z - u.z) * t });
+    }
+  }
+  return out;
+}
+function polyArea(p: readonly P2[]): number {
+  let s = 0;
+  for (let i = 0; i < p.length; i++) {
+    const u = p[i]!;
+    const v = p[(i + 1) % p.length]!;
+    s += u.x * v.z - v.x * u.z;
+  }
+  return Math.abs(s) / 2;
+}
+const neg = (h: Half): Half => ({ a: -h.a, b: -h.b, c: -h.c });
+const rectHalves = (r: { minX: number; maxX: number; minZ: number; maxZ: number }): Half[] => [
+  { a: 1, b: 0, c: -r.minX },
+  { a: -1, b: 0, c: r.maxX },
+  { a: 0, b: 1, c: -r.minZ },
+  { a: 0, b: -1, c: r.maxZ },
+];
+/** Convex polygon minus a convex region (the intersection of half-planes): disjoint convex pieces. */
+function subtract(poly: P2[], region: readonly Half[]): P2[][] {
+  const out: P2[][] = [];
+  let rest = poly;
+  for (const h of region) {
+    if (rest.length < 3) break;
+    const outside = clipPoly(rest, neg(h));
+    if (outside.length >= 3 && polyArea(outside) > 1e-9) out.push(outside);
+    rest = clipPoly(rest, h);
+  }
+  return out;
+}
+
+export interface LPiece {
+  facet: LFacet;
+  poly: P2[];
+}
+/** The visible convex pieces of every facet (plan), snapped and with every T-junction vertex inserted. Exported for tests. */
+export function lRoofPieces(f: LRoofFrame): LPiece[] {
+  const pieces: LPiece[] = [];
+  for (const [i, wing] of f.wings.entries()) {
+    const other = f.wings[1 - i]!;
+    for (const fc of wing.facets) {
+      if (fc.poly.length < 3 || polyArea(fc.poly) < 1e-9) continue;
+      // Where the other wing stands higher than this facet: its domain ∩ every one of its planes ≥ this plane.
+      // A plane both wings share (an outer eave in line) belongs to the first wing only.
+      const region: Half[] = [...rectHalves(other.rect), ...(other.clip ? [other.clip] : [])];
+      let empty = false;
+      for (const g of other.facets) {
+        const h = { a: g.plane.a - fc.plane.a, b: g.plane.b - fc.plane.b, c: g.plane.c - fc.plane.c };
+        if (Math.abs(h.a) < 1e-9 && Math.abs(h.b) < 1e-9) {
+          if (Math.abs(h.c) < 1e-9 ? i < 1 - i : h.c < 0) empty = true;
+          continue;
+        }
+        region.push(h);
+      }
+      const visible = empty ? [fc.poly] : subtract(fc.poly, region);
+      for (const poly of visible) pieces.push({ facet: fc, poly });
+    }
+  }
+  // Snap to 0.1 mm so a corner computed from different facets is one vertex.
+  const sn = (v: number) => Math.round(v * 1e4) / 1e4;
+  for (const pc of pieces) {
+    const pts = pc.poly.map((p) => ({ x: sn(p.x), z: sn(p.z) }));
+    pc.poly = pts.filter((p, k) => {
+      const q = pts[(k + 1) % pts.length]!;
+      return Math.abs(p.x - q.x) > 1e-9 || Math.abs(p.z - q.z) > 1e-9;
+    });
+  }
+  // T-junctions: put every vertex lying on another piece's edge into that edge.
+  const verts = new Map<string, P2>();
+  for (const pc of pieces) for (const p of pc.poly) verts.set(`${p.x},${p.z}`, p);
+  const all = [...verts.values()];
+  for (const pc of pieces) {
+    const out: P2[] = [];
+    for (let k = 0; k < pc.poly.length; k++) {
+      const u = pc.poly[k]!;
+      const v = pc.poly[(k + 1) % pc.poly.length]!;
+      out.push(u);
+      const dx = v.x - u.x;
+      const dz = v.z - u.z;
+      const len2 = dx * dx + dz * dz;
+      const on: { t: number; p: P2 }[] = [];
+      for (const w of all) {
+        const t = ((w.x - u.x) * dx + (w.z - u.z) * dz) / len2;
+        if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+        const cross = Math.abs((w.x - u.x) * dz - (w.z - u.z) * dx) / Math.sqrt(len2);
+        if (cross < 2e-4) on.push({ t, p: w });
+      }
+      on.sort((p, q) => p.t - q.t);
+      for (const o of on) out.push(o.p);
+    }
+    pc.poly = out;
+  }
+  return pieces.filter((pc) => pc.poly.length >= 3 && polyArea(pc.poly) > 1e-8);
+}
+
+/** Height of the roof surface at a plan point (the higher wing; −Infinity outside both). */
+function lHeight(f: LRoofFrame, x: number, z: number): number {
+  let y = -Infinity;
+  const E = 1e-6;
+  for (const w of f.wings) {
+    const r = w.rect;
+    if (x < r.minX - E || x > r.maxX + E || z < r.minZ - E || z > r.maxZ + E) continue;
+    if (w.clip && evalPlane(w.clip, x, z) < -E) continue;
+    let h = Infinity;
+    for (const fc of w.facets) h = Math.min(h, evalPlane(fc.plane, x, z));
+    y = Math.max(y, h);
+  }
+  return y;
+}
+
+/** The L roof's surface as one non-indexed geometry (position, normal, uv). Exported for tests. */
+export function lRoofSurface(r: RoofParams & { outline: RoofOutline }, frame = lRoofFrame(r), pieces = lRoofPieces(frame)): BufferGeometry {
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  for (const pc of pieces) {
+    const pl = pc.facet.plane;
+    const k = 1 / Math.hypot(pl.a, 1, pl.b);
+    const n = [-pl.a * k, k, -pl.b * k];
+    let cx = 0;
+    let cz = 0;
+    for (const p of pc.poly) {
+      cx += p.x;
+      cz += p.z;
+    }
+    cx /= pc.poly.length;
+    cz /= pc.poly.length;
+    const c = [cx, evalPlane(pl, cx, cz), cz];
+    for (let i = 0; i < pc.poly.length; i++) {
+      const u = pc.poly[i]!;
+      const v = pc.poly[(i + 1) % pc.poly.length]!;
+      const a = [u.x, lHeight(frame, u.x, u.z), u.z];
+      const b = [v.x, lHeight(frame, v.x, v.z), v.z];
+      // Face up (counter-clockwise seen from above).
+      const up = (a[2]! - c[2]!) * (b[0]! - c[0]!) - (a[0]! - c[0]!) * (b[2]! - c[2]!);
+      if (up >= 0) pos.push(...c, ...a, ...b);
+      else pos.push(...c, ...b, ...a);
+      nrm.push(...n, ...n, ...n);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new BufferAttribute(new Float32Array(nrm), 3));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  return g;
+}
+
+/** Ridges, hips (convex) and valleys (concave) between neighbouring pieces, merged into straight runs. Exported for tests. */
+export function lRoofCreases(frame: LRoofFrame, pieces: readonly LPiece[]): { a: Vector3; b: Vector3; valley: boolean }[] {
+  const key = (p: P2) => `${p.x},${p.z}`;
+  const edges = new Map<string, { u: P2; v: P2; pieces: number[] }>();
+  pieces.forEach((pc, i) => {
+    for (let k = 0; k < pc.poly.length; k++) {
+      const u = pc.poly[k]!;
+      const v = pc.poly[(k + 1) % pc.poly.length]!;
+      const id = key(u) < key(v) ? `${key(u)}|${key(v)}` : `${key(v)}|${key(u)}`;
+      const e = edges.get(id) ?? { u, v, pieces: [] };
+      e.pieces.push(i);
+      edges.set(id, e);
+    }
+  });
+  const segs: { u: P2; v: P2; valley: boolean }[] = [];
+  for (const e of edges.values()) {
+    if (e.pieces.length !== 2) continue;
+    const p1 = pieces[e.pieces[0]!]!;
+    const p2 = pieces[e.pieces[1]!]!;
+    const a1 = p1.facet.plane;
+    const a2 = p2.facet.plane;
+    if (Math.abs(a1.a - a2.a) < 1e-9 && Math.abs(a1.b - a2.b) < 1e-9 && Math.abs(a1.c - a2.c) < 1e-9) continue;
+    let cx = 0;
+    let cz = 0;
+    for (const p of p1.poly) {
+      cx += p.x / p1.poly.length;
+      cz += p.z / p1.poly.length;
+    }
+    // Over piece 1, the other plane above it: they meet in a ridge (the lower one shows); below: a valley.
+    segs.push({ u: e.u, v: e.v, valley: evalPlane(a2, cx, cz) < evalPlane(a1, cx, cz) });
+  }
+  mergeRuns(segs);
+  return segs.map((s) => ({ a: new Vector3(s.u.x, lHeight(frame, s.u.x, s.u.z), s.u.z), b: new Vector3(s.v.x, lHeight(frame, s.v.x, s.v.z), s.v.z), valley: s.valley }));
+}
+
+/** Merge collinear plan segments of the same kind that share an end (in place). */
+function mergeRuns(segs: { u: P2; v: P2; valley: boolean }[]): void {
+  const key = (p: P2) => `${p.x},${p.z}`;
+  let merged = true;
+  while (merged) {
+    merged = false;
+    outer: for (let i = 0; i < segs.length; i++)
+      for (let j = i + 1; j < segs.length; j++) {
+        const s = segs[i]!;
+        const t = segs[j]!;
+        if (s.valley !== t.valley) continue;
+        const pairs: [P2, P2, P2][] = [
+          [s.u, s.v, t.u === s.v || key(t.u) === key(s.v) ? t.v : key(t.v) === key(s.v) ? t.u : (null as unknown as P2)],
+          [s.v, s.u, key(t.u) === key(s.u) ? t.v : key(t.v) === key(s.u) ? t.u : (null as unknown as P2)],
+        ];
+        for (const [far, mid, end] of pairs) {
+          if (!end) continue;
+          const d1 = { x: mid.x - far.x, z: mid.z - far.z };
+          const d2 = { x: end.x - mid.x, z: end.z - mid.z };
+          if (Math.abs(d1.x * d2.z - d1.z * d2.x) > 1e-6 * Math.hypot(d1.x, d1.z) * Math.hypot(d2.x, d2.z) || d1.x * d2.x + d1.z * d2.z <= 0) continue;
+          segs[i] = { u: far, v: end, valley: s.valley };
+          segs.splice(j, 1);
+          merged = true;
+          break outer;
+        }
+      }
+  }
+}
+
+/** Free edges of the surface lying at the eave datum (the eaves; not the rakes of gable ends), merged into straight runs. */
+export function lRoofEaves(frame: LRoofFrame, pieces: readonly LPiece[]): { u: P2; v: P2 }[] {
+  const key = (p: P2) => `${p.x},${p.z}`;
+  const edges = new Map<string, { u: P2; v: P2; n: number }>();
+  for (const pc of pieces)
+    for (let k = 0; k < pc.poly.length; k++) {
+      const u = pc.poly[k]!;
+      const v = pc.poly[(k + 1) % pc.poly.length]!;
+      const id = key(u) < key(v) ? `${key(u)}|${key(v)}` : `${key(v)}|${key(u)}`;
+      const e = edges.get(id) ?? { u, v, n: 0 };
+      e.n++;
+      edges.set(id, e);
+    }
+  const at = (p: P2) => Math.abs(lHeight(frame, p.x, p.z) - frame.eaveY) < 1e-3;
+  const segs = [...edges.values()].filter((e) => e.n === 1 && at(e.u) && at(e.v)).map((e) => ({ u: e.u, v: e.v, valley: false }));
+  mergeRuns(segs);
+  return segs.map(({ u, v }) => ({ u, v }));
+}
+
+/** Tile courses on every visible piece (clipped to it), staggered like the hip's. Exported for tests. */
+export function lRoofTiles(frame: LRoofFrame, pieces: readonly LPiece[]): { x: number; z: number; y: number; ry: number; ang: number; len: number; dark: boolean }[] {
+  const out: { x: number; z: number; y: number; ry: number; ang: number; len: number; dark: boolean }[] = [];
+  const byFacet = new Map<LFacet, LPiece[]>();
+  for (const pc of pieces) byFacet.set(pc.facet, [...(byFacet.get(pc.facet) ?? []), pc]);
+  const ang = Math.atan(frame.slope);
+  let fi = 0;
+  for (const [fc, list] of byFacet) {
+    fi++;
+    const slopeLen = Math.hypot(fc.run, fc.run * frame.slope);
+    const n = Math.max(3, Math.round(slopeLen / COURSE_PITCH));
+    const alongX = fc.down.x === 0; // courses run along X on a ±Z facet
+    const ry = Math.atan2(fc.down.x, fc.down.z);
+    for (let i = 0; i < n; i++) {
+      const t = (fc.run * (i + 0.35)) / n;
+      // The course line: down·p = eave − t.
+      const line = (fc.eave - t) * (alongX ? fc.down.z : fc.down.x);
+      for (const pc of list) {
+        // The piece's extent along the course line.
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let k = 0; k < pc.poly.length; k++) {
+          const u = pc.poly[k]!;
+          const v = pc.poly[(k + 1) % pc.poly.length]!;
+          const cu = alongX ? u.z : u.x;
+          const cv = alongX ? v.z : v.x;
+          const au = alongX ? u.x : u.z;
+          const av = alongX ? v.x : v.z;
+          if ((cu - line) * (cv - line) > 0 || Math.abs(cu - cv) < 1e-12) {
+            if (Math.abs(cu - line) < 1e-9) {
+              lo = Math.min(lo, au);
+              hi = Math.max(hi, au);
+            }
+            continue;
+          }
+          const s = (line - cu) / (cv - cu);
+          const a = au + (av - au) * s;
+          lo = Math.min(lo, a);
+          hi = Math.max(hi, a);
+        }
+        lo += 0.05;
+        hi -= 0.05;
+        const len = hi - lo;
+        if (!(len > 0.12)) continue;
+        const count = Math.max(1, Math.round(len / TILE_SEG));
+        const seg = len / count;
+        const off = ((i % 2) - 0.5) * seg * 0.5;
+        for (let k = -1; k <= count; k++) {
+          const c = lo + (k + 0.5) * seg + off;
+          const a = Math.max(lo, c - seg * 0.46);
+          const b = Math.min(hi, c + seg * 0.46);
+          if (b - a < 0.1) continue;
+          const m = (a + b) / 2;
+          const x = alongX ? m : line;
+          const z = alongX ? line : m;
+          out.push({ x, z, y: evalPlane(fc.plane, x, z), ry, ang, len: b - a, dark: (k + i + fi) % 4 === 0 });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function lRoof(B: GeoBuilder, c: C, r: RoofParams & { outline: RoofOutline }): void {
+  const frame = lRoofFrame(r);
+  const pieces = lRoofPieces(frame);
+  const col = mixc(c.main!, '#8a8078', 0.24);
+  const dark = shade(col, 0.84);
+  const cap = shade(col, 0.82);
+  const NO_AO: AddOpts = { ao: false };
+  const { a, b, bOnly } = frame.rects;
+  // Wall plate over the wall tops and the fascia under the eave line: one box per wing, wing B only beyond A (no
+  // two boxes share a face, so nothing flickers).
+  const towards = bOnly.minZ >= a.maxZ - 1e-9 ? 1 : -1;
+  const plates = (m: number) => {
+    const ra = { minX: a.minX - m, maxX: a.maxX + m, minZ: a.minZ - m, maxZ: a.maxZ + m };
+    const rb2 = { minX: bOnly.minX - m, maxX: bOnly.maxX + m, minZ: towards > 0 ? ra.maxZ : bOnly.minZ - m, maxZ: towards > 0 ? bOnly.maxZ + m : ra.minZ };
+    return [ra, rb2];
+  };
+  if (frame.style === 'hip') {
+    // As the rectangle hip: a wall plate over the wall tops and the eave band under the whole eave line.
+    for (const q of plates(0.15)) B.add('solid', box(q.maxX - q.minX, 0.14, q.maxZ - q.minZ), shade(c.trim!, 0.92), T((q.minX + q.maxX) / 2, 0.05, (q.minZ + q.maxZ) / 2), FLAT);
+    for (const q of plates(frame.overhang + 0.05)) B.add('solid', box(q.maxX - q.minX, 0.17, q.maxZ - q.minZ), shade(col, 0.72), T((q.minX + q.maxX) / 2, frame.eaveY - 0.085, (q.minZ + q.maxZ) / 2), NO_AO);
+  } else {
+    // Gable: the slope meets the wall tops at the wall line (no plate to show through); a fascia board under each
+    // eave only — none across the gable ends (their bargeboards close them).
+    for (const e of lRoofEaves(frame, pieces)) {
+      const dx = e.v.x - e.u.x;
+      const dz = e.v.z - e.u.z;
+      const len = Math.hypot(dx, dz);
+      // Inward: towards the roof (the side where the surface is).
+      const nx = -dz / len;
+      const nz = dx / len;
+      const mx = (e.u.x + e.v.x) / 2;
+      const mz = (e.u.z + e.v.z) / 2;
+      const s = lHeight(frame, mx + nx * 0.2, mz + nz * 0.2) > -Infinity ? 1 : -1;
+      B.add('solid', box(len + 0.04, 0.17, 0.08), shade(col, 0.72), T(mx + nx * s * 0.04, frame.eaveY - 0.085, mz + nz * s * 0.04, Math.atan2(-dz, dx), 0, 0), NO_AO);
+    }
+  }
+  B.add('solid', lRoofSurface(r, frame, pieces), col, undefined, { ao: false, grad: 0.12 });
+  const tile = hipTileGeometry();
+  const lift = 0.035;
+  for (const t of lRoofTiles(frame, pieces)) {
+    const nx = Math.sin(t.ry) * Math.sin(t.ang) * lift;
+    const nz = Math.cos(t.ry) * Math.sin(t.ang) * lift;
+    B.add('solid', tile, t.dark ? dark : col, T(t.x + nx, t.y + Math.cos(t.ang) * lift, t.z + nz, t.ry, t.ang, 0, t.len * 0.999, 1, 1), { ao: false, jitter: 0.07 });
+  }
+  // Caps on the ridges and hips, a rounded lead roll in each valley.
+  const Y = new Vector3(0, 1, 0);
+  for (const s of lRoofCreases(frame, pieces)) {
+    const up = s.valley ? 0.03 : 0.05;
+    const p0 = s.a.clone().setY(s.a.y + up);
+    const p1 = s.b.clone().setY(s.b.y + up);
+    const dir = p1.clone().sub(p0);
+    const len = dir.length();
+    if (len < 0.02) continue;
+    const q = new Quaternion().setFromUnitVectors(Y, dir.normalize());
+    const horizontal = Math.abs(s.a.y - s.b.y) < 1e-3;
+    const rad = s.valley ? 0.09 : horizontal ? 0.12 : HIP_CAP_R;
+    B.add('solid', cyl(rad, rad, len + 0.04, 6, true), cap, new Matrix4().compose(p0.clone().add(p1).multiplyScalar(0.5), q, new Vector3(1, 1, 1)), NO_AO);
+  }
+  // Gable style: plaster gable ends, bargeboards along their rakes and a round vent, as the rectangle gable.
+  const plaster = mixc(CREAM, c.accent!, 0.08);
+  for (const g of frame.gables) {
+    const ry = g.normal.x !== 0 ? Math.PI / 2 : 0;
+    const inward = 0.03;
+    const gx = g.at.x - g.normal.x * inward;
+    const gz = g.at.z - g.normal.z * inward;
+    // The gable triangle on a plaster course as high as the lift (the slope stands lGableLift above the wall tops).
+    const lift = lGableLift(frame.slope);
+    B.add('solid', gableWall(g.span - 0.05, g.rise * 0.98, 0.16), plaster, T(gx, lift, gz, ry));
+    B.add('solid', box(g.span - 0.05, lift, 0.16), plaster, T(gx, lift / 2, gz, ry));
+    const vx = g.at.x + g.normal.x * 0.06;
+    const vz = g.at.z + g.normal.z * 0.06;
+    const rx = g.normal.z !== 0 ? Math.PI / 2 : 0;
+    const rz = g.normal.x !== 0 ? Math.PI / 2 : 0;
+    put(B, cyl(0.16, 0.16, 0.06, 12), shade(c.trim!, 0.9), vx, lift + g.rise * 0.45, vz, 0, rx, rz, FLAT);
+    B.add('glass', cyl(0.11, 0.11, 0.07, 12), new Color(0.7, 0.5, 0.3), T(vx + g.normal.x * 0.01, lift + g.rise * 0.45, vz + g.normal.z * 0.01, 0, rx, rz), { ao: false, jitter: 0 });
+    // Bargeboards: along both rakes at the eave edge of this end.
+    const edge = { x: g.at.x + g.normal.x * (frame.overhang + 0.05), z: g.at.z + g.normal.z * (frame.overhang + 0.05) };
+    const across = { x: g.normal.z !== 0 ? 1 : 0, z: g.normal.x !== 0 ? 1 : 0 };
+    const half = g.span / 2 + frame.overhang;
+    for (const side of [-1, 1]) {
+      const lo = new Vector3(edge.x + across.x * side * half, frame.eaveY, edge.z + across.z * side * half);
+      const top = new Vector3(edge.x, frame.eaveY + frame.slope * half, edge.z);
+      const ex = top.clone().sub(lo);
+      const len = ex.length();
+      ex.normalize();
+      const ez = new Vector3(g.normal.x, 0, g.normal.z);
+      const ey = ez.clone().cross(ex).normalize();
+      const m = new Matrix4().makeBasis(ex, ey, ez).setPosition(lo.clone().add(top).multiplyScalar(0.5).addScaledVector(ey, -0.02));
+      B.add('solid', rbox(len, 0.2, 0.1, 0.04), shade(col, 0.72), m, NO_AO);
+    }
+  }
 }
 
 function chimneyPiece(B: GeoBuilder, c: C): void {

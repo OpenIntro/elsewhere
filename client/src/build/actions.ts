@@ -33,6 +33,7 @@ import {
   roofParamsFor,
   roofParamsString,
   roofSpanAt,
+  roofTargetAt,
   roofSpanFromCorners,
   snapToGrid,
   terrainHeight,
@@ -259,7 +260,8 @@ function roofGhostFor(span: RoofSpan, anchor?: { x: number; z: number }): void {
   const st = useBuildStore.getState();
   const res = fitRoof(span, st.rot, st.roofStyle, st.roofPitch, variantFor(st.kind), placementContext());
   const params = roofParamsString(roofParamsFor(span, st.rot, st.roofStyle, st.roofPitch));
-  setGhost(res, { x: span.x, z: span.z, level: span.level, rot: st.rot % 2 }, { ...(anchor ? { anchor } : {}), ...(!res.ok ? { params } : {}) });
+  // An L roof goes on at rot 0 (its outline fixes both ridges).
+  setGhost(res, { x: span.x, z: span.z, level: span.level, rot: span.outline ? 0 : st.rot % 2 }, { ...(anchor ? { anchor } : {}), ...(!res.ok ? { params } : {}) });
 }
 
 let roofAnchor: { x: number; z: number; level: number } | null = null;
@@ -280,9 +282,10 @@ function aimRoofAt(p: Vec2, probes: readonly RoofProbe[] = roofProbes): void {
   // The storey lock does not apply: a roof always goes on the top storey of the house it covers.
   const all = [...probes, p];
   lastRoofProbes = all;
-  // Nearest probe first: its house's roof, or — half-built (two sides) — that rectangle in red with the open sides named.
+  // Nearest probe first: its house's roof — one roof over an L-shaped house, else the rectangle — or, half-built
+  // (two sides), that rectangle in red with the open sides named.
   for (const q of all) {
-    const span = roofSpanAt(pieces.index, myId(), [q]) ?? roofSpanAt(pieces.index, myId(), [q], 2);
+    const span = roofTargetAt(pieces.index, myId(), [q]) ?? roofSpanAt(pieces.index, myId(), [q], 2);
     if (!span) continue;
     // A probe taken at a wall-top height only counts for a house with that top (not one it merely passes over).
     const top = (q as RoofProbe).top;
@@ -300,7 +303,7 @@ function aimRoofAt(p: Vec2, probes: readonly RoofProbe[] = roofProbes): void {
       rot: st.rot % 2,
       y: NaN,
       ok: false,
-      message: ownWallsNear(p) ? 'No walled rectangle here — point inside the house, or click two opposite corners' : 'Point at a house you built (walls on at least three sides)',
+      message: ownWallsNear(p) ? 'One roof covers rectangles and L shapes — point inside the house, or click two opposite corners' : 'Point at a house you built (walls on at least three sides)',
     },
   });
 }
@@ -502,7 +505,7 @@ export function placeGhost(): boolean {
     st.set({ refusal: { text: refusalText('text_required'), at: Date.now() } });
     return false;
   }
-  const params = g.params ? (JSON.parse(g.params) as { w: number; d: number; s: string; p: number; o?: number }) : null;
+  const params = g.params ? (JSON.parse(g.params) as { w: number; d: number; s: string; p: number; o?: number; l?: number[] }) : null;
   const payload = {
     reqId: ++reqSeq,
     kind: st.kind,
@@ -512,7 +515,7 @@ export function placeGhost(): boolean {
     rot: g.rot,
     level: g.level,
     ...(def.text ? { text } : {}),
-    ...(params ? { params: { w: params.w, d: params.d, style: params.s, pitch: params.p, ...(params.o !== undefined ? { overhang: params.o } : {}) } } : {}),
+    ...(params ? { params: { w: params.w, d: params.d, style: params.s, pitch: params.p, ...(params.o !== undefined ? { overhang: params.o } : {}), ...(params.l ? { outline: params.l } : {}) } } : {}),
   };
   if (!sendBuild(C2S.buildPlace, payload)) return false;
   pendingPlaces.set(payload.reqId, { kind: st.kind, x: g.x, z: g.z, rot: g.rot, level: g.level });
