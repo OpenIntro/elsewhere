@@ -3,7 +3,7 @@
  * Part of the building rulebook; import it through the barrel `../building.js`, never directly.
  */
 import { PIECES } from './catalog.js';
-import { type PieceLike, footprintOf, mountWall, rectsOverlap, expand, rectContains } from './geometry.js';
+import { type PieceLike, footprintOf, mountWall, rectsOverlap, expand, rectContains, footprintSamples } from './geometry.js';
 import { roofRestsOn } from './roofs.js';
 import { PieceIndex } from './pieceIndex.js';
 
@@ -20,10 +20,31 @@ export function surfaceUnder<P extends PieceLike>(index: PieceIndex<P>, x: numbe
 
 /**
  * Pieces that hold `p` up. Ground-level pieces have none, except wall mounts
- * (their wall) and table-top things standing on a surface piece.
+ * (their wall) and table-top things standing on a surface piece — and, for a hosted
+ * piece (`hostId`: helper work, or the probe of a helper's placement), the host's ground
+ * floor tiles under a non-structural ground piece (Brief H2). Nothing changes for a
+ * piece without `hostId`.
  */
-export function supportsOf<P extends PieceLike>(index: PieceIndex<P>, p: Pick<PieceLike, 'kind' | 'x' | 'z' | 'rot' | 'level'> & { id?: string; params?: string | undefined }, exclude?: ReadonlySet<string>): P[] {
+export function supportsOf<P extends PieceLike>(index: PieceIndex<P>, p: Pick<PieceLike, 'kind' | 'x' | 'z' | 'rot' | 'level'> & { id?: string; params?: string | undefined; hostId?: string | undefined }, exclude?: ReadonlySet<string>): P[] {
   const d = PIECES[p.kind];
+  if (p.hostId && p.level <= 0 && !d.mount && !d.structural && d.layer !== 'base' && d.category !== 'structure') {
+    // Helpers stage 2 (Brief H2). A table-top thing on a table keeps resting on the table (never on the floor below it).
+    if (d.top && surfaceUnder(index, p.x, p.z, p.level)) {
+      const s = surfaceUnder(index, p.x, p.z, p.level, exclude);
+      return s ? [s] : [];
+    }
+    // Otherwise the host's ground floor tiles: its centre inside one of them (off the seams, 0.05 m in)
+    // and its whole footprint over them; else none (it stands on the ground, as before).
+    const hfp = footprintOf(p);
+    const tiles: P[] = [];
+    for (const q of index.query(hfp, 0.05)) {
+      if (q.id === p.id || exclude?.has(q.id) || q.level !== 0 || q.kind !== 'floor' || q.ownerId !== p.hostId) continue;
+      if (rectsOverlap(footprintOf(q), hfp, 0.01)) tiles.push(q);
+    }
+    if (!tiles.some((t) => rectContains(footprintOf(t), { x: p.x, z: p.z }, 0.05))) return [];
+    for (const s of footprintSamples(hfp, 0.25)) if (!tiles.some((t) => rectContains(footprintOf(t), s, -0.01))) return [];
+    return tiles;
+  }
   if (d.mount) {
     const { wall } = mountWall(index, p.kind, p.x, p.z, p.rot, p.level);
     return wall && !exclude?.has(wall.id) && wall.id !== p.id ? [wall] : [];
