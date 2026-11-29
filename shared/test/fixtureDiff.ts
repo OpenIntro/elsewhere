@@ -3,10 +3,16 @@
  *
  * The three recorded movement fixtures (`shared/test/fixtures/moves-level0.json`,
  * `server/test/fixtures/moves-level0-room.json`, `server/test/fixtures/unseated-moves.json`) may only
- * change where a NEW static collider stands: every row whose recording differs from the previous one
- * must lie within `DIFF_RULE_METRES` of a new collider (its start, its end, the swept segment between
- * them, the segment to its target, and its isWalkable probe point when that output changed), and every
- * other row must equal the previous recording exactly.
+ * change where a NEW static collider stands. The rule (orchestrator ruling, cycle 07):
+ *  1. replaying with the new colliders switched off reproduces the previous recording exactly;
+ *  2. every DIRECTLY changed row — its starting state (position, level, carried budget, the move sent)
+ *     identical to the previous recording, its result different — lies within `DIFF_RULE_METRES` of a
+ *     new collider (its start, end, the swept segment between them, the segment to its target, and its
+ *     isWalkable probe point when that answer changed);
+ *  3. every other changed row is a KNOCK-ON: its starting state differs, and a direct change comes
+ *     before it in the same chained walk segment (the walks re-seat every `segment` moves: 25 in the
+ *     shared walk, 100 in the room walk), so the changes end at or before the next re-seat;
+ *  4. every row not listed in `changedRows` equals the previous recording exactly.
  *
  * The procedure (`node scripts/rerecord-movement-fixtures.mjs --dry`, then without `--dry`) is in
  * ARCHITECTURE.md, "Movement fixtures". The tests use `patchToPrevious` to rebuild the previous
@@ -37,6 +43,8 @@ export interface ChangedRow {
   /** The previous recording's row, and the new one (exactly as JSON-serialised). */
   old: unknown;
   new: unknown;
+  /** True when the starting state equals the previous recording's (a direct change); false: a knock-on. */
+  direct: boolean;
   /** Geometry of the old and the new move (start, target, end, probe when it changed). */
   oldMove: MoveGeometry;
   newMove: MoveGeometry;
@@ -108,8 +116,9 @@ export function nearestColliderDistance(move: MoveGeometry, colliders: readonly 
 }
 
 /**
- * Builds the `changedRows` entries between two recordings of the same moves. `geometry(row, i)` gives
- * a row's move; `probeChanged(old, new)` says whether only-probe outputs differ (then the probe counts).
+ * Builds the `changedRows` entries between two recordings of the same moves. `geometry(row, i, which,
+ * probeChanged)` gives a row's move; `probeChanged(old, new)` says whether the probe's answer differs
+ * (then the probe counts); `startChanged(i)` says whether the row's starting state differs.
  */
 export function changedRowsOf(
   set: ChangedRow['set'],
@@ -118,6 +127,7 @@ export function changedRowsOf(
   geometry: (row: unknown, index: number, which: 'old' | 'new', probeChanged: boolean) => MoveGeometry,
   probeChanged: (oldRow: unknown, newRow: unknown) => boolean,
   colliders: readonly Collider[],
+  startChanged: (index: number) => boolean,
 ): ChangedRow[] {
   const a = asJson(oldRows);
   const b = asJson(newRows);
@@ -128,7 +138,7 @@ export function changedRowsOf(
     const o = nearestColliderDistance(oldMove, colliders);
     const n = nearestColliderDistance(newMove, colliders);
     const far = o.distance >= n.distance ? o : n;
-    return { set, index, old: a[index], new: b[index], oldMove, newMove, distance: far.distance, collider: far.collider };
+    return { set, index, old: a[index], new: b[index], direct: !startChanged(index), oldMove, newMove, distance: far.distance, collider: far.collider };
   });
 }
 
@@ -144,10 +154,57 @@ export function patchToPrevious(newRows: readonly unknown[], changed: readonly C
   return out;
 }
 
-/** The rule: the changed rows (by distance, recomputed from their stored geometry) that break it. */
-export function ruleViolations(changed: readonly ChangedRow[], colliders: readonly Collider[]): ChangedRow[] {
-  return changed.filter((c) => {
-    const d = Math.max(nearestColliderDistance(c.oldMove, colliders).distance, nearestColliderDistance(c.newMove, colliders).distance);
-    return !(d <= DIFF_RULE_METRES);
-  });
+/** A run of knock-on rows after a direct change, inside one walk segment. */
+export interface KnockOnRun {
+  set: ChangedRow['set'];
+  /** The direct change it follows. */
+  after: number;
+  start: number;
+  end: number;
+  length: number;
+}
+
+/** The knock-on runs (consecutive knock-on rows in one segment), each with the direct change before it (-1: none). */
+export function knockOnRuns(changed: readonly ChangedRow[], segment: number): KnockOnRun[] {
+  const runs: KnockOnRun[] = [];
+  const lastDirect = new Map<string, number>();
+  for (const c of [...changed].sort((x, y) => (x.set === y.set ? x.index - y.index : x.set < y.set ? -1 : 1))) {
+    const seg = Math.floor(c.index / segment);
+    const key = `${c.set}:${seg}`;
+    if (c.direct) {
+      lastDirect.set(key, c.index);
+      continue;
+    }
+    const prev = runs.at(-1);
+    if (prev && prev.set === c.set && prev.end === c.index - 1 && Math.floor(prev.start / segment) === seg) {
+      prev.end = c.index;
+      prev.length++;
+    } else runs.push({ set: c.set, after: lastDirect.get(key) ?? -1, start: c.index, end: c.index, length: 1 });
+  }
+  return runs;
+}
+
+/** A broken rule: the row and why. */
+export interface Violation {
+  set: ChangedRow['set'];
+  index: number;
+  why: string;
+}
+
+/**
+ * The rule (2 and 3 above): direct changes within DIFF_RULE_METRES of `colliders` (distance recomputed
+ * from the stored geometry); knock-ons only after a direct change earlier in the same `segment`.
+ */
+export function ruleViolations(changed: readonly ChangedRow[], colliders: readonly Collider[], segment: number): Violation[] {
+  const out: Violation[] = [];
+  const directAt = (set: string, seg: number, before: number) => changed.some((d) => d.direct && d.set === set && Math.floor(d.index / segment) === seg && d.index < before);
+  for (const c of changed) {
+    if (c.direct) {
+      const d = Math.max(nearestColliderDistance(c.oldMove, colliders).distance, nearestColliderDistance(c.newMove, colliders).distance);
+      if (!(d <= DIFF_RULE_METRES)) out.push({ set: c.set, index: c.index, why: `direct change ${d.toFixed(3)} m from the nearest new collider` });
+    } else if (!directAt(c.set, Math.floor(c.index / segment), c.index)) {
+      out.push({ set: c.set, index: c.index, why: `knock-on with no direct change before it in its segment (moves ${Math.floor(c.index / segment) * segment}–${Math.floor(c.index / segment) * segment + segment - 1})` });
+    }
+  }
+  return out;
 }

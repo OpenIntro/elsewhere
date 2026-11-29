@@ -168,6 +168,31 @@ Meadow nature, any `shared/` terrain or meadow change, new decor, a browser suit
    shore reads continuous with the old island.
 7. README: one sentence (the posts are solid). ARCHITECTURE: "Movement fixtures" (the procedure).
 
+### Ruling (orchestrator, after the builder's first stop)
+
+The first `--dry` run with the posts solid broke the literal rule. The walks are chained, so one move
+changed by a post also changes the moves after it. Stopping was correct. The rule is restated, not
+loosened in intent. A re-record is accepted only if all of these hold, enforced by the script and by
+the diff-rule tests:
+1. Replaying with the meadow decor colliders off reproduces the previous recording exactly (previous sha).
+2. Every **direct** change is within 1.5 m of a meadow decor collider. A direct change is a move whose
+   starting state (position, level, carried budget) equals the previous recording's but whose result
+   differs.
+3. Every other changed row is a **knock-on**. Its starting state differs, it follows a direct change in
+   the same chained walk segment, and the changes end at or before that walk's next re-seat (25 moves
+   in the shared walk, 100 in the room walk). A changed row after a re-seat with no direct change before
+   it in its segment fails.
+4. The script prints, per fixture, the direct changes (with distance) and the knock-on runs (start, end,
+   length), and the fixture stores them.
+
+How the walks are generated does not change.
+
+**Outcome:** the builder stopped a second time under clause 3. In the server room fixture, stored rows
+#800–807 differ from the previous recording only in the carried move budget, by about 2e-14. That
+residue is left over from the direct change at #782 and survives the re-seat at move 800. Until it
+reaches the cap at #808, the room fixture breaks clause 3. Nothing was re-recorded, and
+`MEADOW_DECOR_SOLID` stays off pending a further ruling.
+
 ### Regressions QA must watch
 
 `e2e:meadow`, `e2e:meadow2`, `e2e:terrain`, `e2e-player` (movement, reconnect), `server-integration`

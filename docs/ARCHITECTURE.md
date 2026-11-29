@@ -218,11 +218,21 @@ What stage 2 (walking upstairs) plugs into: a `stairs` catalog piece and its pla
 
 Three recorded fixtures pin movement against the real island colliders: `shared/test/fixtures/moves-level0.json` (`levelEquivalence.test.ts`: 2,000 stored moves + a sha256 over 20,000), `server/test/fixtures/moves-level0-room.json` (`upstairs.test.ts`: the same through `WorldRoom.handleMove`) and `server/test/fixtures/unseated-moves.json` (`standUp.test.ts`: 1,000 moves, sha256 only). A change to the static colliders may change them only through this procedure (cycle 07, Brief MF):
 1. `node scripts/rerecord-movement-fixtures.mjs --dry` runs each test file's `re-record` hook (`vitest -t re-record`, `MOVES_FIXTURE_REPORT`). It replays every fixture twice — with the colliders appended since the recording (`COLLIDERS` beyond the fixture's `colliderCount`, 424 when absent) switched off through `CollisionWorld.disabled`, which must reproduce the stored recording exactly, and on the current tree — and prints each changed row: inputs, old output, new output, and the distance from the move's start, end, swept segment and target segment (and its probe, when that answer changed) to the nearest new collider.
-2. The rule: every changed row within 1.5 m (`DIFF_RULE_METRES`, `shared/test/fixtureDiff.ts`). Otherwise the script exits 1 and writes nothing.
+2. The rule (`shared/test/fixtureDiff.ts`, cycle 07 ruling):
+   - Every **direct** change is within 1.5 m (`DIFF_RULE_METRES`). A direct change is a row whose starting state (position, level, carried budget and clock, the move sent) equals the previous recording's but whose result differs.
+   - Every other changed row is a **knock-on**: a direct change comes before it in the same walk segment (re-seats every 25 moves in the shared walk, 100 in the room walk, none in the unseated walk).
+
+   The script prints the direct changes and the knock-on runs. If any check fails, it exits 1 and writes nothing.
 3. Only if it passes: `node scripts/rerecord-movement-fixtures.mjs --reason "..."` rewrites each changed fixture with `{ colliderCount, previousSha256, previousRowsSha256, recordedAt: <commit>, reason, changedRows }` beside the new recording.
 4. Commit the fixtures and paste the printed diff into the PR description.
 
-Each fixture test also enforces the rule: it rebuilds the previous recording from today's moves and the stored `changedRows` (`patchToPrevious`) and compares the previous sha256s, checks every changed row is within 1.5 m of a `MEADOW_DECOR` collider, and replays with the colliders beyond 424 switched off to reproduce the previous hash. Note: the walks are chained (a move starts where the last ended, and the room's budget carries over), so one move changed by a new collider also changes the moves after it until the walk re-seats (every 25 moves in the shared walk, every 100 in the room walk); those rows count as changed rows under the rule.
+Each fixture test also enforces the rule:
+- It replays with the colliders beyond 424 switched off and checks that this reproduces the previous hashes.
+- It checks that the stored `changedRows` are exactly the diff against that replay.
+- It rebuilds the previous recording from today's moves and `changedRows` (`patchToPrevious`) and compares the sha256s.
+- It runs `ruleViolations` against the `MEADOW_DECOR` colliders.
+
+The walks are chained: a move starts where the last one ended, and the room walk's budget carries over even across a re-seat. So one move changed by a new collider also changes the moves after it. Those changes are the knock-ons.
 
 Stage 2b (after cycle 06): routes across two or more flights; sitting upstairs; helpers placing stairs; the buildable overlay, map, name prompts and click-picking polish per storey; interiors of town buildings upstairs; ladders, spiral stairs and doors.
 

@@ -13,7 +13,7 @@
  *
  * Re-recording (cycle 07, Brief MF; ARCHITECTURE.md "Movement fixtures"): only for a change to the
  * static colliders, and only through `node scripts/rerecord-movement-fixtures.mjs --dry` (prints every
- * changed row; each must lie within 1.5 m of a new collider), then without `--dry`. The re-recorded
+ * direct change, each within 1.5 m of a new collider, and its knock-ons), then without `--dry`. The re-recorded
  * fixture keeps `previousSha256`, `previousRowsSha256`, `recordedAt`, `reason` and `changedRows`; the
  * "diff rule" test below enforces that only those rows differ from the previous recording.
  */
@@ -36,12 +36,13 @@ import {
   meadowDecorColliders,
   pieceColliders,
   resolveMovement,
+  type Collider,
   type CollisionWorld,
   type PieceKind,
   type PieceLike,
   type Vec2,
 } from '@elsewhere/shared';
-import { asJson, changedRowsOf, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from './fixtureDiff.js';
+import { asJson, changedRowsOf, knockOnRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from './fixtureDiff.js';
 
 const FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'moves-level0.json');
 const R = CONFIG.movement.playerRadius;
@@ -274,40 +275,56 @@ describe('level-0 movement equivalence (fixture recorded on the base commit)', {
     });
   }
 
-  // Brief MF (cycle 07): the diff rule. Rebuilding the previous recording from today's moves and the
-  // stored changedRows must give the previous hashes exactly (so no other row changed), every changed
-  // row lies within 1.5 m of a MEADOW_DECOR collider, and replaying with those colliders switched off
-  // reproduces the previous recording (so the posts are the only cause).
-  it('diff rule: only moves within 1.5 m of a meadow post differ from the previous recording', () => {
+  // Brief MF (cycle 07): the diff rule (shared/test/fixtureDiff.ts). Replaying with the meadow posts
+  // switched off reproduces the previous recording; the stored changedRows are exactly the diff between
+  // that replay and today's; rebuilding the previous recording from today's moves and changedRows gives
+  // the previous hashes; every direct change is within 1.5 m of a MEADOW_DECOR collider and every
+  // knock-on follows a direct change in its 25-move segment.
+  it('diff rule: only moves at a meadow post (and their knock-ons until the re-seat) differ from the previous recording', () => {
     const changed = fixture.changedRows ?? [];
-    const rows = run(0x5e5e, 2000, 'plain');
-    const big = run(0xc6c6, 20_000, 'plain');
-    expect(sha256(patchToPrevious(rows, changed, 'rows'))).toBe(fixture.previousRowsSha256 ?? sha256(fixture.rows));
-    expect(sha(patchToPrevious(big, changed, 'hash') as Row[])).toBe(fixture.previousSha256 ?? fixture.sha256);
+    const d = diffAgainst(COLLIDERS.slice(424));
+    expect(sha(d.prevBig)).toBe(fixture.previousSha256 ?? fixture.sha256);
+    expect(sha256(d.prevRows)).toBe(fixture.previousRowsSha256 ?? sha256(fixture.rows));
+    expect(asJson(d.changedRows)).toEqual(changed);
+    expect(sha256(patchToPrevious(d.rows, changed, 'rows'))).toBe(fixture.previousRowsSha256 ?? sha256(fixture.rows));
+    expect(sha(patchToPrevious(d.big, changed, 'hash') as Row[])).toBe(fixture.previousSha256 ?? fixture.sha256);
     const posts = meadowDecorColliders();
-    expect(ruleViolations(changed, posts)).toEqual([]);
-    for (const c of changed) expect(posts.map((p) => p.id)).toContain(c.collider);
-    const without = COLLIDERS.slice(424).map((c) => c.id);
-    expect(sha(run(0xc6c6, 20_000, 'plain', without))).toBe(fixture.previousSha256 ?? fixture.sha256);
-    console.log(`[levelEquivalence] ${changed.length} changed rows vs the previous recording: ${changed.map((c) => `${c.set}#${c.index} ${c.distance.toFixed(2)} m from ${c.collider}`).join('; ') || 'none'}`);
+    expect(ruleViolations(changed, posts, SEGMENT)).toEqual([]);
+    for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
+    console.log(`[levelEquivalence] direct changes vs the previous recording: ${changed.filter((c) => c.direct).map((c) => `${c.set}#${c.index} ${c.distance.toFixed(2)} m from ${c.collider}`).join('; ') || 'none'}; knock-on runs: ${knockOnRuns(changed, SEGMENT).map((r) => `${r.set}#${r.start}-${r.end}`).join(', ') || 'none'}`);
   });
 });
+
+/** The shared walk re-seats every 25 moves (`walk`). */
+const SEGMENT = 25;
+
+/** Replays the fixture's moves with `added` switched off (the previous island) and on the current tree, and diffs them. */
+function diffAgainst(added: readonly Collider[]) {
+  const without = added.map((c) => c.id);
+  const prevRows = run(0x5e5e, 2000, 'plain', without);
+  const prevBig = run(0xc6c6, 20_000, 'plain', without);
+  const rows = run(0x5e5e, 2000, 'plain');
+  const big = run(0xc6c6, 20_000, 'plain');
+  // A row's starting state is its inputs (from, to, radius, world): the walk carries only the position.
+  const startChanged = (a: Row[], b: Row[]) => (i: number) => JSON.stringify(a[i]!.slice(0, 6)) !== JSON.stringify(b[i]!.slice(0, 6));
+  const changedRows = [
+    ...changedRowsOf('rows', prevRows, rows, geometry, probeChanged, added, startChanged(prevRows, rows)),
+    ...changedRowsOf('hash', prevBig, big, geometry, probeChanged, added, startChanged(prevBig, big)),
+  ];
+  return { prevRows, prevBig, rows, big, changedRows };
+}
 
 // Brief MF: the re-record hook (scripts/rerecord-movement-fixtures.mjs runs only this, with -t re-record).
 describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-movement-fixtures.mjs)', { timeout: 300_000 }, () => {
   it('re-record: replays the previous colliders and the current tree, and reports the changed rows', () => {
     const fixture = loadFixture();
     const added = COLLIDERS.slice(fixture.colliderCount ?? 424);
-    const without = added.map((c) => c.id);
-    const prevRows = run(0x5e5e, 2000, 'plain', without);
-    const prevBig = run(0xc6c6, 20_000, 'plain', without);
+    const { prevRows, prevBig, rows, big, changedRows } = diffAgainst(added);
     const reproduced = sha(prevBig) === fixture.sha256 && sha256(prevRows) === sha256(fixture.rows);
-    const rows = run(0x5e5e, 2000, 'plain');
-    const big = run(0xc6c6, 20_000, 'plain');
-    const changedRows = [...changedRowsOf('rows', prevRows, rows, geometry, probeChanged, added), ...changedRowsOf('hash', prevBig, big, geometry, probeChanged, added)];
-    const report = { fixture: 'shared/test/fixtures/moves-level0.json', reproduced, newColliders: without, previousSha256: fixture.sha256, sha256: sha(big), changedRows, violations: ruleViolations(changedRows, added).length };
+    const violations = ruleViolations(changedRows, added, SEGMENT);
+    const report = { fixture: 'shared/test/fixtures/moves-level0.json', segment: SEGMENT, reproduced, newColliders: added.map((c) => c.id), previousSha256: fixture.sha256, sha256: sha(big), changedRows, knockOnRuns: knockOnRuns(changedRows, SEGMENT), violations };
     fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'moves-level0.json'), JSON.stringify(report, null, 1));
-    if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && report.violations === 0) {
+    if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
       const next: Fixture = {
         baseCommit: fixture.baseCommit,
         count: rows.length,
