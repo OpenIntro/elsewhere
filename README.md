@@ -335,6 +335,13 @@ no 429: each suite has its own server, so the guest-session bucket (10 per IP) i
 `--jobs 2` passes (cycles 02 and 03) have now been green; the default stays 1 until someone changes it on
 purpose. At full quality (`E2E_GFX=full`): terrain 7/7 in 5m 01s, build2 16/16 in 13m 09s.
 
+**Cycle 04 tree (cycle 04 QA).** Fifteen suites (with `drag` and `homedoor`), `--jobs 2`,
+`COMB_LEGACY_DATA_DIR`: **164/164 green in 30m 37s** wall-clock (59m 37s of suite time): acceptance 17/17
+4m 57s, interiors 9/9 1m 10s, activities 12/12 4m 03s, build 11/11 3m 14s, build2 16/16 6m 00s, roofs 14/14
+8m 26s, combined 10/10 4m 33s, built-interiors 15/15 5m 12s, phone 11/11 3m 59s, camera 9/9 3m 37s, homes 9/9
+4m 32s, posthouse 5/5 2m 13s, terrain 7/7 3m 09s, drag 5/5 2m 34s, homedoor 5/5 1m 58s (other agents' builds
+ran on the machine part of the time). At full quality: drag 5/5 in 4m 28s, homedoor 5/5 in 1m 55s.
+
 ## Controls
 
 | Input | Action |
@@ -707,7 +714,15 @@ The seeded scene itself changed: the seeding clears every clearable plant first,
 now, so the same 2,000-piece plan lands partly on former tree spots (212 build groups instead of 204, all
 build triangles 704,904 → 706,376, 5 more pieces in the default view and 44 more in the Town Square). Against
 the isolated tree's file the Town Square's visible build triangles were +11.2 % (over the 10 % gate) for that
-reason alone, so the reference was re-written; compare runs against the new file pass with identical counts. The brief's target (−30 % default, −20 % Town Square)
+reason alone, so the reference was re-written; compare runs against the new file pass with identical counts.
+
+**Cycle 04 tree** (cycle 04 QA): the compare against the cycle 03 file passed, and the passing run re-wrote
+`docs/perf/baseline.json`. The scene moved again because Brief G's smaller margins open more land, so the
+same plan lands differently (all build triangles 706,376 → 706,688): default 41 pieces in view, 439,550
+visible build triangles (+1.9 %), 126 + 103 build calls, 371 whole-frame calls; Town Square 437 pieces,
+584,300 (+1.0 %), 170 + 129, 574; corner 0 pieces, 122,338 (+9.6 %, close to the 10 % gate), 45 + 19, 146.
+The buildable-land overlay (Brief O) is not part of these views (they are outside build mode): it draws 0
+calls outside build mode and exactly 1 in it (checked on desktop and on a phone in landscape). The brief's target (−30 % default, −20 % Town Square)
 was withdrawn by the cycle 03 orchestrator: the shadow pass already drew about the groups the camera draws
 (default 98 vs 97, Town Square 122 vs 122 solid groups), and groups in view must cast, so culling whole
 48 m groups cannot reach it. Finer-grained culling (per instance, or smaller cells for large groups) is in
