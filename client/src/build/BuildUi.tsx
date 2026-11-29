@@ -16,6 +16,8 @@
  * Drag to build: the Single · Line · Area toggle (full dock bar; the strip's ··· menu). In Line / Area
  * a press-drag on the ground plans a run of walls / fences or a rectangle of floors / rugs; the status
  * line counts it ("6 walls"), then follows the queue ("placing 4 of 9…", "7 placed, 2 refused").
+ * Room (the fourth mode, with its Floors checkbox) drags walls round a rectangle with one doorway; standing
+ * in a floorless room of your own, the status line offers "Floor this room".
  * The ··· menu also holds the buildable-land overlay toggle (BuildableOverlay.tsx's BuildOverlayToggle).
  */
 import { useEffect, useRef, useState } from 'react';
@@ -47,7 +49,8 @@ import {
   undo,
   unstuck,
 } from './actions.js';
-import { dragShape, type DragMode } from './dragPlan.js';
+import { dragShape, roomApplies, type DragMode } from './dragPlan.js';
+import { floorRoomNow, setRoomFloors } from './actions.js';
 import { STRIP_QUERY, dockEvent, pieces, useBuildStore, variantFor } from './store.js';
 import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from './homes.js';
 import './build.css';
@@ -131,8 +134,10 @@ function StatusLine({ touch }: { touch: boolean }) {
     tone = 'bad';
   } else {
     const lvl = ghost.level > 0 ? ` · storey ${ghost.level + 1}` : '';
-    const shape = dragShape(kind);
-    if (dragMode !== 'single' && shape) {
+    const shape = dragMode === 'room' ? (roomApplies(kind) ? 'room' : null) : dragShape(kind);
+    if (shape === 'room') {
+      text = touch ? `Drag a rectangle for a room${lvl}, then tap Place · Rotate moves the door` : `Drag for a room${lvl} · R moves the door · click for one`;
+    } else if (dragMode !== 'single' && shape) {
       const what = shape === 'run' ? 'a run' : dragMode === 'line' ? 'a row' : 'a rectangle';
       text = touch ? `Drag along the ground for ${what}${lvl}, then tap Place` : `Drag for ${what}${lvl} · click for one · R to turn`;
     } else if (dragMode !== 'single') text = `${touch ? `Tap Place to build the ${PIECES[kind].name.toLowerCase()}` : 'Click to place'}${lvl} · this piece goes one at a time`;
@@ -140,6 +145,8 @@ function StatusLine({ touch }: { touch: boolean }) {
     tone = 'ok';
   }
   const natureId = useBuildStore((s) => (s.mode === 'place' && s.ghost && !s.ghost.ok ? s.ghost.natureId : undefined));
+  const roomFloor = useBuildStore((s) => (s.mode === 'place' ? s.roomFloor : null));
+  const floorOffer = !!roomFloor && synced && !dragText && !dragHover && !(natureId && !recentRefusal);
   if (mode === 'clear' && tone !== 'bad') text = touch ? 'Tap a bush, a small rock or a tree to clear it' : 'Click a bush, a small rock or a tree to clear it';
   return (
     <div className={`build-status build-status--${tone}`} role="status" aria-live="polite" data-testid="build-status" data-tone={tone} data-drag={dragText ? dragText.phase : undefined}>
@@ -148,6 +155,18 @@ function StatusLine({ touch }: { touch: boolean }) {
       {natureId && !recentRefusal && !dragText ? (
         <button type="button" className="build-status__act" onClick={() => clearNature(natureId)} data-testid="build-clear-offer">
           {clearLabel(natureItem(natureId)?.kind)}
+        </button>
+      ) : null}
+      {floorOffer ? (
+        <button
+          type="button"
+          className="build-status__act build-status__act--floor"
+          onClick={() => floorRoomNow()}
+          title={`This room of yours has ${roomFloor.missing} of ${roomFloor.total} floor tiles to go`}
+          data-testid="build-floor-room"
+          data-missing={roomFloor.missing}
+        >
+          Floor this room
         </button>
       ) : null}
     </div>
@@ -214,29 +233,42 @@ const DRAG_MODES: readonly { id: DragMode; name: string; hint: string }[] = [
   { id: 'single', name: 'Single', hint: 'One piece at a time; dragging moves the view' },
   { id: 'line', name: 'Line', hint: 'Drag a run of walls or fences (or a row of floors)' },
   { id: 'area', name: 'Area', hint: 'Drag a rectangle of floors or rugs' },
+  { id: 'room', name: 'Room', hint: 'Drag a rectangle of walls with a doorway (Rotate moves it); floors when the ground slopes' },
 ];
 
-/** Single · Line · Area. In Line / Area a drag on the ground builds; the view still pans with a right / middle drag or two fingers. */
+/** Does drag mode `m` drag the chosen piece? */
+const modeApplies = (m: DragMode, kind: PieceKind) => (m === 'room' ? roomApplies(kind) : dragShape(kind) !== null);
+
+/** Single · Line · Area · Room (+ the Floors checkbox in Room). In Line / Area / Room a drag on the ground builds; the view still pans with a right / middle drag or two fingers. */
 function DragModeToggle() {
   const mode = useBuildStore((s) => s.dragMode);
   const kind = useBuildStore((s) => s.kind);
-  const applies = dragShape(kind) !== null;
+  const floors = useBuildStore((s) => s.roomFloors);
+  const applies = modeApplies(mode === 'single' ? 'line' : mode, kind);
   return (
-    <div className="build-seg build-dragmode" role="group" aria-label="Drag to build" data-testid="build-drag-mode" data-mode={mode} data-applies={applies ? 'yes' : 'no'}>
-      {DRAG_MODES.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          className={`build-seg__btn${mode === m.id ? ' is-on' : ''}`}
-          aria-pressed={mode === m.id}
-          title={m.id !== 'single' && !applies ? `${m.hint} — this piece goes one at a time` : m.hint}
-          onClick={() => setDragMode(m.id)}
-          data-testid={`build-drag-${m.id}`}
-        >
-          {m.name}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="build-seg build-dragmode" role="group" aria-label="Drag to build" data-testid="build-drag-mode" data-mode={mode} data-applies={applies ? 'yes' : 'no'}>
+        {DRAG_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            className={`build-seg__btn${mode === m.id ? ' is-on' : ''}`}
+            aria-pressed={mode === m.id}
+            title={m.id !== 'single' && !modeApplies(m.id, kind) ? `${m.hint} — this piece goes one at a time` : m.hint}
+            onClick={() => setDragMode(m.id)}
+            data-testid={`build-drag-${m.id}`}
+          >
+            {m.name}
+          </button>
+        ))}
+      </div>
+      {mode === 'room' ? (
+        <label className="build-roomfloors" title="Floor tiles inside the room even on flat ground (on a slope they always come)">
+          <input type="checkbox" checked={floors} onChange={(e) => setRoomFloors(e.target.checked)} data-testid="build-room-floors" />
+          <span>Floors</span>
+        </label>
+      ) : null}
+    </>
   );
 }
 

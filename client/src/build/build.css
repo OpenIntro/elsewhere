@@ -328,11 +328,22 @@
 .build-seg__gap { width: 10px; }
 /* Drag to build: Single · Line · Area (a quiet pill group like the roof options; finger-sized on touch). */
 .build-dragmode { flex: none; padding: 2px; border-radius: 999px; background: var(--fill); }
-.build-dragmode .build-seg__btn { background: transparent; padding: 0 7px; }
-/* (Desktop: compact enough that swatches + Single·Line·Area + storey + actions stay one row, as the dock was before.) */
+.build-dragmode { gap: 0; }
+.build-dragmode .build-seg__btn { background: transparent; padding: 0 5px; }
+/* (Desktop: compact enough that swatches + Single·Line·Area·Room + storey + actions stay one row for the
+   default piece, as the dock was before Room: 1440 x 900 keeps its 246 px dock — e2e:phone check 10.) */
+@media (min-width: 721px) {
+  .build-dock:not(.is-touch) .build-actions .build-act:not(.build-act--quiet) { width: 48px; }
+}
 .build-dragmode .build-seg__btn.is-on { background: rgba(235, 187, 118, 0.16); }
 .build-dragmode[data-applies='no'] .build-seg__btn.is-on:not([data-testid='build-drag-single']) { color: var(--text-3); box-shadow: inset 0 0 0 1px var(--fill-2); }
 .is-touch .build-dragmode .build-seg__btn { height: 36px; padding: 0 14px; }
+/* Room mode: the Floors checkbox beside the toggle (only while Room is on). */
+.build-roomfloors { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px 0 6px; border-radius: 999px; background: var(--fill); color: var(--text-2); font: 600 12px/1 var(--font-sans); cursor: pointer; user-select: none; }
+.build-roomfloors input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.build-roomfloors:has(input:checked) { color: var(--accent-2); background: rgba(235, 187, 118, 0.14); }
+.is-touch .build-roomfloors { height: 36px; padding: 0 12px 0 10px; }
+.is-touch .build-roomfloors input { width: 18px; height: 18px; }
 
 .build-status__act {
   margin-left: 4px;
@@ -438,5 +449,6 @@
   .build-menu--strip .build-storey__btn { width: 52px; height: 44px; }
   .build-menu--strip .build-storey__label { flex: 1; height: 44px; }
   .build-menu--strip .build-dragmode { align-self: stretch; margin-bottom: 2px; }
-  .build-menu--strip .build-dragmode .build-seg__btn { flex: 1; height: 44px; }
+  .build-menu--strip .build-dragmode .build-seg__btn { flex: 1; height: 44px; padding: 0 8px; }
+  .build-menu--strip .build-roomfloors { align-self: stretch; height: 44px; margin-bottom: 2px; padding: 0 14px; }
 }

@@ -43,6 +43,15 @@ export interface DragCellView {
   message: string;
   /** plan = not sent yet; then the queue's state of that cell. */
   state: 'plan' | 'waiting' | 'sending' | 'placed' | 'removed' | 'refused' | 'dropped';
+  /** A room drag mixes pieces (walls, the doorway, floors): this cell's own piece (else the drag's). */
+  kind?: PieceKind;
+  variant?: string;
+}
+
+/** "Floor this room" on offer: the room of yours the player stands in has `missing` of `total` floor tiles to go. */
+export interface RoomFloorView {
+  missing: number;
+  total: number;
 }
 
 /**
@@ -102,12 +111,16 @@ export interface BuildUiState {
   cleared: ReadonlySet<string>;
   /** Landscape phone strip: the palette is open over the strip (see dockReducer). */
   paletteOpen: boolean;
-  /** Drag to build: Single (one piece, as always), Line (a run of walls / fences), Area (a rectangle of floors / rugs). */
+  /** Drag to build: Single (one piece, as always), Line (a run of walls / fences), Area (a rectangle of floors / rugs), Room (walls round a rectangle). */
   dragMode: DragMode;
   /** The current drag (see DragView), or null. */
   drag: DragView | null;
   /** Refusal text of the drag cell under the pointer / last tapped ('' = none). */
   dragHover: string;
+  /** Room mode: the Floors checkbox (floors inside the room even on flat ground). */
+  roomFloors: boolean;
+  /** "Floor this room" offer for the room the player stands in (null = not offered). */
+  roomFloor: RoomFloorView | null;
   set(p: Partial<BuildUiState>): void;
 }
 
@@ -187,6 +200,8 @@ export const useBuildStore = create<BuildUiState>()((set) => ({
   dragMode: 'single',
   drag: null,
   dragHover: '',
+  roomFloors: false,
+  roomFloor: null,
   set: (p) => set(p),
 }));
 
