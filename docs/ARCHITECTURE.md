@@ -140,6 +140,26 @@ Client: **`client/src/activities/`** — `Keepers.tsx` (shared character rig, `v
 
 Rulebook: `shared/src/building.ts` (pure; the client preview and the server run the same code).
 
+Module map (cycle 06 S0). `shared/src/building.ts` is a barrel of explicit named re-exports (no `export *`) and is the only public entry: nothing outside `shared/src/building/` imports a submodule (only `shared/test/buildingApi.test.ts` does, to load each one first). Names a submodule exports only for its siblings (marked *internal*) are not re-exported.
+
+| Module (`shared/src/building/`) | Holds |
+|---|---|
+| `catalog.ts` | `PIECE_KINDS`, `PieceKind`, layers, categories, `MountSpec`, `PieceSeatSpec`, `PieceVariant`, `PieceDef`, the variant tables, `PIECES`, `PIECE_CATEGORIES`, `PALETTE_ORDER`, `isPieceKind`, `pieceDef`, `variantIndex` |
+| `geometry.ts` | `PieceLike`, `Rect`, `PieceRecord`, `yawOfRot`, `footprint`, `pieceSize`, `WALL_HALF`, `mountCentre`, `footprintOf`, `mountWall`, `pieceTop`, `pieceColliders`, `footprintSamples`, `snapToGrid`; *internal* `rectsOverlap`, `expand`, `rectContains` |
+| `roofs.ts` | `RoofStyle`, `RoofParams`, overhang / pitch constants, `roofRise`, `parseRoofParams`, `roofParamsString`, `roofEdgesSupported`, `roofEdgeCoverage`, `ROOF_EDGE_MIN`, `RoofSide`, `ROOF_SIDES`, `RoofSpan`, `roofParamsFor`, `findRoofSpan`, `roofSpanAt`, `fitRoof`, `roofSpanFromCorners`; L roofs: `RoofOutline`, `L_ROOF_MIN_SIDES`, `parseRoofOutline`, `roofOutlineRects` / `Corners` / `Edges` / `Coverage`, `OutlineEdge`, `footprintPartsOf`, `detectRoofOutline`, `roofTargetAt`; *internal* `roofRestsOn`, `roofSupportedBy`, `lRoofSupportRefusal`, `partsOverlapArea`, `partsArea` |
+| `pieceIndex.ts` | `PieceIndex` |
+| `protected.ts` | `BuildableCode`, `BuildableResult`, `PROTECTED_MARGINS`, `MARGIN_USE_CLEARANCE`, `INTERACTABLE_MARGINS`, `MarginSet`, `BUILD_MARGINS`, `NATURE_MARGINS`, `interactableMargin`, the zone builder and its identity-keyed cache (`zonesFor`), `buildableAt`, `buildableAtWith`, `isBuildable` |
+| `support.ts` | `supportsOf`, `directDependents`, `cascadeRemoval`; *internal* `surfaceUnder` |
+| `foundation.ts` | `FOUNDATION_KINDS`, `groundRange`, `FoundationResult`, `foundationBase`, `foundationOf`, `DoorStairs`, `DOOR_STAIRS_WIDTH`, `doorStairsOf`; *internal* `floorUnder`, `doorStairsHeightAt` |
+| `walk.ts` | `walkSurfaceAt`, `STEP_LOWER`, `STEP_UPPER` |
+| `validate.ts` | `BuildRefusal`, `refusalText`, `PlaceRequest`, `PlacementContext`, `PlacementResult`, `staticObstacleAt`, `baseHeightFor`, `validatePlacement`, `autoLevel` (the rectangle roof's refusal text stays private here) |
+| `helperRules.ts` | `homePropped`, `RemovalPlan`, `removalPlan`; *internal* `restsOn`, `notYourSupport`, `helperRefusal`, `helperWorkUnder`, `helperUnderOthers` |
+| `clearing.ts` | `NatureItem`, `BUSH_RADIUS`, the lazy nature maps, `treeKeptFor`, `clearCost`, `clearableNature`, `natureItem`, `natureBlocking`, `ClearResult`, `validateClear`, `canRegrow` |
+| `seats.ts` | `pieceSeat`, `PIECE_INTERACT_PREFIX`, `pieceInteractId`, `pieceIdOfInteract`, `pieceSeatInteractable` |
+| `run.ts` | `WALL_KINDS`, `isWallKind`, `stackOnto`, `nextInRun` |
+
+Load order: every module's top-level initialisers use only its own bindings and modules outside `building/` (`config`, `math`, `world/*`, `helpers`), so the function-only import cycles (geometry ↔ roofs, roofs ↔ validate, validate ↔ helperRules) are safe from whichever module loads first.
+
 ```ts
 PIECES / PIECE_KINDS / PIECE_CATEGORIES   // catalog as data: footprint w×d, height, layer, solid, structural, colliders, levels, snap, variants (muted colours)
 validatePlacement(req, ctx) → { ok, kind, variant, x, z, rot, level, y } | { ok: false, reason, label? }
