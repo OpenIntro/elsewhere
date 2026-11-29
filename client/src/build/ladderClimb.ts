@@ -4,8 +4,9 @@
  * move went up or down (its spots at both ends) so LocalPlayer and RemotePlayers can play the 0.6 s
  * climb along `ladderClimbPose` instead of a straight line through the floor.
  */
-import { LADDER_CLIMB_MS, ladderClimbPose, ladderSpots, laddersOf, type LadderPlacement, type Vec2 } from '@elsewhere/shared';
-import { levelStandHeight, upstairsEnabled } from './stairsState.js';
+import { LADDER_CLIMB_MS, ladderClimbPose, ladderSpots, laddersOf, levelSurfaceAt, type LadderPlacement, type Vec2 } from '@elsewhere/shared';
+import { LADDER_MESH_RISE } from './ladderMesh.js';
+import { clientStairs, levelStandHeight, upstairsEnabled } from './stairsState.js';
 import { pieces } from './store.js';
 
 let seen = -1;
@@ -17,6 +18,20 @@ export function clientLadders(): readonly LadderPlacement[] {
     list = laddersOf(pieces.index);
   }
   return list;
+}
+
+/**
+ * Cycle 07 QA: how much a drawn ladder is stretched upwards (BuildLayer), as `stairsDrawScale` does for
+ * flights. The mesh reaches `LADDER_MESH_RISE` (a ground floor's boards to the floor above), but a ladder
+ * standing on an upper floor climbs a whole storey to its landing (upper floors are flush), so without
+ * this it was drawn 0.18 m short of the floor it leads to. 1 without a landing.
+ */
+export function ladderDrawScale(id: string): number {
+  const l = clientLadders().find((q) => q.id === id);
+  const top = l && ladderSpots(l).top;
+  if (!l || !top) return 1;
+  const h = levelSurfaceAt(pieces.index, top, l.level + 1, clientStairs());
+  return h === null || h <= l.y ? 1 : (h - l.y) / LADDER_MESH_RISE;
 }
 
 /** How near a ladder's spots a move's two ends must be to count as a climb. */

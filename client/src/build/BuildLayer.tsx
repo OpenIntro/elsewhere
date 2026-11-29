@@ -60,6 +60,7 @@ import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
 import { stairsDrawScale } from './stairsState.js';
+import { ladderDrawScale } from './ladderClimb.js';
 
 const MAT: Record<Bucket, Material> = { solid: pieceMaterial, glass: pieceGlassMaterial, glow: lampGlassMaterial };
 const _m = new Matrix4();
@@ -580,8 +581,11 @@ export function BuildLayer() {
   function rebuild(): void {
     const dirty = pieces.dirtyKinds;
     pieces.dirtyKinds = new Set();
-    // A flight's drawn height follows its landing (stairsDrawScale): redraw the stairs when floors change.
-    if (dirty?.has('floor')) dirty.add('stairs');
+    // A flight's (and a ladder's) drawn height follows its landing (stairsDrawScale, ladderDrawScale): redraw them when floors change.
+    if (dirty?.has('floor')) {
+      dirty.add('stairs');
+      dirty.add('ladder');
+    }
     const plan = planRegroup(groups.current, pieces.index.all(), dirty);
     // Groups of rebuilt kinds that no longer have pieces.
     for (const key of plan.emptied) {
@@ -603,6 +607,7 @@ export function BuildLayer() {
         list.forEach((p, i) => {
           _m.makeRotationY((p.rot % 4) * (Math.PI / 2));
           if (p.kind === 'stairs') _m.scale(_sy.set(1, stairsDrawScale(p.id), 1)); // Cycle 6 QA: meet the landing
+          else if (p.kind === 'ladder') _m.scale(_sy.set(1, ladderDrawScale(p.id), 1)); // Cycle 7 QA: the same for ladders
           _m.setPosition(p.x, p.y, p.z);
           mesh.setMatrixAt(i, _m);
         });
