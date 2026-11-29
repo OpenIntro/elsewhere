@@ -17,6 +17,9 @@
  *  3. B walks to the pigeonholes (tap-to-move) and reads it; C's forged letterList / mailRead
  *     (C's own session token) get nothing
  *  4. B blocks A; A's next letter (from the same open desk) is refused with "This letter can't be delivered."
+ *  4b. A (desktop) just inside the door clicks the pigeonhole wall with the mouse where the anchor pick misses and the
+ *     bare ground ray lands behind the house (default camera, then turned once): the server position
+ *     never leaves the Post House during the walk, and the letters panel opens
  *  5. zero console / page errors on every page
  *
  * The server runs with BUILD_RANGE=400 (the protocol helper does not walk) and
@@ -30,8 +33,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
-import { CONFIG, LETTER_POSTED_TEXT, LETTER_UNDELIVERABLE_TEXT, ROOM_NAME, getInteractable, interiorAnchor, interiorAt } from '@elsewhere/shared';
-import { assert, press, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { CONFIG, LETTER_POSTED_TEXT, LETTER_UNDELIVERABLE_TEXT, ROOM_NAME, getInteractable, interiorAnchor, interiorAt, rotateOffset, zoneLocal } from '@elsewhere/shared';
+import { assert, cameraSettled, onCanvas, press, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { closePanel, hop, useThing } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
@@ -266,6 +269,68 @@ try {
     assert(sb.letters.waiting === 0, `B was told something: waiting ${sb.letters.waiting}`);
     await shot(a, 'desk-refused');
     return `refused: "${shown}"; B's waiting count stays 0`;
+  });
+
+  await check('4b. A (desktop, mouse) inside clicks the pigeonholes away from their pick spot: the server position never leaves the Post House; the letters panel opens', async () => {
+    if (await a.$('[data-testid=panel-letters-desk]')) await closePanel(a);
+    const pig = POST.furniture.find((f) => f.kind === 'pigeonholes');
+    const at = (lx, lz) => {
+      const o = rotateOffset({ x: lx, z: lz }, POST.footprint.yaw);
+      return { x: POST.footprint.center.x + o.x, z: POST.footprint.center.z + o.z };
+    };
+    const l = zoneLocal(POST.footprint, pig.position);
+    const done = [];
+    // The default camera, then turned once: a point on the pigeonhole wall the anchor pick misses and
+    // whose bare ground ray lands outside the house (the owner's click).
+    for (const turn of [0, 1]) {
+      // From just inside the door, so the walk to the pigeonholes crosses the room.
+      await hop(a, POST.doors[0].inside, 0.6, 90_000);
+      if (turn) {
+        await a.keyboard.press('BracketRight');
+        await sleep(600);
+      }
+      await cameraSettled(a, 6000);
+      let aim = null;
+      for (const h of [1.3, 1.6, 1.9, 1.0]) {
+        for (const lx of [0, -0.4, 0.4, -0.8, 0.8]) {
+          const p = at(l.x + lx, l.z + pig.shape.halfDepth);
+          const sp = await query(a, 'worldToScreen', p.x, p.z, POST.floorY + h);
+          if (!sp || !(await onCanvas(a, sp.x, sp.y))) continue;
+          if (await query(a, 'pick', sp.x, sp.y, 'mouse')) continue;
+          const g = await query(a, 'groundFromScreen', sp.x, sp.y);
+          if (g && where(g) !== 'house_3') aim = { ...sp, h, lx, g };
+          if (aim) break;
+        }
+        if (aim) break;
+      }
+      if (!aim) continue;
+      const s0 = await snap(a);
+      assert(where(s0.local) === 'house_3', `A is not in the Post House: ${JSON.stringify(s0.local)}`);
+      await a.mouse.click(aim.x, aim.y);
+      const t0 = Date.now();
+      let samples = 0;
+      let opened = false;
+      while (Date.now() - t0 < 30_000) {
+        const s = await snap(a);
+        const me = s.players.find((p) => p.id === sidA);
+        if (me) {
+          samples++;
+          assert(where(me) === 'house_3', `turn ${turn}: the server put A at (${me.x.toFixed(2)}, ${me.z.toFixed(2)}), outside the Post House (clicked h ${aim.h} lx ${aim.lx}; bare ground ray (${aim.g.x.toFixed(2)}, ${aim.g.z.toFixed(2)}))`);
+        }
+        if (await a.$('[data-testid=panel-letters-slots]')) {
+          opened = true;
+          break;
+        }
+        await sleep(100);
+      }
+      assert(opened, `turn ${turn}: the letters panel did not open; A at ${JSON.stringify((await snap(a)).local)}`);
+      const end = (await snap(a)).players.find((p) => p.id === sidA);
+      done.push(`turn ${turn}: h ${aim.h} lx ${aim.lx} (ground ray outside at ${aim.g.x.toFixed(1)}, ${aim.g.z.toFixed(1)}) → panel at (${end.x.toFixed(2)}, ${end.z.toFixed(2)}), ${samples} samples inside`);
+      await closePanel(a);
+    }
+    await a.keyboard.press('BracketLeft');
+    assert(done.length > 0, 'no point on the pigeonholes the anchor pick misses with the ground ray outside (the case under test)');
+    return done.join('; ');
   });
 
   await check('5. zero console / page errors on every page', async () => {

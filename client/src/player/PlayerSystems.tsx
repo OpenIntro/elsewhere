@@ -15,6 +15,7 @@ import { useUiStore } from '../state/uiStore.js';
 import { ELEVATION, ZOOM_MAX, ZOOM_MIN, cameraControls, cameraRuntime, useCameraStore } from './camera.js';
 import { installInput, installPointer } from './input.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
+import { indoorClick } from './indoorClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
 import { navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
 import { groundFromScreen, pickAt, storeyFromScreen, view3d, worldToScreen } from './picking.js';
@@ -69,6 +70,14 @@ export function PlayerSystems() {
         }
         // Brief ST: the spot on the storey the tap hits (a storey above or below walks via the stairs).
         const g = storeyFromScreen(x, y);
+        // Inside a room, a click on its furniture / far walls stays inside (the ground ray goes through them).
+        const inside = indoorClick(x, y, g);
+        if (inside?.kind === 'interact') return interactWith(inside.id);
+        if (inside?.kind === 'walk') {
+          walkTo(inside.at, { level: runtime.localPlayer.level ?? 0 });
+          return;
+        }
+        if (inside?.kind === 'stay') return;
         if (g) walkTo({ x: g.x, z: g.z }, { level: g.level });
       },
       pan(dx, dy) {
