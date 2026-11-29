@@ -16,8 +16,13 @@
  *    rate limit, per-player and per-world caps, sign text (filterText + length,
  *    muted players can't write), and blocks (no building within
  *    BLOCK_RADIUS of pieces owned by someone you blocked / who blocked you).
- *  - Ownership: only the owner removes a piece, and not while other pieces
- *    rest on it. Admins remove anything (with everything resting on it).
+ *  - Ownership: the owner removes a piece, and so does its host (a helper
+ *    piece's home owner, shared/src/helpers.ts, forever). Your own pieces
+ *    resting on it refuse; other owners' pieces resting on it go with it
+ *    (whatever the home or relation status), and those owners get a notice.
+ *    Admins remove anything (with everything resting on it).
+ *  - Helpers: `setHelping` (server/src/homes/helpers.ts) gives the homes a
+ *    profile helps with; each placement is validated with them, fresh.
  *  - Memory: first_build per profile, world milestones of pieces ever
  *    placed, structure_roofed when a roof closes a structure of walls with a
  *    doorway. Only real events.
@@ -32,7 +37,6 @@ import {
   S2C,
   cascadeRemoval,
   defaultCollisionWorld,
-  directDependents,
   findNearestWalkable,
   getSeat,
   canRegrow,
@@ -50,6 +54,7 @@ import {
   pickSpawnPoint,
   pieceColliders,
   refusalText,
+  removalPlan,
   resolveMovement,
   validatePlacement,
   variantIndex,
@@ -63,6 +68,7 @@ import {
   type BuildResultPayload,
   type BuildSnapshotPayload,
   type CollisionWorld,
+  type HelperHome,
   type LocationId,
   type PieceRecord,
   type PieceView,
@@ -145,6 +151,8 @@ export interface BuildingService extends RoomHooks {
   remove(ctx: RoomContext, sessionId: string, payload: BuildRemovePayload): Promise<void>;
   /** Teleport the player to the Town Square (rate limiting is done by the caller). */
   unstuck(ctx: RoomContext, sessionId: string): void;
+  /** The homes a profile helps with (server/src/homes/helpers.ts); read fresh at every placement. */
+  setHelping(fn: ((profileId: string) => readonly HelperHome[]) | null): void;
   /** Admin: remove pieces (and everything resting on them). Returns removed ids. */
   adminRemove(ids: readonly string[]): Promise<string[]>;
   /** Admin: remove every piece a profile owns (and what rests on them). */
@@ -174,6 +182,7 @@ export function toView(p: PieceRecord): PieceView {
   const v: PieceView = { id: p.id, kind: p.kind, variant: p.variant, x: p.x, z: p.z, rot: p.rot, level: p.level, y: p.y, ownerId: p.ownerId, ownerName: p.ownerName };
   if (p.text) v.text = p.text;
   if (p.params) v.params = p.params;
+  if (p.hostId) v.hostId = p.hostId;
   return v;
 }
 
@@ -225,6 +234,11 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     }
   };
   const clearedSet = () => new Set(cleared.keys()) as ReadonlySet<string>;
+  let helpingOf: ((profileId: string) => readonly HelperHome[]) | null = null;
+  const helpingFor = (profileId: string): { helping?: readonly HelperHome[] } => {
+    const h = helpingOf?.(profileId);
+    return h && h.length ? { helping: h } : {};
+  };
   const changeListeners = new Set<(c: PieceChange) => void>();
   const snapshotListeners = new Set<(ctx: RoomContext, sid: string) => void>();
   const changed = (c: Partial<PieceChange>) => {
@@ -381,12 +395,32 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
 
   function wireRow(p: PieceRecord, ownerIdx: number): PieceWire {
     const row: PieceWire = [p.id, PIECE_KINDS.indexOf(p.kind), Math.max(0, variantIndex(p.kind, p.variant)), Math.round(p.x * 2), Math.round(p.z * 2), p.rot, p.level, Math.round(p.y * 100), ownerIdx, p.text ?? ''];
-    if (p.params) row.push(p.params);
+    if (p.params || p.hostId) row.push(p.params ?? '');
+    if (p.hostId) row.push(p.hostId);
     return row;
+  }
+
+  /** Other owners whose pieces went with a removal (helper pieces on the owner's walls…) are told, in every room. */
+  function notifyCascade(byName: string, byId: string, p: PieceRecord, gone: readonly PieceRecord[]): void {
+    const per = new Map<string, number>();
+    for (const q of gone) if (q.ownerId !== byId) per.set(q.ownerId, (per.get(q.ownerId) ?? 0) + 1);
+    if (!per.size) return;
+    const what = PIECES[p.kind].name.toLowerCase();
+    for (const [ownerId, n] of per) {
+      const text = `${byName || 'The builder'} took down a ${what} that held ${n === 1 ? 'one of your pieces' : `${n} of your pieces`} — ${n === 1 ? 'it went' : 'they went'} with it.`;
+      for (const ctx of rooms) {
+        const sid = ctx.sessionForProfile(ownerId);
+        if (sid) ctx.notice(sid, { level: 'info', code: 'build_cascade', text });
+      }
+    }
   }
 
   const service: BuildingService = {
     index,
+
+    setHelping(fn) {
+      helpingOf = fn;
+    },
 
     async load() {
       for (const p of index.all()) collision.dynamic.remove(p.id);
@@ -482,7 +516,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       }
 
       const t0 = performance.now();
-      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet() });
+      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), ...helpingFor(profile.id) });
       const dt = performance.now() - t0;
       vstats.count++;
       vstats.total += dt;
@@ -497,13 +531,14 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (await blockedNear(profile.id, v)) return fail('blocked');
 
       // Re-validate after the async checks (another request may have landed meanwhile), then commit synchronously.
-      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet() });
+      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), ...helpingFor(profile.id) });
       if (!again.ok) return fail(again.reason, again.label);
       if (index.size >= opts.maxPerWorld) return fail('world_cap');
       if (index.countFor(profile.id) >= opts.maxPerPlayer) return fail('player_cap');
       const piece: PieceRecord = { id: pieceId(now()), kind: again.kind, variant: again.variant, x: again.x, z: again.z, rot: again.rot, level: again.level, y: again.y, ownerId: profile.id, ownerName: profile.displayName, createdAt: now() };
       if (text) piece.text = text;
       if (again.params) piece.params = again.params;
+      if (again.hostId) piece.hostId = again.hostId;
       addLive(piece);
       try {
         await repo.insert(piece);
@@ -531,21 +566,25 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (limiter.take(profile.id, 'build') > 0) return fail('rate_limited');
       const p = typeof m.id === 'string' ? index.get(m.id) : undefined;
       if (!p) return fail('not_found');
-      if (p.ownerId !== profile.id) return fail('not_owner');
-      if (directDependents(index, p.id).length) return fail('supports_others');
+      // Its builder or its host (shared removalPlan): your own pieces on it refuse; others' go with it.
+      const plan = removalPlan(index, profile.id, p.id);
+      if (!plan.ok) return fail(plan.reason);
       if (seatedOn(p.id).length) return fail('occupied');
-      removeLive(p.id);
+      const gone = plan.ids.map((id) => index.get(id)).filter((q): q is PieceRecord => !!q);
+      for (const q of gone) if (q.id !== p.id) for (const s of seatedOn(q.id)) standUp(s.ctx, s.sid);
+      for (const q of gone) removeLive(q.id);
       try {
-        await repo.remove([p.id]);
+        await repo.remove(plan.ids);
       } catch (err) {
-        addLive(p);
+        for (const q of gone) addLive(q);
         console.error('[building] delete failed', err);
         ctx.error(sid, 'internal', 'Could not remove that piece', 'build_remove');
         return;
       }
-      broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids: [p.id], by: 'owner' }));
+      broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids: plan.ids, by: 'owner' }));
       result(ctx, sid, reqId, 'remove', null, { pieceId: p.id });
-      changed({ removed: [p] });
+      changed({ removed: gone });
+      notifyCascade(profile.displayName, profile.id, p, gone);
     },
 
     unstuck(ctx, sid) {

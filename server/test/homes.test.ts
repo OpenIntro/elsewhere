@@ -445,15 +445,18 @@ describe('homes service', { timeout: 120_000 }, () => {
 
 describe('migration 6 (homes)', { timeout: 60_000 }, () => {
   it('applies on a fresh DB and on a DB at 1-5; the table has its keys', async () => {
-    expect(MIGRATIONS.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    // The list is read from the module (later cycles append migrations): 1-6 in order, then whatever follows.
+    const ids = MIGRATIONS.map((m) => m.id);
+    expect(ids.slice(0, 6)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(ids).toEqual(ids.map((_, i) => i + 1));
     expect(MIGRATIONS.find((m) => m.id === 6)?.name).toBe('homes');
     const fresh = await openDb({ dataDir: 'memory://' });
-    expect(await migrate(fresh)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(await migrate(fresh)).toEqual(ids);
     await fresh.close();
 
     const old = await openDb({ dataDir: 'memory://' });
     expect(await migrate(old, MIGRATIONS.filter((m) => m.id <= 5))).toEqual([1, 2, 3, 4, 5]);
-    expect(await migrate(old)).toEqual([6]);
+    expect(await migrate(old)).toEqual(ids.filter((id) => id >= 6));
     expect(await migrate(old)).toEqual([]);
     await old.query("INSERT INTO homes (profile_id, door_piece_id, created_at) VALUES ('p1', 'd1', 1)");
     expect(await old.query('SELECT world_id, show_on_map FROM homes')).toEqual([{ world_id: 'default', show_on_map: false }]);

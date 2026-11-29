@@ -1,7 +1,8 @@
 /**
  * Durable storage of placed pieces (table `build_pieces`, migration 3; the
  * `params` column for parametric pieces such as house roofs, migration 5) and
- * of cleared bushes / rocks (`nature_cleared`, migration 5). Every row carries
+ * of cleared bushes / rocks (`nature_cleared`, migration 5). `host_profile_id`
+ * (migration 7): the home owner a helper piece was placed for. Every row carries
  * world_id like the other world tables. Positions are stored as integer
  * half-metres (x2/z2) so they round-trip exactly.
  */
@@ -45,6 +46,7 @@ function rowToPiece(r: Row): PieceRecord | null {
   };
   if (r.text !== null && r.text !== undefined && r.text !== '') p.text = String(r.text);
   if (r.params !== null && r.params !== undefined && r.params !== '') p.params = String(r.params);
+  if (r.host_profile_id !== null && r.host_profile_id !== undefined && r.host_profile_id !== '') p.hostId = String(r.host_profile_id);
   return p;
 }
 
@@ -57,9 +59,9 @@ export function createPieceRepository(persistence: PersistenceService, worldId: 
     },
     async insert(p) {
       await write(
-        `INSERT INTO build_pieces (world_id, id, kind, variant, x2, z2, rot, level, y, owner_id, owner_name, text, created_at, params)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [worldId, p.id, p.kind, p.variant, Math.round(p.x * 2), Math.round(p.z * 2), p.rot, p.level, p.y, p.ownerId, p.ownerName, p.text ?? null, p.createdAt ?? Date.now(), p.params ?? null],
+        `INSERT INTO build_pieces (world_id, id, kind, variant, x2, z2, rot, level, y, owner_id, owner_name, text, created_at, params, host_profile_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [worldId, p.id, p.kind, p.variant, Math.round(p.x * 2), Math.round(p.z * 2), p.rot, p.level, p.y, p.ownerId, p.ownerName, p.text ?? null, p.createdAt ?? Date.now(), p.params ?? null, p.hostId ?? null],
       );
     },
     async remove(ids) {

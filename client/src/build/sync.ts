@@ -34,6 +34,7 @@ import { runtime } from '../state/runtime.js';
 import { natureVisible, resetNatureHidden, setNatureHidden } from '../world/natureMask.js';
 import { markDirty, pieces, useBuildStore } from './store.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
+import { installHomeHelpers } from '../ui/panels/HomeHelpers.js';
 
 /** The world changed: re-check the ghost where it is (it may now be blocked, or stackable). */
 let reaimTimer: ReturnType<typeof setTimeout> | null = null;
@@ -95,6 +96,8 @@ function fromWire(w: PieceWire, owners: [string, string][]): PieceRecord | null 
   };
   if (w[9]) p.text = w[9];
   if (w[10]) p.params = w[10];
+  // Helper pieces (shared/src/helpers.ts): the home owner it was placed for.
+  if (w[11]) p.hostId = w[11];
   return p;
 }
 
@@ -102,6 +105,7 @@ function fromView(v: PieceView): PieceRecord {
   const p: PieceRecord = { id: v.id, kind: v.kind, variant: v.variant, x: v.x, z: v.z, rot: v.rot, level: v.level, y: v.y, ownerId: v.ownerId, ownerName: v.ownerName };
   if (v.text) p.text = v.text;
   if (v.params) p.params = v.params;
+  if (v.hostId) p.hostId = v.hostId;
   return p;
 }
 
@@ -232,6 +236,8 @@ export function installBuildSync(): () => void {
     net.on(S2C.homes, ({ homes }) => applyHomes(homes)),
     net.on(S2C.homeChanged, (c) => applyHomeChanged(c)),
     net.on(S2C.homeResult, (r) => applyHomeResult(r)),
+    // Help build my home: your helpers, the homes you help with, invitations (ui/panels/HomeHelpers.tsx).
+    installHomeHelpers(),
     net.on(S2C.buildResult, (r) => {
       const st = useBuildStore.getState();
       const pending = Math.max(0, st.pending - 1);
@@ -295,7 +301,7 @@ export function installBuildSync(): () => void {
       pieces: list
         .sort((a, b) => (a.id < b.id ? -1 : 1))
         .slice(0, 5000)
-        .map((p) => ({ id: p.id, kind: p.kind, variant: p.variant, x: p.x, z: p.z, rot: p.rot, level: p.level, y: p.y, ownerId: p.ownerId, ...(p.text ? { text: p.text } : {}), ...(p.params ? { params: p.params } : {}) })),
+        .map((p) => ({ id: p.id, kind: p.kind, variant: p.variant, x: p.x, z: p.z, rot: p.rot, level: p.level, y: p.y, ownerId: p.ownerId, ...(p.text ? { text: p.text } : {}), ...(p.params ? { params: p.params } : {}), ...(p.hostId ? { hostId: p.hostId } : {}) })),
     };
   });
   registerDebugQuery('natureVisible', (id: string) => natureVisible(id));

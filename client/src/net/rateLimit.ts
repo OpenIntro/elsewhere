@@ -42,6 +42,7 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.letterReport]: 'report',
   [C2S.letterRecipients]: 'mailRead',
   [C2S.lettersReceive]: 'social',
+  [C2S.homeHelper]: 'homeHelper',
 };
 
 interface Bucket {

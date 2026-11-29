@@ -19,6 +19,9 @@
  *    owner is banned / build-banned; block changes and sanctions re-send at
  *    once (linkModeration), expiring sanctions within HOME_SANCTION_RECHECK_MS.
  *  - Memory: `home_made` once per profile per door piece; no location.
+ *  - Helpers (helpers.ts, cycle 05, migration 7): who helps build whose home;
+ *    `service.helpers`. The building service asks it, at every placement,
+ *    which homes the builder helps with (the owner-only room of each).
  *  - Things by the door (door.ts, cycle 04): the letterbox "hl:<profileId>"
  *    and the guest book "hb:<profileId>" of every current home, created and
  *    registered here (`service.door`); WorldRoom.handleInteract routes them.
@@ -46,6 +49,7 @@ import { RateLimiter } from '../moderation/rateLimit.js';
 import type { PersistenceService } from '../persistence/index.js';
 import type { RoomContext, RoomHooks } from '../rooms/RoomContext.js';
 import { createHomeDoor, type HomeDoorDeps, type HomeDoorService } from './door.js';
+import { createHomeHelpers, type HomeHelpersService } from './helpers.js';
 import { createHomeRepository, type HomeRepository } from './repository.js';
 
 /** A change of the owner's pieces this close to the home's room (metres) re-checks it. */
@@ -75,6 +79,8 @@ export interface HomesDeps {
   rate?: RateLimitRule;
   /** The door module's rate rules (default CONFIG.rateLimits.homeBook / report). */
   doorRate?: HomeDoorDeps['rate'];
+  /** The helpers module's rate rule (default CONFIG.rateLimits.homeHelper). */
+  helperRate?: RateLimitRule;
 }
 
 export interface HomesService extends RoomHooks {
@@ -96,6 +102,8 @@ export interface HomesService extends RoomHooks {
   flush(): Promise<void>;
   /** The letterbox and guest book by every home's door (door.ts). */
   readonly door: HomeDoorService;
+  /** Who helps build whose home (helpers.ts). */
+  readonly helpers: HomeHelpersService;
 }
 
 const near = (a: Rect, b: Rect, m: number) => a.minX - m <= b.maxX && b.minX - m <= a.maxX && a.minZ - m <= b.maxZ && b.minZ - m <= a.maxZ;
@@ -123,6 +131,8 @@ export function createHomes(deps: HomesDeps): HomesService {
   let loaded: Promise<void> | null = null;
   const door = createHomeDoor({ persistence, moderation, index: building.index, getHome: (pid) => homes.get(pid), worldId, now, ...(deps.doorRate ? { rate: deps.doorRate } : {}) });
   let lastSanctionCheck = 0;
+  const helpers = createHomeHelpers({ persistence, moderation, getHome: (pid) => homes.get(pid), worldId, now, ...(deps.helperRate ? { rate: deps.helperRate } : {}) });
+  building.setHelping((pid) => helpers.helpingOf(pid));
 
   // Database writes in order (a clear followed at once by a new set must land in that order).
   let chain: Promise<unknown> = Promise.resolve();
@@ -255,6 +265,7 @@ export function createHomes(deps: HomesDeps): HomesService {
           await refreshBlocks(row.profileId);
         }
         lastSanctionCheck = now();
+        await helpers.load();
       })();
       return loaded;
     },
@@ -262,16 +273,19 @@ export function createHomes(deps: HomesDeps): HomesService {
     async onRoomCreate(ctx) {
       rooms.add(ctx);
       door.onRoomCreate(ctx);
+      helpers.onRoomCreate(ctx);
       await service.load();
     },
     onRoomDispose(ctx) {
       rooms.delete(ctx);
       door.onRoomDispose(ctx);
+      helpers.onRoomDispose(ctx);
     },
     onPlayerLeave(ctx, sid) {
       door.onPlayerLeave(ctx, sid);
     },
-    onPlayerJoin(ctx, sid) {
+    async onPlayerJoin(ctx, sid) {
+      await helpers.onPlayerJoin(ctx, sid);
       // A renamed owner: everyone sees the new name on the label and pin.
       const p = ctx.getProfile(sid);
       const h = p ? homes.get(p.id) : undefined;
@@ -282,6 +296,7 @@ export function createHomes(deps: HomesDeps): HomesService {
     },
 
     tick() {
+      helpers.tick();
       const t = now();
       if (t - lastSanctionCheck < HOME_SANCTION_RECHECK_MS) return;
       lastSanctionCheck = t;
@@ -362,6 +377,8 @@ export function createHomes(deps: HomesDeps): HomesService {
     sendAll,
 
     async relationsChanged(profileId) {
+      // A block either way ends a helper relation at once (pieces stay; their builder and host can remove them).
+      await helpers.blocksChanged(profileId).catch((err) => console.error('[homes] helper block update failed', err));
       if (homes.has(profileId)) await refreshBlocks(profileId);
       // What this player sees of everyone's homes…
       for (const { ctx, sid } of sessionsOf(profileId)) sendAll(ctx, sid);
@@ -380,8 +397,9 @@ export function createHomes(deps: HomesDeps): HomesService {
       }
     },
 
-    flush: () => chain.then(() => undefined),
+    flush: () => chain.then(() => helpers.flush()),
     door,
+    helpers,
   };
   return service;
 }

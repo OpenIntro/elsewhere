@@ -39,6 +39,7 @@ import { BUSHES, ROCKS, TREES } from './world/nature.js';
 import { DECKS, PATHS, deckAt } from './world/paths.js';
 import { SPAWN_POINTS } from './world/spawn.js';
 import { FOUNTAIN, PORTAL_ARCH, STANDING_STONES } from './world/structures.js';
+import { HELPER_REFUSAL_TEXT, OWNER_ON_HELPER_TEXT, OWNER_ROOF_ON_HELPER_TEXT, helperHomeAt, helperMayPlace, mayRemove, type HelperHome, type HelperRefusal } from './helpers.js';
 import { WALKABLE_MIN_HEIGHT, WORLD_BOUNDS, isOnIsland, isOnLand, terrainHeight } from './world/terrain.js';
 
 // ---------------------------------------------------------------------------
@@ -395,6 +396,8 @@ export interface PieceLike {
   ownerId: string;
   /** Parametric pieces only (house roof): compact JSON, see RoofParams. */
   params?: string;
+  /** Helper pieces only (shared/src/helpers.ts): the home owner it was placed for, who may always remove it. */
+  hostId?: string;
 }
 
 /** Axis-aligned footprint rectangle. */
@@ -992,10 +995,12 @@ export interface PlacementContext<P extends PieceLike = PieceLike> {
   collision?: CollisionWorld;
   /** Bushes / rocks already cleared (they no longer block). */
   cleared?: ReadonlySet<string>;
+  /** Homes the builder helps with as an accepted helper (shared/src/helpers.ts). Absent / empty: nobody's helper. */
+  helping?: readonly HelperHome[];
 }
 
 export type PlacementResult =
-  | { ok: true; kind: PieceKind; variant: string; x: number; z: number; rot: number; level: number; y: number; params?: string }
+  | { ok: true; kind: PieceKind; variant: string; x: number; z: number; rot: number; level: number; y: number; params?: string; hostId?: string }
   | { ok: false; reason: BuildRefusal; label?: string; natureId?: string };
 
 /** Walls, fences, gables and pillars (thin in one direction). */
@@ -1245,6 +1250,19 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
     minH = Math.min(minH, h);
     maxH = Math.max(maxH, h);
   }
+  // Helpers (shared/src/helpers.ts): inside a home the builder helps with, no roofs and, on the ground, furniture only
+  // and never in a house on a stone foundation. Without `ctx.helping` nothing here runs.
+  const host = ctx.helping?.length ? helperHomeAt(ctx.helping, fp) : null;
+  const rel = host ? { helperId: ctx.builderId, ownerId: host.ownerId } : null;
+  if (host && (d.category === 'roof' || (level === 0 && !d.mount && !d.top))) {
+    const why = helperMayPlace(kind, [], rel, homePropped(ctx.index, host));
+    if (why) return helperRefusal(why);
+  }
+  // A roof never rests on helper work (the helper could no longer remove it): its own words for the owner.
+  if (level > 0 && d.category === 'roof') {
+    const helperWork = helperWorkUnder(ctx, probe);
+    if (helperWork) return { ok: false, reason: 'not_your_support', label: helperWork.hostId === ctx.builderId ? OWNER_ROOF_ON_HELPER_TEXT : 'Some of these walls are someone else’s — a roof rests on your own walls' };
+  }
   // Ground storey on a slope: house pieces stand level on a stone foundation (foundationBase); anything
   // else keeps the old rule (at most maxSlope of rise under it) unless it stands on a floor's boards.
   let foundation: number | null = null;
@@ -1292,17 +1310,18 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   if (d.mount) {
     const m = mountWall(ctx.index, kind, x, z, rot, level);
     if (!m.wall) return m.reason === 'mount_blocked' ? { ok: false, reason: 'mount_blocked' } : { ok: false, reason: 'unsupported', label: 'Hangs on one of your walls — point at a wall' };
-    if (m.wall.ownerId !== ctx.builderId) return { ok: false, reason: 'not_your_support' };
+    if (!restsOn(ctx, m.wall, host)) return notYourSupport(ctx, m.wall);
     supports = [m.wall];
   } else if (d.top) {
     const s = surfaceUnder(ctx.index, x, z, level);
     if (s) {
-      if (s.ownerId !== ctx.builderId) return { ok: false, reason: 'not_your_support' };
+      if (!restsOn(ctx, s, host)) return notYourSupport(ctx, s);
       supports = [s];
     } else if (level > 0) {
       supports = supportsOf(ctx.index, probe);
       if (!supports.length) return { ok: false, reason: 'unsupported' };
-      if (supports.some((q) => q.ownerId !== ctx.builderId)) return { ok: false, reason: 'not_your_support' };
+      const foreign = supports.find((q) => !restsOn(ctx, q, host));
+      if (foreign) return notYourSupport(ctx, foreign);
     }
   } else if (level > 0) {
     supports = supportsOf(ctx.index, probe);
@@ -1312,8 +1331,14 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
       supports = own;
     } else {
       if (!supports.length) return { ok: false, reason: 'unsupported' };
-      if (supports.some((s) => s.ownerId !== ctx.builderId)) return { ok: false, reason: 'not_your_support' };
+      const foreign = supports.find((s) => !restsOn(ctx, s, host));
+      if (foreign) return notYourSupport(ctx, foreign);
     }
+  }
+  if (host) {
+    // A helper's piece: the helper rule over what holds it, and nothing of anyone else's may come to rest on it.
+    const why = helperMayPlace(kind, supports, rel, supports.length ? false : homePropped(ctx.index, host)) ?? (helperUnderOthers(ctx.index, probe, ctx.builderId) ? 'helper_under' : null);
+    if (why) return helperRefusal(why);
   }
 
   // Never trap or overlap a player: any solid ground-level piece near a player is refused.
@@ -1327,6 +1352,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   }
 
   const y = Math.round((foundation ?? baseHeightFor(ctx.index, kind, x, z, rot, level, supports, params)) * 100) / 100;
+  if (host) return { ok: true, kind, variant, x, z, rot, level, y, ...(params ? { params } : {}), hostId: host.ownerId };
   return params ? { ok: true, kind, variant, x, z, rot, level, y, params } : { ok: true, kind, variant, x, z, rot, level, y };
 }
 
@@ -1971,4 +1997,76 @@ export function roofSpanFromCorners(a: Vec2, b: Vec2, level: number): RoofSpan |
   const sz = z1 - z0;
   if (sx < minSpan || sz < minSpan || sx > maxSpan || sz > maxSpan) return null;
   return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, sx, sz, level };
+}
+
+// ---------------------------------------------------------------------------
+// Help build my home (Brief HP): support and removal helpers (the rules: shared/src/helpers.ts)
+// ---------------------------------------------------------------------------
+
+/** May the builder rest a piece on `s`? Their own pieces; an accepted helper inside the home also the owner's. */
+function restsOn<P extends PieceLike>(ctx: PlacementContext<P>, s: PieceLike, host: HelperHome | null): boolean {
+  return s.ownerId === ctx.builderId || (host !== null && s.ownerId === host.ownerId);
+}
+
+/** The refusal for resting on someone else's piece (its own words when that piece is helper work). */
+function notYourSupport<P extends PieceLike>(ctx: PlacementContext<P>, s: PieceLike): PlacementResult {
+  if (s.hostId !== undefined && s.ownerId !== ctx.builderId) return { ok: false, reason: 'not_your_support', label: s.hostId === ctx.builderId ? OWNER_ON_HELPER_TEXT : HELPER_REFUSAL_TEXT.helper_support };
+  return { ok: false, reason: 'not_your_support' };
+}
+
+function helperRefusal(why: HelperRefusal): PlacementResult {
+  const reason: BuildRefusal = why === 'not_helper' || why === 'helper_support' ? 'not_your_support' : why === 'helper_under' ? 'overlap' : 'unsupported';
+  return { ok: false, reason, label: HELPER_REFUSAL_TEXT[why] };
+}
+
+/** A helper piece (of someone other than the builder) a new roof would rest on, if any. */
+function helperWorkUnder<P extends PieceLike>(ctx: PlacementContext<P>, probe: Pick<PieceLike, 'kind' | 'x' | 'z' | 'rot' | 'level'> & { params?: string }): P | undefined {
+  const fp = footprintOf(probe);
+  if (!ctx.index.query(fp, 0.3).some((q) => q.hostId !== undefined && q.ownerId !== ctx.builderId)) return undefined;
+  return supportsOf(ctx.index, probe).find((q) => q.hostId !== undefined && q.ownerId !== ctx.builderId);
+}
+
+/** A foundation lower than this does not count (the renderer draws none: client Foundations MIN_PROP). */
+const HOME_PROPPED_MIN = 0.05;
+/** Does the home's house stand on a stone foundation (any of the owner's ground-storey house pieces along its room)? */
+export function homePropped<P extends PieceLike>(index: PieceIndex<P>, home: HelperHome): boolean {
+  for (const q of index.query(home.room, 0.3)) {
+    if (q.ownerId !== home.ownerId || q.level !== 0 || !FOUNDATION_KINDS.has(q.kind)) continue;
+    if (foundationOf(q).height > HOME_PROPPED_MIN) return true;
+  }
+  return false;
+}
+
+/** Would an existing piece of someone else come to rest on this new piece (pinning the helper's piece)? */
+function helperUnderOthers<P extends PieceLike>(index: PieceIndex<P>, probe: Pick<PieceLike, 'kind' | 'x' | 'z' | 'rot' | 'level'> & { params?: string }, builderId: string): boolean {
+  const fp = footprintOf(probe);
+  const scratch = new PieceIndex<PieceLike>();
+  for (const q of index.query(fp, 3)) scratch.add(q);
+  const id = '#helper-probe';
+  scratch.add({ id, kind: probe.kind, x: probe.x, z: probe.z, rot: probe.rot, level: probe.level, y: 0, ownerId: builderId, ...(probe.params ? { params: probe.params } : {}) });
+  for (const q of scratch.query(fp, 0.8)) {
+    if (q.id === id || q.ownerId === builderId) continue;
+    if (supportsOf(scratch, q).some((s) => s.id === id)) return true;
+  }
+  return false;
+}
+
+export type RemovalPlan = { ok: true; ids: string[] } | { ok: false; reason: 'not_found' | 'not_owner' | 'supports_others' };
+
+/**
+ * What removing `id` takes away when `removerId` asks (the server's remove, the property test):
+ *  - its builder or its host (shared `mayRemove`) may remove it, anyone else gets `not_owner`;
+ *  - nothing rests on it: just it;
+ *  - other owners' pieces rest on it (helper pieces on the owner's walls, someone's chair on your
+ *    floor): they go with it, transitively, whatever the home or the relation status;
+ *  - one of the remover's OWN pieces would go with it: `supports_others`, as before.
+ */
+export function removalPlan<P extends PieceLike>(index: PieceIndex<P>, removerId: string, id: string): RemovalPlan {
+  const p = index.get(id);
+  if (!p) return { ok: false, reason: 'not_found' };
+  if (!mayRemove(removerId, p)) return { ok: false, reason: 'not_owner' };
+  if (!directDependents(index, id).length) return { ok: true, ids: [id] };
+  const all = cascadeRemoval(index, [id]);
+  if (all.some((x) => x !== id && index.get(x)?.ownerId === removerId)) return { ok: false, reason: 'supports_others' };
+  return { ok: true, ids: all };
 }

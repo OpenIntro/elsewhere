@@ -238,6 +238,24 @@ CREATE TABLE IF NOT EXISTS homes (
 )
 `,
   },
+  {
+    // Help build my home, stage 1 (server/src/homes/helpers.ts). `host_profile_id`: the home owner a
+    // helper piece was placed for (set at placement, never changed; the host may always remove it).
+    id: 7,
+    name: 'home_helpers',
+    sql: `
+ALTER TABLE build_pieces ADD COLUMN IF NOT EXISTS host_profile_id TEXT NULL;
+CREATE TABLE IF NOT EXISTS home_helpers (
+  world_id          TEXT NOT NULL DEFAULT 'default',
+  owner_profile_id  TEXT NOT NULL,
+  helper_profile_id TEXT NOT NULL,
+  invited_at        BIGINT NOT NULL,
+  accepted_at       BIGINT NULL,
+  PRIMARY KEY (world_id, owner_profile_id, helper_profile_id)
+);
+CREATE INDEX IF NOT EXISTS home_helpers_helper_idx ON home_helpers (world_id, helper_profile_id)
+`,
+  },
 ];
 
 /** Apply pending migrations. Returns the ids applied this run. */

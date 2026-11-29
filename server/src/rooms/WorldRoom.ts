@@ -395,6 +395,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.on(C2S.letterReport, null, (sid, m) => s.letters.report(this.ctx, sid, m));
     this.on(C2S.letterRecipients, null, (sid) => s.letters.recipients(this.ctx, sid));
     this.on(C2S.lettersReceive, null, (sid, m) => s.letters.receive(this.ctx, sid, m));
+    // Help build my home (server/src/homes/helpers.ts) rate-limits per profile inside the service.
+    this.on(C2S.homeHelper, null, (sid, m) => s.homes.helpers.handle(this.ctx, sid, m));
   }
 
   private handleMove(sid: string, m: C2SPayloads['move']): void {

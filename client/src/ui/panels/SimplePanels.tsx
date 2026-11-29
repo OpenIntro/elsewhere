@@ -6,6 +6,7 @@ import { letterActions, useLettersStore } from '../../net/letters.js';
 import { useGameStore } from '../../state/gameStore.js';
 import { Icon, ItemGlyph } from '../icons.js';
 import { Empty, Sheet, Toggle } from '../primitives.js';
+import { HomeHelpersSection } from './HomeHelpers.js';
 import '../letters.css';
 
 export function InventoryPanel({ onClose }: { onClose(): void }) {
@@ -75,9 +76,9 @@ export function InventoryPanel({ onClose }: { onClose(): void }) {
   );
 }
 
-/** Still planned (working features replaced the "A home of your own" and "A letterbox at home" cards). */
+/** Still planned (working features replaced the "A home of your own", "A letterbox at home" and — helpers, stage 1 — "Building with friends" cards). */
 const FUTURE = [
-  { title: 'Building with friends', text: 'Invite someone to help build your home with you.' },
+  { title: 'Helpers on the roof', text: 'Helpers can’t put roofs on yet, or build on the ground floor of a house on a stone foundation.' },
   { title: 'Decorating', text: 'Furniture, plants and the odd mysterious object, arranged just so.' },
   { title: 'Shops & trading', text: 'Swap things with neighbours; the General Store finally opens its till.' },
   { title: 'A gentle currency', text: 'Earned by being around, never bought.' },
@@ -185,6 +186,7 @@ export function HomePanel({ onClose }: { onClose(): void }) {
             </ol>
           </>
         )}
+        <HomeHelpersSection hasHome={!!home} />
         <HomeLetters />
         <Planned />
       </div>

@@ -209,6 +209,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:homedoor` | things by your home's door: own production server (port `HOMEDOOR_PORT`, default 2678, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=1`), desktop A + Pixel 7 touch B; 5 named checks — A's home (staged with A's own token) shows a letterbox and a book on both clients at the same spots, B writes to A from A's player card and A reads it at A's letterbox while B's forged letterbox interact / list get nothing, B signs A's book from inside and A sees it live and takes it down (gone on B), A blocks B and B's next signing (next world day) is refused with "You can’t sign this book.", zero console errors. Logic is in `server/test/homeDoor.test.ts`, `shared/test/homeDoor.test.ts`, `shared/test/resolverChain.test.ts`. `HOMEDOOR_CLIENT_DIST` serves another client build (needed when the checkout path has a dot directory, e.g. `.claude/worktrees`, which the static server refuses) |
+| `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
@@ -239,6 +240,7 @@ phone and camera).
 | `e2e:terrain` | `TERRAIN_PORT` | 2676 |
 | `e2e:drag` | `DRAG_PORT` | 2677 |
 | `e2e:homedoor` | `HOMEDOOR_PORT` | 2678 |
+| `e2e:helpers` | `HELPERS_PORT` | 2692 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
 | `e2e:built-interiors` | `BINT_PORT` | 2641 |
 | `e2e:phone` | `PHONE_PORT` | 2642 |
@@ -831,6 +833,27 @@ stay "Planned" cards (the "letterbox at home" card went when the letterbox came:
 Screenshots (from `npm run e2e:homes`): `docs/screenshots/homes/` — the Home panel without a home
 (desktop, phone) and with one (desktop; "phone" is the same page at 412 x 915), the make-home card,
 the approach label (phone, desktop) and the map pin (phone, desktop).
+
+### Helpers (stage 1)
+
+A home owner invites up to 4 helpers from the Home panel (players standing near them in the same
+room instance, within chat proximity by server positions); the invitee answers on a toast (or in
+their Home panel). An invitation runs out after 24 h; the owner can remove a helper and a helper can
+stop helping at any time; a block either way ends the relation at once. Rate limit `homeHelper` per
+profile (`C2S.homeHelper`, answers `S2C.homeHelperResult`; `S2C.homeHelpers` to your own sessions).
+
+Inside the owner's home room (+1 m), an accepted helper may rest pieces on the owner's pieces:
+furniture on the floor, things on the owner's walls and tables, upper-storey walls and floors. Not
+roofs, not ground walls or floors, and nothing on the ground floor of a house on a stone foundation
+(stage 2). Each such piece records the owner as its host (`build_pieces.host_profile_id`, migration
+7) and counts against the helper's own piece cap. Nobody is griefed out of their own pieces: the
+owner never builds on helper pieces (a roof over helper walls says "Some of these walls were added by
+a helper — remove them or let them stay unroofed"), helpers never build on each other's, nothing of
+anyone else's may come to rest on a new helper piece; the host can always remove what it hosts;
+removing your own piece takes other owners' pieces resting on it with it (they get a notice),
+whatever the home or relation status, while your own pieces on it still refuse as before. The
+selection card says "Added by B for you" with Remove. Rules: `shared/src/helpers.ts`,
+`validatePlacement` / `removalPlan` in `shared/src/building.ts`; server `server/src/homes/helpers.ts`.
 
 ### Letters (stage 1)
 
