@@ -17,7 +17,7 @@ import { CONFIG, FURNITURE, PieceIndex, doorSpots, enclosureAt, homeDoorInteract
 import { NavGrid, findPath } from '../src/player/pathfinding.js';
 import { approachPoint } from '../src/player/navigation.js';
 import { BASE_YAW, ELEVATION } from '../src/player/camera.js';
-import { builtRoom, clickableIndoors, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
+import { builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
 
 const YAWS = [0, 1, 2, 3].map((k) => BASE_YAW + (k * Math.PI) / 2);
 const grids = new Map<string, NavGrid>();
@@ -59,7 +59,7 @@ function click(room: Interior, p: V3, yaw: number): { res: IndoorClick; ground: 
   const { o, d } = rayThrough(p, yaw);
   const g = groundHit(o, d);
   const grid = gridFor(room);
-  const res = resolveIndoorClick(o, d, g.t, townRoom(room), INTERACTABLES, (q) => grid.walkableAt(q.x, q.z));
+  const res = resolveIndoorClick(o, d, g.t, townRoom(room), INTERACTABLES, reachableOn(grid, room.inner.center));
   return { res, ground: g.p };
 }
 /** Where the click sends you: an interactable's approach spot, the walk target, or the ground point. */
@@ -219,12 +219,15 @@ describe('a built room (the 4 x 4 hut: doorway south, window wall, a bed and a t
   const things = [homeDoorInteractable('book', { profileId: 'ivy', ownerName: 'Ivy', doorPieceId: 'doorway@1,4' }, spots), homeDoorInteractable('letterbox', { profileId: 'ivy', ownerName: 'Ivy', doorPieceId: 'doorway@1,4' }, spots)];
   const inside = (p: Vec2) => p.x > 0.12 && p.x < 3.88 && p.z > 0.12 && p.z < 3.88;
   const walkable = (p: Vec2) => p.x > 0.55 && p.x < 3.45 && p.z > 0.55 && p.z < 3.45 && !builtRoom(index, e, 0, 0, me).solidAt(p, 0.1);
+  /** The resolution, and where the old fallback walk (the bare ray on the ground) would go. */
   const run = (p: V3, yaw: number) => {
     const { o, d } = rayThrough(p, yaw);
-    return resolveIndoorClick(o, d, o.y / -d.y, builtRoom(index, e, 0, yaw, me), things, walkable);
+    const t = o.y / -d.y;
+    return { r: resolveIndoorClick(o, d, t, builtRoom(index, e, 0, yaw, me), things, walkable), ground: { x: o.x + d.x * t, z: o.z + d.z * t } };
   };
-  const expectInside = (r: IndoorClick, label: string) => {
-    expect(r, label).not.toBeNull();
+  const expectInside = ({ r, ground }: { r: IndoorClick; ground: Vec2 }, label: string) => {
+    // Null keeps the old walk: only right when that lands on walkable floor in the room.
+    if (!r) expect(walkable(ground), `${label}: old walk to (${ground.x.toFixed(2)}, ${ground.z.toFixed(2)})`).toBe(true);
     if (r?.kind === 'walk') expect(inside(r.at), `${label}: walk to (${r.at.x.toFixed(2)}, ${r.at.z.toFixed(2)})`).toBe(true);
     if (r?.kind === 'interact') expect(things.map((t) => t.id)).toContain(r.id);
   };
@@ -241,7 +244,7 @@ describe('a built room (the 4 x 4 hut: doorway south, window wall, a bed and a t
       const t = 1.0 / -d.y; // from 1 m up in the doorway down to the ground outside
       const ground = { x: 1 + d.x * t, y: 0, z: 4 + d.z * t };
       expect(ground.z).toBeGreaterThan(4.2);
-      expect(run(ground, yaw), `yaw ${yaw.toFixed(2)}`).toBeNull();
+      expect(run(ground, yaw).r, `yaw ${yaw.toFixed(2)}`).toBeNull();
     }
   });
 });

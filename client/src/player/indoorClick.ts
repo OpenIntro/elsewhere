@@ -7,15 +7,17 @@
  * the door and round the back. Here the ray is followed through the room from
  * the top of its walls: the first thing it meets (a piece of furniture, a far
  * wall) is what was clicked. Something to use by that spot is used (the usual
- * walk-and-interact, server reach checks unchanged); otherwise the walk ends at
- * the last walkable spot inside the room along the ray. A click that leaves
- * through a doorway, or lands on the room's own floor, is left as it was.
+ * walk-and-interact, server reach checks unchanged). Otherwise a click whose bare
+ * ray ends on a reachable spot of the room's own floor walks there as before,
+ * and any other walks to the last reachable spot inside the room along the ray.
+ * A click that leaves through the doorway is left as it was.
  */
 import { Raycaster, Vector2 } from 'three';
 import {
   CONFIG,
   INTERACTABLES,
   PIECES,
+  WALL_KINDS,
   enclosureAt,
   interiorAt,
   isSeatInteractable,
@@ -37,6 +39,7 @@ import { pieces } from '../build/store.js';
 import { runtime } from '../state/runtime.js';
 import { extraInteractables } from './extraInteractables.js';
 import { navGrid, storeyGrid } from './navigation.js';
+import type { NavGrid } from './pathfinding.js';
 import { view3d } from './picking.js';
 
 export type V3 = { x: number; y: number; z: number };
@@ -47,16 +50,20 @@ export interface IndoorRoom {
   floorY: number;
   /** Top of the room's walls. */
   top: number;
-  /** Something solid in the room at this point and height (furniture, a built wall). */
-  solidAt(p: Vec2, y: number): boolean;
+  /** Something solid in the room at this point and height: furniture ('thing') or a built wall. */
+  solidAt(p: Vec2, y: number): 'thing' | 'wall' | null;
+  /** How near a wall hit a thing counts as clicked (hung on / standing against that wall). */
+  wallReach: number;
   /** Leaving the room here goes out through an opening (its door), not into a wall. */
   opening(p: Vec2, y: number): boolean;
 }
 
 export type IndoorClick = { kind: 'interact'; id: string } | { kind: 'walk'; at: Vec2 } | { kind: 'stay' } | null;
 
-/** A thing within this distance (horizontal) of where the ray met furniture / a wall is what was clicked. */
+/** A thing within this distance (horizontal) of where the ray met furniture is what was clicked. */
 export const INDOOR_ASSOCIATE = 1.5;
+/** The same for a walk-in's bare wall: things hung on / standing against it (a notice board, a mirror, nets). */
+export const INDOOR_ASSOCIATE_WALL = 0.9;
 const STEP = 0.04;
 
 /** What can be clicked by its body here: not seats (their anchor is the seat), keepers (their character), doors or secrets. */
@@ -72,9 +79,14 @@ export function clickableIndoors(it: Interactable): boolean {
 export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom, candidates: readonly Interactable[], walkable: (p: Vec2) => boolean): IndoorClick {
   if (!(d.y < 0)) return null;
   let entered = false;
+  /** Last walkable spot under the ray before it meets anything. */
   let lastFree: Vec2 | null = null;
-  let last: Vec2 | null = null;
+  /** The first furniture / wall the ray meets, and whether it is a wall. */
   let hit: Vec2 | null = null;
+  let wall = false;
+  /** Where the bare ray (through furniture) ends: on this room's floor, or out through a wall / the door. */
+  let out = false;
+  let end: Vec2 | null = null;
   const t0 = Math.max(0, (o.y - room.top) / -d.y);
   for (let t = t0; t <= tEnd + STEP; t += STEP) {
     const y = o.y + d.y * t;
@@ -86,23 +98,32 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
       entered = true;
     }
     if (!inRoom) {
-      if (room.opening(p, y)) return null;
-      hit = p;
+      out = true;
+      if (room.opening(p, y)) {
+        if (!hit) return null; // out through the door: the ground outside, as before
+      } else if (!hit) {
+        hit = p;
+        wall = true;
+      }
       break;
     }
-    if (room.solidAt(p, y)) {
-      hit = p;
-      break;
+    if (!hit) {
+      const s = room.solidAt(p, y);
+      if (s) {
+        hit = p;
+        wall = s === 'wall';
+      }
     }
-    last = p;
-    if (walkable(p)) lastFree = p;
+    if (!hit && walkable(p)) lastFree = p;
+    end = p;
   }
   if (!entered) return null;
-  // Reached the room's floor: a walkable spot is the old walk; one by a wall / behind furniture (whose
-  // nearest walkable cell can be the far side of the wall) walks to the last walkable spot before it.
-  if (!hit) return !last || lastFree === last ? null : lastFree ? { kind: 'walk', at: lastFree } : null;
+  // The old walk is right when the bare ray ends on a walkable spot of this room's floor. One by a wall /
+  // behind furniture (whose nearest walkable cell can be the far side of the wall) or outside is not.
+  const floorOk = !out && !!end && walkable(end);
+  if (!hit) return floorOk ? null : lastFree ? { kind: 'walk', at: lastFree } : null;
   let best: Interactable | null = null;
-  let bestD = INDOOR_ASSOCIATE;
+  let bestD = wall ? room.wallReach : INDOOR_ASSOCIATE;
   for (const it of candidates) {
     if (!clickableIndoors(it) || !room.contains(it.position)) continue;
     const dd = Math.hypot(it.position.x - hit.x, it.position.z - hit.z);
@@ -112,6 +133,7 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
     }
   }
   if (best) return { kind: 'interact', id: best.id };
+  if (floorOk) return null;
   return lastFree ? { kind: 'walk', at: lastFree } : { kind: 'stay' };
 }
 
@@ -128,18 +150,19 @@ export function townRoom(room: Interior): IndoorRoom {
     contains: (p) => zoneContains(room.inner, p),
     floorY: room.floorY,
     top: room.floorY + room.wallHeight,
+    wallReach: INDOOR_ASSOCIATE_WALL,
     solidAt(p, y) {
       for (const f of solids) {
         if (y > room.floorY + f.height) continue;
         const s = f.shape!;
         if (s.type === 'circle') {
-          if (Math.hypot(p.x - f.position.x, p.z - f.position.z) <= s.radius) return true;
+          if (Math.hypot(p.x - f.position.x, p.z - f.position.z) <= s.radius) return 'thing';
         } else {
           const l = zoneLocal({ center: f.position, halfWidth: s.halfWidth, halfDepth: s.halfDepth, yaw: f.yaw }, p);
-          if (Math.abs(l.x) <= s.halfWidth && Math.abs(l.z) <= s.halfDepth) return true;
+          if (Math.abs(l.x) <= s.halfWidth && Math.abs(l.z) <= s.halfDepth) return 'thing';
         }
       }
-      return false;
+      return null;
     },
     opening(p, y) {
       if (!door || y > room.floorY + DOOR_TOP) return false;
@@ -153,11 +176,13 @@ const inParts = (parts: readonly Rect[], p: Vec2) => parts.some((r) => p.x >= r.
 
 /**
  * A built room as a room: the enclosure's parts, its storey's solid pieces (walls the cutaway cuts
- * count up to their stub), leaving it anywhere but through a solid being an opening (a doorway).
+ * count up to their stub), leaving it anywhere but through a solid being an opening (a doorway). No
+ * interactable hangs on a built wall (the letterbox and the book stand on the floor): a wall hit is
+ * never a thing clicked.
  */
 export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosure, floorY: number, yaw: number, player: Vec2): IndoorRoom {
   const cut = new Set(cameraFacingWalls(e, yaw, index as unknown as PieceIndex<PieceLike>, player));
-  const boxes: { x: number; z: number; hw: number; hd: number; yaw: number; y0: number; y1: number }[] = [];
+  const boxes: { x: number; z: number; hw: number; hd: number; yaw: number; y0: number; y1: number; wall: boolean }[] = [];
   let top = floorY;
   for (const q of index.query({ minX: e.rect.minX - 0.5, maxX: e.rect.maxX + 0.5, minZ: e.rect.minZ - 0.5, maxZ: e.rect.maxZ + 0.5 })) {
     const def = PIECES[q.kind];
@@ -167,22 +192,37 @@ export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosur
     const qy = yawOfRot(q.rot);
     for (const b of def.colliders ?? [{ x: 0, z: 0, hw: def.w / 2, hd: def.d / 2 }]) {
       const o = rotateOffset({ x: b.x, z: b.z }, qy);
-      boxes.push({ x: q.x + o.x, z: q.z + o.z, hw: b.hw, hd: b.hd, yaw: qy, y0: q.y, y1 });
+      boxes.push({ x: q.x + o.x, z: q.z + o.z, hw: b.hw, hd: b.hd, yaw: qy, y0: q.y, y1, wall: WALL_KINDS.includes(q.kind) });
     }
   }
   return {
     contains: (p) => inParts(e.parts, p),
     floorY,
     top: Math.max(top, floorY + 2.4),
+    wallReach: 0,
     solidAt(p, y) {
       for (const b of boxes) {
         if (y < b.y0 || y > b.y1) continue;
         const l = zoneLocal({ center: { x: b.x, z: b.z }, halfWidth: b.hw, halfDepth: b.hd, yaw: b.yaw }, p);
-        if (Math.abs(l.x) <= b.hw && Math.abs(l.z) <= b.hd) return true;
+        if (Math.abs(l.x) <= b.hw && Math.abs(l.z) <= b.hd) return b.wall ? 'wall' : 'thing';
       }
-      return false;
+      return null;
     },
     opening: () => true,
+  };
+}
+
+/**
+ * Walkable cells joined to `from`'s (a spot in a pocket behind a counter is not: the walk there would
+ * end at the nearest cell that is, which can be outside the wall).
+ */
+export function reachableOn(grid: NavGrid, from: Vec2): (p: Vec2) => boolean {
+  const start = grid.nearestCell(from.x, from.z, 0, 8);
+  const comp = start >= 0 ? grid.comp[start]! : -1;
+  return (p) => {
+    const c = grid.colOf(p.x);
+    const r = grid.rowOf(p.z);
+    return grid.walkableCell(c, r) && grid.comp[grid.index(c, r)] === comp;
   };
 }
 
@@ -222,10 +262,8 @@ export function indoorClick(clientX: number, clientY: number, ground: (Vec2 & { 
   const level = lp.level ?? 0;
   const h = Math.hypot(d.x, d.z);
   const tEnd = ground && h > 1e-6 ? Math.hypot(ground.x - o.x, ground.z - o.z) / h : 1000;
-  const walkable = (p: Vec2): boolean => {
-    if (level > 0) return storeyGrid(level, p)?.walkableAt(p.x, p.z) ?? false;
-    const g = navGrid();
-    return g.ready ? g.walkableAt(p.x, p.z) : isWalkable(p, CONFIG.movement.playerRadius);
-  };
+  const me = { x: lp.x, z: lp.z };
+  const grid = level > 0 ? storeyGrid(level, me) : navGrid();
+  const walkable = grid?.ready ? reachableOn(grid, me) : level > 0 ? () => false : (p: Vec2) => isWalkable(p, CONFIG.movement.playerRadius);
   return resolveIndoorClick({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, tEnd, here.room, here.candidates, walkable);
 }
