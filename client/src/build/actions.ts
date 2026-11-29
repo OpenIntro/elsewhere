@@ -57,6 +57,7 @@ import { pickPiece, pickPieceHit, rayAtHeight, screenRay } from './picking.js';
 import { lockPlaneHeight, type Ray, type WallTop } from './lockPlane.js';
 import { pieces, useBuildStore, variantFor, type DragCellView, type DragView, type GhostState } from './store.js';
 import { DRAG_MAX, aimRequest, dragCountLabel, dragShape, planDrag, type DragMode, type DragPlan } from './dragPlan.js';
+import { floorThisRoom, nearestRoomSide, planFloorThisRoom, planRoomDrag, roomApplies, roomCountLabel, roomRect } from './dragPlan.js';
 import { DragQueue, TokenBucket, topDown, type QueueItem, type QueueSnapshot } from './dragQueue.js';
 
 let reqSeq = 0;
@@ -118,6 +119,7 @@ export function rotate(dir = 1): void {
   const steps = PIECES[st.kind].param === 'roof' ? 2 : 4;
   st.set({ rot: (((st.rot + dir) % steps) + steps) % steps });
   if (lastAim) lastAim.rot = undefined;
+  if (replanRoom()) return;
   reaim();
 }
 
@@ -717,8 +719,8 @@ const dragGroups = new Map<number, string[]>();
 const groupOfPiece = new Map<string, number>();
 let groupSeq = 0;
 let currentGroup: number | null = null;
-/** The drag being planned (press point, current plan). */
-let planning: { start: Vec2; plan: DragPlan | null } | null = null;
+/** The drag being planned (press point, last point, current plan; `touch`: the plan waits for Place). */
+let planning: { start: Vec2; end?: Vec2; touch?: boolean; plan: DragPlan | null } | null = null;
 /** Cells of the drag the queue is building (index-aligned with the queue's items). */
 let building: DragCellView[] = [];
 
@@ -795,7 +797,7 @@ export function setDragMode(m: DragMode): void {
 /** Line / Area applies now: placing, a drag mode on, a piece that drags (walls, fences, floors, rugs), no drag going in. */
 export function dragApplies(): boolean {
   const st = useBuildStore.getState();
-  return st.mode === 'place' && st.dragMode !== 'single' && dragShape(st.kind) !== null && !queue.running;
+  return st.mode === 'place' && st.dragMode !== 'single' && (st.dragMode === 'room' ? roomApplies(st.kind) : dragShape(st.kind) !== null) && !queue.running;
 }
 
 /** Forget the drag on screen (not one going in). */
@@ -821,14 +823,16 @@ function dragPoint(clientX: number, clientY: number): Vec2 | null {
 function planNow(start: Vec2, end: Vec2): DragPlan | null {
   const st = useBuildStore.getState();
   if (st.dragMode === 'single') return null;
+  if (st.dragMode === 'room') return planRoomDrag(start, end, st.kind, variantFor(st.kind), variantFor('floor'), roomDoorSide(start, end), st.roomFloors, st.lockLevel, placementContext(), groundHeight);
   return planDrag(st.dragMode, start, end, st.kind, variantFor(st.kind), st.rot, st.lockLevel, placementContext(), groundHeight);
 }
 
 function planText(plan: DragPlan, touch: boolean): { text: string; tone: DragView['tone'] } {
   const n = plan.cells.length;
   const bad = plan.cells.filter((c) => !c.ok);
+  if (n === 0 && plan.message) return { text: plan.message, tone: 'bad' };
   if (n === 0) return { text: plan.skipped.length ? 'Already built here' : 'Nothing to build here', tone: 'bad' };
-  const what = dragCountLabel(plan.kind, n);
+  const what = plan.shape ? roomCountLabel(plan.cells) : dragCountLabel(plan.kind, n);
   const cap = n >= DRAG_MAX ? ` (${DRAG_MAX} at most)` : '';
   const act = touch ? 'tap Place to build' : 'release to build';
   if (bad.length === n) return { text: `${what}${cap} · ${bad[0]!.message}`, tone: 'bad' };
@@ -840,7 +844,7 @@ function showPlan(plan: DragPlan | null, phase: 'planning' | 'pending', touch: b
   const st = useBuildStore.getState();
   if (!plan) return void st.set({ drag: null });
   const { text, tone } = planText(plan, touch);
-  const cells: DragCellView[] = plan.cells.map((c) => ({ x: c.req.x, z: c.req.z, rot: c.req.rot, level: c.req.level, y: c.y, ok: c.ok, message: c.message, state: 'plan' }));
+  const cells: DragCellView[] = plan.cells.map((c) => ({ ...cellView(plan, c), state: 'plan' }));
   st.set({ ghost: null, refusal: null, dragHover: '', drag: { kind: plan.kind, variant: plan.variant, cells, phase, text, tone, at: Date.now(), skipped: plan.skipped.length } });
 }
 
@@ -849,7 +853,7 @@ export function beginDrag(clientX: number, clientY: number, touch: boolean): boo
   if (!dragApplies()) return false;
   const p = dragPoint(clientX, clientY);
   if (!p) return false;
-  planning = { start: p, plan: planNow(p, p) };
+  planning = { start: p, end: p, touch, plan: planNow(p, p) };
   showPlan(planning.plan, 'planning', touch);
   return true;
 }
@@ -859,6 +863,7 @@ export function updateDrag(clientX: number, clientY: number, touch: boolean): vo
   if (!planning) return;
   const p = dragPoint(clientX, clientY);
   if (!p) return;
+  planning.end = p;
   planning.plan = planNow(planning.start, p);
   showPlan(planning.plan, 'planning', touch);
 }
@@ -889,7 +894,7 @@ export function commitDrag(): boolean {
   planning = null;
   currentGroup = ++groupSeq;
   dragGroups.set(currentGroup, []);
-  building = plan.cells.map((c) => ({ x: c.req.x, z: c.req.z, rot: c.req.rot, level: c.req.level, y: c.y, ok: c.ok, message: c.message, state: 'waiting' }));
+  building = plan.cells.map((c) => ({ ...cellView(plan, c), state: 'waiting' }));
   startQueue(
     'place',
     plan.cells.map((c) => ({ op: 'place' as const, req: c.req })),
@@ -924,7 +929,7 @@ function dragCellAt(clientX: number, clientY: number): DragCellView | null {
   if (!g) return null;
   for (const c of view.cells) {
     if (c.state === 'placed' || c.state === 'removed' || c.state === 'dropped') continue;
-    const f = footprintOf({ kind: view.kind, x: c.x, z: c.z, rot: c.rot });
+    const f = footprintOf({ kind: c.kind ?? view.kind, x: c.x, z: c.z, rot: c.rot });
     const m = Math.min(f.maxX - f.minX, f.maxZ - f.minZ) < 0.5 ? 0.35 : 0.02;
     if (g.x >= f.minX - m && g.x <= f.maxX + m && g.z >= f.minZ - m && g.z <= f.maxZ + m) return c;
   }
@@ -990,8 +995,13 @@ export function installDrag(): () => void {
       bucket: Math.round(bucket.level() * 100) / 100,
       groups: [...dragGroups.values()].map((g) => [...g]),
       ghosts: ghosts?.dragGhostStats() ?? null,
+      roomFloors: st.roomFloors,
+      roomFloor: st.roomFloor,
     };
   });
+  // "Floor this room": is the player standing in a floorless room of their own? (cheap; only when they move or pieces change)
+  const roomPoll = setInterval(refreshRoomFloor, 300);
+  offs.push(() => clearInterval(roomPoll));
   // The instanced drag ghosts are mounted in the canvas (<DragGhosts /> in BuildLayer); their counts for the
   // debug section load on their own, off the import path of everything using actions.
   void import('./dragGhosts.js').then((m) => {
@@ -1001,6 +1011,77 @@ export function installDrag(): () => void {
     for (const off of offs) off();
     dragInstalled = false;
   };
+}
+
+// ---------------------------------------------------------------------------
+// Room drag and "Floor this room" (cycle 05 Brief RD): entry points into the same plan / queue
+// ---------------------------------------------------------------------------
+
+/** A plan cell as the store shows it (a room's cells carry their own piece). */
+function cellView(plan: DragPlan, c: DragPlan['cells'][number]): Omit<DragCellView, 'state'> {
+  const own = c.req.kind !== plan.kind || c.req.variant !== plan.variant;
+  return { x: c.req.x, z: c.req.z, rot: c.req.rot, level: c.req.level, y: c.y, ok: c.ok, message: c.message, ...(own ? { kind: c.req.kind, variant: c.req.variant } : {}) };
+}
+
+/** Room mode: the doorway's side — the side nearest the player, stepped on by Rotate. */
+function roomDoorSide(start: Vec2, end: Vec2): number {
+  const lp = runtime.localPlayer;
+  const near = nearestRoomSide(roomRect(start, end), lp.ready ? { x: lp.x, z: lp.z } : null);
+  return (near + useBuildStore.getState().rot) % 4;
+}
+
+/** Rotate during a room drag (planning, or waiting for Place on touch): the doorway moves to the next side. */
+function replanRoom(): boolean {
+  const st = useBuildStore.getState();
+  if (!planning || st.dragMode !== 'room' || !planning.end) return false;
+  const ph = st.drag?.phase;
+  if (ph !== 'planning' && ph !== 'pending') return false;
+  planning.plan = planNow(planning.start, planning.end);
+  showPlan(planning.plan, ph, !!planning.touch);
+  return true;
+}
+
+/** The Floors checkbox (Room mode): floors inside the room even on flat ground. */
+export function setRoomFloors(on: boolean): void {
+  const st = useBuildStore.getState();
+  if (st.roomFloors === on) return;
+  st.set({ roomFloors: on });
+  replanRoom();
+}
+
+let roomPollKey = '';
+/** Re-check the "Floor this room" offer when the player moved or the pieces changed. */
+function refreshRoomFloor(): void {
+  const st = useBuildStore.getState();
+  const lp = runtime.localPlayer;
+  if (st.mode !== 'place' || !lp.ready || !st.synced) {
+    roomPollKey = '';
+    if (st.roomFloor) st.set({ roomFloor: null });
+    return;
+  }
+  const key = `${Math.round(lp.x * 5)},${Math.round(lp.z * 5)},${Math.round(lp.y * 5)},${pieces.version},${myId()}`;
+  if (key === roomPollKey) return;
+  roomPollKey = key;
+  const offer = floorThisRoom(pieces.index, myId(), { x: lp.x, z: lp.z, y: lp.y });
+  const next = offer ? { missing: offer.missing.length, total: offer.total } : null;
+  const cur = st.roomFloor;
+  if (next?.missing !== cur?.missing || next?.total !== cur?.total) st.set({ roomFloor: next });
+}
+
+/** "Floor this room" (the status-strip action): the room's missing floor tiles, through the same queue (one undo step). */
+export function floorRoomNow(): boolean {
+  const st = useBuildStore.getState();
+  const lp = runtime.localPlayer;
+  if (st.mode !== 'place' || queue.running || !lp.ready) return false;
+  const offer = floorThisRoom(pieces.index, myId(), { x: lp.x, z: lp.z, y: lp.y });
+  if (!offer) return false;
+  const plan = planFloorThisRoom(offer, variantFor('floor'), placementContext(), groundHeight);
+  if (!plan.cells.some((c) => c.ok)) {
+    st.set({ refusal: { text: plan.cells[0]?.message || 'Nothing to build here', at: Date.now() } });
+    return false;
+  }
+  planning = { start: { x: lp.x, z: lp.z }, plan };
+  return commitDrag();
 }
 
 /** Cancel a half-drawn two-corner roof (Esc / choosing another piece). */
