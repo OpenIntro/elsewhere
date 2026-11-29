@@ -184,6 +184,9 @@ export {
   pieceInteractId,
   pieceIdOfInteract,
   pieceSeatInteractable,
+  // Brief LU (cycle 07): seats upstairs
+  SEAT_TEXT,
+  upstairsSeatExit,
 } from './building/seats.js';
 export {
   WALL_KINDS,

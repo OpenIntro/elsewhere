@@ -4,7 +4,7 @@
  * changes (`pieces.version`: the snapshot and every delta). Prediction, the per-storey nav grids,
  * storey picking and the cutaway all read these, so they agree with the server's rules.
  */
-import { CONFIG, cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelMove, levelSurfaceAt, resolveMovement, setStairsEnabled, stairsOf, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelLinks, levelMove, levelSurfaceAt, resolveMovement, setStairsEnabled, stairsOf, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { setStoreySource } from '../player/navigation.js';
 import { STAIRS_MESH_RISE } from './stairsMesh.js';
 import { pieces } from './store.js';
@@ -71,6 +71,10 @@ export function levelStandHeight(x: number, z: number, level: number): number {
   return standHeight(x, z);
 }
 
+const EMPTY_LINKS: readonly LevelLink[] = [];
+let linksSeen = -1;
+let links: readonly LevelLink[] = EMPTY_LINKS;
+
 // The per-storey nav grids (player/navigation.ts) read the client's pieces through this source.
 setStoreySource({
   get worlds() {
@@ -81,6 +85,15 @@ setStoreySource({
   },
   get version() {
     return pieces.version;
+  },
+  // Brief LU: the flights and ladders routes may cross (none with the switch off).
+  get links() {
+    if (!enabled) return EMPTY_LINKS;
+    if (linksSeen !== pieces.version) {
+      linksSeen = pieces.version;
+      links = levelLinks(pieces.index);
+    }
+    return links;
   },
   floorsNear(level, p, reach) {
     const out: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];

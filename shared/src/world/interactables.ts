@@ -51,6 +51,10 @@ export interface Seat {
   yaw: number;
   /** Where the character is placed when standing up. */
   exit: Vec2;
+  /** Brief LU: the storey a built seat is on (absent: the ground). The exit is on the same storey. */
+  level?: number;
+  /** Brief LU: an upstairs seat with no clear spot to stand up onto (unsittable). */
+  noRoom?: true;
 }
 
 interface Base<K extends InteractableKind> {

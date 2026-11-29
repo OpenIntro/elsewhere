@@ -756,6 +756,9 @@ export function BuildLayer() {
     const was = track.current.active;
     // Brief ST: the room's storey is the local player's level (from that storey's wall base).
     track.current = lp.ready ? trackEnclosure(pieces.index, { x: lp.x, z: lp.z, y: storeyProbeY(pieces.index, lp, lp.level ?? 0) }, track.current) : NO_ENCLOSURE;
+    // Brief LU: a room on a storey below yours is not yours (on an open roof floor above the walls, the
+    // room found is the ground's, and its cutaway would hide the very floor you stand on).
+    if (track.current.enclosure && track.current.enclosure.storey < (lp.level ?? 0)) track.current = NO_ENCLOSURE;
     if (track.current.active !== was) cs.toggles++;
     const enc = track.current.active ? track.current.enclosure : null;
     const plan = enc ? planCutaway(pieces.index, enc, runtime.view.yaw, { x: lp.x, z: lp.z }) : null;

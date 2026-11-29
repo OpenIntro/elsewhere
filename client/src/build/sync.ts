@@ -269,14 +269,14 @@ export function installBuildSync(): () => void {
   registerInteractableResolver((id) => {
     const pid = pieceIdOfInteract(id);
     const p = pid ? pieces.index.get(pid) : undefined;
-    return p ? (pieceSeatInteractable(p) ?? undefined) : undefined;
+    return p ? (pieceSeatInteractable(p, pieces.index) ?? undefined) : undefined; // Brief LU: upstairs seats need the index
   });
 
   setExtraInteractables((x, z, r) => {
     const out: Interactable[] = [];
     for (const p of pieces.index.query({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r })) {
       if (!PIECES[p.kind].seats) continue;
-      const it = pieceSeatInteractable(p);
+      const it = pieceSeatInteractable(p, pieces.index);
       if (it) out.push(it);
     }
     return out;
