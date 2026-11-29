@@ -144,7 +144,10 @@ export function createInteractions(deps: InteractionDeps): InteractionService {
     const o = touch(ctx, it.id);
     if (o) o.value = (o.value as number) & ~(1 << ref.seatIndex);
     const seat = it.seats[ref.seatIndex];
-    if (moveToExit && seat) {
+    if (moveToExit && seat?.level) {
+      // Brief LU: an upstairs seat's exit is on its storey, already checked there (shared `upstairsSeatExit`).
+      ctx.teleport(sessionId, seat.exit.x, seat.exit.z, 'teleport', seat.level);
+    } else if (moveToExit && seat) {
       const exit = findNearestWalkable(seat.exit) ?? seat.exit;
       ctx.teleport(sessionId, exit.x, exit.z);
     }

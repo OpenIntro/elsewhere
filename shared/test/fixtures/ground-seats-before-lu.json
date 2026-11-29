@@ -1,0 +1,2317 @@
+{
+ "recordedAt": "a314ca6",
+ "kinds": [
+  "armchair",
+  "bed",
+  "bench",
+  "chair",
+  "sofa",
+  "stool"
+ ],
+ "entries": {
+  "g_armchair_0_0": {
+   "piece": {
+    "id": "g_armchair_0_0",
+    "kind": "armchair",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_0_0",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1.05
+      },
+      "height": 0.44469532100565523,
+      "yaw": 0,
+      "exit": {
+       "x": -18,
+       "z": 1.85
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_0_1": {
+   "piece": {
+    "id": "g_armchair_0_1",
+    "kind": "armchair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_0_1",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -6.95
+      },
+      "height": 0.43870133517373455,
+      "yaw": 0,
+      "exit": {
+       "x": 4.5,
+       "z": -6.15
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_1_0": {
+   "piece": {
+    "id": "g_armchair_1_0",
+    "kind": "armchair",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_1_0",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -17.95,
+       "z": 1
+      },
+      "height": 0.439339910859873,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.15,
+       "z": 1
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_1_1": {
+   "piece": {
+    "id": "g_armchair_1_1",
+    "kind": "armchair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_1_1",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.55,
+       "z": -7
+      },
+      "height": 0.441136132861784,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.35,
+       "z": -7
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_2_0": {
+   "piece": {
+    "id": "g_armchair_2_0",
+    "kind": "armchair",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_2_0",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 0.95
+      },
+      "height": 0.4384895577685055,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18,
+       "z": 0.1499999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_2_1": {
+   "piece": {
+    "id": "g_armchair_2_1",
+    "kind": "armchair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_2_1",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7.05
+      },
+      "height": 0.44209665828031053,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.5,
+       "z": -7.85
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_3_0": {
+   "piece": {
+    "id": "g_armchair_3_0",
+    "kind": "armchair",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_3_0",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18.05,
+       "z": 1
+      },
+      "height": 0.4437208370023378,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.85,
+       "z": 0.9999999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_armchair_3_1": {
+   "piece": {
+    "id": "g_armchair_3_1",
+    "kind": "armchair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_armchair_3_1",
+    "kind": "chair",
+    "name": "Armchair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.45,
+       "z": -7
+      },
+      "height": 0.43947601340247955,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.65,
+       "z": -7
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_0_0": {
+   "piece": {
+    "id": "g_bed_0_0",
+    "kind": "bed",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_0_0",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": -18.5,
+       "z": 1.5
+      },
+      "height": 0.5669441370862103,
+      "yaw": -1.5707963267948966,
+      "exit": {
+       "x": -19.35,
+       "z": 1.5
+      }
+     },
+     {
+      "position": {
+       "x": -17.5,
+       "z": 1.5
+      },
+      "height": 0.5118369301980963,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -16.65,
+       "z": 1.5
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_0_1": {
+   "piece": {
+    "id": "g_bed_0_1",
+    "kind": "bed",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_0_1",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": 4,
+       "z": -6.5
+      },
+      "height": 0.4943927312230385,
+      "yaw": -1.5707963267948966,
+      "exit": {
+       "x": 3.15,
+       "z": -6.5
+      }
+     },
+     {
+      "position": {
+       "x": 5,
+       "z": -6.5
+      },
+      "height": 0.49511081835407733,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.85,
+       "z": -6.5
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_1_0": {
+   "piece": {
+    "id": "g_bed_1_0",
+    "kind": "bed",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_1_0",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": -17.5,
+       "z": 1.5
+      },
+      "height": 0.5118369301980963,
+      "yaw": 0,
+      "exit": {
+       "x": -17.5,
+       "z": 2.35
+      }
+     },
+     {
+      "position": {
+       "x": -17.5,
+       "z": 0.5
+      },
+      "height": 0.46100169351657727,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -17.5,
+       "z": -0.3500000000000001
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_1_1": {
+   "piece": {
+    "id": "g_bed_1_1",
+    "kind": "bed",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_1_1",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": 5,
+       "z": -6.5
+      },
+      "height": 0.49511081835407733,
+      "yaw": 0,
+      "exit": {
+       "x": 5,
+       "z": -5.65
+      }
+     },
+     {
+      "position": {
+       "x": 5,
+       "z": -7.5
+      },
+      "height": 0.5526573932555281,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 5,
+       "z": -8.35
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_2_0": {
+   "piece": {
+    "id": "g_bed_2_0",
+    "kind": "bed",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_2_0",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": -17.5,
+       "z": 0.5
+      },
+      "height": 0.46100169351657727,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -16.65,
+       "z": 0.5000000000000002
+      }
+     },
+     {
+      "position": {
+       "x": -18.5,
+       "z": 0.4999999999999999
+      },
+      "height": 0.49237674700759215,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -19.35,
+       "z": 0.4999999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_2_1": {
+   "piece": {
+    "id": "g_bed_2_1",
+    "kind": "bed",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_2_1",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": 5,
+       "z": -7.5
+      },
+      "height": 0.5526573932555281,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.85,
+       "z": -7.5
+      }
+     },
+     {
+      "position": {
+       "x": 4,
+       "z": -7.5
+      },
+      "height": 0.51392967472382,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.15,
+       "z": -7.5
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_3_0": {
+   "piece": {
+    "id": "g_bed_3_0",
+    "kind": "bed",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_3_0",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": -18.5,
+       "z": 0.4999999999999999
+      },
+      "height": 0.49237674700759215,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18.5,
+       "z": -0.3500000000000001
+      }
+     },
+     {
+      "position": {
+       "x": -18.5,
+       "z": 1.5
+      },
+      "height": 0.5669441370862103,
+      "yaw": 6.283185307179586,
+      "exit": {
+       "x": -18.5,
+       "z": 2.35
+      }
+     }
+    ]
+   }
+  },
+  "g_bed_3_1": {
+   "piece": {
+    "id": "g_bed_3_1",
+    "kind": "bed",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_bed_3_1",
+    "kind": "bench",
+    "name": "Bed",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2.1500000000000004,
+    "seats": [
+     {
+      "position": {
+       "x": 4,
+       "z": -7.5
+      },
+      "height": 0.51392967472382,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4,
+       "z": -8.35
+      }
+     },
+     {
+      "position": {
+       "x": 4,
+       "z": -6.5
+      },
+      "height": 0.4943927312230385,
+      "yaw": 6.283185307179586,
+      "exit": {
+       "x": 4,
+       "z": -5.65
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_0_0": {
+   "piece": {
+    "id": "g_bench_0_0",
+    "kind": "bench",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_0_0",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": -18.4,
+       "z": 1.04
+      },
+      "height": 0.5022510983143358,
+      "yaw": 0,
+      "exit": {
+       "x": -18.4,
+       "z": 1.84
+      }
+     },
+     {
+      "position": {
+       "x": -17.6,
+       "z": 1.04
+      },
+      "height": 0.46619815176598767,
+      "yaw": 0,
+      "exit": {
+       "x": -17.6,
+       "z": 1.84
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_0_1": {
+   "piece": {
+    "id": "g_bench_0_1",
+    "kind": "bench",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_0_1",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": 4.1,
+       "z": -6.96
+      },
+      "height": 0.47504825799155004,
+      "yaw": 0,
+      "exit": {
+       "x": 4.1,
+       "z": -6.16
+      }
+     },
+     {
+      "position": {
+       "x": 4.9,
+       "z": -6.96
+      },
+      "height": 0.4870450115976439,
+      "yaw": 0,
+      "exit": {
+       "x": 4.9,
+       "z": -6.16
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_1_0": {
+   "piece": {
+    "id": "g_bench_1_0",
+    "kind": "bench",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_1_0",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": -17.96,
+       "z": 1.4
+      },
+      "height": 0.508221204730775,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.16,
+       "z": 1.4000000000000001
+      }
+     },
+     {
+      "position": {
+       "x": -17.96,
+       "z": 0.6
+      },
+      "height": 0.4595094955745762,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.16,
+       "z": 0.6000000000000001
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_1_1": {
+   "piece": {
+    "id": "g_bench_1_1",
+    "kind": "bench",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_1_1",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": 4.54,
+       "z": -6.6
+      },
+      "height": 0.4743927312230385,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.34,
+       "z": -6.6
+      }
+     },
+     {
+      "position": {
+       "x": 4.54,
+       "z": -7.4
+      },
+      "height": 0.5034040079520894,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.34,
+       "z": -7.4
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_2_0": {
+   "piece": {
+    "id": "g_bench_2_0",
+    "kind": "bench",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_2_0",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": -17.6,
+       "z": 0.9600000000000001
+      },
+      "height": 0.4619562980635281,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -17.6,
+       "z": 0.15999999999999992
+      }
+     },
+     {
+      "position": {
+       "x": -18.4,
+       "z": 0.96
+      },
+      "height": 0.49645762832845675,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18.4,
+       "z": 0.15999999999999992
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_2_1": {
+   "piece": {
+    "id": "g_bench_2_1",
+    "kind": "bench",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_2_1",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": 4.9,
+       "z": -7.04
+      },
+      "height": 0.491236710816239,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.9,
+       "z": -7.84
+      }
+     },
+     {
+      "position": {
+       "x": 4.1,
+       "z": -7.04
+      },
+      "height": 0.4763018600480615,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.1,
+       "z": -7.84
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_3_0": {
+   "piece": {
+    "id": "g_bench_3_0",
+    "kind": "bench",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_3_0",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": -18.04,
+       "z": 0.6
+      },
+      "height": 0.46219369408355093,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.84,
+       "z": 0.5999999999999999
+      }
+     },
+     {
+      "position": {
+       "x": -18.04,
+       "z": 1.4
+      },
+      "height": 0.5124410961390977,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.84,
+       "z": 1.4
+      }
+     }
+    ]
+   }
+  },
+  "g_bench_3_1": {
+   "piece": {
+    "id": "g_bench_3_1",
+    "kind": "bench",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_bench_3_1",
+    "kind": "bench",
+    "name": "Bench",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.9000000000000001,
+    "seats": [
+     {
+      "position": {
+       "x": 4.46,
+       "z": -7.4
+      },
+      "height": 0.5006622794022042,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.66,
+       "z": -7.4
+      }
+     },
+     {
+      "position": {
+       "x": 4.46,
+       "z": -6.6
+      },
+      "height": 0.4743927312230385,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.6599999999999997,
+       "z": -6.6000000000000005
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_0_0": {
+   "piece": {
+    "id": "g_chair_0_0",
+    "kind": "chair",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_0_0",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1.04
+      },
+      "height": 0.504051648412851,
+      "yaw": 0,
+      "exit": {
+       "x": -18,
+       "z": 1.84
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_0_1": {
+   "piece": {
+    "id": "g_chair_0_1",
+    "kind": "chair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_0_1",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -6.96
+      },
+      "height": 0.4989959489445903,
+      "yaw": 0,
+      "exit": {
+       "x": 4.5,
+       "z": -6.16
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_1_0": {
+   "piece": {
+    "id": "g_chair_1_0",
+    "kind": "chair",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_1_0",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -17.96,
+       "z": 1
+      },
+      "height": 0.49977726641836684,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.16,
+       "z": 1
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_1_1": {
+   "piece": {
+    "id": "g_chair_1_1",
+    "kind": "chair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_1_1",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.54,
+       "z": -7
+      },
+      "height": 0.5009585011541211,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.34,
+       "z": -7
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_2_0": {
+   "piece": {
+    "id": "g_chair_2_0",
+    "kind": "chair",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_2_0",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 0.96
+      },
+      "height": 0.49908694120705643,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18,
+       "z": 0.15999999999999992
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_2_1": {
+   "piece": {
+    "id": "g_chair_2_1",
+    "kind": "chair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_2_1",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7.04
+      },
+      "height": 0.5017120105184034,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.5,
+       "z": -7.84
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_3_0": {
+   "piece": {
+    "id": "g_chair_3_0",
+    "kind": "chair",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_3_0",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18.04,
+       "z": 1
+      },
+      "height": 0.5032818729124215,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.84,
+       "z": 0.9999999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_chair_3_1": {
+   "piece": {
+    "id": "g_chair_3_1",
+    "kind": "chair",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_chair_3_1",
+    "kind": "chair",
+    "name": "Chair",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.46,
+       "z": -7
+      },
+      "height": 0.4996305142955215,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.66,
+       "z": -7
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_0_0": {
+   "piece": {
+    "id": "g_sofa_0_0",
+    "kind": "sofa",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_0_0",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": -18.42,
+       "z": 1.05
+      },
+      "height": 0.4639343937148146,
+      "yaw": 0,
+      "exit": {
+       "x": -18.42,
+       "z": 1.85
+      }
+     },
+     {
+      "position": {
+       "x": -17.58,
+       "z": 1.05
+      },
+      "height": 0.4258529723201354,
+      "yaw": 0,
+      "exit": {
+       "x": -17.58,
+       "z": 1.85
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_0_1": {
+   "piece": {
+    "id": "g_sofa_0_1",
+    "kind": "sofa",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_0_1",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": 4.08,
+       "z": -6.95
+      },
+      "height": 0.4348464802624057,
+      "yaw": 0,
+      "exit": {
+       "x": 4.08,
+       "z": -6.15
+      }
+     },
+     {
+      "position": {
+       "x": 4.92,
+       "z": -6.95
+      },
+      "height": 0.44707554987821174,
+      "yaw": 0,
+      "exit": {
+       "x": 4.92,
+       "z": -6.15
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_1_0": {
+   "piece": {
+    "id": "g_sofa_1_0",
+    "kind": "sofa",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_1_0",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": -17.95,
+       "z": 1.42
+      },
+      "height": 0.4693135573396008,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.15,
+       "z": 1.42
+      }
+     },
+     {
+      "position": {
+       "x": -17.95,
+       "z": 0.5800000000000001
+      },
+      "height": 0.4183825506395433,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.15,
+       "z": 0.5800000000000001
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_1_1": {
+   "piece": {
+    "id": "g_sofa_1_1",
+    "kind": "sofa",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_1_1",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": 4.55,
+       "z": -6.58
+      },
+      "height": 0.43439273122303845,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.35,
+       "z": -6.58
+      }
+     },
+     {
+      "position": {
+       "x": 4.55,
+       "z": -7.42
+      },
+      "height": 0.4653233847484173,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.35,
+       "z": -7.42
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_2_0": {
+   "piece": {
+    "id": "g_sofa_2_0",
+    "kind": "sofa",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_2_0",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": -17.58,
+       "z": 0.9500000000000001
+      },
+      "height": 0.42059216488335793,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -17.58,
+       "z": 0.1499999999999999
+      }
+     },
+     {
+      "position": {
+       "x": -18.42,
+       "z": 0.95
+      },
+      "height": 0.4566377500765142,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18.419999999999998,
+       "z": 0.1499999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_2_1": {
+   "piece": {
+    "id": "g_sofa_2_1",
+    "kind": "sofa",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_2_1",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": 4.92,
+       "z": -7.05
+      },
+      "height": 0.4524075987901779,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.92,
+       "z": -7.85
+      }
+     },
+     {
+      "position": {
+       "x": 4.08,
+       "z": -7.05
+      },
+      "height": 0.4363232402998296,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.08,
+       "z": -7.85
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_3_0": {
+   "piece": {
+    "id": "g_sofa_3_0",
+    "kind": "sofa",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_3_0",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": -18.05,
+       "z": 0.5800000000000001
+      },
+      "height": 0.4216847062561204,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.85,
+       "z": 0.5799999999999998
+      }
+     },
+     {
+      "position": {
+       "x": -18.05,
+       "z": 1.42
+      },
+      "height": 0.4746286063574443,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.85,
+       "z": 1.42
+      }
+     }
+    ]
+   }
+  },
+  "g_sofa_3_1": {
+   "piece": {
+    "id": "g_sofa_3_1",
+    "kind": "sofa",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "sage"
+   },
+   "interactable": {
+    "id": "bp:g_sofa_3_1",
+    "kind": "bench",
+    "name": "Sofa",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 2,
+    "seats": [
+     {
+      "position": {
+       "x": 4.45,
+       "z": -7.42
+      },
+      "height": 0.4618119390170792,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.65,
+       "z": -7.42
+      }
+     },
+     {
+      "position": {
+       "x": 4.45,
+       "z": -6.58
+      },
+      "height": 0.43439273122303845,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.65,
+       "z": -6.58
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_0_0": {
+   "piece": {
+    "id": "g_stool_0_0",
+    "kind": "stool",
+    "x": -18,
+    "z": 1,
+    "rot": 0,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_0_0",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1
+      },
+      "height": 0.6215281404369735,
+      "yaw": 0,
+      "exit": {
+       "x": -18,
+       "z": 1.8
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_0_1": {
+   "piece": {
+    "id": "g_stool_0_1",
+    "kind": "stool",
+    "x": 4.5,
+    "z": -7,
+    "rot": 0,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_0_1",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 0,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7
+      },
+      "height": 0.6202739466806508,
+      "yaw": 0,
+      "exit": {
+       "x": 4.5,
+       "z": -6.2
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_1_0": {
+   "piece": {
+    "id": "g_stool_1_0",
+    "kind": "stool",
+    "x": -18,
+    "z": 1,
+    "rot": 1,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_1_0",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1
+      },
+      "height": 0.6215281404369735,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": -17.2,
+       "z": 1
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_1_1": {
+   "piece": {
+    "id": "g_stool_1_1",
+    "kind": "stool",
+    "x": 4.5,
+    "z": -7,
+    "rot": 1,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_1_1",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 1.5707963267948966,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7
+      },
+      "height": 0.6202739466806508,
+      "yaw": 1.5707963267948966,
+      "exit": {
+       "x": 5.3,
+       "z": -7
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_2_0": {
+   "piece": {
+    "id": "g_stool_2_0",
+    "kind": "stool",
+    "x": -18,
+    "z": 1,
+    "rot": 2,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_2_0",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1
+      },
+      "height": 0.6215281404369735,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": -18,
+       "z": 0.19999999999999996
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_2_1": {
+   "piece": {
+    "id": "g_stool_2_1",
+    "kind": "stool",
+    "x": 4.5,
+    "z": -7,
+    "rot": 2,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_2_1",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 3.141592653589793,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7
+      },
+      "height": 0.6202739466806508,
+      "yaw": 3.141592653589793,
+      "exit": {
+       "x": 4.5,
+       "z": -7.8
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_3_0": {
+   "piece": {
+    "id": "g_stool_3_0",
+    "kind": "stool",
+    "x": -18,
+    "z": 1,
+    "rot": 3,
+    "level": 0,
+    "y": 1.95,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_3_0",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": -18,
+     "z": 1
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": -18,
+       "z": 1
+      },
+      "height": 0.6215281404369735,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": -18.8,
+       "z": 0.9999999999999999
+      }
+     }
+    ]
+   }
+  },
+  "g_stool_3_1": {
+   "piece": {
+    "id": "g_stool_3_1",
+    "kind": "stool",
+    "x": 4.5,
+    "z": -7,
+    "rot": 3,
+    "level": 0,
+    "y": 3.29,
+    "ownerId": "o",
+    "ownerName": "o",
+    "variant": "oak"
+   },
+   "interactable": {
+    "id": "bp:g_stool_3_1",
+    "kind": "chair",
+    "name": "Stool",
+    "locationId": "town_square",
+    "position": {
+     "x": 4.5,
+     "z": -7
+    },
+    "yaw": 4.71238898038469,
+    "prompt": "Sit",
+    "synced": false,
+    "radius": 1.6,
+    "seats": [
+     {
+      "position": {
+       "x": 4.5,
+       "z": -7
+      },
+      "height": 0.6202739466806508,
+      "yaw": 4.71238898038469,
+      "exit": {
+       "x": 3.7,
+       "z": -7
+      }
+     }
+    ]
+   }
+  }
+ }
+}

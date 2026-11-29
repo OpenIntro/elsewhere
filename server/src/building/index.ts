@@ -50,6 +50,7 @@ import {
   natureItem,
   pieceIdOfInteract,
   pieceSeatInteractable,
+  SEAT_TEXT,
   registerInteractableResolver,
   seatRef,
   parseSeatRef,
@@ -292,7 +293,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   registerInteractableResolver((id) => {
     const pid = pieceIdOfInteract(id);
     const p = pid ? index.get(pid) : undefined;
-    return p ? (pieceSeatInteractable(p) ?? undefined) : undefined;
+    return p ? (pieceSeatInteractable(p, index) ?? undefined) : undefined;
   });
   /** Sessions seated on a piece, in every room of the world. */
   const seatedOn = (pieceId: string): { ctx: RoomContext; sid: string; seat: number }[] => {
@@ -312,7 +313,10 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     const seat = getSeatSafe(p.seat);
     p.seat = '';
     if (p.anim === 'sit') p.anim = 'idle';
-    if (seat) {
+    if (seat?.level) {
+      // Brief LU: an upstairs seat's exit was chosen on its storey (`upstairsSeatExit`): stand up there.
+      ctx.teleport(sid, seat.exit.x, seat.exit.z, 'teleport', seat.level);
+    } else if (seat) {
       const exit = findNearestWalkable(seat.exit, CONFIG.movement.playerRadius, 4, collision) ?? seat.exit;
       ctx.teleport(sid, exit.x, exit.z);
     }
@@ -822,9 +826,11 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const pid = pieceIdOfInteract(target.id);
       const piece = pid ? index.get(pid) : undefined;
       if (piece?.kind === 'ladder') return climb(ctx, sid, piece, target.id);
-      const it = piece ? pieceSeatInteractable(piece) : null;
+      const it = piece ? pieceSeatInteractable(piece, index) : null;
       const p = ctx.getPlayer(sid);
       if (!it || !p || !piece) return { id: target.id, ok: false, error: 'not_found' };
+      // Brief LU: a seat is used from its own storey only (WorldRoom checks it too).
+      if ((p.level ?? 0) !== piece.level) return { id: target.id, ok: false, error: 'too_far' };
       // Already on it: stand up (to the seat's exit).
       const mine = p.seat ? parseSeatRef(p.seat) : null;
       if (mine && mine.interactableId === it.id) {
@@ -832,15 +838,21 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
         return { id: target.id, ok: true };
       }
       const taken = new Set(seatedOn(piece.id).map((s) => s.seat));
-      const free = it.seats.map((s, i) => ({ s, i })).filter(({ i }) => !taken.has(i));
-      if (!free.length) return { id: target.id, ok: false, error: 'occupied' };
+      const open = it.seats.map((s, i) => ({ s, i })).filter(({ i }) => !taken.has(i));
+      if (!open.length) return { id: target.id, ok: false, error: 'occupied' };
+      // Brief LU: an upstairs seat with nowhere to stand up onto is not sat on.
+      const free = open.filter(({ s }) => !s.noRoom);
+      if (!free.length) {
+        ctx.notice(sid, { level: 'info', code: 'seat_no_room', text: SEAT_TEXT.noRoom });
+        return { id: target.id, ok: false, error: 'forbidden' };
+      }
       free.sort((a, b) => Math.hypot(a.s.position.x - p.x, a.s.position.z - p.z) - Math.hypot(b.s.position.x - p.x, b.s.position.z - p.z));
       const choice = free[0]!;
       if (p.seat) p.seat = '';
       p.seat = seatRef(it.id, choice.i);
       p.anim = 'sit';
       p.rot = choice.s.yaw;
-      ctx.teleport(sid, choice.s.position.x, choice.s.position.z, 'seated');
+      ctx.teleport(sid, choice.s.position.x, choice.s.position.z, 'seated', piece.level);
       return { id: target.id, ok: true };
     },
 

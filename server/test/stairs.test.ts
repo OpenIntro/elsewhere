@@ -390,7 +390,8 @@ describe('ST: BUILD_UPSTAIRS off', { timeout: 120_000 }, () => {
 });
 
 describe('ST: interactions by level', { timeout: 120_000 }, () => {
-  it('from level 1 a ground mailbox or a ground chair is out of reach; a level-1 chair says sitting upstairs comes later', async () => {
+  // Brief LU (cycle 07) rewrote the last part: a level-1 chair is now sat on from level 1.
+  it('from level 1 a ground mailbox or a ground chair is out of reach; a level-1 chair is sat on', async () => {
     const { t, owner, v, visitor } = await upstairsVisit();
     const ground = await t.place(owner, { x: SITE.x + 2, z: SITE.z - 2, rot: 0, level: 0 }, 'chair');
     const upper = await t.place(owner, { x: SITE.x + 2, z: SITE.z + 1.5, rot: 0, level: 1 }, 'chair');
@@ -401,11 +402,11 @@ describe('ST: interactions by level', { timeout: 120_000 }, () => {
     expect(results().at(-1)).toMatchObject({ id: mailbox.id, ok: false, error: 'too_far' });
     await t.interact(visitor, pieceInteractId(ground.pieceId!));
     expect(results().at(-1)).toMatchObject({ ok: false, error: 'too_far' });
-    await t.interact(visitor, pieceInteractId(upper.pieceId!));
-    expect(results().at(-1)).toMatchObject({ ok: false });
-    expect(notices(t.w, visitor).at(-1)?.text).toBe(STAIRS_TEXT.sitUpstairs);
     expect(v.seat).toBe('');
     expect(v.level).toBe(1);
+    await t.interact(visitor, pieceInteractId(upper.pieceId!));
+    expect(results().at(-1)).toMatchObject({ id: pieceInteractId(upper.pieceId!), ok: true });
+    expect(v.seat).toBe(`${pieceInteractId(upper.pieceId!)}#0`);
     await t.close();
   });
 });
