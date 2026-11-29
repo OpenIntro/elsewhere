@@ -1,0 +1,184 @@
+# Putting Elsewhere online (Fly.io)
+
+Step-by-step instructions for making the game publicly available at an `https://` address.
+
+Elsewhere runs as **one Docker container on one port**. It needs a host that provides a
+persistent disk, websockets and HTTPS. These steps use [Fly.io](https://fly.io), which provides
+all three and builds straight from the `Dockerfile` in this repository. The file `fly.toml` in
+the repository root already holds the settings.
+
+> **Not yet proven.** These steps were written from the repository's deployment notes. Nobody has
+> run them against Fly.io yet, and step 6 is the first real build of the Docker image. If a step
+> fails, keep the error text: it is what is needed to fix it.
+
+## Before you start
+
+| | |
+|---|---|
+| **Cost** | Fly.io is a paid service and asks for a payment card. One small always-on machine with a 1 GB disk costs a few dollars a month. |
+| **Which code** | Deploy a commit that has been verified. At the time of writing that is `ea6baa8` (cycle 6 plus `fly.toml`). Newer verified commits are named in the project's updates. |
+| **One machine only** | The server cannot be spread over several machines. Always run exactly one. |
+| **You need** | A computer with `git` and a terminal. Docker is **not** needed on your computer: Fly builds the image. |
+
+## Steps
+
+### 1. Get the code
+
+```sh
+git clone https://github.com/OpenIntro/elsewhere.git
+cd elsewhere
+git checkout ea6baa8
+```
+
+### 2. Install the Fly command-line tool and sign in
+
+Install `flyctl` by following <https://fly.io/docs/flyctl/install/>, then:
+
+```sh
+fly auth signup     # or: fly auth login
+```
+
+### 3. Create the app, keeping the settings in this repository
+
+```sh
+fly launch --copy-config --no-deploy
+```
+
+- Choose an **app name**. It becomes the address: `https://<app-name>.fly.dev`.
+- Choose a **region** close to your players.
+- If it offers to add a Postgres or Redis database, answer **no**. The game uses its own built-in
+  database stored on the disk you create in the next step.
+- If it asks whether to change the configuration, keep the existing one.
+
+### 4. Create the disk that holds the world
+
+Use the same region as in step 3.
+
+```sh
+fly volumes create elsewhere_data --size 1
+```
+
+Everything players make (profiles, buildings, letters, the Gazette) lives on this disk.
+
+### 5. Set the secrets
+
+```sh
+fly secrets set SESSION_SECRET=$(openssl rand -hex 32)
+```
+
+Optional, to switch on the moderation and admin tools:
+
+```sh
+ADMIN_TOKEN=$(openssl rand -hex 16)
+echo "$ADMIN_TOKEN"          # save this somewhere safe: Fly will not show it again
+fly secrets set ADMIN_TOKEN="$ADMIN_TOKEN"
+```
+
+Never put these values in the repository or share them.
+
+### 6. Deploy
+
+```sh
+fly deploy
+fly scale count 1
+```
+
+The first command builds the image and starts the server. The second makes sure only one machine
+runs.
+
+### 7. Check that it works
+
+1. Open `https://<app-name>.fly.dev/api/health`. It should answer without an error.
+2. Open `https://<app-name>.fly.dev` in two different browsers (or one normal and one private
+   window). Create a character in each and confirm each one sees the other move.
+3. Open it on a phone as well. Frame rate on real phones has never been measured, so this is the
+   first real reading.
+
+The game is now public: anyone with the address can join.
+
+### 8. Optional: use your own domain
+
+```sh
+fly certs add yourdomain.com
+```
+
+Then add the DNS records that command prints at your domain registrar. HTTPS is set up
+automatically once they are in place.
+
+## After it is live
+
+**Updating to a newer version**
+
+```sh
+git fetch
+git checkout <newer verified commit>
+fly deploy
+```
+
+Database changes apply themselves when the server starts. Players are disconnected for the few
+seconds of the restart and reconnect on their own.
+
+**Backups.** The disk is the world. Fly takes daily snapshots of volumes; list them with
+`fly volumes snapshots list <volume-id>` (find the id with `fly volumes list`). Never delete the
+volume unless you mean to erase the world.
+
+**Logs and status**
+
+```sh
+fly logs
+fly status
+```
+
+**If the machine runs out of memory.** The 1 GB in `fly.toml` is an estimate, not a measurement.
+Raise it with `fly scale memory 2048`.
+
+**Moderation.** With `ADMIN_TOKEN` set, the admin tools are at `/api/admin/*`; send the token as
+`Authorization: Bearer <ADMIN_TOKEN>`. See "Moderation and admin" in the README.
+
+**Useful switches.** Set any of these with `fly secrets set NAME=value` (the server restarts):
+
+| Variable | Effect |
+|---|---|
+| `BUILD_ENABLED=0` | Switches player building off (existing pieces stay). |
+| `BUILD_UPSTAIRS=0` | Switches stairs and upper storeys off. |
+| `DAY_LENGTH_MINUTES=48` | Length of an in-world day in real minutes. |
+
+The full list is in `.env.example` and the README's "Environment variables" section.
+
+## What `fly.toml` sets
+
+- One small machine with 1 GB of memory.
+- The volume `elsewhere_data` mounted at `/data`.
+- Port 2567 inside the container, HTTPS forced outside.
+- Machines are never stopped automatically, so connected players are not dropped.
+- A health check on `/api/health`.
+- `TRUST_PROXY=1`, so per-visitor rate limits use the visitor's real address.
+
+## Known limits
+
+- **One machine.** Running two would split players between two separate worlds and corrupt the
+  database on the shared disk.
+- **Built-in database only, as tested.** A hosted Postgres or Supabase database is supported
+  through `DATABASE_URL`, but it has never been tested against a real one.
+- **Capacity.** A room holds 50 players; further rooms open on the same machine as needed. The
+  largest test so far used 40 simulated players.
+
+## Using a plain server instead
+
+On any Linux server with Docker installed:
+
+```sh
+docker build -t elsewhere .
+docker run -d --restart unless-stopped -p 2567:2567 \
+  -e SESSION_SECRET=$(openssl rand -hex 32) -e TRUST_PROXY=1 \
+  -v elsewhere-data:/data elsewhere
+```
+
+Then put a reverse proxy with HTTPS and websocket support in front of port 2567. With Caddy, the
+whole configuration is:
+
+```
+yourdomain.com {
+    reverse_proxy localhost:2567
+}
+```
