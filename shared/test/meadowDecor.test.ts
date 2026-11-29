@@ -6,9 +6,9 @@
  *  - the buildable-cell count (the meadow.test AC4 sampler) equals cycle 05's measured numbers exactly;
  *  - no placement verdict changes: every ground piece footprint on the build grid that touches a post's
  *    collider is refused the same way with and without the posts' colliders;
- *  - the collision checks below run against a world WITH the posts' colliders, so turning
- *    MEADOW_DECOR_SOLID on is already covered;
- *  - the existing collider list is an unchanged prefix (MEADOW_DECOR_SOLID is off: none appended), DECOR, PATHS and
+ *  - the collision checks below run against the real COLLIDERS, which (Brief MF, cycle 07:
+ *    MEADOW_DECOR_SOLID on) carry the posts' colliders;
+ *  - the existing collider list is an unchanged prefix (the posts are appended after the 424), DECOR, PATHS and
  *    INTERACTABLES are untouched (TREES / ROCKS / BUSHES and the clearable hashes: meadow.test, margins.test);
  *  - the trail head still floods to the meadow's north tip, nothing walkable is cut off, and the walking
  *    line keeps ≥ 0.9 m free beside every post.
@@ -54,12 +54,12 @@ const R = CONFIG.movement.playerRadius;
 const TRAIL = PATHS.find((p) => p.id === 'trail_cove_meadow')!;
 const SIGN = INTERACTABLES.find((i) => i.id === 'sign_cove_meadow')!;
 const NEW_IDS = new Set(MEADOW_DECOR.map((d) => `col_${d.id}`));
-/** The posts' colliders (in COLLIDERS only while MEADOW_DECOR_SOLID is on; every check below uses them either way). */
+/** The posts' colliders (in COLLIDERS since MEADOW_DECOR_SOLID is on, cycle 07). */
 const NEW_COLLIDERS = meadowDecorColliders();
 const OLD_COLLIDERS = COLLIDERS.filter((c) => !NEW_IDS.has(c.id));
-/** The island's collision as it was at the cycle 05 commit (c7fe967), WITH the posts, and the posts alone. */
+/** The island's collision as it was at the cycle 05 commit (c7fe967), the real one (WITH the posts since cycle 07), and the posts alone. */
 const OLD_WORLD = createCollisionWorld(OLD_COLLIDERS);
-const SOLID_WORLD = createCollisionWorld([...OLD_COLLIDERS, ...NEW_COLLIDERS]);
+const SOLID_WORLD = createCollisionWorld(COLLIDERS);
 const NEW_ONLY = createCollisionWorld(NEW_COLLIDERS);
 const ALL_CLEARED = new Set(clearableNature().keys());
 
@@ -90,7 +90,10 @@ describe('M2: the entrance data', () => {
     // Cycle 05 (c7fe967): 424 colliders, sha256 of JSON.stringify(COLLIDERS) c42ce26c44425ec4.
     expect(OLD_COLLIDERS.length).toBe(424);
     expect(sha(JSON.stringify(COLLIDERS.slice(0, 424)))).toBe('c42ce26c44425ec4');
-    expect(COLLIDERS.slice(424).map((c) => c.id)).toEqual(MEADOW_DECOR_SOLID ? MEADOW_DECOR.map((d) => `col_${d.id}`) : []);
+    // Brief MF (cycle 07): the posts are solid — appended after the 424, OLD_COLLIDERS.length stays 424.
+    expect(MEADOW_DECOR_SOLID).toBe(true);
+    expect(COLLIDERS.slice(424).map((c) => c.id)).toEqual(MEADOW_DECOR.map((d) => `col_${d.id}`));
+    expect(COLLIDERS.slice(424)).toEqual(NEW_COLLIDERS);
     expect(NEW_COLLIDERS.map((c) => c.id)).toEqual(MEADOW_DECOR.map((d) => `col_${d.id}`));
     for (const c of NEW_COLLIDERS) expect(c.source).toBe('prop');
   });

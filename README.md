@@ -782,6 +782,9 @@ trees, lamps or other nature of its own.
 - **Tests:** `shared/test/meadow.test.ts`; browser suite `npm run e2e:meadow` (port `MEADOW_PORT`
   2691: walk there by click-to-move, build a roofed hut by touch, restart, late joiner, the map).
   Screenshots: `docs/screenshots/meadow/`.
+- **The entrance is solid (cycle 07):** the two gateposts and five lantern posts along the Meadow
+  Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
+  unchanged, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
 ## Rendering cost (measured)
 
@@ -1098,7 +1101,7 @@ These were not checked, or were checked only in a limited way:
   stone foundations and stage 1 refuses helper ground pieces there (helpers stage 2); L roofs have straight
   slopes and the outer valley reads oddly on unequal wings; Cove Meadow is bare (stage 2); the meadow coast
   shows a faint straight foam line at the north join and a darker shallow patch at the south tip (cosmetic,
-  in the backlog); roof-aim responsiveness in a dense compound of L houses was not measured; signing a home
+  fixed in cycle 07, render-only: `docs/screenshots/meadow/coast-*`); roof-aim responsiveness in a dense compound of L houses was not measured; signing a home
   guest book through a wall is refused by the server (tests) but the refusal was never shown in a browser; a
   cycle 05 pre-change data dir (9b9fe42: pieces on flat and sloped ground, cleared trees, a pinned home,
   letters) loads unchanged on the cycle 05 server and migrates to 1-7 (checked once by script, and by

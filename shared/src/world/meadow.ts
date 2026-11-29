@@ -174,7 +174,7 @@ export interface MeadowDecor {
  * off the trail's centreline, its collider + the 0.05 m placement margin ≤ 1.0 m out
  * (shared/test/meadowDecor.test.ts). Literal positions: meadow.ts cannot import paths.ts (import cycle).
  *
- * Collision: see MEADOW_DECOR_SOLID (off). The posts stand at the trail's edge, off its walking line.
+ * Collision: solid (MEADOW_DECOR_SOLID, on since cycle 07). The posts stand at the trail's edge, off its walking line.
  */
 export const MEADOW_DECOR: readonly MeadowDecor[] = [
   { id: 'meadow_gatepost_n', kind: 'gatepost', position: { x: -44.44, z: 20.06 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.2, halfDepth: 0.2 }, height: 1.05 },
@@ -187,12 +187,12 @@ export const MEADOW_DECOR: readonly MeadowDecor[] = [
 ];
 
 /**
- * Whether the entrance's colliders (`meadowDecorColliders()` in colliders.ts) join COLLIDERS. OFF in cycle 06:
- * cycle 05's meadow.test.ts pins walkability cell by cell (0.5 m grid, player radius 0.4) — the spawn
- * flood-fill hash over the old land and "every non-walkable meadow cell is under the signpost" — and any
- * collider at all blocks at least one such cell (no point is more than 0.354 m from a grid point), so a
- * solid post anywhere but on the signpost would change a pinned test. Turning this on is a one-line
- * change plus re-recording those two pins; meadowDecor.test.ts already proves, against a world WITH these
- * colliders, that no placement verdict changes, nothing is cut off and the walking line stays ≥ 0.9 m free.
+ * Whether the entrance's colliders (`meadowDecorColliders()` in colliders.ts) join COLLIDERS. ON since
+ * cycle 07 (Brief MF): the gateposts and lantern posts are solid, appended after the 424 cycle 05
+ * colliders. Turning it on re-recorded the movement fixtures through scripts/rerecord-movement-fixtures.mjs
+ * (only moves at a post, and their knock-ons, changed; ARCHITECTURE.md "Movement fixtures") and moved
+ * two meadow.test.ts pins (the spawn flood fill, and the non-walkable meadow cells now under the
+ * signpost or a post). meadowDecor.test.ts proves no placement verdict changes, nothing is cut off and
+ * the walking line stays ≥ 0.9 m free.
  */
-export const MEADOW_DECOR_SOLID = false;
+export const MEADOW_DECOR_SOLID = true;

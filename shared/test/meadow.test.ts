@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILDINGS,
   BUSHES,
+  COLLIDERS,
   CONFIG,
   CREEK_POINTS,
   DECKS,
@@ -35,6 +36,7 @@ import {
   WORLD_BOUNDS,
   buildableAt,
   clearableNature,
+  createCollisionWorld,
   distanceToPolyline,
   getLocation,
   inlandDistance,
@@ -47,6 +49,8 @@ import {
   landOutline,
   lerp,
   locationAt,
+  MEADOW_DECOR,
+  meadowDecorColliders,
   meadowDistance,
   meadowFrame,
   natureItem,
@@ -55,6 +59,7 @@ import {
   smoothstep,
   terrainHeight,
   treeKeptFor,
+  type CollisionWorld,
   type Vec2,
 } from '../src/index.js';
 import { NavGrid, findPath } from '../../client/src/player/pathfinding.js';
@@ -201,16 +206,24 @@ const cellPos = (k: number): Vec2 => {
   const i = k % NI;
   return { x: (i + I0) * G, z: ((k - i) / NI + J0) * G };
 };
-let walkCache: Uint8Array | null = null;
-function walkGrid(): Uint8Array {
-  if (walkCache) return walkCache;
-  walkCache = new Uint8Array(NI * NJ);
-  for (let k = 0; k < NI * NJ; k++) walkCache[k] = isWalkable(cellPos(k)) ? 1 : 0;
-  return walkCache;
+const walkCache = new Map<CollisionWorld | undefined, Uint8Array>();
+function walkGrid(world?: CollisionWorld): Uint8Array {
+  const hit = walkCache.get(world);
+  if (hit) return hit;
+  const g = new Uint8Array(NI * NJ);
+  for (let k = 0; k < NI * NJ; k++) g[k] = isWalkable(cellPos(k), undefined, world) ? 1 : 0;
+  walkCache.set(world, g);
+  return g;
 }
+/**
+ * Brief MF (cycle 07): the island's collision without Cove Meadow's posts (MEADOW_DECOR_SOLID on adds
+ * them after the 424 cycle 05 colliders), to show the cycle 04/05 pins still hold there.
+ */
+const POST_IDS = new Set(meadowDecorColliders().map((c) => c.id));
+const WITHOUT_POSTS = createCollisionWorld(COLLIDERS.filter((c) => !POST_IDS.has(c.id)));
 /** 4-connected flood of walkable cells (shared collision: isWalkable) from p. */
-function flood(p: Vec2): Uint8Array {
-  const walk = walkGrid();
+function flood(p: Vec2, world?: CollisionWorld): Uint8Array {
+  const walk = walkGrid(world);
   const seen = new Uint8Array(NI * NJ);
   const q = [cellAt(p)];
   seen[q[0]!] = 1;
@@ -364,11 +377,11 @@ describe('AC2: the meadow takes nothing over', () => {
     expect(INTERACTABLES.filter((i) => i.kind === 'hidden').every((i) => !within3(i.position))).toBe(true);
   });
 
-  it('every spawn\'s flood fill over the old land is the cycle 04 one (recorded at abb4731; cells by the new signpost aside), and it holds the Town Square', () => {
+  it('every spawn\'s flood fill over the old land is the cycle 04 one without the meadow posts (recorded at abb4731; cells by the new signpost aside), loses only cells at the posts with them, and holds the Town Square', () => {
     const sq = getLocation('town_square').center;
     const plaza = { x: sq.x + 8, z: sq.z };
-    for (const sp of SPAWN_POINTS) {
-      const s = flood(sp.position);
+    const posts = meadowDecorColliders();
+    const keysOf = (s: Uint8Array) => {
       const keys: number[] = [];
       for (let k = 0; k < NI * NJ; k++) {
         if (!s[k]) continue;
@@ -376,8 +389,28 @@ describe('AC2: the meadow takes nothing over', () => {
         if (inlandDistance(p.x, p.z) < 0 || Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z) < 1.2) continue;
         keys.push(k);
       }
-      expect(keys.length, sp.id).toBe(37857);
-      expect(sha(keys.join(',')), sp.id).toBe('c906aadacceea640');
+      return keys;
+    };
+    for (const sp of SPAWN_POINTS) {
+      // The cycle 04 pin (abb4731), on the island without Cove Meadow's posts: unchanged.
+      const before = keysOf(flood(sp.position, WITHOUT_POSTS));
+      expect(before.length, sp.id).toBe(37857);
+      expect(sha(before.join(',')), sp.id).toBe('c906aadacceea640');
+      // Brief MF (cycle 07): with the posts solid (MEADOW_DECOR_SOLID on) the fill is 37,830 cells: the
+      // 27 old-land cells lost are all at a post (within the player radius + 0.35 m of its collider),
+      // nothing is gained, and nothing elsewhere is cut off.
+      const s = flood(sp.position);
+      const keys = keysOf(s);
+      expect(keys.length, sp.id).toBe(37830);
+      expect(sha(keys.join(',')), sp.id).toBe('cbb5eeccaca036f6');
+      const after = new Set(keys);
+      const had = new Set(before);
+      const lost = before.filter((k) => !after.has(k));
+      expect(keys.every((k) => had.has(k)), sp.id).toBe(true);
+      for (const k of lost) {
+        const p = cellPos(k);
+        expect(posts.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < R + 0.35), `${sp.id} lost (${p.x}, ${p.z})`).toBe(true);
+      }
       expect(s[cellAt(plaza)], sp.id).toBe(1);
     }
   });
@@ -476,19 +509,29 @@ describe('AC3: reachable and safe', () => {
     const reached = flood(SPAWN_POINTS[0]!.position);
     let meadow = 0;
     let groundOnly = 0;
+    const underPosts: string[] = [];
     const missed: string[] = [];
     for (let k = 0; k < NI * NJ; k++) {
       const p = cellPos(k);
       if (!isNewLand(p.x, p.z) || !isGroundWalkable(p)) continue;
       if (!isWalkable(p)) {
-        groundOnly++; // under the signpost's post only
-        expect(Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z)).toBeLessThan(0.7);
+        // Under the signpost's post, or (Brief MF, cycle 07: MEADOW_DECOR_SOLID on) under a MEADOW_DECOR
+        // post: the measured cells are pinned below.
+        groundOnly++;
+        const atSign = Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z) < 0.7;
+        const post = MEADOW_DECOR.find((d) => Math.hypot(p.x - d.position.x, p.z - d.position.z) < R + 0.35);
+        expect(atSign || !!post, `(${p.x}, ${p.z})`).toBe(true);
+        if (!atSign) underPosts.push(`${p.x},${p.z}:${post!.id}`);
         continue;
       }
       meadow++;
       if (!reached[k]) missed.push(`${p.x},${p.z}`);
     }
-    console.log(`[meadow] ${meadow} walkable new-land cells (0.5 m), all reached from ${SPAWN_POINTS[0]!.id}; ${groundOnly} under the signpost`);
+    console.log(`[meadow] ${meadow} walkable new-land cells (0.5 m), all reached from ${SPAWN_POINTS[0]!.id}; ${groundOnly} not walkable, under the signpost or a post (${underPosts.join(' ')})`);
+    // Brief MF (cycle 07): measured with the posts solid — three new-land cells under lantern 5 (cycle 06
+    // QA saw the first, 2.26 m from the signpost); the other gateposts / lanterns stand on old land or
+    // between grid points.
+    expect(underPosts).toEqual(['-58.5,23:meadow_lantern_5', '-58.5,23.5:meadow_lantern_5', '-58,23.5:meadow_lantern_5']);
     expect(meadow).toBeGreaterThan(2500);
     expect(missed).toEqual([]);
   });

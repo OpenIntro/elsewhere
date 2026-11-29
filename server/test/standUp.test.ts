@@ -10,16 +10,23 @@
  * learns they sat. Their moves reach a seated player on the server, which used to refuse them
  * (`correction(seated)`, ignored by the client) and leave them in the seat, so the later `stand`
  * put them at the seat's exit: pulled back.
+ *
+ * `fixtures/unseated-moves.json` (1,000 unseated moves, sha256 + summary): re-recorded only through
+ * `node scripts/rerecord-movement-fixtures.mjs --dry`, then without `--dry` (cycle 07, Brief MF;
+ * ARCHITECTURE.md "Movement fixtures"); the "diff rule" test enforces that only the stored
+ * `changedRows` differ from the previous recording.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  COLLIDERS,
   CONFIG,
   INTERACTABLES,
   PIECES,
   SPAWN_POINTS,
+  defaultCollisionWorld,
   dist,
   findNearestWalkable,
   getInteractable,
@@ -27,14 +34,17 @@ import {
   groundHeight,
   isSeatInteractable,
   isWalkable,
+  meadowDecorColliders,
   resolveMovement,
   type BuildResultPayload,
+  type Collider,
   type SeatInteractable,
   type Vec2,
 } from '@elsewhere/shared';
 import type { RoomContext } from '../src/rooms/RoomContext.js';
 import { WorldRoom } from '../src/rooms/WorldRoom.js';
 import { makeWorld, type World } from './helpers.js';
+import { asJson, changedRowsOf, changeRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
 
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
 const FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'unseated-moves.json');
@@ -339,9 +349,46 @@ describe('standing up by walking off a seat (WorldRoom.handleMove)', { timeout: 
   });
 });
 
-describe('unseated moves are unchanged (recorded fixture of 1,000 moves)', { timeout: 60_000 }, () => {
-  it('positions, budget, seq, anim, location and corrections are byte-identical', async () => {
-    const w = await makeWorld();
+/** The fixture file: the recording, plus (after a re-record, Brief MF) the previous hash and the changed rows. */
+interface UnseatedFixture {
+  count: number;
+  sha256: string;
+  corrections: number;
+  speed: number;
+  collision: number;
+  first: unknown[];
+  last: unknown;
+  /** COLLIDERS.length when (re-)recorded; absent: 424 (no collider beyond the cycle 05 island's had been added). */
+  colliderCount?: number;
+  previousSha256?: string;
+  recordedAt?: string;
+  reason?: string;
+  changedRows?: ChangedRow[];
+}
+const RECORD_KEYS = ['count', 'sha256', 'corrections', 'speed', 'collision', 'first', 'last'] as const;
+const loadUnseated = () => JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) as UnseatedFixture;
+
+/**
+ * The seeded 1,000-move walk from the Town Square spawn. `without` (Brief MF): static collider ids
+ * switched off for the run (the process-wide world and the test world's own), so the re-record can
+ * replay the island as the previous recording saw it; `starts` collects each move's start and target.
+ */
+/** A move's start (Brief MF): position, target, and the whole starting state as JSON. */
+interface Start {
+  from: Vec2;
+  to: Vec2 | null;
+  state: string;
+}
+
+async function unseatedWalk(without: readonly string[] = [], starts?: Start[]) {
+  now = 1_800_000_000_000; // as beforeEach sets it: each run starts on the same clock
+  const w = await makeWorld();
+  const dw = defaultCollisionWorld();
+  for (const id of without) {
+    dw.disabled.add(id);
+    w.collision.disabled.add(id);
+  }
+  try {
     const r = room(w);
     const spawn = SPAWN_POINTS[0]!.position;
     const sid = await w.join('Walker', spawn.x, spawn.z);
@@ -388,6 +435,11 @@ describe('unseated moves are unchanged (recorded fixture of 1,000 moves)', { tim
       }
       const before = r.out.length;
       r.dirty.clear();
+      if (starts) {
+        const t0 = r.moves.get(sid)!;
+        const state = JSON.stringify([p.x, p.z, p.y, p.anim, p.location, p.seat, t0.budget, t0.lastAt, t0.seq, now, m]);
+        starts.push({ from: { x: p.x, z: p.z }, to: Number.isFinite(m.x) && Number.isFinite(m.z) ? { x: m.x as number, z: m.z as number } : null, state });
+      }
       r.move(sid, m);
       if (typeof m.seq === 'number' && m.seq > seq) seq = m.seq;
       if (r.moves.get(sid)!.seq > seq) seq = r.moves.get(sid)!.seq;
@@ -396,16 +448,83 @@ describe('unseated moves are unchanged (recorded fixture of 1,000 moves)', { tim
     }
     const json = JSON.stringify(rows);
     const recorded = { count: rows.length, sha256: createHash('sha256').update(json).digest('hex'), corrections: r.out.length, speed: r.out.filter((o) => o.payload.reason === 'speed').length, collision: r.out.filter((o) => o.payload.reason === 'collision').length, first: rows.slice(0, 3), last: rows.at(-1) };
+    return { rows, recorded };
+  } finally {
+    for (const id of without) dw.disabled.delete(id);
+    await w.close();
+  }
+}
+
+/** An unseated row's move: start and target (collected by the walk), end (the server's position after it). */
+const unseatedGeometry =
+  (starts: Start[]) =>
+  (row: unknown, i: number): MoveGeometry => {
+    const r = row as unknown[];
+    return { from: starts[i]!.from, to: starts[i]!.to, end: { x: r[0] as number, z: r[1] as number } };
+  };
+
+describe('unseated moves are unchanged (recorded fixture of 1,000 moves)', { timeout: 60_000 }, () => {
+  it('positions, budget, seq, anim, location and corrections are byte-identical', async () => {
+    const { recorded } = await unseatedWalk();
     if (process.env.STANDUP_RECORD) {
       fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });
       fs.writeFileSync(FIXTURE, JSON.stringify(recorded, null, 1) + '\n');
     }
-    const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
+    const fixture = loadUnseated();
     // The walk exercises every branch: speed clamps, collisions, stale seqs, bad payloads, emotes.
     expect(fixture.count).toBe(1000);
     expect(fixture.speed).toBeGreaterThan(20);
     expect(fixture.collision).toBeGreaterThan(5);
-    expect(recorded).toEqual(fixture);
-    await w.close();
+    expect(recorded).toEqual(Object.fromEntries(RECORD_KEYS.map((k) => [k, fixture[k]])));
+  });
+
+  // Brief MF (cycle 07): the diff rule (see shared/test/fixtureDiff.ts). Replaying with the meadow posts
+  // switched off reproduces the previous recording; the stored changedRows are exactly the diff; every
+  // direct change is within 1.5 m of a MEADOW_DECOR collider and every knock-on follows one.
+  it('diff rule: only moves at a meadow post (and their knock-ons) differ from the previous recording', async () => {
+    const fixture = loadUnseated();
+    const changed = fixture.changedRows ?? [];
+    const d = await diffAgainst(COLLIDERS.slice(424));
+    expect(d.prev.recorded.sha256).toBe(fixture.previousSha256 ?? fixture.sha256);
+    expect(asJson(d.changedRows)).toEqual(changed);
+    expect(sha256(patchToPrevious(d.cur.rows, changed, 'rows'))).toBe(fixture.previousSha256 ?? fixture.sha256);
+    const posts = meadowDecorColliders();
+    expect(ruleViolations(changed, posts)).toEqual([]);
+    for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
+  });
+});
+
+/** Replays the walk with `added` switched off (the previous island) and on the current tree, and diffs them. */
+async function diffAgainst(added: readonly Collider[]) {
+  const ps: Start[] = [];
+  const ns: Start[] = [];
+  const prev = await unseatedWalk(added.map((c) => c.id), ps);
+  const cur = await unseatedWalk([], ns);
+  const geo = (row: unknown, i: number, which: 'old' | 'new') => unseatedGeometry(which === 'old' ? ps : ns)(row, i);
+  const changedRows = changedRowsOf('rows', prev.rows, cur.rows, geo, () => false, added, (i) => ps[i]!.state !== ns[i]!.state);
+  return { prev, cur, changedRows };
+}
+
+// Brief MF: the re-record hook (scripts/rerecord-movement-fixtures.mjs runs only this, with -t re-record).
+describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-movement-fixtures.mjs)', { timeout: 300_000 }, () => {
+  it('re-record: replays the previous colliders and the current tree, and reports the changed rows', async () => {
+    const f = loadUnseated();
+    const added = COLLIDERS.slice(f.colliderCount ?? 424);
+    const { prev, cur, changedRows } = await diffAgainst(added);
+    const reproduced = JSON.stringify(prev.recorded) === JSON.stringify(Object.fromEntries(RECORD_KEYS.map((k) => [k, f[k]])));
+    const violations = ruleViolations(changedRows, added);
+    const report = { fixture: 'server/test/fixtures/unseated-moves.json', reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.recorded.sha256, changedRows, runs: changeRuns(changedRows), violations };
+    fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'unseated-moves.json'), JSON.stringify(report, null, 1));
+    if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
+      const next: UnseatedFixture = {
+        ...(asJson(cur.recorded) as Omit<UnseatedFixture, 'colliderCount'>),
+        colliderCount: COLLIDERS.length,
+        previousSha256: f.sha256,
+        recordedAt: process.env.MOVES_FIXTURE_COMMIT ?? 'unknown',
+        reason: process.env.MOVES_FIXTURE_REASON ?? '',
+        changedRows,
+      };
+      fs.writeFileSync(FIXTURE, JSON.stringify(next, null, 1) + '\n');
+    }
   });
 });
