@@ -149,6 +149,7 @@ export {
   baseHeightFor,
   validatePlacement,
   autoLevel,
+  variantLock,
 } from './building/validate.js';
 export type {
   BuildRefusal,

@@ -174,6 +174,8 @@ export function installBuildSync(): () => void {
         snapshotStartedAt = performance.now();
       }
       if (s.cleared) applyCleared(s.cleared, true, true);
+      // Brief GZ: the first chunk carries the unlocked Workshop styles (absent = none yet).
+      if (s.reset) useBuildStore.getState().set({ unlocked: new Set(s.unlocked ?? []) });
       stats.snapshotChunks++;
       stats.snapshotBytes += JSON.stringify(s).length;
       for (const w of s.pieces) {
@@ -224,6 +226,11 @@ export function installBuildSync(): () => void {
     net.on(S2C.natureRestored, ({ ids }) => {
       stats.restored += ids.length;
       applyCleared(ids, false);
+    }),
+    // Brief GZ: the town finished a Workshop project that unlocks styles (every room instance hears it).
+    net.on(S2C.buildUnlocked, ({ unlocked }) => {
+      const st = useBuildStore.getState();
+      st.set({ unlocked: new Set([...st.unlocked, ...unlocked]) });
     }),
     net.on(S2C.buildUpdated, ({ piece }) => {
       const p = fromView(piece);
@@ -289,6 +296,7 @@ export function installBuildSync(): () => void {
       standY: Math.round(runtime.localPlayer.y * 100) / 100,
       roof: { style: b.roofStyle, pitch: b.roofPitch, probes: roofToolProbes().map((p) => ({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 })) },
       cleared: [...b.cleared].sort(),
+      unlocked: [...b.unlocked].sort(),
       disabledColliders: [...collision().disabled].sort(),
       refusal: b.refusal,
       pending: b.pending,

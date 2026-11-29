@@ -77,8 +77,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
     worldId: collective.worldId,
     clock: () => ({ epochMs: collective.facts().clockEpochMs, dayLengthMs: ENV.dayLengthMs }),
     tunables: ENV.activities,
+    minProfileAgeMinutes: ENV.workshopMinProfileAgeMinutes,
     letters,
   });
+  activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters] };
   return current;
 }

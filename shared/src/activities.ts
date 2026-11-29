@@ -19,6 +19,7 @@
  * protocol.ts) keyed by the ACTIVITY_KEYS below.
  */
 import type { Appearance } from './appearance.js';
+import type { PieceKind } from './building.js';
 import { hashString } from './math.js';
 import type { ItemId } from './world/items.js';
 
@@ -347,7 +348,14 @@ export interface ProjectDef {
   outcome: string;
   /** Stage names (stage k is reached after the k-th stage's contributions). */
   stageNames: readonly string[];
+  /**
+   * Brief GZ: building styles the project unlocks for every builder once it is finished. Each listed
+   * variant carries `unlockedBy: <this project's id>` in the catalog (shared/test/glaze.test.ts keeps the
+   * two in step); the server enforces the lock (validatePlacement's first statement, `variantLock`).
+   */
+  unlocks?: { variants: readonly { kind: PieceKind; variant: string }[] };
 }
+const GLAZE_WALLS = ['wall', 'wall_window', 'doorway', 'half_wall'] as const;
 export const PROJECTS: readonly ProjectDef[] = [
   { id: 'square_lanterns', name: 'Lanterns for the Town Square', outcome: 'Strings of lanterns across the Town Square', stageNames: ['Frames cut', 'Glass fired', 'Lanterns strung'] },
   { id: 'store_vane', name: 'A weather vane for the General Store', outcome: 'A copper weather vane on the General Store roof', stageNames: ['Arrow forged', 'Letters cut', 'Vane raised'] },
@@ -355,9 +363,30 @@ export const PROJECTS: readonly ProjectDef[] = [
   { id: 'hall_windowboxes', name: 'Window boxes for the Town Hall', outcome: 'Flowering window boxes under the Town Hall’s front windows', stageNames: ['Boxes joined', 'Soil sieved', 'Flowers planted'] },
   { id: 'waterfront_firering', name: 'A fire ring for the waterfront', outcome: 'A stone fire ring with lantern posts and hanging planters on the shore sand east of the dock, in front of the shore bench', stageNames: ['Stones dressed', 'Posts turned', 'Fire laid'] },
   { id: 'bridge_lanterns', name: 'Lanterns for the Mossy Bridge', outcome: 'Lanterns along the rails of the Mossy Bridge', stageNames: ['Brackets forged', 'Panes cut', 'Lanterns hung'] },
+  // Brief GZ: the Workshop's finale. Nothing new outside — every builder's palette gains four colours.
+  {
+    id: 'glazes',
+    name: 'Glazes for the kiln',
+    outcome: 'Two glazed roof colours (sea-green and honey) and two painted wall colours (sage and oxblood) for every builder',
+    stageNames: ['Clay sieved', 'Glazes ground', 'Kiln fired'],
+    unlocks: {
+      variants: [
+        { kind: 'house_roof', variant: 'seagreen' },
+        { kind: 'house_roof', variant: 'honey' },
+        ...GLAZE_WALLS.flatMap((kind) => [
+          { kind, variant: 'painted_sage' },
+          { kind, variant: 'oxblood' },
+        ]),
+      ],
+    },
+  },
 ];
 export function getProject(id: string): ProjectDef | undefined {
   return PROJECTS.find((p) => p.id === id);
+}
+/** Brief GZ: the unlock ids (project ids with `unlocks`) a list of finished projects stands for — the server's unlocked set. */
+export function unlocksFrom(completed: readonly string[]): string[] {
+  return PROJECTS.filter((p) => p.unlocks && completed.includes(p.id)).map((p) => p.id);
 }
 
 // ---------------------------------------------------------------------------

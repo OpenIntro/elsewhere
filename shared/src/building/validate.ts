@@ -17,6 +17,7 @@ import { surfaceUnder, supportsOf } from './support.js';
 import { FOUNDATION_KINDS, foundationBase, floorUnder } from './foundation.js';
 import { restsOn, notYourSupport, helperRefusal, helperWorkUnder, homePropped, helperUnderOthers } from './helperRules.js';
 import { natureBlocking } from './clearing.js';
+import { getProject } from '../activities.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -60,7 +61,9 @@ export type BuildRefusal =
   | 'mount_blocked'
   | 'not_a_seat'
   | 'occupied'
-  | 'not_text';
+  | 'not_text'
+  // Brief GZ: a Workshop-made style the town has not unlocked yet
+  | 'locked';
 
 /** Short human text for a refusal (the client shows it next to the ghost). */
 export function refusalText(reason: BuildRefusal, label?: string): string {
@@ -139,6 +142,8 @@ export function refusalText(reason: BuildRefusal, label?: string): string {
       return 'Someone is sitting there';
     case 'not_text':
       return 'That piece has no words';
+    case 'locked':
+      return label ? `Made at the Workshop — the town unlocks it by finishing “${label}”` : 'Made at the Workshop — not unlocked yet';
   }
 }
 
@@ -167,11 +172,28 @@ export interface PlacementContext<P extends PieceLike = PieceLike> {
   cleared?: ReadonlySet<string>;
   /** Homes the builder helps with as an accepted helper (shared/src/helpers.ts). Absent / empty: nobody's helper. */
   helping?: readonly HelperHome[];
+  /**
+   * Brief GZ: unlock ids the town has earned (finished Workshop projects with `unlocks`). The server always
+   * passes its set; absent = locks not enforced (client previews, where locked swatches can't be chosen).
+   */
+  unlocked?: ReadonlySet<string>;
 }
 
 export type PlacementResult =
   | { ok: true; kind: PieceKind; variant: string; x: number; z: number; rot: number; level: number; y: number; params?: string; hostId?: string }
   | { ok: false; reason: BuildRefusal; label?: string; natureId?: string };
+
+/**
+ * Brief GZ: the lock on Workshop-made styles. A variant with `unlockedBy` is refused ('locked', its label the
+ * project's name) until `unlocked` holds that id. Every other variant, any malformed request, and an absent
+ * `unlocked` pass (null) — the rest of validatePlacement then judges the request exactly as before.
+ */
+export function variantLock(req: PlaceRequest, unlocked: ReadonlySet<string> | undefined): PlacementResult | null {
+  if (!unlocked || !isPieceKind(req.kind) || typeof req.variant !== 'string') return null;
+  const v = PIECES[req.kind].variants.find((x) => x.id === req.variant);
+  if (!v?.unlockedBy || unlocked.has(v.unlockedBy)) return null;
+  return { ok: false, reason: 'locked', label: getProject(v.unlockedBy)?.name ?? v.unlockedBy };
+}
 
 /** Walls, fences, gables and pillars (thin in one direction). */
 const isSlim = (k: PieceKind) => Math.min(PIECES[k].w, PIECES[k].d) <= 0.4;
@@ -281,6 +303,8 @@ export function baseHeightFor<P extends PieceLike>(index: PieceIndex<P>, kind: P
  * (the server adds those). Returns the normalised piece incl. authoritative y.
  */
 export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: PlacementContext<P>): PlacementResult {
+  const lock = variantLock(req, ctx.unlocked);
+  if (lock) return lock;
   if (!isPieceKind(req.kind)) return { ok: false, reason: 'unknown_piece' };
   const kind = req.kind;
   const d = PIECES[kind];

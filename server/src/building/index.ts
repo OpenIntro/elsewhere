@@ -23,6 +23,10 @@
  *    Admins remove anything (with everything resting on it).
  *  - Helpers: `setHelping` (server/src/homes/helpers.ts) gives the homes a
  *    profile helps with; each placement is validated with them, fresh.
+ *  - Workshop styles (Brief GZ): `setUnlocked` records what the town has unlocked (finished projects with
+ *    `unlocks`, rebuilt at load from the project's persisted `completed[]` — no table of its own). Every
+ *    placement is validated with that set (locked styles refuse 'locked'); the set rides in the first
+ *    snapshot chunk and S2C.buildUnlocked tells every room instance when it grows.
  *  - Memory: first_build per profile, world milestones of pieces ever
  *    placed, structure_roofed when a roof closes a structure of walls with a
  *    doorway. Only real events.
@@ -58,6 +62,7 @@ import {
   resolveMovement,
   validatePlacement,
   variantIndex,
+  unlocksFrom,
   type BuildClearPayload,
   type BuildEditTextPayload,
   type BuildPlacePayload,
@@ -153,6 +158,13 @@ export interface BuildingService extends RoomHooks {
   unstuck(ctx: RoomContext, sessionId: string): void;
   /** The homes a profile helps with (server/src/homes/helpers.ts); read fresh at every placement. */
   setHelping(fn: ((profileId: string) => readonly HelperHome[]) | null): void;
+  /**
+   * Brief GZ: the town unlocked Workshop styles (unlock ids = finished project ids with `unlocks`). Unlocks only
+   * grow: ids are added to the set; when it changed, S2C.buildUnlocked goes to every room instance.
+   */
+  setUnlocked(ids: readonly string[]): void;
+  /** The unlock ids in force (sorted). */
+  unlocked(): string[];
   /** Admin: remove pieces (and everything resting on them). Returns removed ids. */
   adminRemove(ids: readonly string[]): Promise<string[]>;
   /** Admin: remove every piece a profile owns (and what rests on them). */
@@ -234,6 +246,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     }
   };
   const clearedSet = () => new Set(cleared.keys()) as ReadonlySet<string>;
+  /** Brief GZ: unlock ids the town has earned at the Workshop (see setUnlocked). */
+  let unlockedIds: ReadonlySet<string> = new Set<string>();
   let helpingOf: ((profileId: string) => readonly HelperHome[]) | null = null;
   const helpingFor = (profileId: string): { helping?: readonly HelperHome[] } => {
     const h = helpingOf?.(profileId);
@@ -435,6 +449,23 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
         cleared.set(c.natureId, c);
         applyCleared(c.natureId, true);
       }
+      // Brief GZ: what the town unlocked is the Workshop project's own persisted completed[] (server/src/activities).
+      const project = await ws.getKv<{ completed?: unknown }>('activities:project');
+      const completed = Array.isArray(project?.completed) ? project.completed.filter((id): id is string => typeof id === 'string') : [];
+      unlockedIds = new Set(unlocksFrom(completed));
+    },
+
+    setUnlocked(ids) {
+      const known = new Set(unlocksFrom(ids.filter((id) => typeof id === 'string')));
+      const next = new Set([...unlockedIds, ...known]);
+      if (next.size === unlockedIds.size) return;
+      unlockedIds = next;
+      snapCache = null;
+      const unlocked = service.unlocked();
+      broadcastAll((c) => c.broadcast(S2C.buildUnlocked, { unlocked }));
+    },
+    unlocked() {
+      return [...unlockedIds].sort();
     },
 
     onRoomCreate(ctx) {
@@ -485,7 +516,11 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
           return wireRow(p, k);
         });
         const chunk: BuildSnapshotPayload = { reset: i === 0, done: i + size >= all.length, total: all.length, owners, pieces: rows };
-        if (i === 0) chunk.cleared = [...cleared.keys()];
+        if (i === 0) {
+          chunk.cleared = [...cleared.keys()];
+          // (only once something is unlocked: a world without unlocks sends exactly the old first chunk)
+          if (unlockedIds.size) chunk.unlocked = service.unlocked();
+        }
         chunks.push(chunk);
       }
       snapCache = chunks;
@@ -516,7 +551,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       }
 
       const t0 = performance.now();
-      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), ...helpingFor(profile.id) });
+      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
       const dt = performance.now() - t0;
       vstats.count++;
       vstats.total += dt;
@@ -531,7 +566,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (await blockedNear(profile.id, v)) return fail('blocked');
 
       // Re-validate after the async checks (another request may have landed meanwhile), then commit synchronously.
-      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), ...helpingFor(profile.id) });
+      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
       if (!again.ok) return fail(again.reason, again.label);
       if (index.size >= opts.maxPerWorld) return fail('world_cap');
       if (index.countFor(profile.id) >= opts.maxPerPlayer) return fail('player_cap');

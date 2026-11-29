@@ -468,6 +468,8 @@ export const S2C = {
   homeHelpers: 'home_helpers',
   /** Help build my home: outcome of the requester's C2S.homeHelper. */
   homeHelperResult: 'home_helper_result',
+  /** Building (Brief GZ): the styles the town has unlocked at the Workshop changed (every room instance of the world). */
+  buildUnlocked: 'build_unlocked',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -695,6 +697,12 @@ export interface BuildSnapshotPayload {
   pieces: PieceWire[];
   /** First chunk only: ids of bushes / rocks currently cleared. */
   cleared?: string[];
+  /** First chunk only (Brief GZ): unlock ids the town has earned at the Workshop (catalog `unlockedBy`). */
+  unlocked?: string[];
+}
+/** Brief GZ: the whole unlocked set, after a Workshop project that unlocks styles is finished. */
+export interface BuildUnlockedPayload {
+  unlocked: string[];
 }
 export interface BuildClearPayload {
   reqId: number;
@@ -804,6 +812,7 @@ export interface S2CPayloads {
   [S2C.homeBookResult]: HomeBookResultPayload;
   [S2C.homeHelpers]: HomeHelpersPayload;
   [S2C.homeHelperResult]: HomeHelperResultPayload;
+  [S2C.buildUnlocked]: BuildUnlockedPayload;
 }
 
 // ---------------------------------------------------------------------------

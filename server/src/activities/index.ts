@@ -25,6 +25,9 @@
  *    period ends), the lectern (chat carries through the hall).
  *  - Workshop: the town project (contributions per profile per world-day, per-stage
  *    contribution + DISTINCT contributor thresholds; completion = permanent change outside).
+ *    Brief GZ: only profiles at least `minProfileAgeMinutes` old count towards a stage's distinct
+ *    contributors (their work still counts, and they are still credited); finishing a project with
+ *    `unlocks` (project 7, the glazes) hands the unlocked set to the building service.
  *  - Homes: hearth, kettle, guest book. Boathouse: mend the nets, tide log.
  */
 import { randomUUID } from 'node:crypto';
@@ -56,6 +59,7 @@ import {
   pollForDay,
   sameSpace,
   specialForDay,
+  unlocksFrom,
   zoneContains,
   type ActivityEvent,
   type ActivityResultPayload,
@@ -93,6 +97,12 @@ export interface ActivityDeps {
   tunables: ActivityTunables;
   now?: () => number;
   random?: () => number;
+  /**
+   * Brief GZ: a profile counts towards a stage's DISTINCT contributors only once it is at least this many
+   * minutes old (its `createdAt`). Default 0 (every profile counts); production feeds
+   * WORKSHOP_MIN_PROFILE_AGE_MINUTES (server/src/env.ts, default 30).
+   */
+  minProfileAgeMinutes?: number;
   /** Post House desk / pigeonholes (server/src/letters) take their own interacts. */
   letters?: { interact(ctx: RoomContext, sessionId: string, stationId: string): Promise<InteractResult> };
 }
@@ -112,8 +122,15 @@ export interface ActivityService extends RoomHooks {
   /** Admin tools. */
   listNotes(boardId: string | undefined, limit: number): Promise<StoredNote[]>;
   adminRemoveNote(id: string): Promise<boolean>;
+  /** Brief GZ: where finishing a project with `unlocks` goes (the building service's setUnlocked). */
+  linkBuilding(building: UnlockSink | null): void;
   /** Tests / diagnostics. */
   readonly repo: ActivityRepository;
+}
+
+/** Brief GZ: the part of the building service the Workshop's unlocks need. */
+export interface UnlockSink {
+  setUnlocked(ids: readonly string[]): void;
 }
 
 const PROJECT_KEY = 'activities:project';
@@ -155,6 +172,8 @@ export function createActivities(deps: ActivityDeps): ActivityService {
   const ws = persistence.forWorld(deps.worldId);
   const repo = createActivityRepository(persistence, deps.worldId);
   const scopes = new Map<string, RoomScope>();
+  const minAgeMs = Math.max(0, Number.isFinite(deps.minProfileAgeMinutes) ? deps.minProfileAgeMinutes! : 0) * 60_000;
+  let unlockSink: UnlockSink | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   /** Serialize world-level mutations (no double stage advances / double votes). */
   const serial = <R>(fn: () => Promise<R>): Promise<R> => {
@@ -572,7 +591,10 @@ export function createActivities(deps: ActivityDeps): ActivityService {
     cooldowns.set(`${p.profileId}:work`, now());
     await ws.addToSet(daySet, String(done));
     await ws.addToSet(`activities:project:${def.id}:all`, p.profileId);
-    await ws.addToSet(`activities:project:${def.id}:s${project.stage}`, p.profileId);
+    // Profile-age rule (Brief GZ): a profile younger than the minimum is credited (":new") but not counted as distinct.
+    const prof = ctx.getProfile(sid);
+    const counts = minAgeMs <= 0 || (!!prof && now() - prof.createdAt >= minAgeMs);
+    await ws.addToSet(`activities:project:${def.id}:s${project.stage}${counts ? '' : ':new'}`, p.profileId);
     project.contributions += 1;
     project.total += 1;
     const st = stages();
@@ -581,11 +603,11 @@ export function createActivities(deps: ActivityDeps): ActivityService {
     oneShot(ctx, sid, 1600);
     const at = stationIt(station.id)!.position;
     event(ctx, { kind: 'tool', station: station.id, by: sid, x: at.x, z: at.z, data: { tool: station.tool ?? 'hammer' } }, 22);
-    const prof = ctx.getProfile(sid);
     if (prof) prof.stats.projectWork = (prof.stats.projectWork ?? 0) + 1;
     let message = `You ${station.tool === 'saw' ? 'cut timber' : station.tool === 'kiln' ? 'fire a batch of glass' : 'hammer a fitting'} for ${def.name.charAt(0).toLowerCase()}${def.name.slice(1)}.`;
     if (project.contributions >= need.contributions && distinct >= need.distinct) {
-      const ids = await ws.setMembers(`activities:project:${def.id}:s${project.stage}`, 24);
+      const counted = await ws.setMembers(`activities:project:${def.id}:s${project.stage}`, 24);
+      const ids = [...new Set([...counted, ...(minAgeMs > 0 ? await ws.setMembers(`activities:project:${def.id}:s${project.stage}:new`, 24) : [])])].slice(0, 24);
       const actors = await namesFor(ids);
       project.stage += 1;
       project.contributions = 0;
@@ -600,6 +622,8 @@ export function createActivities(deps: ActivityDeps): ActivityService {
         const recorded = await memory.announce(ctx, { kind: 'project_completed', actors: all, locationId: 'workshop', objectId: def.id, significance: 3, data: { project: def.id, name: def.name, outcome: def.outcome, contributors: all.length } }, headline);
         for (const r of rooms()) if (r !== ctx) r.broadcast(S2C.worldEvent, { event: recorded, headline });
         for (const r of rooms()) r.broadcast(S2C.activityEvent, { kind: 'project_done', station: station.id, by: sid, x: p.x, z: p.z, data: { project: def.id } });
+        // Brief GZ: a project that unlocks styles unlocks them for every builder, in every room instance.
+        if (def.unlocks) unlockSink?.setUnlocked(unlocksFrom(project.completed));
         message = `That did it — ${def.name.charAt(0).toLowerCase()}${def.name.slice(1)} is finished! ${def.outcome}.`;
       } else {
         await ws.setKv(PROJECT_KEY, project);
@@ -773,6 +797,10 @@ export function createActivities(deps: ActivityDeps): ActivityService {
   // --- service ------------------------------------------------------------------
   const service: ActivityService = {
     repo,
+
+    linkBuilding(b) {
+      unlockSink = b;
+    },
 
     async interact(ctx, sid, target) {
       const p = ctx.getPlayer(sid);
