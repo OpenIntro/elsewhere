@@ -98,6 +98,8 @@ export const ENV = {
     netSections: Math.max(1, Math.round(num('NET_SECTIONS', CONFIG.activities.netSections))),
   },
   version: process.env.npm_package_version ?? '0.1.0',
+  /** Brief SE: the level-aware movement engine (stairs). Off by default; stage 1 has no stairs, so on or off nobody leaves level 0. */
+  buildUpstairs: process.env.BUILD_UPSTAIRS === '1' || process.env.BUILD_UPSTAIRS === 'true',
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

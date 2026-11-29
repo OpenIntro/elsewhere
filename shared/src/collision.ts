@@ -153,7 +153,15 @@ export interface CollisionWorld {
   dynamic: DynamicColliderLayer;
   /** Static collider ids switched off (cleared rocks). Every query skips them. */
   disabled: Set<string>;
+  /**
+   * Brief SE: upper levels (>= 1) near a rect, for `resolveMovement` / `isWalkable` called with a
+   * level (levels.ts `levelWorlds`). Absent: no upper floors (a level >= 1 has nowhere to stand).
+   */
+  levels?: LevelWorlds;
 }
+
+/** Brief SE: the collision world of an upper level near `near` (null: nothing there). */
+export type LevelWorlds = (level: number, near: { minX: number; maxX: number; minZ: number; maxZ: number }) => CollisionWorld | null;
 
 /** Build a collision world (tests can pass custom colliders / ground). Each world has its own empty dynamic layer. */
 export function createCollisionWorld(colliders: readonly Collider[] = COLLIDERS, groundWalkable: (p: Vec2) => boolean = isGroundWalkable): CollisionWorld {
@@ -268,8 +276,12 @@ export function pushOut(p: Vec2, radius: number, w?: CollisionWorld, iterations 
   return { x, z };
 }
 
-/** Can a character of `radius` stand at p? (ground walkable and no collider overlap) */
-export function isWalkable(p: Vec2, radius: number = CONFIG.movement.playerRadius, w?: CollisionWorld): boolean {
+/**
+ * Can a character of `radius` stand at p? (ground walkable and no collider overlap)
+ * `level` (Brief SE): undefined / 0 is the ground, exactly as before; >= 1 asks `w.levels`.
+ */
+export function isWalkable(p: Vec2, radius: number = CONFIG.movement.playerRadius, w?: CollisionWorld, level?: number): boolean {
+  if (level) return isWalkableUpper(p, radius, world(w).levels?.(level, { minX: p.x - radius, maxX: p.x + radius, minZ: p.z - radius, maxZ: p.z + radius }) ?? null);
   const cw = world(w);
   return cw.groundWalkable(p) && collidesAt(p, radius, cw) === null;
 }
@@ -277,8 +289,14 @@ export function isWalkable(p: Vec2, radius: number = CONFIG.movement.playerRadiu
 /**
  * Move a circle from `from` toward `to`, sliding along colliders and shores.
  * Never returns a position overlapping a collider when `from` was valid.
+ * `level` (Brief SE): undefined / 0 runs the ground code below unchanged; >= 1 goes to
+ * `resolveMovementUpper` with the level world `w.levels` gives for the move's surroundings.
  */
-export function resolveMovement(from: Vec2, to: Vec2, radius: number = CONFIG.movement.playerRadius, w?: CollisionWorld): Vec2 {
+export function resolveMovement(from: Vec2, to: Vec2, radius: number = CONFIG.movement.playerRadius, w?: CollisionWorld, level?: number): Vec2 {
+  if (level) {
+    const near = { minX: Math.min(from.x, to.x) - radius, maxX: Math.max(from.x, to.x) + radius, minZ: Math.min(from.z, to.z) - radius, maxZ: Math.max(from.z, to.z) + radius };
+    return resolveMovementUpper(from, to, radius, Number.isFinite(near.minX + near.minZ + near.maxX + near.maxZ) ? (world(w).levels?.(level, near) ?? null) : null);
+  }
   const cw = world(w);
   const dx = to.x - from.x;
   const dz = to.z - from.z;
@@ -305,6 +323,23 @@ export function resolveMovement(from: Vec2, to: Vec2, radius: number = CONFIG.mo
     pos = next;
   }
   return pos;
+}
+
+/**
+ * Brief SE: movement on an upper level (>= 1). `upper` is that level's collision world near the
+ * move (levels.ts `levelWorld`): its colliders are the level's solid pieces plus walls along open
+ * floor edges, and its ground is the level's floors and stairs, so the ground algorithm above runs
+ * unchanged on it. No level world, or no floor under the start (unlike the ground, upstairs never
+ * lets an invalid start wander, which would be floating): the character stays where it is.
+ */
+export function resolveMovementUpper(from: Vec2, to: Vec2, radius: number, upper: CollisionWorld | null): Vec2 {
+  if (!upper || !upper.groundWalkable(from)) return { x: from.x, z: from.z };
+  return resolveMovement(from, to, radius, upper);
+}
+
+/** Brief SE: `isWalkable` on an upper level's collision world (false when there is none). */
+export function isWalkableUpper(p: Vec2, radius: number, upper: CollisionWorld | null): boolean {
+  return !!upper && isWalkable(p, radius, upper);
 }
 
 /**
