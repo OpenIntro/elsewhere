@@ -53,7 +53,7 @@ function staticObstacles(): Obstacle[] {
   const out: Obstacle[] = [];
   // Closed buildings: bounding circle. Walk-in buildings: their footprint + door apron (clearOf).
   for (const b of BUILDINGS) if (!b.enterable) out.push({ p: b.position, r: Math.hypot(b.width, b.depth) / 2 + 2.5 });
-  for (const i of INTERACTABLES) out.push({ p: i.position, r: 2.4 });
+  for (const i of INTERACTABLES) if (!i.natureNeutral) out.push({ p: i.position, r: 2.4 });
   for (const s of STANDING_STONES) out.push({ p: s.position, r: 2.2 });
   for (const pr of PROPS) out.push({ p: pr.position, r: 2 });
   for (const d of DECKS) out.push({ p: d.center, r: Math.max(d.halfLength, d.halfWidth) + 2 });
@@ -68,7 +68,7 @@ const WALK_IN_ZONES = PROTECTED_ZONES.filter((z) => ENTERABLE.has(z.buildingId))
 function clearOf(p: Vec2, obstacles: Obstacle[], pathClearance: number, buildingMargin = 2.5): boolean {
   for (const z of WALK_IN_ZONES) if (zoneContains(z, p, z.kind === 'building' ? buildingMargin : buildingMargin * 0.5)) return false;
   for (const o of obstacles) if (dist(p, o.p) < o.r) return false;
-  for (const path of PATHS) if (distanceToPolyline(p, path.points) < path.width / 2 + pathClearance) return false;
+  for (const path of PATHS) if (!path.natureNeutral && distanceToPolyline(p, path.points) < path.width / 2 + pathClearance) return false;
   if (distanceToPolyline(p, CREEK_POINTS) < CREEK_BANK_HALF_WIDTH + 0.8) return false;
   return true;
 }

@@ -6,7 +6,7 @@
  * ribbon (its `surface`) > town-square plaza (stone) > beach strip near the
  * coast (sand) > Woods floor (leaves) > grass.
  */
-import { DECKS, FOUNTAIN, LOCATIONS, PATHS, closestPointOnSegment, deckAt, inlandDistance, interiorAt, terrainHeight, type PathSurface, type Vec2 } from '@elsewhere/shared';
+import { DECKS, FOUNTAIN, LOCATIONS, PATHS, closestPointOnSegment, deckAt, interiorAt, landDistance, terrainHeight, type PathSurface, type Vec2 } from '@elsewhere/shared';
 
 export type Surface = 'grass' | 'leaves' | 'stone' | 'gravel' | 'dirt' | 'sand' | 'wood';
 export const SURFACES: readonly Surface[] = ['grass', 'leaves', 'stone', 'gravel', 'dirt', 'sand', 'wood'];
@@ -74,7 +74,7 @@ export function surfaceAt(x: number, z: number): Surface {
   const path = pathSurfaceAt(p);
   if (path) return path;
   if (Math.hypot(x - FOUNTAIN.position.x, z - FOUNTAIN.position.z) <= PLAZA_RADIUS) return 'stone';
-  if (inlandDistance(x, z) < BEACH_WIDTH && terrainHeight(x, z) < BEACH_MAX_HEIGHT) return 'sand';
+  if (landDistance(x, z) < BEACH_WIDTH && terrainHeight(x, z) < BEACH_MAX_HEIGHT) return 'sand';
   if (Math.hypot(x - WOODS.center.x, z - WOODS.center.z) <= WOODS.radius + 4) return 'leaves';
   return 'grass';
 }

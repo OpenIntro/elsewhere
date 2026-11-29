@@ -17,7 +17,7 @@ import {
   distanceToPolyline,
   getBuilding,
   getLocation,
-  inlandDistance,
+  landDistance,
   smoothstep,
   terrainHeight,
   type PathSurface,
@@ -178,7 +178,9 @@ export function groundColor(x: number, z: number, h: number, out: Color, pave: P
   pave.cell = 0;
   pave.grain = 0;
   pave.scale = 1;
-  const d = inlandDistance(x, z);
+  // Distance to the coast of the land as it is now (Cove Meadow included): the old beach under the
+  // meadow's seam is grass, and the meadow's own edge gets the sand band.
+  const d = landDistance(x, z);
   const n1 = fbm(x * 0.045, z * 0.045);
   const n2 = fbm(x * 0.16 + 40, z * 0.16 - 12);
   if (h < 0.02) {

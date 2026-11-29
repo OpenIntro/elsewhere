@@ -545,7 +545,8 @@ in `client/src/build/`.
   storeys 2.6 m. Walls stack on walls (two storeys of walls plus a roof and more: level 0..3);
   upper floors and roofs rest on walls/pillars of the storey below, furniture upstairs on an upper
   floor. Upper pieces may only rest on **your own** pieces.
-- **Where:** open land of the island only. Refused: off-island and water, building footprints and
+- **Where:** open land of the island only — since cycle 05 including **Cove Meadow**, the new land
+  past the Residential District (see [Cove Meadow](#cove-meadow-new-land)). Refused: off-island and water, building footprints and
   door aprons (`PROTECTED_ZONES` from the interiors data, plus 1 m), paths (+0.5 m), the Town
   Square, The Unknown, a margin around every interactable that fits the thing
   (`INTERACTABLE_MARGINS`: 1.6 m around mailboxes, signs, inspect points and the newsstand, 1.0 m
@@ -561,7 +562,11 @@ in `client/src/build/`.
   clearable set is unchanged (120 of 175 trees).
   Measured (cycle 04, `shared/test/margins.test.ts`, 0.5 m grid over the island's 43,307 land
   points): buildable **27,850 → 28,643 points (64.31 % → 66.14 %)**, +793 points ≈ +198 m²
-  (+2.8 % relative); nothing buildable before is refused now.
+  (+2.8 % relative); nothing buildable before is refused now. Cycle 05 (Cove Meadow, measured in
+  `shared/test/meadow.test.ts` with the same sampler): land **43,307 → 46,308 points (+750 m²,
+  +6.9 %)**, buildable **28,643 → 31,402 points (66.14 % → 67.81 %)**, +690 m² net (+9.6 %
+  relative): 700 m² buildable on the new land (93 % of it), −42 points (≈ −10 m²) on the old land
+  (the trail's and the signpost's margins, less a few seam cells gained).
 - **Anti-grief:** per-profile rate limit, per-player and per-world caps, no building within 4 m of
   pieces of someone you blocked or who blocked you, banned and build-banned players cannot build,
   only the owner removes a piece, and Unstuck is always available.
@@ -620,6 +625,41 @@ stove 304, sink 92, fireplace 264, bathtub 296, chest 156, barrel 288, floor lam
 tall plant 652, small plant 176, wall shelf 148, picture 96, wall clock 272, mirror 24, curtains 120,
 round rug 288, shop counter 136, record player 136. House roofs are instanced per style + size + shape
 (roofs of the same dimensions share one instanced mesh), the rest per kind + style.
+
+## Cove Meadow (new land)
+
+Cycle 05 adds real land to build on: **Cove Meadow**, a gently rolling, empty headland on the
+south-west coast past the Residential District, reached by the **Meadow Trail** (a short dirt
+path from the west side of the Residential loop, between the Post House's garden and House 4) and
+marked by a signpost, "Cove Meadow — open land". It is buildable like any open land; stage 1 has no
+trees, lamps or other nature of its own.
+
+- **Shape** (`shared/src/world/meadow.ts`): a rounded ellipse (superellipse) laid along the old
+  coast, 50 m along it and 26 m across — at most **18 m out past the old coastline**, 8 m back over
+  the old land — inside `WORLD_BOUNDS`; its ends are eased into the old coast, so the two coasts
+  meet in a soft curve. Ground: 0.25 m at the seam (the old coastline) and at the new outer edge,
+  rising over 6–8 m to a plateau of 1.1–1.35 m with a low roll; outside the edge it drops into the
+  sea like the old coast (0.5 m per m).
+- **Nothing that exists moved:** every height on the old land is bit-identical (tested on a 0.25 m
+  grid against a frozen copy of the cycle 04 height function); the trail and the sign are
+  `natureNeutral`, so every tree, rock and bush keeps its id and position (frozen list), and what
+  can be cleared (120 of 175 trees, 18 rocks, 125 bushes) and why a tree is kept are unchanged; the
+  trail is routed clear of every tree, bush, rock, garden fence and recorded placement. A world saved
+  before loads unchanged: pieces, cleared plants and player positions are all on the old land.
+- **Land:** `isOnIsland` / `inlandDistance` / `islandOutline` keep their old meaning (clearing is
+  decided on them); `isOnLand` / `landDistance` / `landOutline` describe the enlarged island, and
+  building's bounds, the ground colours and sand band, footsteps, the shore ambience and the map's
+  coast use them. Walking, collision, the shore slide, click-to-move and water foam follow
+  `terrainHeight`, so the new coast behaves like the old one (tested: every walkable meadow cell is
+  reachable from the Town Square, a NavGrid path from every spawn, no step into deep water).
+- **Measured** (0.5 m grid, build margins; `shared/test/meadow.test.ts`): **+750 m² of land
+  (+6.9 %)**, **700 m² of it buildable**; the island's buildable land goes from 28,643 to 31,402
+  points (66.14 % → 67.81 % of the land; +690 m² net, +9.6 % relative). Rendering: the meadow adds
+  no terrain triangles (the ground mesh always spanned `WORLD_BOUNDS`), up to 150 grass tufts and a few
+  wildflowers; `npm run perf:baseline` has a `meadow` view.
+- **Tests:** `shared/test/meadow.test.ts`; browser suite `npm run e2e:meadow` (port `MEADOW_PORT`
+  2691: walk there by click-to-move, build a roofed hut by touch, restart, late joiner, the map).
+  Screenshots: `docs/screenshots/meadow/`.
 
 ## Rendering cost (measured)
 

@@ -65,6 +65,11 @@ interface Base<K extends InteractableKind> {
   synced: boolean;
   /** Interaction radius override (default CONFIG.interaction.radius). */
   radius?: number;
+  /**
+   * Added after the island's nature was generated (Cove Meadow, cycle 05): nature generation ignores
+   * it, so no tree, rock or bush id or position shifts (`world/nature.ts`).
+   */
+  natureNeutral?: boolean;
 }
 
 export interface SeatInteractable extends Base<'bench' | 'chair'> {
@@ -324,6 +329,9 @@ const keepers: KeeperInteractable[] = KEEPERS.map((k) => {
   };
 });
 
+/** The Cove Meadow signpost, where the trail from the Residential District reaches the meadow. */
+const COVE_SIGN: Vec2 = { x: -56.9, z: 24.6 };
+
 export const INTERACTABLES: readonly Interactable[] = [
   // --- Town Square -------------------------------------------------------
   {
@@ -435,6 +443,13 @@ export const INTERACTABLES: readonly Interactable[] = [
   ...stations,
   ...keepers,
   ...doors,
+
+  // --- Cove Meadow (cycle 05; appended, natureNeutral) -------------------
+  {
+    ...sign('sign_cove_meadow', 'cove_meadow', COVE_SIGN, facing(COVE_SIGN, v(-42.07, 20.9)), 'Cove Meadow — open land',
+      'New ground past the gardens, out where the coast used to end.\nNothing is built here yet. Anyone may build.'),
+    natureNeutral: true,
+  },
 ];
 
 const BY_ID = new Map<string, Interactable>(INTERACTABLES.map((i) => [i.id, i]));

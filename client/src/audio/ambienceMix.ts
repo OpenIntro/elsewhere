@@ -10,6 +10,9 @@ import {
   PORTAL_ARCH,
   closestPointOnSegment,
   daylight,
+  landDistance,
+  meadowFrame,
+  meadowReach,
   shoreRadius,
   terrainHeight,
   type AmbienceKey,
@@ -88,11 +91,12 @@ export function ambienceMix(input: AmbienceInput): AmbienceMix {
   const dawn = falloff(Math.abs(hours - 7), 0.5, 2.5);
   const evensong = falloff(Math.abs(hours - 18), 0.3, 1.5);
 
-  // Coast: radial point on the shoreline; dock / sea counts as "on the shore".
+  // Coast: radial point on the shoreline of the land as it is now (Cove Meadow included); dock / sea
+  // counts as "on the shore".
   const theta = Math.atan2(p.z, p.x);
-  const r = shoreRadius(theta);
+  const r = shoreRadius(theta) + meadowReach(meadowFrame(p.x, p.z).s);
   const shorePoint = { x: Math.cos(theta) * r, z: Math.sin(theta) * r };
-  const inland = r - Math.hypot(p.x, p.z);
+  const inland = landDistance(p.x, p.z);
   const shore = Math.pow(falloff(Math.max(0, inland), 2, 30), 1.3);
 
   const fountain = falloff(d(p, FOUNTAIN.position), 4, 24);

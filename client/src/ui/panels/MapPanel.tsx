@@ -4,7 +4,7 @@
  * you are looking. Hidden things are never marked; The Unknown stays in fog.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ACTIVITY_KEYS, BUILDINGS, CREEK_POINTS, DECKS, FOUNTAIN, INTERIORS, LOCATIONS, PATHS, TREES, islandOutline, type Location, type LocationId } from '@elsewhere/shared';
+import { ACTIVITY_KEYS, BUILDINGS, CREEK_POINTS, DECKS, FOUNTAIN, INTERIORS, LOCATIONS, PATHS, TREES, landOutline, type Location, type LocationId } from '@elsewhere/shared';
 import { useCameraStore, BASE_YAW } from '../../player/index.js';
 import { useGameStore } from '../../state/gameStore.js';
 import { runtime } from '../../state/runtime.js';
@@ -122,7 +122,8 @@ export function MapPanel({ onClose }: { onClose(): void }) {
   }, []);
   const svgRef = useRef<SVGSVGElement>(null);
 
-  const outline = useMemo(() => islandOutline(180), []);
+  // The coast as it is now: the old island plus Cove Meadow (cycle 05).
+  const outline = useMemo(() => landOutline(180), []);
   // Cleared trees (players may clear trees in open land) are not drawn, as in the world.
   const cleared = useBuildStore((s) => s.cleared);
   const trees = useMemo(() => TREES.filter((t) => !cleared.has(t.id) && Math.hypot(t.position.x - UNKNOWN.center.x, t.position.z - UNKNOWN.center.z) > UNKNOWN.radius + 6), [cleared]);
