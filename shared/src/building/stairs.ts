@@ -178,18 +178,6 @@ export function stairsRule<P extends PieceLike>(req: PlaceRequest, ctx: Placemen
   for (const q of ctx.index.query(fp)) if (q.level === level && q.kind === 'floor' && q.ownerId !== me && rectsOverlap(fp, footprintOf(q))) return notYours();
   if (level > 0) for (const p of samples(fp)) if (!floorsAt(ctx.index, level, p).length) return refuse(STAIRS_TEXT.floor);
 
-  // An opening above: nothing of the storey above over the flight.
-  for (const q of ctx.index.query(fp)) if (q.level === level + 1 && covers(q.kind) && rectsOverlap(fp, footprintOf(q))) return refuse(STAIRS_TEXT.opening);
-  // Your floor to land on, all along the top end.
-  const landing = landingStrip(s);
-  for (const p of samples(landing)) {
-    const tiles = floorsAt(ctx.index, level + 1, p);
-    if (!tiles.length) return refuse(STAIRS_TEXT.landing);
-    if (tiles.some((t) => t.ownerId !== me)) return notYours();
-  }
-  // Nothing solid in the first metre of the landing.
-  for (const q of ctx.index.query(landing)) if (q.level === level + 1 && PIECES[q.kind].solid && boxesOf(q).some((b) => samples(landing, 0.25, 0.02).some((p) => penetration(p, 0.02, b)))) return refuse(STAIRS_TEXT.opening);
-
   // Never across a doorway: the flight and its entry stay off every doorway's gap and the metre either side of it.
   const entry = entryStrip(s);
   for (const q of ctx.index.query(expand(fp, STAIRS_ENTRY + 1.2))) {
@@ -205,6 +193,18 @@ export function stairsRule<P extends PieceLike>(req: PlaceRequest, ctx: Placemen
     const blocked = solids.some((q) => boxesOf(q).some((b) => penetration(p, 0.1, b))) || (level === 0 && staticAt(world, p));
     if (!ground || blocked) return refuse(STAIRS_TEXT.doorway);
   }
+  // An opening above: nothing of the storey above over the flight.
+  for (const q of ctx.index.query(fp)) if (q.level === level + 1 && covers(q.kind) && rectsOverlap(fp, footprintOf(q))) return refuse(STAIRS_TEXT.opening);
+  // Your floor to land on, all along the top end.
+  const landing = landingStrip(s);
+  for (const p of samples(landing)) {
+    const tiles = floorsAt(ctx.index, level + 1, p);
+    if (!tiles.length) return refuse(STAIRS_TEXT.landing);
+    if (tiles.some((t) => t.ownerId !== me)) return notYours();
+  }
+  // Nothing solid in the first metre of the landing.
+  for (const q of ctx.index.query(landing)) if (q.level === level + 1 && PIECES[q.kind].solid && boxesOf(q).some((b) => samples(landing, 0.25, 0.02).some((p) => penetration(p, 0.02, b)))) return refuse(STAIRS_TEXT.opening);
+
   return null;
 }
 

@@ -628,7 +628,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
           const at = { x: p.x, z: p.z };
           if (standsOnLevel(worlds, stairs, p.level, at, r, collision) && routeDownExists(index, stairs, at, p.level, worlds)) continue;
           const drop = safeDropFor(index, stairs, at, p.level, { removed: gone, ground: collision });
-          ctx.teleport(sid, drop.x, drop.z); // level 0 and a correction to their client
+          p.level = 0;
+          ctx.teleport(sid, drop.x, drop.z); // on the ground, with a correction to their client
           ctx.notice(sid, { level: 'info', code: 'helped_down', text: STAIRS_TEXT.helpedDown });
           moved++;
         }
