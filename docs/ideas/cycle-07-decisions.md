@@ -710,3 +710,124 @@ first.
    notes.
 3. **Stage 1 stands on player-built pieces only.** Town props wait for stage 2. Players will try the
    store's crates.
+
+---
+
+## Owner request: Brief ML — "You have a letter" (S)
+
+> "When a user has mail in the posthouse, should it show them that they have mail somehow?"
+
+Yes. Today the only signal is the Home panel line "N letters waiting at the Post House". It is fed
+by `S2C.lettersWaiting {count, receiving}`, which the server sends only to the recipient's own
+sessions: at join (`server/src/letters/index.ts` `onPlayerJoin`) and after every change
+(`pushWaiting`: arrival, read, delete). Nothing on the map says where the Post House is.
+
+**That message is enough, so ML adds no server data, no protocol and no migration.** Everything is
+derived on the recipient's own client from `useLettersStore` (`client/src/net/letters.ts`).
+
+### What the player gets
+
+1. **A note when a letter arrives.** When your unread count goes **up** (a letter arrives while
+   you play), or is above 0 on the first sync after joining, one toast through the existing toast
+   queue:
+   - "You have a letter waiting at the Post House", or, if you have a home,
+     "…at the Post House or your letterbox";
+   - with a **Show me** action that opens the map.
+
+   It fires once per increase and never when the count goes down. It is quiet: the existing sound
+   for a gentle notice, or none.
+2. **A badge** on the HUD **Home** button (`nav-home`) showing the unread count. It reuses the
+   existing `nav__badge` style the chat button uses for unread messages. It goes as soon as the
+   count is 0.
+3. **The map.**
+   - The Post House is always labelled "Post House" (today it is an unlabelled building).
+   - While you have unread letters, a small envelope marker sits on the Post House, and on **your
+     own** home if you have one. Your own home is drawn for you even when it is not pinned: the pin
+     choice is about others seeing it, so it is never shown to anyone else.
+4. **Your own letterbox flag** (in-world, cheap). Every home's letterbox shows its flag **down**.
+   On **your** letterbox only, and only on your screen, the flag is up while you have unread
+   letters. Others always see flags down, so nobody can learn from the world that you have mail.
+
+### Hard constraints (each has a test)
+
+1. **Recipient-only.**
+   - Every signal is computed on the recipient's own client from their own `lettersWaiting`.
+   - Nothing is broadcast, and no other player's view changes (flags stay down for everyone else).
+   - No read receipts, no delivered or online signal to senders: the server is unchanged.
+2. **Cleared when read** at the Post House pigeonholes or the home letterbox, and on delete. The
+   server's next `lettersWaiting` sets the count, and the badge, marker and flag follow within one
+   message.
+3. **"Receive letters" off.** No toast. The badge, marker and flag still reflect letters already in
+   your pigeonhole (they're yours). **Blocks:** the count already excludes blocked senders (server
+   `visibleInbox`).
+4. **Phones.** The toast uses the existing toast area. It never covers the joystick, the round
+   action button, the camera buttons or the helpers `InviteToast`: if both are due, the letter note
+   waits until the invite is answered or dismissed. Checked by `elementFromPoint` at 390 x 844 and
+   844 x 390.
+5. **Nothing outside the game:** no browser notifications, no sound beyond the existing gentle-notice
+   cue, no email.
+
+### Ownership (buildable now, in its own worktree from `ea6baa8`)
+
+| File | ML owns |
+|---|---|
+| new `client/src/ui/letterNotice.ts` | the pure rule `noticeFor(prev, next, { hasHome, inviteShowing })` (toast or none), and the store subscription that posts it |
+| `client/src/ui/Hud.tsx` | the Home nav badge (one count source, same badge component) |
+| `client/src/ui/panels/MapPanel.tsx` | the Post House label, the envelope markers, your own home drawn for you |
+| `client/src/build/HomeDoor.tsx` | flag-down geometry for all letterboxes, plus one small flag-up mesh at your own letterbox while you have unread letters |
+| `client/src/ui/ui.css` / `letters.css` | marker and badge styles (new rules only) |
+| new `client/test/letterNotice.test.ts` | — |
+| `scripts/e2e-homedoor.mjs` | **two checks appended** at the end; no existing check changed |
+
+**Not touched:**
+- `client/src/net/letters.ts` (read only), the server, `shared/`;
+- `scripts/e2e-posthouse.mjs` and the picking/approach code (branch `fix-indoor-click`);
+- everything MF, LD, LU and JP own (meadow, fixtures, water; building and ladder; seats and routes;
+  input, `LocalPlayer`, `RemotePlayers`, `WorldRoom`).
+
+**Order.** ML can build in parallel with all of them and merge at any point once its own checks are
+green. It rebases if `HomeDoor.tsx` or `MapPanel.tsx` changed meanwhile (nobody else is scheduled to
+touch them).
+
+### Scope out
+
+Notifications outside the game; a mail sound of its own; per-letter previews in the toast (the
+sender's name or text would show on a shared screen); a glow on the Post House pigeonholes (static
+merged geometry; the map marker covers it).
+
+### Acceptance criteria
+
+1. **`client/test/letterNotice.test.ts`:**
+   - toast on 0 → 1 and on 1 → 2, none on 2 → 1 or 1 → 0;
+   - a toast on the first sync with count > 0, none on the first sync with 0;
+   - none while `receiving` is false;
+   - the text with and without a home;
+   - deferred while an invite toast shows, then posted once;
+   - the badge count equals `waiting`;
+   - the map markers are present only when `waiting > 0`, on the Post House and on the viewer's own
+     home only.
+2. `npm test` and typecheck are green, with every existing test unchanged.
+3. **Two checks appended to `e2e:homedoor`** (desktop A + Pixel 7 touch B, existing port 2678). The
+   whole suite passes twice in a row.
+   1. B writes to A (A has a home):
+      - A gets the toast once;
+      - A's `nav-home` badge reads 1, and A's map shows the Post House label and markers on the
+        Post House and A's home;
+      - A's own letterbox flag is up in A's snapshot;
+      - **B's** view of A's letterbox has the flag down, and B's map shows no marker for A.
+   2. A writes to B (phone, no home):
+      - B's toast doesn't cover the joystick, the action button or the camera buttons
+        (`elementFromPoint` at each control's centre);
+      - B reads at the Post House pigeonholes;
+      - B's badge and markers clear within 2 s;
+      - zero console errors.
+4. Screenshots (`docs/screenshots/letters/`): the toast, the badge and the map marker, desktop and
+   phone.
+5. README: one sentence under Letters ("When a letter arrives you get a note, a badge on Home and a
+   mark on the map; only you see them").
+
+### Regressions QA must watch
+
+`e2e:homedoor`, `e2e:posthouse` (with the `fix-indoor-click` check), `e2e:homes` (map pins
+unchanged for others), `e2e:phone` (HUD layout), `e2e:helpers` (`InviteToast` together with the
+letter note).
