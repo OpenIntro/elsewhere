@@ -108,6 +108,11 @@ export interface PlayerStateView {
   location: LocationId | '';
   /** True while composing a chat message (speech-bubble typing indicator). */
   typing: boolean;
+  /**
+   * Brief SE (appended): storey the player walks on (0 = ground). Server-authoritative; always 0
+   * unless BUILD_UPSTAIRS is on and the player climbed stairs (stage 1: no stairs exist).
+   */
+  level: number;
 }
 
 /** Generic per-object synced state. Meaning by interactable kind:
@@ -247,6 +252,11 @@ export interface MovePayload {
   anim: LocomotionAnim;
   /** Monotonic per-client sequence; echoed in corrections. */
   seq: number;
+  /**
+   * Brief SE (appended, optional): the level the client believes it is on. Never trusted: a claim
+   * that differs from the server's level is answered with a correction.
+   */
+  level?: number;
 }
 export type StandPayload = Record<string, never>;
 export interface EmotePayload {

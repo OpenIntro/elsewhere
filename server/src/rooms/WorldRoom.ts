@@ -42,6 +42,16 @@ import {
   type S2CType,
   worldTimeAt,
   isWalkable,
+  PieceIndex,
+  levelSurfaceAt,
+  levelWorld,
+  moveBounds,
+  resolveMovementUpper,
+  isWalkableUpper,
+  stairsTransition,
+  type PieceLike,
+  type StairsPlacement,
+  type Vec2,
 } from '@elsewhere/shared';
 import { newGuestProfile, toProfileSummary } from '../auth/index.js';
 import { ENV } from '../env.js';
@@ -65,6 +75,7 @@ interface MoveTrack {
   free?: { x: number; z: number };
 }
 
+const EMPTY_INDEX = new PieceIndex<PieceLike>();
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
 const AUTOSAVE_MS = 60_000;
 /** Join-time bookkeeping (memory, collective) waits this long so the first state sync is not delayed. */
@@ -87,6 +98,54 @@ export function resumePosition(saved: { x: number; z: number } | null | undefine
   }
   return isWalkable(saved) ? { x: saved.x, z: saved.z } : findNearestWalkable(saved, CONFIG.movement.playerRadius, 4);
 }
+/**
+ * Brief SE: where a returning player resumes UPSTAIRS, or null (resume on the ground as before).
+ * Only called with BUILD_UPSTAIRS on. The saved level is kept when the saved spot is still
+ * walkable on that level (its floor is still there); otherwise the player resumes on the ground.
+ */
+export function resumeLevel(saved: { x: number; z: number; level?: unknown } | null | undefined, index: PieceIndex<PieceLike> | undefined, stairs: readonly StairsPlacement[]): { x: number; z: number; level: number; y: number } | null {
+  if (!saved || !isFiniteNumber(saved.x) || !isFiniteNumber(saved.z) || !index) return null;
+  const level = saved.level;
+  if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > CONFIG.building.maxLevel) return null;
+  const at = { x: saved.x, z: saved.z };
+  const r = CONFIG.movement.playerRadius;
+  if (!isWalkableUpper(at, r, levelWorld(index, level, stairs, moveBounds(at, at, r)))) return null;
+  const y = levelSurfaceAt(index, at, level, stairs);
+  return y === null ? null : { ...at, level, y };
+}
+
+/** The position saved for a player: `{x, z}` on the ground (as before), plus `level` upstairs. */
+export function savedPosition(p: PlayerState): { x: number; z: number; level?: number } {
+  const pos: { x: number; z: number; level?: number } = { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
+  if (p.level) pos.level = p.level;
+  return pos;
+}
+
+/** Brief SE: the room's stairs engine (BUILD_UPSTAIRS). Stage 1's stairs list is empty in production; tests inject one. */
+export interface UpstairsConfig {
+  enabled: boolean;
+  stairs: readonly StairsPlacement[];
+}
+
+/**
+ * Brief SE (BUILD_UPSTAIRS on): a move on `level`. Level 0 resolves exactly as with the flag off;
+ * an upper level resolves in that level's collision world (levels.ts). Then the level changes only
+ * when the accepted move crossed a flight of stairs along its run, and only if the player can stand
+ * there on the new level. The client's claimed level plays no part.
+ */
+export function upstairsMove(index: PieceIndex<PieceLike> | undefined, stairs: readonly StairsPlacement[], level: number, from: Vec2, target: Vec2): { at: Vec2; level: number; y: number } {
+  const r = CONFIG.movement.playerRadius;
+  const pieces = index ?? EMPTY_INDEX;
+  const at = level === 0 ? resolveMovement(from, target, r) : resolveMovementUpper(from, target, r, levelWorld(pieces, level, stairs, moveBounds(from, target, r)));
+  let next = stairs.length ? stairsTransition(stairs, from, at, level) : level;
+  if (next !== level) {
+    const ok = next === 0 ? isWalkable(at, r) : isWalkableUpper(at, r, levelWorld(pieces, next, stairs, moveBounds(at, at, r)));
+    if (!ok) next = level;
+  }
+  const y = levelSurfaceAt(pieces, at, next, stairs) ?? groundHeight(at.x, at.z);
+  return { at, level: next, y };
+}
+
 /** A join after this much absence is remembered as a return. */
 const RETURN_AFTER_MS = 60 * 60_000;
 /** Close code sent on admin kick / ban (4000-4999 are application codes). */
@@ -106,6 +165,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   /** Sessions that moved since the last position flush. */
   private dirtyPos = new Set<string>();
   private animTimers = new Map<string, TimerHandle>();
+  /** Brief SE: BUILD_UPSTAIRS and the stairs list (empty: there is no stairs piece yet). */
+  upstairs: UpstairsConfig = { enabled: ENV.buildUpstairs, stairs: [] };
 
   override async onCreate(): Promise<void> {
     this.svc = services();
@@ -185,6 +246,17 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       anim: 'idle',
       location: locationAt(pos)?.id ?? '',
     });
+    if (this.upstairs.enabled) {
+      // Brief SE: keep a saved upstairs level only with BUILD_UPSTAIRS on, and only where its floor still is.
+      const up = resumeLevel(profile.lastPosition, this.svc.building?.index, this.upstairs.stairs);
+      if (up) {
+        player.x = up.x;
+        player.z = up.z;
+        player.y = up.y;
+        player.level = up.level;
+        player.location = locationAt(up)?.id ?? '';
+      }
+    }
     this.state.players.set(client.sessionId, player);
     this.moves.set(client.sessionId, { lastAt: Date.now(), budget: MOVE_BUDGET_CAP, seq: 0 });
 
@@ -270,7 +342,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     if (!profile) return;
     const p = this.state.players.get(sid);
     const t = Date.now();
-    if (p) profile.lastPosition = { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
+    if (p) profile.lastPosition = savedPosition(p);
     const since = this.joinedAt.get(sid);
     if (since) {
       profile.stats.timeOnlineMs = (profile.stats.timeOnlineMs ?? 0) + (t - since);
@@ -295,7 +367,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         const profile = this.profiles.get(sid);
         const p = this.state.players.get(sid);
         if (!profile || !p) return;
-        profile.lastPosition = { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
+        profile.lastPosition = savedPosition(p);
         profile.lastSeenAt = t;
         try {
           await this.svc.persistence.profiles.savePosition(profile.id, profile.lastPosition, t);
@@ -454,12 +526,15 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       target = { x: from.x + (claimed.x - from.x) * k, z: from.z + (claimed.z - from.z) * k };
       reason = 'speed';
     }
-    const resolved = resolveMovement(from, target, CONFIG.movement.playerRadius);
+    // Brief SE: only with BUILD_UPSTAIRS on does the level take part (the server's stairs decide it).
+    const up = this.upstairs?.enabled ? upstairsMove(this.svc.building?.index, this.upstairs.stairs, p.level, from, target) : null;
+    const resolved = up ? up.at : resolveMovement(from, target, CONFIG.movement.playerRadius);
     track.budget = Math.max(0, track.budget - dist(from, resolved));
 
     p.x = resolved.x;
     p.z = resolved.z;
-    p.y = groundHeight(resolved.x, resolved.z);
+    p.y = up ? up.y : groundHeight(resolved.x, resolved.z);
+    if (up && p.level !== up.level) p.level = up.level;
     track.free = resolved;
     p.rot = wrapAngle(m.rot);
     const anim = isLocomotionAnim(m.anim) ? m.anim : 'idle';
@@ -469,7 +544,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     if (p.location !== loc) p.location = loc;
     this.dirtyPos.add(sid);
 
-    if (dist(resolved, claimed) > CONFIG.movement.correctionThreshold) {
+    // A claimed level is never trusted (Brief SE): a claim other than the server's level is corrected.
+    const forgedLevel = m.level !== undefined && m.level !== p.level;
+    if (dist(resolved, claimed) > CONFIG.movement.correctionThreshold || forgedLevel) {
       this.sendTo(sid, S2C.correction, { x: p.x, z: p.z, y: p.y, seq, reason });
     }
   }
@@ -589,6 +666,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         p.x = x;
         p.z = z;
         p.y = groundHeight(x, z);
+        if (p.level) p.level = 0; // Brief SE: every teleport target is on the ground
         const t = room.moves.get(sid);
         room.sendTo(sid, S2C.correction, { x, z, y: p.y, seq: t?.seq ?? 0, reason });
       },

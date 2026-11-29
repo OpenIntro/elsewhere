@@ -23,6 +23,8 @@ export const PlayerState = schema(
     animSeq: t.uint16().default(0),
     location: t.string().default(''),
     typing: t.boolean().default(false),
+    // Appended (wire compatibility), Brief SE: storey the player walks on (0 = ground).
+    level: t.uint8().default(0),
   },
   'PlayerState',
 );

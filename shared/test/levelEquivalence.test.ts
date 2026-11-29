@@ -18,6 +18,9 @@ import { describe, expect, it } from 'vitest';
 import {
   CONFIG,
   INTERIORS,
+  PieceIndex,
+  levelWorlds,
+  type StairsPlacement,
   SPAWN_POINTS,
   createCollisionWorld,
   groundHeight,
@@ -166,9 +169,23 @@ interface Calls {
 function plainCalls(): Calls {
   return { resolve: (f, t, r, w) => resolveMovement(f, t, r, w), walkable: (p, r, w) => isWalkable(p, r, w) };
 }
-// Filled in by the stairs engine change (explicit level 0; a world carrying an upper-level provider).
-function extendedCalls(_mode: Mode, _fw: CollisionWorld): Calls {
-  return plainCalls();
+/**
+ * After the stairs engine: the same calls with an explicit `level: 0`, and ('provider') through a
+ * copy of the fixture world that also carries an upper-level provider over the fixture house (with
+ * a flight of stairs at its door) — level 0 must not consult it.
+ */
+function extendedCalls(mode: Mode, fw: CollisionWorld): Calls {
+  let pw = fw;
+  if (mode === 'provider') {
+    const index = new PieceIndex();
+    for (const p of fixtureHouse()) index.add(p);
+    const stairs: StairsPlacement[] = [{ id: 'st', x: SITE.x + 1, z: SITE.z - 4.5, rot: 2, level: 0, y: groundHeight(SITE.x, SITE.z) }];
+    pw = { ...fw, levels: levelWorlds(index, stairs) };
+  }
+  return {
+    resolve: (f, t, r, w) => resolveMovement(f, t, r, w === fw ? pw : w, 0),
+    walkable: (p, r, w) => isWalkable(p, r, w === fw ? pw : w, 0),
+  };
 }
 
 const sha = (rows: readonly Row[]) => createHash('sha256').update(JSON.stringify(rows)).digest('hex');

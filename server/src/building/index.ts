@@ -592,6 +592,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (!p) return;
       const spawn = pickSpawnPoint(Math.floor(Math.random() * 8));
       const to = findNearestWalkable(spawn.position, CONFIG.movement.playerRadius, 8, collision) ?? spawn.position;
+      p.level = 0; // Brief SE: Unstuck always returns to the ground (the Town Square), from any level
       ctx.teleport(sid, to.x, to.z);
       p.rot = spawn.yaw;
       ctx.notice(sid, { level: 'info', code: 'unstuck', text: 'Back in the Town Square.' });
