@@ -59,9 +59,11 @@ import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
+import { stairsDrawScale } from './stairsState.js';
 
 const MAT: Record<Bucket, Material> = { solid: pieceMaterial, glass: pieceGlassMaterial, glow: lampGlassMaterial };
 const _m = new Matrix4();
+const _sy = new Vector3();
 const _r = new Matrix4();
 const WARM = new Color('#ffc77e');
 const LAMP_OFF = new Color('#8a8070');
@@ -578,6 +580,8 @@ export function BuildLayer() {
   function rebuild(): void {
     const dirty = pieces.dirtyKinds;
     pieces.dirtyKinds = new Set();
+    // A flight's drawn height follows its landing (stairsDrawScale): redraw the stairs when floors change.
+    if (dirty?.has('floor')) dirty.add('stairs');
     const plan = planRegroup(groups.current, pieces.index.all(), dirty);
     // Groups of rebuilt kinds that no longer have pieces.
     for (const key of plan.emptied) {
@@ -598,6 +602,7 @@ export function BuildLayer() {
       for (const [bucket, mesh] of g.meshes) {
         list.forEach((p, i) => {
           _m.makeRotationY((p.rot % 4) * (Math.PI / 2));
+          if (p.kind === 'stairs') _m.scale(_sy.set(1, stairsDrawScale(p.id), 1)); // Cycle 6 QA: meet the landing
           _m.setPosition(p.x, p.y, p.z);
           mesh.setMatrixAt(i, _m);
         });

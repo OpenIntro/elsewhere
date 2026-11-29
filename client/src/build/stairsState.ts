@@ -6,6 +6,7 @@
  */
 import { CONFIG, cachedLevelWorlds, footprintOf, invalidateLevelWorlds, levelMove, levelSurfaceAt, resolveMovement, setStairsEnabled, stairsOf, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { setStoreySource } from '../player/navigation.js';
+import { STAIRS_MESH_RISE } from './stairsMesh.js';
 import { pieces } from './store.js';
 import { standHeight } from './surface.js';
 
@@ -32,6 +33,17 @@ export function clientStairs(): readonly StairsPlacement[] {
   return enabled ? list : EMPTY;
 }
 const EMPTY: readonly StairsPlacement[] = [];
+
+/**
+ * How much a drawn flight is stretched upwards (BuildLayer): the mesh climbs `STAIRS_MESH_RISE` (a ground
+ * floor's boards to the floor above), but a flight standing on an upper floor climbs a whole storey to its
+ * landing (upper floors are flush), so it is drawn taller to meet the landing it walks to. 1 without a landing.
+ */
+export function stairsDrawScale(id: string): number {
+  clientStairs();
+  const rise = list.find((s) => s.id === id)?.rise;
+  return rise ? rise / STAIRS_MESH_RISE : 1;
+}
 
 /** The level worlds over the client's pieces and flights. */
 export function clientLevelWorlds(): LevelWorlds {
