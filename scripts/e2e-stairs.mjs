@@ -65,7 +65,7 @@ const FLIGHT = { kind: 'stairs', ...at(3, 3.5), rot: 2, level: 0, variant: 'oak'
 const ENTRY = at(3, 5.75);
 const BOTTOM = at(3, 4.8);
 /** Points up the flight's centre line (keyboard and joystick walks keep to it). */
-const MID_FLIGHT = [at(3, 4), at(3, 3), at(3, 2.2)];
+const MID_FLIGHT = [at(3, 4), at(3, 3), at(3, 2.2)]; // joystick walk (short pushes) only
 const LANDING = at(3, 1.3);
 const UPSTAIRS_B = at(5, 1.4);
 const UPSTAIRS_A = at(1, 1.4);
@@ -182,12 +182,24 @@ async function joystickWalk(page, waypoints, { reach = 0.35, timeout = 60_000 } 
   const touch = (type, pts) => c.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p) => ({ ...p, id: 7, radiusX: 4, radiusY: 4, force: 1 })) });
   const t0 = Date.now();
   await touch('touchStart', [{ x: cx, y: cy }]);
+  let last = null;
+  let stall = 0;
   try {
     for (const wp of waypoints) {
       for (;;) {
         const s = await snap(page);
         const d = Math.hypot(wp.x - s.local.x, wp.z - s.local.z);
         if (d < reach) break;
+        // No progress for a while (a frame storm swallowed the touch): lift the finger and grab the stick again.
+        if (last && Math.hypot(s.local.x - last.x, s.local.z - last.z) < 0.02) stall++;
+        else stall = 0;
+        last = { x: s.local.x, z: s.local.z };
+        if (stall >= 6) {
+          stall = 0;
+          await touch('touchEnd', []);
+          await sleep(200);
+          await touch('touchStart', [{ x: cx, y: cy }]);
+        }
         if (Date.now() - t0 > timeout) throw new Error(`joystick walk timed out before (${wp.x}, ${wp.z}); at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs?.level}`);
         // The knob is camera-relative (up = away from the camera, right = screen right), as WASD.
         const dx = wp.x - s.local.x;
@@ -211,13 +223,16 @@ async function joystickWalk(page, waypoints, { reach = 0.35, timeout = 60_000 } 
 }
 
 /**
- * Up the flight with the keyboard: tap-to-move to the entry, then keys straight along the flight's
- * centre line (one key pair at the default camera, so no zigzag between the rails), then on upstairs.
+ * Up the flight with the keyboard: tap-to-move to the entry and onto the bottom step, then keys straight
+ * along the flight's centre line (one key pair at the default camera, so no zigzag between the rails)
+ * over the top and on upstairs.
  */
 async function climbByKeys(page, upstairs) {
-  await hopToward(page, ENTRY, 0.3, 120_000);
-  await keyboardWalk(page, [{ x: FLIGHT.x, z: ENTRY.z }], { reach: 0.3, timeout: 20_000 }).catch(() => undefined);
-  await keyboardWalk(page, [BOTTOM, ...MID_FLIGHT], { reach: 0.35, timeout: 60_000 });
+  await hopToward(page, ENTRY, 0.5, 120_000);
+  // Onto the bottom step by tap-to-move (the path finder lines you up between the rails) ...
+  await hopToward(page, BOTTOM, 0.25, 60_000);
+  // ... then the keys, straight up the centre line and over the top (no via points on the flight: at a
+  // frame or two a second one key press walks a metre or more, and a via point overshot is walked back to).
   await keyboardWalk(page, upstairs, { reach: 0.6, timeout: 60_000 });
 }
 
@@ -331,13 +346,14 @@ try {
     await shot(a, 'upstairs-cutaway-desktop');
     // Down by tapping a ground spot outside the doorway: the route goes down the flight.
     await tapAt(a, OUTSIDE);
-    const picked = (await snap(a)).motion?.path;
-    assert(picked, 'the tap started no walk');
-    let sawFlight = false;
+    const picked = (await waitSnap(a, (q) => !!q.motion?.path, 'the tap starts a walk', 10_000)).motion.path;
+    // The route itself goes down the flight (its points run along it), as well as the walk we watch.
+    const onFlight = (p) => Math.abs(p.x - FLIGHT.x) < 1 && p.z > FLIGHT.z - 1.5 && p.z < FLIGHT.z + 1.5;
+    let sawFlight = (picked.points ?? []).some(onFlight);
     const t0 = Date.now();
     for (;;) {
       const s = await snap(a);
-      if (Math.abs(s.local.x - FLIGHT.x) < 1 && s.local.z > FLIGHT.z - 1.5 && s.local.z < FLIGHT.z + 1.5) sawFlight = true;
+      if (onFlight(s.local)) sawFlight = true;
       if (!s.motion?.path && s.local.speed < 0.05 && Math.hypot(s.local.x - OUTSIDE.x, s.local.z - OUTSIDE.z) < 0.6) break;
       if (Date.now() - t0 > 60_000) throw new Error(`tap walk did not arrive: at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs.level}, path ${JSON.stringify(s.motion?.path)?.slice(0, 200)}`);
       await sleep(150);
