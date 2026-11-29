@@ -248,7 +248,7 @@ async function tapAt(page, p, y) {
 /** Wait until the clock is in a phase (day: lamps off; night: lamps on), then shoot. */
 async function shotIn(page, name, night, timeout = 200_000) {
   if (!SHOTS) return;
-  await waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.lightsOn === night, night ? 'night' : 'day', timeout).catch(() => log(`no ${night ? 'night' : 'day'} for ${name} within ${timeout / 1000}s; shooting anyway`));
+  await waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.lightsOn === night && (night || (s.meadow.clock.hours >= 8 && s.meadow.clock.hours <= 16)), night ? 'night' : 'day', timeout).catch(() => log(`no ${night ? 'night' : 'day'} for ${name} within ${timeout / 1000}s; shooting anyway`));
   await sleep(1200);
   await shot(page, name);
 }
@@ -312,7 +312,7 @@ try {
     await closeBuild(a);
     await waitSnap(a, (s) => s.stairs.flights === 1, 'A knows one flight', 10_000);
     const sb = await waitSnap(b, (s) => s.build.pieces?.some((p) => p.id === flightId) && s.stairs.flights === 1, 'B sees the flight', 20_000);
-    await shotIn(a, 'flight-day-desktop', false, 5_000);
+    await shotIn(a, 'flight-day-desktop', false, 120_000);
     return `${staged} pieces staged as A; stairs ${flightId} at (${placed.x}, ${placed.z}) rot ${placed.rot}, y ${placed.y}; B sees ${sb.stairs.flights} flight; upper floor top ${floorTop}`;
   });
 
