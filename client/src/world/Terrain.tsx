@@ -5,7 +5,7 @@
  * adds hand-painted mottling, grain and procedural paving (cobbles/flagstones).
  */
 import { useEffect, useMemo } from 'react';
-import { BufferAttribute, Color, MeshStandardMaterial, PlaneGeometry } from 'three';
+import { BufferAttribute, Color, MeshStandardMaterial, PlaneGeometry, ShaderChunk } from 'three';
 import {
   BUILDINGS,
   COLLIDERS,
@@ -185,7 +185,11 @@ export function groundColor(x: number, z: number, h: number, out: Color, pave: P
   const n2 = fbm(x * 0.16 + 40, z * 0.16 - 12);
   if (h < 0.02) {
     const depth = -h;
-    out.copy(PAL.seabedShallow).lerp(PAL.seabedDeep, smoothstep(0.2, 4.5, depth));
+    // Cycle 07 (Brief MF): the seabed is deep-coloured by 1.8 m (was 4.5 m). Seen from above, a steep
+    // underwater slope hides the deeper seabed behind its brow; with sand-coloured ground down to 3-4 m
+    // that brow showed through the shallows as a hard straight line (Cove Meadow's north join, where the
+    // slope is steepest). The water is near-opaque from 1.8 m, so nothing else changes visibly.
+    out.copy(PAL.seabedShallow).lerp(PAL.seabedDeep, smoothstep(0.1, 1.8, depth));
     out.lerp(PAL.wetSand, (1 - smoothstep(0, 0.35, depth)) * 0.6);
     pave.grain = 0.4;
     return;
@@ -319,6 +323,22 @@ export function groundColor(x: number, z: number, h: number, out: Color, pave: P
   out.multiplyScalar(contactAO(x, z));
 }
 
+/**
+ * Cycle 07 (Brief MF): the seabed takes no hard shadows. The water surface takes none (its shader has no
+ * shadow pass), so a drifting cloud's shadow on the seabed showed only through the half-transparent
+ * shallows, as a dark patch in the water hard against the beach (seen at Cove Meadow's south tip). The
+ * directional shadow fades out from the waterline to 0.45 m below it; land above the water is unchanged.
+ */
+export const DIR_SHADOW =
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+const DIR_SHADOW_FADED =
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? mix( 1.0, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ), smoothstep( -0.45, 0.0, vWPos.y ) ) : 1.0;';
+/**
+ * lights_fragment_begin with the seabed's shadow fade. If a three.js upgrade words this line differently
+ * the replace is silently a no-op: client/test/terrainShadowFade.test.ts fails then.
+ */
+export const LIGHTS_BEGIN = ShaderChunk.lights_fragment_begin.replace(DIR_SHADOW, DIR_SHADOW_FADED);
+
 const terrainMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0 });
 terrainMaterial.customProgramCacheKey = () => 'terrain';
 terrainMaterial.onBeforeCompile = (shader) => {
@@ -327,6 +347,7 @@ terrainMaterial.onBeforeCompile = (shader) => {
     .replace('#include <common>', '#include <common>\nattribute vec3 aPave; varying vec3 vPave; varying vec3 vWPos;')
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPave = aPave; vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
   shader.fragmentShader = shader.fragmentShader
+    .replace('#include <lights_fragment_begin>', LIGHTS_BEGIN)
     .replace(
       '#include <common>',
       `#include <common>

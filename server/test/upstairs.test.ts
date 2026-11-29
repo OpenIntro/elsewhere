@@ -8,6 +8,11 @@
  * `fixtures/moves-level0-room.json` was RECORDED ON THE BASE COMMIT (c7fe967, before any movement
  * code changed) with `UPSTAIRS_RECORD=1`: 2,000 moves through handleMove (inputs, then position,
  * y, rot, anim, location, seq, budget and every correction sent) and the sha256 of 20,000 more.
+ *
+ * Re-recording (cycle 07, Brief MF; ARCHITECTURE.md "Movement fixtures"): only for a change to the
+ * static colliders, and only through `node scripts/rerecord-movement-fixtures.mjs --dry` (prints every
+ * direct change, each within 1.5 m of a new collider, and its knock-ons), then without `--dry`. The "diff rule"
+ * test enforces that only the stored `changedRows` differ from the previous recording.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,12 +26,15 @@ import {
   PIECES,
   ROOM_NAME,
   SPAWN_POINTS,
+  COLLIDERS,
   defaultCollisionWorld,
   dist,
   groundHeight,
+  meadowDecorColliders,
   pieceColliders,
   rotateOffset,
   yawOfRot,
+  type Collider,
   type PieceKind,
   type PieceLike,
   type PieceRecord,
@@ -38,6 +46,7 @@ import type { RoomContext } from '../src/rooms/RoomContext.js';
 import { PlayerState, WorldState } from '../src/rooms/schema.js';
 import { WorldRoom, resumeLevel, savedPosition } from '../src/rooms/WorldRoom.js';
 import { makeWorld, type World } from './helpers.js';
+import { asJson, changedRowsOf, changeRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
 
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
 const ROOM_FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'moves-level0-room.json');
@@ -124,7 +133,14 @@ type Room = ReturnType<typeof room>;
 const WAYPOINTS: Vec2[] = [SPAWN_POINTS[0]!.position, { x: 0, z: 0 }, ...INTERIORS.map((i) => i.inner.center), { x: SITE.x, z: SITE.z - 5 }, { x: SITE.x, z: SITE.z }, { x: -27, z: 23.8 }];
 
 /** The seeded client: walks, runs, speed-hacks, re-bases on corrections, sends stale / missing seqs. */
-async function recordWalk(w: World, r: Room, seed: number, count: number): Promise<unknown[]> {
+/** A move's start (Brief MF): position, target, and the whole starting state as JSON (position, y, level, anim, location, carried budget / clock / seq, the move sent). */
+interface Start {
+  from: Vec2;
+  to: Vec2 | null;
+  state: string;
+}
+
+async function recordWalk(w: World, r: Room, seed: number, count: number, starts?: Start[]): Promise<unknown[]> {
   const sid = await w.join('Walker', WAYPOINTS[0]!.x, WAYPOINTS[0]!.z);
   r.track(sid);
   const p = w.state.players.get(sid)!;
@@ -165,6 +181,11 @@ async function recordWalk(w: World, r: Room, seed: number, count: number): Promi
     }
     const before = r.out.length;
     r.dirty.clear();
+    if (starts) {
+      const t0 = r.moves.get(sid)!;
+      const state = JSON.stringify([p.x, p.z, p.y, (p as { level?: number }).level ?? 0, p.anim, p.location, t0.budget, t0.lastAt, t0.seq, now, m]);
+      starts.push({ from: { x: p.x, z: p.z }, to: Number.isFinite(m.x) && Number.isFinite(m.z) ? { x: m.x as number, z: m.z as number } : null, state });
+    }
     r.move(sid, m);
     if (typeof m.seq === 'number' && m.seq > seq) seq = m.seq;
     if (r.moves.get(sid)!.seq > seq) seq = r.moves.get(sid)!.seq;
@@ -178,22 +199,50 @@ async function recordWalk(w: World, r: Room, seed: number, count: number): Promi
 
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
-async function roomRun(extra: Record<string, unknown>) {
+/**
+ * `without` (Brief MF): static collider ids switched off for the run (the process-wide world and the
+ * test world's own), so the re-record can replay the island as the previous recording saw it.
+ * `starts` collects each move's start and target (for the diff rule's distances).
+ */
+async function roomRun(extra: Record<string, unknown>, without: readonly string[] = [], starts?: { rows: Start[]; big: Start[] }) {
+  now = 1_800_000_000_000; // as beforeEach sets it: each run starts on the same clock
   const cw = defaultCollisionWorld();
   for (const p of fixtureHouse()) {
     const cols = pieceColliders(p);
     if (cols.length) cw.dynamic.set(p.id, cols);
   }
   const w = await makeWorld();
+  for (const id of without) {
+    cw.disabled.add(id);
+    w.collision.disabled.add(id);
+  }
   try {
-    const rows = await recordWalk(w, room(w, extra), 0x5e00, 2000);
-    const big = await recordWalk(w, room(w, extra), 0xc600, 20_000);
-    return { rows, hashCount: big.length, sha256: sha(big) };
+    const rows = await recordWalk(w, room(w, extra), 0x5e00, 2000, starts?.rows);
+    const big = await recordWalk(w, room(w, extra), 0xc600, 20_000, starts?.big);
+    return { rows, big, hashCount: big.length, sha256: sha(big) };
   } finally {
+    for (const id of without) cw.disabled.delete(id);
     for (const p of fixtureHouse()) cw.dynamic.remove(p.id);
     await w.close();
   }
 }
+
+/** The fixture file: the recording, plus (after a re-record, Brief MF) the previous hashes and the changed rows. */
+interface RoomFixture {
+  baseCommit: string;
+  count: number;
+  rows: unknown[][];
+  hashCount: number;
+  sha256: string;
+  /** COLLIDERS.length when (re-)recorded; absent: 424, the cycle 05 island the base commit had. */
+  colliderCount?: number;
+  previousSha256?: string;
+  previousRowsSha256?: string;
+  recordedAt?: string;
+  reason?: string;
+  changedRows?: ChangedRow[];
+}
+const loadRoomFixture = () => JSON.parse(fs.readFileSync(ROOM_FIXTURE, 'utf8')) as RoomFixture;
 
 describe('level-0 room movement is unchanged (fixture recorded on the base commit)', { timeout: 180_000 }, () => {
   it('records / loads the fixture', async () => {
@@ -226,6 +275,78 @@ describe('level-0 room movement is unchanged (fixture recorded on the base commi
       expect(r.sha256).toBe(f.sha256);
     });
   }
+
+  // Brief MF (cycle 07): the diff rule (see shared/test/fixtureDiff.ts). Replaying with the meadow posts
+  // switched off reproduces the previous recording; the stored changedRows are exactly the diff between
+  // that replay and today's; rebuilding the previous recording from today's moves and changedRows gives
+  // the previous hashes; every direct change is within 1.5 m of a MEADOW_DECOR collider and every
+  // knock-on directly follows another changed row (ruling 2).
+  it('diff rule: only moves at a meadow post (and their contiguous knock-ons) differ from the previous recording', async () => {
+    const f = loadRoomFixture();
+    const changed = f.changedRows ?? [];
+    const d = await diffAgainst(COLLIDERS.slice(424));
+    expect(d.prev.sha256).toBe(f.previousSha256 ?? f.sha256);
+    expect(sha256(d.prev.rows)).toBe(f.previousRowsSha256 ?? sha256(f.rows));
+    expect(asJson(d.changedRows)).toEqual(changed);
+    expect(sha256(patchToPrevious(d.cur.rows, changed, 'rows'))).toBe(f.previousRowsSha256 ?? sha256(f.rows));
+    expect(sha256(patchToPrevious(d.cur.big, changed, 'hash'))).toBe(f.previousSha256 ?? f.sha256);
+    const posts = meadowDecorColliders();
+    expect(ruleViolations(changed, posts)).toEqual([]);
+    for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
+  });
+});
+
+
+/** A room row's move: start and target (collected by recordWalk), end (the server's position after it). */
+const roomGeometry =
+  (starts: Start[]) =>
+  (row: unknown, i: number): MoveGeometry => {
+    const r = row as unknown[];
+    return { from: starts[i]!.from, to: starts[i]!.to, end: { x: r[5] as number, z: r[6] as number } };
+  };
+
+/** Replays the walk with `added` switched off (the previous island) and on the current tree, and diffs them. */
+async function diffAgainst(added: readonly Collider[]) {
+  const ps = { rows: [] as Start[], big: [] as Start[] };
+  const ns = { rows: [] as Start[], big: [] as Start[] };
+  const prev = await roomRun({}, added.map((c) => c.id), ps);
+  const cur = await roomRun({}, [], ns);
+  const geo = (set: 'rows' | 'big') => (row: unknown, i: number, which: 'old' | 'new') => roomGeometry(which === 'old' ? ps[set] : ns[set])(row, i);
+  const startChanged = (set: 'rows' | 'big') => (i: number) => ps[set][i]!.state !== ns[set][i]!.state;
+  const changedRows = [
+    ...changedRowsOf('rows', prev.rows, cur.rows, geo('rows'), () => false, added, startChanged('rows')),
+    ...changedRowsOf('hash', prev.big, cur.big, geo('big'), () => false, added, startChanged('big')),
+  ];
+  return { prev, cur, changedRows };
+}
+
+// Brief MF: the re-record hook (scripts/rerecord-movement-fixtures.mjs runs only this, with -t re-record).
+describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-movement-fixtures.mjs)', { timeout: 300_000 }, () => {
+  it('re-record: replays the previous colliders and the current tree, and reports the changed rows', async () => {
+    const f = loadRoomFixture();
+    const added = COLLIDERS.slice(f.colliderCount ?? 424);
+    const { prev, cur, changedRows } = await diffAgainst(added);
+    const reproduced = prev.sha256 === f.sha256 && sha256(prev.rows) === sha256(f.rows);
+    const violations = ruleViolations(changedRows, added);
+    const report = { fixture: 'server/test/fixtures/moves-level0-room.json', reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.sha256, changedRows, runs: changeRuns(changedRows), violations };
+    fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'moves-level0-room.json'), JSON.stringify(report, null, 1));
+    if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
+      const next: RoomFixture = {
+        baseCommit: f.baseCommit,
+        count: cur.rows.length,
+        rows: asJson(cur.rows) as unknown[][],
+        hashCount: cur.hashCount,
+        sha256: cur.sha256,
+        colliderCount: COLLIDERS.length,
+        previousSha256: f.sha256,
+        previousRowsSha256: sha256(f.rows),
+        recordedAt: process.env.MOVES_FIXTURE_COMMIT ?? 'unknown',
+        reason: process.env.MOVES_FIXTURE_REASON ?? '',
+        changedRows,
+      };
+      fs.writeFileSync(ROOM_FIXTURE, JSON.stringify(next) + '\n');
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

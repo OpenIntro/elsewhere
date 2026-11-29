@@ -66,17 +66,22 @@ export const INDOOR_ASSOCIATE = 1.5;
 export const INDOOR_ASSOCIATE_WALL = 0.9;
 const STEP = 0.04;
 
-/** What can be clicked by its body here: not seats (their anchor is the seat), keepers (their character), doors or secrets. */
+/**
+ * What can be clicked by its body here: not seats (their anchor is the seat), keepers (their
+ * character), doors, secrets or ladders (a way to another storey: its own pick and route).
+ */
 export function clickableIndoors(it: Interactable): boolean {
-  return it.kind !== 'door' && it.kind !== 'hidden' && it.kind !== 'keeper' && !isSeatInteractable(it);
+  return it.kind !== 'door' && it.kind !== 'hidden' && it.kind !== 'keeper' && it.kind !== 'ladder' && !isSeatInteractable(it);
 }
 
 /**
  * The pure part. `o`/`d`: the camera ray (d unit, pointing down), `tEnd`: where it meets the ground the
- * old fallback would walk to. Null = leave the click to the ground fallback (the ray never went
- * through the room, left through its door, or reached a walkable spot on its floor).
+ * old fallback would walk to; `crossStorey`: that spot is on another storey (seen down a stairwell, a
+ * ladder hatch or past a cut floor) — the storey route's to make unless the ray meets something on
+ * this storey first. Null = leave the click to the ground fallback (the ray never went through the
+ * room, left through its door, reached a walkable spot on its floor, or goes on to another storey).
  */
-export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom, candidates: readonly Interactable[], walkable: (p: Vec2) => boolean): IndoorClick {
+export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom, candidates: readonly Interactable[], walkable: (p: Vec2) => boolean, crossStorey = false): IndoorClick {
   if (!(d.y < 0)) return null;
   let entered = false;
   /** Last walkable spot under the ray before it meets anything. */
@@ -121,7 +126,7 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
   // The old walk is right when the bare ray ends on a walkable spot of this room's floor. One by a wall /
   // behind furniture (whose nearest walkable cell can be the far side of the wall) or outside is not.
   const floorOk = !out && !!end && walkable(end);
-  if (!hit) return floorOk ? null : lastFree ? { kind: 'walk', at: lastFree } : null;
+  if (!hit) return floorOk || crossStorey ? null : lastFree ? { kind: 'walk', at: lastFree } : null;
   let best: Interactable | null = null;
   let bestD = wall ? room.wallReach : INDOOR_ASSOCIATE;
   for (const it of candidates) {
@@ -186,7 +191,8 @@ export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosur
   let top = floorY;
   for (const q of index.query({ minX: e.rect.minX - 0.5, maxX: e.rect.maxX + 0.5, minZ: e.rect.minZ - 0.5, maxZ: e.rect.maxZ + 0.5 })) {
     const def = PIECES[q.kind];
-    if (q.level !== e.storey || !def.solid || def.layer === 'roof' || q.kind === 'floor') continue;
+    // Stairs and ladders lead to another storey: a tap on them is the storey route's, not a wall here.
+    if (q.level !== e.storey || !def.solid || def.layer === 'roof' || q.kind === 'floor' || q.kind === 'stairs' || q.kind === 'ladder') continue;
     const y1 = q.y + (cut.has(q.id) ? CUT_STUB : def.h);
     if (def.structural) top = Math.max(top, q.y + def.h);
     const qy = yawOfRot(q.rot);
@@ -265,5 +271,5 @@ export function indoorClick(clientX: number, clientY: number, ground: (Vec2 & { 
   const me = { x: lp.x, z: lp.z };
   const grid = level > 0 ? storeyGrid(level, me) : navGrid();
   const walkable = grid?.ready ? reachableOn(grid, me) : level > 0 ? () => false : (p: Vec2) => isWalkable(p, CONFIG.movement.playerRadius);
-  return resolveIndoorClick({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, tEnd, here.room, here.candidates, walkable);
+  return resolveIndoorClick({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, tEnd, here.room, here.candidates, walkable, !!ground && ground.level !== level);
 }

@@ -16,14 +16,20 @@
  * behind by a run that is no longer alive (killed uncleanly: SIGKILL, a closed
  * terminal, a container restart), that one server is stopped and we go on;
  * anything else on the port fails fast with a message saying what holds it.
+ *
+ * Data dirs: a dir this harness makes (no `dataDir` option, no DATA_DIR in
+ * `env`) is removed when the process exits, after the servers are stopped,
+ * on success, failure or Ctrl-C (see lib/tempdir.mjs). A dir the caller gave
+ * is left alone, and `E2E_KEEP_DATA=1` keeps the made ones too.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { beforeTempDirRemoval, tempDir } from './tempdir.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ENTRY = path.join(ROOT, 'server/dist/index.js');
@@ -36,9 +42,17 @@ let hooked = false;
 function hookExit() {
   if (hooked) return;
   hooked = true;
-  process.on('exit', () => {
+  const killLive = () => {
+    const pids = [...live].map((h) => h.proc?.pid).filter(Boolean);
     for (const h of live) h.kill('SIGKILL');
-  });
+    // Wait (synchronously: this runs in the 'exit' hook) until they are gone,
+    // so a data dir is not removed under a server that is still writing.
+    const t0 = Date.now();
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    while (pids.some(alive) && Date.now() - t0 < 3000) Atomics.wait(pause, 0, 0, 50);
+  };
+  process.on('exit', killLive);
+  beforeTempDirRemoval(killLive);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.once(sig, async () => {
       const exits = [...live].map((h) => h.exit);
@@ -126,7 +140,7 @@ export async function ensurePortFree(port, label = 'e2e') {
 export function createServer(opts) {
   const { port, label = 'e2e', verbose = false, healthTimeout = 30_000 } = opts;
   const env = { ...(opts.env ?? {}) };
-  const dataDir = opts.dataDir ?? env.DATA_DIR ?? mkdtempSync(path.join(tmpdir(), opts.tmpPrefix ?? 'elsewhere-e2e-'));
+  const dataDir = opts.dataDir ?? env.DATA_DIR ?? tempDir(opts.tmpPrefix ?? 'elsewhere-e2e-');
   const secret = env.SESSION_SECRET ?? randomBytes(32).toString('hex');
   const prefix = opts.logPrefix ?? '[server] ';
   const tail = [];

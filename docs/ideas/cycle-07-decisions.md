@@ -168,6 +168,44 @@ Meadow nature, any `shared/` terrain or meadow change, new decor, a browser suit
    shore reads continuous with the old island.
 7. README: one sentence (the posts are solid). ARCHITECTURE: "Movement fixtures" (the procedure).
 
+### Ruling (orchestrator, after the builder's first stop)
+
+The first `--dry` run with the posts solid broke the literal rule. The walks are chained, so one move
+changed by a post also changes the moves after it. Stopping was correct. The rule is restated, not
+loosened in intent. A re-record is accepted only if all of these hold, enforced by the script and by
+the diff-rule tests:
+1. Replaying with the meadow decor colliders off reproduces the previous recording exactly (previous sha).
+2. Every **direct** change is within 1.5 m of a meadow decor collider. A direct change is a move whose
+   starting state (position, level, carried budget) equals the previous recording's but whose result
+   differs.
+3. Every other changed row is a **knock-on**. Its starting state differs, it follows a direct change in
+   the same chained walk segment, and the changes end at or before that walk's next re-seat (25 moves
+   in the shared walk, 100 in the room walk). A changed row after a re-seat with no direct change before
+   it in its segment fails.
+4. The script prints, per fixture, the direct changes (with distance) and the knock-on runs (start, end,
+   length), and the fixture stores them.
+
+How the walks are generated does not change.
+
+**Outcome:** the builder stopped a second time under clause 3. In the server room fixture, stored rows
+#800–807 differ from the previous recording only in the carried move budget, by about 2e-14. That
+residue is left over from the direct change at #782 and survives the re-seat at move 800. Until it
+reaches the cap at #808, the room fixture breaks clause 3. Nothing was re-recorded, and
+`MEADOW_DECOR_SOLID` stays off pending a further ruling.
+
+### Ruling 2 (orchestrator)
+
+Clause 3 is defined by causation, not by segment boundaries:
+
+3'. A knock-on row is a changed row whose starting state differs from the previous recording. Every
+knock-on row must follow directly after another changed row, direct or knock-on. So each run of
+changed rows starts with a direct change (clause 2) and continues without a gap until the starting
+state again equals the previous recording. A changed row that is not direct and whose predecessor is
+unchanged fails. Sanity cap: no run may be longer than 150 rows.
+
+There is no numeric tolerance: a 2e-14 budget residue is a real difference and is recorded as a
+knock-on. Clauses 1, 2 and 4 stand. Rows #800–807 now pass as the tail of the run that starts at #782.
+
 ### Regressions QA must watch
 
 `e2e:meadow`, `e2e:meadow2`, `e2e:terrain`, `e2e-player` (movement, reconnect), `server-integration`
@@ -710,3 +748,405 @@ first.
    notes.
 3. **Stage 1 stands on player-built pieces only.** Town props wait for stage 2. Players will try the
    store's crates.
+
+---
+
+## Owner request: Brief ML — "You have a letter" (S)
+
+> "When a user has mail in the posthouse, should it show them that they have mail somehow?"
+
+Yes. Today the only signal is the Home panel line "N letters waiting at the Post House". It is fed
+by `S2C.lettersWaiting {count, receiving}`, which the server sends only to the recipient's own
+sessions: at join (`server/src/letters/index.ts` `onPlayerJoin`) and after every change
+(`pushWaiting`: arrival, read, delete). Nothing on the map says where the Post House is.
+
+**That message is enough, so ML adds no server data, no protocol and no migration.** Everything is
+derived on the recipient's own client from `useLettersStore` (`client/src/net/letters.ts`).
+
+### What the player gets
+
+1. **A note when a letter arrives.** When your unread count goes **up** (a letter arrives while
+   you play), or is above 0 on the first sync after joining, one toast through the existing toast
+   queue:
+   - "You have a letter waiting at the Post House", or, if you have a home,
+     "…at the Post House or your letterbox";
+   - with a **Show me** action that opens the map.
+
+   It fires once per increase and never when the count goes down. It is quiet: the existing sound
+   for a gentle notice, or none.
+2. **A badge** on the HUD **Home** button (`nav-home`) showing the unread count. It reuses the
+   existing `nav__badge` style the chat button uses for unread messages. It goes as soon as the
+   count is 0.
+3. **The map.**
+   - The Post House is always labelled "Post House" (today it is an unlabelled building).
+   - While you have unread letters, a small envelope marker sits on the Post House, and on **your
+     own** home if you have one. Your own home is drawn for you even when it is not pinned: the pin
+     choice is about others seeing it, so it is never shown to anyone else.
+4. **Your own letterbox flag** (in-world, cheap). Every home's letterbox shows its flag **down**.
+   On **your** letterbox only, and only on your screen, the flag is up while you have unread
+   letters. Others always see flags down, so nobody can learn from the world that you have mail.
+
+### Hard constraints (each has a test)
+
+1. **Recipient-only.**
+   - Every signal is computed on the recipient's own client from their own `lettersWaiting`.
+   - Nothing is broadcast, and no other player's view changes (flags stay down for everyone else).
+   - No read receipts, no delivered or online signal to senders: the server is unchanged.
+2. **Cleared when read** at the Post House pigeonholes or the home letterbox, and on delete. The
+   server's next `lettersWaiting` sets the count, and the badge, marker and flag follow within one
+   message.
+3. **"Receive letters" off.** No toast. The badge, marker and flag still reflect letters already in
+   your pigeonhole (they're yours). **Blocks:** the count already excludes blocked senders (server
+   `visibleInbox`).
+4. **Phones.** The toast uses the existing toast area. It never covers the joystick, the round
+   action button, the camera buttons or the helpers `InviteToast`: if both are due, the letter note
+   waits until the invite is answered or dismissed. Checked by `elementFromPoint` at 390 x 844 and
+   844 x 390.
+5. **Nothing outside the game:** no browser notifications, no sound beyond the existing gentle-notice
+   cue, no email.
+
+### Ownership (buildable now, in its own worktree from `ea6baa8`)
+
+| File | ML owns |
+|---|---|
+| new `client/src/ui/letterNotice.ts` | the pure rule `noticeFor(prev, next, { hasHome, inviteShowing })` (toast or none), and the store subscription that posts it |
+| `client/src/ui/Hud.tsx` | the Home nav badge (one count source, same badge component) |
+| `client/src/ui/panels/MapPanel.tsx` | the Post House label, the envelope markers, your own home drawn for you |
+| `client/src/build/HomeDoor.tsx` | flag-down geometry for all letterboxes, plus one small flag-up mesh at your own letterbox while you have unread letters |
+| `client/src/ui/ui.css` / `letters.css` | marker and badge styles (new rules only) |
+| new `client/test/letterNotice.test.ts` | — |
+| `scripts/e2e-homedoor.mjs` | **two checks appended** at the end; no existing check changed |
+
+**Not touched:**
+- `client/src/net/letters.ts` (read only), the server, `shared/`;
+- `scripts/e2e-posthouse.mjs` and the picking/approach code (branch `fix-indoor-click`);
+- everything MF, LD, LU and JP own (meadow, fixtures, water; building and ladder; seats and routes;
+  input, `LocalPlayer`, `RemotePlayers`, `WorldRoom`).
+
+**Order.** ML can build in parallel with all of them and merge at any point once its own checks are
+green. It rebases if `HomeDoor.tsx` or `MapPanel.tsx` changed meanwhile (nobody else is scheduled to
+touch them).
+
+### Scope out
+
+Notifications outside the game; a mail sound of its own; per-letter previews in the toast (the
+sender's name or text would show on a shared screen); a glow on the Post House pigeonholes (static
+merged geometry; the map marker covers it).
+
+### Acceptance criteria
+
+1. **`client/test/letterNotice.test.ts`:**
+   - toast on 0 → 1 and on 1 → 2, none on 2 → 1 or 1 → 0;
+   - a toast on the first sync with count > 0, none on the first sync with 0;
+   - none while `receiving` is false;
+   - the text with and without a home;
+   - deferred while an invite toast shows, then posted once;
+   - the badge count equals `waiting`;
+   - the map markers are present only when `waiting > 0`, on the Post House and on the viewer's own
+     home only.
+2. `npm test` and typecheck are green, with every existing test unchanged.
+3. **Two checks appended to `e2e:homedoor`** (desktop A + Pixel 7 touch B, existing port 2678). The
+   whole suite passes twice in a row.
+   1. B writes to A (A has a home):
+      - A gets the toast once;
+      - A's `nav-home` badge reads 1, and A's map shows the Post House label and markers on the
+        Post House and A's home;
+      - A's own letterbox flag is up in A's snapshot;
+      - **B's** view of A's letterbox has the flag down, and B's map shows no marker for A.
+   2. A writes to B (phone, no home):
+      - B's toast doesn't cover the joystick, the action button or the camera buttons
+        (`elementFromPoint` at each control's centre);
+      - B reads at the Post House pigeonholes;
+      - B's badge and markers clear within 2 s;
+      - zero console errors.
+4. Screenshots (`docs/screenshots/letters/`): the toast, the badge and the map marker, desktop and
+   phone.
+5. README: one sentence under Letters ("When a letter arrives you get a note, a badge on Home and a
+   mark on the map; only you see them").
+
+### Regressions QA must watch
+
+`e2e:homedoor`, `e2e:posthouse` (with the `fix-indoor-click` check), `e2e:homes` (map pins
+unchanged for others), `e2e:phone` (HUD layout), `e2e:helpers` (`InviteToast` together with the
+letter note).
+
+---
+
+## Owner request: Brief MN — A menu board for your shop, and ordering from it (M)
+
+> "When building, we would like the option to add a menu that lists items and prices."
+>
+> Follow-up: "And I would like to make it so that if there is a menu, when somebody goes into the
+> shop, they can order from the menu."
+
+### What exists today (checked at `9a601db`)
+
+- **Player-written text on pieces.** `PIECES[kind].text` / `textMax` (`shared/src/building/catalog.ts`
+  l.135-140): the signpost (40 characters) and the name board, hanging sign and plaque (24 / 18).
+  - Stored in `build_pieces.text`, sent to every client in the build snapshot, and rendered as
+    canvas textures (`BuildLayer.tsx` `signTexture` / `nameTexture`).
+  - **Placing** (`server/src/building/index.ts` l.626-635) and **Edit words** (`editText` l.790):
+    `sanitizeText`, a length cap, refused while chat-muted, `filterText`, the per-profile `build`
+    rate limit, refused while banned or build-banned, owner-only edit.
+  - **Report** (with the text as evidence) and **admin removal**
+    (`GET/DELETE /api/admin/build/pieces`) already cover every text piece.
+- **The keeper's "order a drink"** (`server/src/activities/index.ts` `orderDrink` l.416-438) is the
+  model:
+  - range + same space (`inReach`), "hands full" unless you hold a drink, a 20 s per-profile
+    cooldown, then `p.held = <cup item>`;
+  - a per-session drink state (`sips`, `until`) with `sip` / `finishDrink` and expiry in the tick;
+  - a one-shot `activityEvent` (`cup`) to players nearby (a sound plus the cup appearing in hand,
+    with no text);
+  - a result line to the orderer;
+  - the client `DrinkChip` ("Sip your …").
+
+  Held items are synced as an `ItemId` (`PlayerState.held`), so everyone sees the cup in hand.
+- **No currency and no prices anywhere.** D4 (cycle 02): no currency for now; drinks and
+  curiosities are "on the house, for now".
+
+### Committee calls (reversible; the owner can change any of them)
+
+1. **Two pieces, one menu format.**
+   - **Menu board:** a chalkboard in a painted frame that mounts on a wall face, like a picture. It
+     can go on any storey, one per height band per face.
+   - **A-frame menu:** a standing chalkboard on open buildable land or a floor, like a signpost
+     (solid, small).
+2. **Content.**
+   - An optional **title** (≤ 24 characters).
+   - **1 to 8 lines**, each an **item** (≤ 24 characters, required), a **price** (≤ 8 characters,
+     optional, free display text such as "2", "3 shells", "free") and a **serving**: a *cup* or a
+     *parcel* (default parcel). The serving is what you hold when you order it.
+3. **Orders are free, prices are for show.** There is no currency and MN adds none. Ordering hands
+   you the item at no cost, and nobody's balance changes because there is none.
+   - The read panel's footer: *"Orders are free — prices are for show. There is no money in
+     Elsewhere."*
+   - **Charging real prices would need a currency. That is the owner's decision (D4) and is not
+     started here.**
+4. **"In the shop."** A menu takes orders only when it stands **inside a built room** of its
+   builder's own pieces: the owner-only room rule homes use (`shared/src/homes.ts`, the room found
+   by `enclosureAt` over one owner's pieces, roofed or walled).
+   - A wall board counts on the room side of its wall.
+   - To order you must be **inside that same room** (its rect parts + 0.3 m), **on the board's
+     storey**, and within **6 m** of the board.
+   - A menu outside any room (an A-frame on open land, a board on an outside wall) is **for reading
+     only**. Its panel says "Put this menu inside your shop to take orders."
+   - The room need not be a home; it can be any room you built.
+   - Town buildings' keepers keep their own counters, unchanged.
+5. **Self-service, any time.** The board's builder need not be present, as there are no opening
+   hours for player shops (a keeper's café has hours). The result reads "You take a Fig cake from
+   Ivy's menu." It never pretends someone served you.
+6. **Who edits:** the builder only, like every sign. Helpers may hang a menu board on the owner's
+   wall (a mount), and its orders count on the helper's menu. The host can always remove it but not
+   edit it.
+7. **What the shop owner sees.**
+   - In their own read panel, a tally per line for **today** (world-day): "Fig cake ×3".
+   - When online, a gentle note at most once a minute per menu: "2 orders from your menu" (counts
+     only, no names).
+   - Nothing about orders goes to anyone else, the Gazette or World Memory.
+
+### What ordering is (exact reuse and new)
+
+- **Reused from the café order:**
+  - the held-item mechanics: `p.held`, a per-session state with uses and `until`, the "use" action
+    and expiry in the activities tick, finishing;
+  - "hands full" and the per-profile cooldown pattern (`onCooldown`);
+  - the one-shot `activityEvent` to nearby players (sound and the object in hand, **no text**);
+  - the result line to the orderer;
+  - the client chip.
+- **New:**
+  - **Two held items** appended to `ItemId` / `ITEMS`: `order_cup` (shape `cup`) and `order_parcel`
+    (shape `trinket`, a little wrapped parcel). They are held only and never collected. Existing
+    shapes are used, so there is no new art dependency.
+  - **The ordered item's name** (player text, already filtered when the menu was stored) appears in
+    **only two places**, both private:
+    - the orderer's own result line and chip ("Enjoy your fig cake");
+    - the shop owner's own tally.
+
+    It is never broadcast, never in chat, bubbles, the Gazette or World Memory. Others nearby see the
+    cup or parcel in hand (the synced `held`) and hear the sound, as with a café drink. Report
+    already covers the menu text, so every place a name can appear is covered by the menu's
+    existing report path.
+  - **Messages** (protocol append):
+    - `C2S.menuOrder {pieceId, line, rev}`, where `rev` is a short hash of the stored menu text the
+      client read;
+    - `S2C.menuResult` (to the orderer);
+    - `S2C.menuTally` (to the board's builder only: a refresh of today's counts, plus the
+      once-a-minute note).
+  - **`activities.serveTreat(ctx, sid, item, label)`**, a new exported function in the activities
+    service, gives the held item through the drink machinery. The building service calls it after
+    validating the order.
+
+### Safety
+
+1. **Server validation** of an order, in order:
+   - the piece exists and is a menu → else "That menu is gone.";
+   - `rev` equals the stored text's hash → else "The menu just changed — have another look.";
+   - `line` is an integer index into the stored, server-parsed menu;
+   - the board is inside a room of its builder;
+   - the orderer is inside that room, on its storey, within 6 m;
+   - not in a block relation with the builder either way → the neutral "This menu isn't taking your
+     order.";
+   - hands free (or holding a drink or order item);
+   - per-profile cooldown 20 s (`CONFIG.building.menu.orderCooldownMs`);
+   - per-orderer per-menu limit 10 per world-day;
+   - per-menu limit 300 per world-day;
+   - the `activity` rate limit.
+2. **Server authority:** the client never sends a name or price. The server takes them from its
+   stored menu.
+3. **No spam surface:**
+   - orders produce no text on anyone else's screen;
+   - the owner's note is rate-limited to one a minute per menu, with counts only;
+   - muted players may order (it writes nothing); banned players cannot be online;
+   - writing a menu keeps every sign rule (filter, mute, ban / build-ban, rate limit, report, admin
+     removal).
+4. **Edited or removed mid-order:** a stale `rev` is refused (above), and a removed piece answers
+   "That menu is gone." An order already in hand stays until used up, like a café drink. Removing
+   the board deletes its tally keys.
+5. **No private data to clients:** the tally goes only to the builder's sessions, as counts per
+   line.
+6. **No fabricated activity:** only real players' accepted orders count. There are no simulated
+   orders, and tallies start at 0 each world-day.
+
+### Storage
+
+- **The menu:** the existing `build_pieces.text` column, as a compact JSON string
+  `{"t":"…","l":[["item","price","p"|"c"],…]}`. It is ≤ about 350 characters by the caps, and the
+  server stores only its own re-encoding. `BuildPlacePayload.text` / `BuildEditTextPayload.text`
+  already carry a string.
+- **Tallies:** the existing world kv (`persistence.forWorld`), keys
+  `menu:tally:<pieceId>:<worldDay>`, holding a count per line. A tally is persisted across
+  restarts, shown for the current world-day only, and older days are pruned on the day roll. The
+  keys are deleted when the piece is removed, including cascades and admin removal.
+- **No migration** (#8 stays free). Saved games are untouched: new kinds and items are appended,
+  and old clients of the same deploy are not a concern.
+
+### Hard constraints (each has a test)
+
+1. **No economy.** No balance, cost or deduction anywhere. The panel footer is always shown, and an
+   order never changes any profile field except the held item and a `stats.orders` counter. Tested
+   across a full order.
+2. **Server authority.**
+   - The stored menu is the server's re-encoding.
+   - The line index, `rev`, room, storey and distance are all checked server-side.
+   - Forged `pieceId`, `line` or `rev`, and orders from outside the room, another storey or beyond
+     6 m, are refused.
+3. **Item names stay private.** After an order, no message to a third client (nearby or not)
+   contains the item name. Asserted on every message sent in the server test.
+4. **Moderation parity with signs** for the menu text, and the neutral refusal for blocks.
+5. **Limits:** the cooldown, per-orderer and per-menu daily caps, and the rate limit, each tested.
+6. **Compatibility:**
+   - no migration;
+   - existing signs and their text unchanged;
+   - the café drink flow unchanged (its tests pass unchanged);
+   - `held` drink items unaffected.
+7. **Untouched:** movement fixtures, meadow files, stairs, ladder and seat rules; `validatePlacement`
+   gets no edit (the new kinds are ordinary mount / solid pieces).
+
+### Ownership and order
+
+| File | MN owns |
+|---|---|
+| `shared/src/building/catalog.ts` | append `menu_board`, `menu_aframe` and the optional `textFormat` field |
+| new `shared/src/building/menu.ts` (+ barrel export) | `parseMenu`, `encodeMenu`, `validateMenu`, `menuRev`, `pieceMenuInteractable`, `menuRoomOf` (via `homes.ts`'s owner-only room helper, read only) |
+| `shared/src/world/items.ts` | append `order_cup`, `order_parcel` |
+| `shared/src/activities.ts` | append `isTreatItem` (drinks + order items); `isDrinkItem` unchanged |
+| `shared/src/config.ts`, `shared/src/protocol.ts` | append `CONFIG.building.menu` (caps, cooldown, daily caps), `C2S.menuOrder`, `S2C.menuResult`, `S2C.menuTally` |
+| `server/src/building/index.ts` | new `cleanMenu()`, its calls in the place text block and `editText`, new `orderFromMenu()` + message registration, the tally keys' cleanup in the removal path (a new call next to the existing post-removal hooks), one resolver line |
+| `server/src/activities/index.ts` | new exported `serveTreat()`, and `sip` / tick accepting treat items (`isTreatItem`) |
+| `client/src/build/BuildUi.tsx` | mount `MenuEditor` where the sign text input is and on **Edit words** |
+| new `client/src/build/MenuEditor.tsx`, `client/src/ui/panels/MenuPanel.tsx` (+ the panel switch line), `client/src/net/menu.ts` | all |
+| `client/src/activities/Panels.tsx` `DrinkChip` | accept treat items, with the label from the order result |
+| `client/src/build/BuildLayer.tsx` | new `menuTexture` and its use |
+| `client/src/build/meshes2.ts` (`case` lines) + new `client/src/build/menuMesh.ts` | — |
+| `client/src/build/sync.ts` | one resolver line |
+| new tests, `scripts/e2e-menu.mjs`, README, ARCHITECTURE | all |
+
+**Must not touch:** `shared/test/fixtures/*`, the meadow files, `levels.ts`, `stairs.ts`,
+`seats.ts`, `validate.ts`, `WorldRoom.ts` (its existing message routing is not edited; MN registers
+its message from the building service's hook), the input, `LocalPlayer` and `RemotePlayers` (JP),
+and letters (ML).
+
+**Order:** MN shares `catalog.ts`, `config.ts`, `protocol.ts` and `server/src/building/index.ts`
+with JP (different entries and functions), so it **builds after JP merges**, from that commit.
+
+### Scope out
+
+- Real prices, currency, a till, trading, receipts.
+- Orders when the builder is away being "closed": no opening hours.
+- Food or drink effects.
+- Images or emoji on boards; per-line colours or fonts.
+- Ordering at town keepers from player menus.
+- Delivery to another room.
+- More than 8 lines.
+
+### Acceptance criteria
+
+1. **`shared/test/menu.test.ts`:**
+   - `encodeMenu(parseMenu(x))` round-trips;
+   - malformed JSON or extra keys → null;
+   - each cap ±1;
+   - 0 lines → refused, 8 lines ok, 9 lines refused;
+   - an empty price ok; the serving defaults to parcel;
+   - `menuRev` changes on any edit;
+   - `menuRoomOf`: a board on the inside of the builder's room → that room; on an outside wall or on
+     open land → null; a room partly of someone else's walls → null;
+   - existing sign kinds unchanged.
+2. **`server/test/menu.test.ts`**, writing:
+   - the stored text is the server's re-encoding;
+   - each field is filtered;
+   - HTML comes back as text;
+   - over-long, empty or 9-line menus are refused with the field named;
+   - muted, banned or build-banned writers are refused;
+   - rate limit;
+   - Edit words by a non-builder → `not_owner`;
+   - Report evidence holds the decoded menu;
+   - admin removal deletes the piece and its tally keys;
+   - restart keeps the menu;
+   - a late joiner gets it.
+3. **`server/test/menuOrder.test.ts`**, ordering:
+   - inside the room, same storey, ≤ 6 m → the orderer holds the right `order_*` item, and the
+     result names the line's item;
+   - refused, each with its text: outside the room, another storey, > 6 m, a menu outside any room,
+     a stale `rev`, a removed menu, a forged `line`, hands full, cooldown, per-orderer and per-menu
+     caps, the rate limit;
+   - a block either way → the neutral text;
+   - the builder's tally counts only accepted orders and resets on the world-day;
+   - the note to the builder is at most one a minute;
+   - **no message to a third session contains the item name**;
+   - no profile field changes but `held` and `stats.orders`;
+   - the existing café drink tests pass unchanged.
+4. `npm test` and typecheck are green. Every existing test passes unchanged.
+5. **`npm run e2e:menu`** (new, `MENU_PORT` **2701**, desktop A shop builder + Pixel 7 touch B
+   customer, `launchBrowser`, registered in `e2e-all.mjs`) passes twice in a row with **five
+   checks**:
+   1. A's 4x4 room (walls and doorway staged through the server path). A places a menu board on an
+      inside wall through the real build UI: a title and 3 lines (one cup, two parcels, one without
+      a price). B sees the chalk board.
+   2. B (touch), standing **outside** the doorway, taps the board: the panel reads, with the footer.
+      Tapping a line is refused with "Step inside the shop to order."
+   3. B walks in and orders a line. B's server `held` is the `order_*` item and B's chip names it.
+      A sees B holding the cup / parcel. A's panel tally shows ×1, and A got the note. No item text
+      appears in A's chat or bubbles.
+   4. A edits the menu (**Edit words**). B's next order from the old panel is refused with "The
+      menu just changed". After reopening, B orders again (after the cooldown) and it succeeds.
+   5. B reports the menu (the server records the decoded menu); zero console errors on both pages.
+6. Screenshots (`docs/screenshots/menu/`):
+   - the board inside a shop and the A-frame, by day and night;
+   - the read panel with order buttons (desktop and phone);
+   - a customer holding an order;
+   - the owner's tally;
+   - the editor.
+7. README:
+   - "Menu boards and orders" under Player building: the content limits, "orders are free; prices
+     are for show", "there is no money in Elsewhere", the in-the-shop rule;
+   - the Testing row;
+   - the limitations line "No currency exists; charging prices would need one (owner decision)".
+
+   ARCHITECTURE: the menu text format, the order flow and the tally keys.
+
+### Regressions QA must watch
+
+`e2e:activities` (café drinks, the drink chip), `e2e:build`, `e2e:build2` (signs, mounts,
+**Edit words**), `e2e:helpers` (a helper's mount), `e2e:combined` (HTML in a sign shown as text),
+`e2e-ui` (reports), `e2e:jump` (catalog and protocol after JP), `e2e:homes` (the room rule read
+from homes).

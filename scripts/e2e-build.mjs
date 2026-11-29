@@ -32,10 +32,9 @@
  * 5's forged messages come from a protocol client holding B's own session
  * token — exactly what a modified client could send.
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
@@ -45,13 +44,14 @@ import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, PIECE_CATEGORIES, PIECE_KINDS, ROOM_NAME, buildableAt, defaultCollisionWorld, pieceColliders } from '@elsewhere/shared';
 import { SITE, hutPlan } from './lib/cottage.mjs';
 import { aimGhost, assert, buildState, choosePiece, hopToward, keyboardRoute, keyboardWalk, openBuild, placeHere, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.BUILD_PORT ?? 2634);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.BUILD_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-build-'));
+const DATA_DIR = process.env.BUILD_DATA_DIR ?? tempDir('elsewhere-build-');
 const SHOTS = shotsDir(process.env.BUILD_SHOTS, null, ROOT);
 
 const log = (...a) => console.log('[build]', ...a);

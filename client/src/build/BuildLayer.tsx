@@ -60,6 +60,7 @@ import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
 import { stairsDrawScale } from './stairsState.js';
+import { ladderDrawScale } from './ladderClimb.js';
 
 const MAT: Record<Bucket, Material> = { solid: pieceMaterial, glass: pieceGlassMaterial, glow: lampGlassMaterial };
 const _m = new Matrix4();
@@ -580,8 +581,11 @@ export function BuildLayer() {
   function rebuild(): void {
     const dirty = pieces.dirtyKinds;
     pieces.dirtyKinds = new Set();
-    // A flight's drawn height follows its landing (stairsDrawScale): redraw the stairs when floors change.
-    if (dirty?.has('floor')) dirty.add('stairs');
+    // A flight's (and a ladder's) drawn height follows its landing (stairsDrawScale, ladderDrawScale): redraw them when floors change.
+    if (dirty?.has('floor')) {
+      dirty.add('stairs');
+      dirty.add('ladder');
+    }
     const plan = planRegroup(groups.current, pieces.index.all(), dirty);
     // Groups of rebuilt kinds that no longer have pieces.
     for (const key of plan.emptied) {
@@ -603,6 +607,7 @@ export function BuildLayer() {
         list.forEach((p, i) => {
           _m.makeRotationY((p.rot % 4) * (Math.PI / 2));
           if (p.kind === 'stairs') _m.scale(_sy.set(1, stairsDrawScale(p.id), 1)); // Cycle 6 QA: meet the landing
+          else if (p.kind === 'ladder') _m.scale(_sy.set(1, ladderDrawScale(p.id), 1)); // Cycle 7 QA: the same for ladders
           _m.setPosition(p.x, p.y, p.z);
           mesh.setMatrixAt(i, _m);
         });
@@ -751,6 +756,9 @@ export function BuildLayer() {
     const was = track.current.active;
     // Brief ST: the room's storey is the local player's level (from that storey's wall base).
     track.current = lp.ready ? trackEnclosure(pieces.index, { x: lp.x, z: lp.z, y: storeyProbeY(pieces.index, lp, lp.level ?? 0) }, track.current) : NO_ENCLOSURE;
+    // Brief LU: a room on a storey below yours is not yours (on an open roof floor above the walls, the
+    // room found is the ground's, and its cutaway would hide the very floor you stand on).
+    if (track.current.enclosure && track.current.enclosure.storey < (lp.level ?? 0)) track.current = NO_ENCLOSURE;
     if (track.current.active !== was) cs.toggles++;
     const enc = track.current.active ? track.current.enclosure : null;
     const plan = enc ? planCutaway(pieces.index, enc, runtime.view.yaw, { x: lp.x, z: lp.z }) : null;

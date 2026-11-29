@@ -49,13 +49,12 @@ import {
   isWalkableUpper,
   cachedLevelWorlds,
   levelMove,
-  PIECES,
   pieceIdOfInteract,
   routeDownExists,
   safeDropFor,
   setStairsEnabled,
   stairsOf,
-  STAIRS_TEXT,
+  ladderInteractable,
   type PieceLike,
   type StairsPlacement,
   type Vec2,
@@ -531,11 +530,15 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       if (seat && dist(seat.position, to) > 0.15 && dist(track.free ?? seat.position, to) > 1.2) {
         const quiet: RoomContext = Object.create(this.ctx, {
           teleport: {
-            value: (who: string, x: number, z: number, reason?: 'teleport' | 'seated') => {
-              if (who !== sid) return this.ctx.teleport(who, x, z, reason);
+            value: (who: string, x: number, z: number, reason?: 'teleport' | 'seated' | 'climb', level = 0) => {
+              if (who !== sid) return this.ctx.teleport(who, x, z, reason, level);
               p.x = x;
               p.z = z;
-              p.y = groundHeight(x, z);
+              // Brief LU: standing up from an upstairs seat keeps its storey (as the room's teleport would).
+              const index = level >= 1 && this.upstairs?.enabled ? this.svc.building?.index : undefined;
+              const lv = index && Number.isInteger(level) && level <= CONFIG.building.maxLevel ? level : 0;
+              p.y = lv && index ? (levelSurfaceAt(index, { x, z }, lv, this.upstairs.stairs) ?? groundHeight(x, z)) : groundHeight(x, z);
+              if (p.level !== lv) p.level = lv;
             },
           },
         });
@@ -596,14 +599,17 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const p = this.state.players.get(sid);
     if (!p) return;
     // Brief ST: a target is on one level (the island's things and ground pieces 0, built seats their
-    // piece's level) and only reachable from it. Seats upstairs come in stage 2b.
+    // piece's level) and only reachable from it. Brief LU: seats upstairs resolve (BUILD_UPSTAIRS on) and
+    // are sat on from their own storey; with the switch off they do not resolve (not_found).
     const built = typeof m.id === 'string' && m.id.startsWith(PIECE_INTERACT_PREFIX) ? this.svc.building?.index.get(pieceIdOfInteract(m.id) ?? '') : undefined;
-    const targetLevel = built?.level ?? 0;
-    if (built && targetLevel > 0 && PIECES[built.kind].seats) {
-      this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'forbidden' });
-      this.ctx.notice(sid, { level: 'info', code: 'sit_upstairs', text: STAIRS_TEXT.sitUpstairs });
-      return;
+    // Brief LD: a ladder belongs to both its levels (its bottom spot on L, its top spot on L + 1); the
+    // building service's ladder branch checks the reach, the destination, the switch and the rate.
+    if (built?.kind === 'ladder') {
+      const it = ladderInteractable(this.svc.building.index, built, p.level ?? 0);
+      if (!it) return this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'too_far' });
+      return this.sendTo(sid, S2C.interactResult, this.svc.building.interact(this.ctx, sid, it));
     }
+    const targetLevel = built?.level ?? 0;
     const target = typeof m.id === 'string' ? getInteractable(m.id) : undefined;
     if (!target) {
       this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'not_found' });
@@ -710,15 +716,19 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         const d = room.clock.setTimeout(fn, ms);
         return { clear: () => d.clear() };
       },
-      teleport: (sid, x, z, reason = 'teleport') => {
+      teleport: (sid, x, z, reason = 'teleport', level = 0) => {
         const p = room.state.players.get(sid);
         if (!p) return;
+        // Brief LD: a teleport may name a storey (a ladder climb); without one, as before, the ground
+        // (Brief SE). Upstairs only with BUILD_UPSTAIRS on and a building service to stand on.
+        const index = level >= 1 ? room.svc?.building?.index : undefined;
+        const lv = Number.isInteger(level) && level >= 1 && level <= CONFIG.building.maxLevel && room.upstairs?.enabled && index ? level : 0;
         p.x = x;
         p.z = z;
-        p.y = groundHeight(x, z);
-        if (p.level) p.level = 0; // Brief SE: every teleport target is on the ground
+        p.y = lv && index ? (levelSurfaceAt(index, { x, z }, lv, room.upstairs.stairs) ?? groundHeight(x, z)) : groundHeight(x, z);
+        if (p.level !== lv) p.level = lv;
         const t = room.moves.get(sid);
-        room.sendTo(sid, S2C.correction, { x, z, y: p.y, seq: t?.seq ?? 0, reason });
+        room.sendTo(sid, S2C.correction, lv ? { x, z, y: p.y, seq: t?.seq ?? 0, reason, level: lv } : { x, z, y: p.y, seq: t?.seq ?? 0, reason });
       },
     };
   }

@@ -41,8 +41,11 @@ export interface RoomContext {
   error(sessionId: string, code: ErrorCode, message: string, inResponseTo?: C2SType): void;
   /** Room-clock timers (cleared automatically when the room disposes). */
   setTimeout(fn: () => void, ms: number): TimerHandle;
-  /** Teleport a player authoritatively (sends a correction to that client). */
-  teleport(sessionId: string, x: number, z: number, reason?: 'teleport' | 'seated'): void;
+  /**
+   * Teleport a player authoritatively (sends a correction to that client). Brief LD: `level` (default 0,
+   * the ground, as every teleport before) puts them on that storey (only with BUILD_UPSTAIRS on).
+   */
+  teleport(sessionId: string, x: number, z: number, reason?: 'teleport' | 'seated' | 'climb', level?: number): void;
   /** Disconnect a session (admin kick / ban). */
   kick(sessionId: string, reason: string): void;
 }

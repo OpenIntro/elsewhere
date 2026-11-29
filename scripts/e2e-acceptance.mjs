@@ -23,15 +23,15 @@
  * Env: ACCEPT_PORT, ACCEPT_DATA_DIR, ACCEPT_SHOTS (screenshot dir, default
  * docs/screenshots/acceptance; "0" disables), ACCEPT_VERBOSE=1 (server output).
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { launchBrowser } from './lib/gfx.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 import { interiorAt } from '@elsewhere/shared';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -39,7 +39,7 @@ const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.ACCEPT_PORT ?? 2620);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.ACCEPT_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-accept-'));
+const DATA_DIR = process.env.ACCEPT_DATA_DIR ?? tempDir('elsewhere-accept-');
 const SHOTS = shotsDir(process.env.ACCEPT_SHOTS, 'docs/screenshots/acceptance', ROOT);
 const PHONE = 'Pixel 7';
 const SERVER_ENV = {

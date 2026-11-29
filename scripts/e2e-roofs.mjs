@@ -36,9 +36,8 @@
  * Env: ROOFS_PORT (default 2674), ROOFS_DATA_DIR, ROOFS_SHOTS (screenshot dir), ROOFS_VERBOSE=1.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, buildState, choosePiece, closeBuild, hopToward, onCanvas, openBuild, press, query, sleep, snap, waitSnap, zoomOut } from './lib/browser.mjs';
@@ -48,12 +47,13 @@ import { ROOF_HOUSES, ROOF_REFUSALS, rectWalls } from './lib/roofPlans.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.ROOFS_PORT ?? 2674);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.ROOFS_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-roofs-'));
+const DATA_DIR = process.env.ROOFS_DATA_DIR ?? tempDir('elsewhere-roofs-');
 const SHOTS = shotsDir(process.env.ROOFS_SHOTS, null, ROOT);
 const VERBOSE = process.env.ROOFS_VERBOSE === '1';
 const SECRET = randomBytes(32).toString('hex');

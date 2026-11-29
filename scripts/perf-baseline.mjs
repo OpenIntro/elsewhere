@@ -43,14 +43,14 @@
  * e2e-results/perf-views.json unless `--out` is given.
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG, INTERACTABLES, PATHS, PIECES, PieceIndex, SPAWN_POINTS, WORLD_BOUNDS, clearableNature, distanceToPolyline, footprintOf, footprintSamples, isOnIsland, validatePlacement } from '@elsewhere/shared';
 import { resultFile } from './lib/report.mjs';
 import { builderClient } from './lib/seed.mjs';
+import { beforeTempDirRemoval, tempDir } from './lib/tempdir.mjs';
 
 async function loadPlaywright() {
   try {
@@ -91,7 +91,7 @@ const VIEWS = arg('views', '')
       .map((n, i, a) => ({ ...ALL_VIEWS.find((v) => v.name === n), name: a.indexOf(n) === i ? n : `${n}#${i}` }))
   : ALL_VIEWS;
 const MEDIUM = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium' }, version: 1 })); } catch {}`;
-const DATA_DIR = mkdtempSync(path.join(tmpdir(), 'elsewhere-perf-'));
+const DATA_DIR = tempDir('elsewhere-perf-');
 const log = (...a) => console.log('[perf]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -126,6 +126,7 @@ function killAll() {
   }
 }
 process.on('exit', killAll);
+beforeTempDirRemoval(killAll); // stop the server before its data dir goes
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(sig === 'SIGINT' ? 130 : 143));
 
 async function waitHttp(url, timeout = 60_000) {

@@ -13,9 +13,17 @@ import { Icon } from '../icons.js';
 import { Sheet, Toggle } from '../primitives.js';
 import { useHomesStore } from '../../build/homes.js';
 import { useBuildStore } from '../../build/store.js';
-import { DISTRICT_LABEL_OFFSET, estimateWidth, fitView, fixedMapRects, isPinOnly, placeLabels, toScreen, type Measure, type Placement } from '../lib/mapLabels.js';
+import { DISTRICT_LABEL_OFFSET, estimateWidth, fitView, fixedMapRects, isPinOnly, pinRect, placeLabels, textRect, toScreen, type Measure, type PlacedLabel, type Placement } from '../lib/mapLabels.js';
+import { useLettersStore } from '../../net/letters.js';
+import { letterMarkers } from '../letterNotice.js';
 
 const UNKNOWN = LOCATIONS.find((l) => l.id === 'the_unknown')!;
+/** The Post House (Brief ML): always labelled; an envelope sits on it while you have unread letters. */
+const POST_HOUSE = BUILDINGS.find((b) => INTERIORS.some((i) => i.purpose === 'post' && i.buildingId === b.id)) ?? null;
+const POST_HOUSE_NAME = 'Post House';
+const POST_SIZE = 3;
+/** A small envelope (screen-aligned, ~3.6 x 2.6 units), drawn above the place it marks. */
+const ENVELOPE = 'M-1.8 -1.3 H1.8 V1.3 H-1.8 Z M-1.8 -1.3 L0 0.2 L1.8 -1.3';
 const pinLabel = (h: { name: string; ownerName: string }) => (h.name ? `${h.name} · ${h.ownerName}` : `${h.ownerName}’s home`);
 const deg = (r: number) => (r * 180) / Math.PI;
 const pts = (list: readonly { x: number; z: number }[]) => list.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
@@ -107,6 +115,11 @@ export function MapPanel({ onClose }: { onClose(): void }) {
   // Homes their owners chose to show (the server already left out anyone you are in a block relation with). Never online status.
   const homes = useHomesStore((s) => s.homes);
   const pins = useMemo(() => Object.values(homes).filter((h) => h.pinned).sort((a, b) => (a.profileId < b.profileId ? -1 : 1)), [homes]);
+  // Your own home is drawn for you even when it is not pinned (pinning is about others seeing it). Never shown to anyone else.
+  const myProfileId = useGameStore((s) => s.profile?.profileId);
+  const myHome = myProfileId ? (homes[myProfileId] ?? null) : null;
+  const waiting = useLettersStore((s) => s.waiting);
+  const markers = useMemo(() => letterMarkers(waiting, POST_HOUSE ? POST_HOUSE.position : null, myHome), [waiting, myHome]);
   const { me, others } = useLivePositions(showOthers);
   const [selected, setSelected] = useState<Location | null>(null);
   /** A tapped home pin (its name goes in the caption; useful when the pin is drawn without a label). */
@@ -138,6 +151,18 @@ export function MapPanel({ onClose }: { onClose(): void }) {
     const measureUnknown = makeMeasure(600, 0.08, true);
     const measurePin = makeMeasure(500, 0.02);
     const fixed = fixedMapRects(LOCATIONS, yaw, view, (id, text, size) => (id === 'the_unknown' ? measureUnknown : measureDistrict)(text, size));
+    // The Post House label is placed first, clear of the district labels (below it if nothing fits), then kept clear by the pins.
+    let post: { label: PlacedLabel; x: number; y: number } | null = null;
+    if (POST_HOUSE) {
+      const c = toScreen(POST_HOUSE.position.x, POST_HOUSE.position.z, yaw);
+      const r = 3.4;
+      const [pl] = placeLabels(fixed, [{ id: 'post_house', x: c.x, y: c.y, full: POST_HOUSE_NAME, short: POST_HOUSE_NAME }], measurePin, { bounds: view, fontSize: POST_SIZE, pinRadius: r });
+      const width = measurePin(POST_HOUSE_NAME, POST_SIZE);
+      const y = c.y + r + 0.6 + (POST_SIZE * 1.2) / 2;
+      const label: PlacedLabel = pl && !isPinOnly(pl) ? pl : { id: 'post_house', text: POST_HOUSE_NAME, x: c.x, y, anchor: 'middle', side: 'below', short: false, nudge: 0, rect: textRect(c.x, y, width, POST_SIZE, 'middle') };
+      post = { label, x: c.x, y: c.y };
+      fixed.push(label.rect, pinRect(c, r));
+    }
     const input = pins.map((h) => {
       const c = toScreen((h.rect.minX + h.rect.maxX) / 2, (h.rect.minZ + h.rect.maxZ) / 2, yaw);
       return { id: h.profileId, x: c.x, y: c.y, full: pinLabel(h), short: h.name || h.ownerName };
@@ -149,7 +174,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
       const pin = at.get(p.id);
       if (pin) byId.set(p.id, { placement: p, x: pin.x, y: pin.y });
     }
-    return byId;
+    return { byId, post };
   }, [pins, yaw, view, fontsReady]);
 
   const rot = deg(yaw);
@@ -215,6 +240,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                 className="map__home"
               />
             ))}
+            {myHome && !myHome.pinned ? <rect x={myHome.rect.minX} y={myHome.rect.minZ} width={myHome.rect.maxX - myHome.rect.minX} height={myHome.rect.maxZ - myHome.rect.minZ} rx={0.5} className="map__home map__home--mine" data-testid="map-own-home" /> : null}
             {/* The Unknown: fog, no detail. */}
             <circle cx={UNKNOWN.center.x} cy={UNKNOWN.center.z} r={UNKNOWN.radius + 9} fill="url(#map-fog)" filter="url(#map-soft)" className="map__fog" />
             <circle cx={UNKNOWN.center.x} cy={UNKNOWN.center.z} r={UNKNOWN.radius - 2} className="map__unknown-ring" />
@@ -248,12 +274,22 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                 </g>
               );
             })}
+            {/* The Post House label: always (Brief ML). */}
+            {POST_HOUSE && pinLabels.post ? (
+              <g transform={`translate(${POST_HOUSE.position.x} ${POST_HOUSE.position.z})`} aria-hidden="true">
+                <g transform={counter}>
+                  <text x={pinLabels.post.label.x - pinLabels.post.x} y={pinLabels.post.label.y - pinLabels.post.y} textAnchor={pinLabels.post.label.anchor} dominantBaseline="central" className="map__label map__label--post" data-testid="map-post-house" data-side={pinLabels.post.label.side}>
+                    {POST_HOUSE_NAME}
+                  </text>
+                </g>
+              </g>
+            ) : null}
             {/* Home pin markers: above the district labels so a pin is never hidden; a paper-coloured halo keeps the text under it readable. */}
             {pins.map((h) => {
               const cx = (h.rect.minX + h.rect.maxX) / 2;
               const cz = (h.rect.minZ + h.rect.maxZ) / 2;
               const label = pinLabel(h);
-              const p = pinLabels.get(h.profileId);
+              const p = pinLabels.byId.get(h.profileId);
               const placed = p && !isPinOnly(p.placement) ? p.placement : null;
               return (
                 <g
@@ -277,7 +313,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
             })}
             {/* Home pin labels, placed in screen space so they never cover a district label or each other. */}
             {pins.map((h) => {
-              const p = pinLabels.get(h.profileId);
+              const p = pinLabels.byId.get(h.profileId);
               if (!p || isPinOnly(p.placement)) return null;
               const l = p.placement;
               const cx = (h.rect.minX + h.rect.maxX) / 2;
@@ -292,6 +328,16 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                 </g>
               );
             })}
+            {/* Envelope markers: only on your own map, only while letters wait; on top of everything. */}
+            {markers.map((m) => (
+              <g key={m.id} transform={`translate(${m.x} ${m.z})`} className="map__letter" data-testid={`map-letter-${m.id}`}>
+                <g transform={`${counter} translate(0 -3.2)`}>
+                  <path d={ENVELOPE} className="map__letter-halo" />
+                  <path d={ENVELOPE} className="map__letter-icon" />
+                </g>
+                <title>{m.id === 'post_house' ? 'A letter is waiting for you at the Post House' : 'A letter is waiting for you: read it at your letterbox'}</title>
+              </g>
+            ))}
           </g>
           {/* Compass (screen space, top-right of the drawing). */}
           <g transform={`translate(${view.x + view.w - 10} ${view.y + 10})`} className="map__compass" aria-hidden="true">

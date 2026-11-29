@@ -386,3 +386,83 @@ export function cachedLevelWorlds<P extends PieceLike>(index: PieceIndex<P>, sta
 export function invalidateLevelWorlds(index: object): void {
   levelCache.delete(index);
 }
+
+// ---------------------------------------------------------------------------
+// Brief LD (cycle 07): the loft ladder, as data
+// ---------------------------------------------------------------------------
+
+/** A loft ladder's footprint: 1 m wide (local X) and 0.4 m deep (local Z); its back (local -Z) is against a wall. */
+export const LADDER_WIDTH = 1;
+export const LADDER_DEPTH = 0.4;
+/** How far a ladder's spots lie into their clear metre (in front of the ladder, onto the landing). */
+export const LADDER_SPOT_IN = 0.6;
+/** The line a climber's body follows up and down the rungs (ladder-local z, just in front of them). */
+export const LADDER_CLIMB_LINE = LADDER_DEPTH / 2 + 0.25;
+/** How long a climb takes (the server moves you at once; both clients draw this tween). */
+export const LADDER_CLIMB_MS = 600;
+
+/**
+ * A loft ladder, as data. It stands on `level` against a wall (its back, local -Z) under a gap in the
+ * floor of `level + 1`; you stand in front of it (local +Z) to climb. `landing` is the ladder-local z
+ * where the landing (the first floor of `level + 1` in front of the gap) begins, or null when there is
+ * none (a ladder whose landing went: it leads nowhere).
+ */
+export interface LadderPlacement {
+  id: string;
+  x: number;
+  z: number;
+  /** Quarter turns, as pieces (yawOfRot). */
+  rot: number;
+  /** The level its foot stands on (its top reaches `level + 1`). */
+  level: number;
+  /** Height of its foot. */
+  y: number;
+  landing: number | null;
+}
+
+/** World point of a ladder-local point. */
+export function ladderPoint(l: Pick<LadderPlacement, 'x' | 'z' | 'rot'>, lx: number, lz: number): Vec2 {
+  const o = rotateOffset({ x: lx, z: lz }, yawOfRot(l.rot));
+  return { x: l.x + o.x, z: l.z + o.z };
+}
+
+/**
+ * Brief LD: a ladder's two spots — `bottom` on its level (the middle of the clear metre in front of it)
+ * and `top` on `level + 1` (the middle of the landing's first metre; null without a landing).
+ */
+export function ladderSpots(l: LadderPlacement): { bottom: Vec2; top: Vec2 | null } {
+  return { bottom: ladderPoint(l, 0, LADDER_DEPTH / 2 + LADDER_SPOT_IN), top: l.landing === null ? null : ladderPoint(l, 0, l.landing + LADDER_SPOT_IN) };
+}
+
+/**
+ * Brief LD: where a climber is drawn `u` (0..1) of the way through a climb (both clients). Up: from the
+ * bottom spot to the rungs at the foot's height, straight up them to the top's height, then over onto
+ * the landing; down: the same path backwards. Vertical first, then horizontal: the body never passes
+ * through a floor slab (the rungs stand under the gap, the landing is walked onto at its own height).
+ */
+export function ladderClimbPose(l: LadderPlacement, up: boolean, y0: number, y1: number, u: number): { x: number; y: number; z: number } {
+  const s = ladderSpots(l);
+  const top = s.top ?? ladderPoint(l, 0, LADDER_CLIMB_LINE);
+  const foot = ladderPoint(l, 0, LADDER_CLIMB_LINE);
+  const pts = [
+    { x: s.bottom.x, y: y0, z: s.bottom.z },
+    { x: foot.x, y: y0, z: foot.z },
+    { x: foot.x, y: y1, z: foot.z },
+    { x: top.x, y: y1, z: top.z },
+  ];
+  if (!up) pts.reverse();
+  const lens = [1, 2, 3].map((i) => Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y, pts[i]!.z - pts[i - 1]!.z));
+  const total = lens[0]! + lens[1]! + lens[2]!;
+  let d = Math.min(1, Math.max(0, u)) * total;
+  for (let i = 0; i < 3; i++) {
+    const len = lens[i]!;
+    if (d <= len || i === 2) {
+      const k = len > 0 ? Math.min(1, d / len) : 1;
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k };
+    }
+    d -= len;
+  }
+  return pts[3]!;
+}

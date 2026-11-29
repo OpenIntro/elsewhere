@@ -118,7 +118,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_RATE_CAPACITY` / `BUILD_RATE_PER_SECOND` | `8` / `2` | Per-profile token bucket for place, remove, clear and edit (survives reconnects). |
 | `BUILD_CLEAR_DAILY` | `20` | Clears one profile may make per real day: a bush or small rock uses 1, a tree 3. |
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
-| `BUILD_UPSTAIRS` | on | Stairs you can build and climb. `0`/`false` switches them off: placing stairs is refused ("Stairs are switched off"), existing stairs stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
+| `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -215,6 +215,8 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:roomdrag` | room drag and "Floor this room": own production server (port `ROOMDRAG_PORT`, default 2693, fresh temp data dir, default settings), desktop A (mouse) + Pixel 7 touch B; 3 named checks — A in Room mode drags one 4 x 4 room on flat ground and the server (a fresh protocol client's snapshot) holds 7 walls + 1 doorway, seen by B; B drags a 4 x 4 room on a 0.56 m slope by touch and taps Place (every piece on one level, the floors placed) and A walks in up the door steps onto the boards (server position); A in an older floorless propped hut taps **Floor this room** and the floors appear on both at the hut's level with A standing on the boards, zero console errors. Logic: `client/test/roomDrag.test.ts`. `ROOMDRAG_SHOTS=<dir>`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:glaze` | the Workshop's glaze colours: own production server (port `GLAZE_PORT`, default 2696, fresh temp data dir; `WORKSHOP_STAGE_CONTRIBUTIONS=2,2,2`, `WORKSHOP_STAGE_DISTINCT=2,2,2`, `WORKSHOP_DAILY_CONTRIBUTIONS=1000`, `WORKSHOP_MIN_PROFILE_AGE_MINUTES=0`); B's 4x4 walls are staged with B's own token on a staging server (`BUILD_RANGE=400`, where a forged locked wall is refused), then the real server runs 3 named checks — desktop A (anvil) and Pixel 7 touch B (kiln) play all seven projects through (the four swatches greyed with "stage 1 of 3" before, unlocked on both palettes after), B puts a sea-green house roof on its walls by tap + Place and A has it sea-green, still unlocked (and still sea-green) after a server restart, zero console errors. Logic: `shared/test/glaze.test.ts`, `server/test/glaze.test.ts`. `GLAZE_SHOTS=<dir>` also stages two more houses (sage + honey, oxblood + sea-green) and shoots each by day and after dusk; `GLAZE_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:stairs` | stairs you can build and climb: own production server (port `STAIRS_PORT`, default 2697, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 6 x 8 m two-storey house is staged with A's own token; 5 named checks — A places the Stairs through the build UI and B sees the flight, A walks up with the keyboard (server level 1, server y the floor top; B draws A there within 0.1 m with a name tag) and walks down by tapping a ground spot outside (the route goes down the flight), B walks up with the joystick (A's cutaway outside untouched; B's hides the roof and keeps the upper floor), A removes the stairs with B upstairs (B on the ground at the stairs' foot, on a walkable spot, with "You were helped down — the stairs changed", walks away; A's removal succeeds), a restart with A upstairs resumes A on level 1 at the same spot, zero console errors. Logic: `shared/test/stairsRule.test.ts`, `shared/test/stairsRoute.test.ts`, `server/test/stairs.test.ts`, `client/test/stairsClient.test.ts`. With `BUILD_UPSTAIRS=0` in the environment it runs one check instead: stairs in the staged house are refused with "Stairs are switched off", the clients know the switch (`welcome.upstairs`), everyone stays on the ground. Screenshots with `STAIRS_SHOTS=docs/screenshots/stairs`; `CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:ladder` | the Loft ladder: own production server (port `LADDER_PORT`, default 2699, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 4 x 4 m room (upper floor with one tile left out, a house roof) is staged with A's own token; 4 named checks — A places the Loft ladder through the build UI and B sees it, B taps the ladder and climbs (server level 1 at the top spot; A draws B at the upper floor's height within 0.1 m and never below the lower floor during the climb), B climbs down by tapping it (level 0 at its foot), B climbs up again and A removes the ladder (B helped down to its foot with the notice, on a walkable spot; zero console errors). Logic: `shared/test/ladderRule.test.ts`, `shared/test/ladderLinks.test.ts`, `server/test/ladder.test.ts`, `client/test/ladderClient.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the ladder is refused with "Ladders are switched off" and everyone stays on the ground. Screenshots with `LADDER_SHOTS=docs/screenshots/ladder` |
+| `npm run build && npm run e2e:upstairs` | living upstairs: own production server (port `UPSTAIRS_PORT`, default 2698, fresh temp data dir, `BUILD_RANGE=400`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; a three-storey 6 x 8 m house (flights 0 → 1 and 1 → 2, an open roof floor, a chair on storey 1) is staged with A's own token; 5 named checks — A walks up both flights with the keyboard (server level 2; B draws A at storey 2's height; A's cutaway keeps the floor A stands on), A taps a ground spot from storey 2 and arrives via both flights (server level 0, within 0.6 m), B taps a storey-1 spot from the ground and arrives (server level 1), A sits on the storey-1 chair (B draws A seated within 0.1 m) and stands up on storey 1, zero console errors. Logic: `shared/test/upstairsSeats.test.ts`, `server/test/upstairsSeats.test.ts`, `client/test/levelRoutes.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the flights are refused and everyone stays on the ground. Screenshots with `UPSTAIRS_SHOTS=docs/screenshots/stairs` |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers2` | helpers stage 2, furnishing a propped house: own production server (port `HELPERS2_PORT`, default 2695); A's 4 x 4 hut on the slope (walls on a stone foundation, four floor tiles, house roof) is staged with A's own token on a staging server and made home, and B is invited and accepts there; then the real server runs 4 named checks — B (Pixel 7, touch) places a bed and a rug on A's floor and A's card says "Added by B for you", A removes the floor tile under the bed (the bed goes on both clients, B gets "… took down a floor that held one of your pieces …"), A uninvites B and removes B's rug (gone on both), zero console errors. Logic: `shared/test/helpers2.test.ts` (incl. the 500-sequence property test and the `directDependents` fixture), `server/test/helpers2.test.ts`. `HELPERS2_CLIENT_DIST` serves another client build |
@@ -231,7 +233,12 @@ Every production-server suite starts its server through `scripts/lib/server.mjs`
 dir, random `SESSION_SECRET`, waits for `/api/health`, stops it on exit or Ctrl-C). If a suite was
 killed uncleanly and left its server running, the next start on that port stops that stale server
 (it is recorded in `<tmp>/elsewhere-e2e-servers/<port>.json`) and says so; anything else holding the
-port fails at once with a message naming it. With `E2E_RESULT=<file>` any suite also writes
+port fails at once with a message naming it. A temp data dir a script makes for itself (every
+suite's fresh data dir, `perf:baseline`'s, combined's legacy copy, the fixture re-record's reports;
+`scripts/lib/tempdir.mjs`) is removed when the script ends, whether it passed, failed or was stopped
+with Ctrl-C; a dir you pass in (`DATA_DIR`, a suite's `*_DATA_DIR`) is never removed, and
+`E2E_KEEP_DATA=1` keeps the made ones too (each is printed) for looking into a failed run. Only a
+SIGKILL leaves one behind. With `E2E_RESULT=<file>` any suite also writes
 `{ suite, ok, ms, checks: [{ name, ok, ms, detail }], consoleErrors }` (its console output is unchanged).
 Every `*_SHOTS` variable takes a directory, or `0` / `false` / `off` for no screenshots (an empty
 value means the suite's default: none, or `docs/screenshots/<suite>/` for acceptance, combined,
@@ -253,6 +260,7 @@ phone and camera).
 | `e2e:helpers2` | `HELPERS2_PORT` | 2695 |
 | `e2e:glaze` | `GLAZE_PORT` | 2696 |
 | `e2e:stairs` | `STAIRS_PORT` | 2697 |
+| `e2e:ladder` | `LADDER_PORT` | 2699 |
 | `e2e:roomdrag` | `ROOMDRAG_PORT` | 2693 |
 | `e2e:meadow2` | `MEADOW2_PORT` | 2694 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
@@ -422,7 +430,8 @@ the stairs on and three with them off; `e2e:combined` with a data dir written by
 | Activity sheets on a phone | the piano, keepers, the poll, the curiosity table and the boards open as a short "peek" sheet and the camera frames you and the thing you use above it; drag the handle (or tap it) for the full sheet and back, drag it down from the peek or tap ✕ to close; starting to type (notice, guest book) opens the full sheet |
 | Remove tool | click / tap one of your pieces, or one a helper added for you → Remove (a piece holding up more of yours goes last; other people's pieces resting on it go with it, and they get a notice), signs → Edit words; someone else's piece → Report; a bush / small rock → Clear |
 | Clear tool | click / tap a bush or small rock → Clear bush / Clear rock |
-| Stairs | walk onto the bottom step (keys or joystick) to go up a storey; walk back onto the flight from its landing to go down. Click / tap a spot on the floor you are on to walk there; a spot one storey above or below walks you there via the stairs |
+| Stairs | walk onto the bottom step (keys or joystick) to go up a storey; walk back onto the flight from its landing to go down. Click / tap a spot on the floor you are on to walk there; a spot on another storey walks you there via the stairs and ladders on the way (at most three) |
+| Loft ladder | walk up to a built ladder and press E (or the action button), or click / tap it: "Climb up" takes you through the gap to the floor above in about 0.6 s; at the top, E or a tap on the ladder ("Climb down") takes you back down |
 | Built seats | walk up to a built chair / bench / sofa / bed and press E (or the action button), or click it |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
@@ -744,9 +753,43 @@ a removed profile) everyone upstairs who no longer stands on a floor, or can no 
 flight down, is helped down — to the foot of the nearest flight in that house, else just outside its
 doorway, else the Town Square — with "You were helped down — the stairs changed". Removing stairs or
 a floor is never refused because someone stands on it. A saved upstairs position resumes upstairs
-only while that floor and a flight down still exist; Unstuck always works. Not yet (stage 2b): routes
-across more than one flight, sitting upstairs ("Sitting upstairs comes later"), helpers' stairs, and
-the buildable overlay, map and pointing polish per storey. `BUILD_UPSTAIRS=0` switches stairs off.
+only while that floor and a flight down still exist; Unstuck always works. `BUILD_UPSTAIRS=0` switches
+stairs off.
+
+**Living upstairs.** Chairs, stools, benches, sofas, armchairs and beds work on any storey: sit from
+the storey they stand on (the server checks it), and others see you seated at the right height. You
+stand up onto the same floor, at a spot the rules pick on that storey (in front, beside or behind
+the seat; never over a stairwell, a ladder's gap or past a floor's edge); a seat with no such spot is
+not sat on ("No room to stand up here"). The ground's rule for occupied seats holds upstairs too: you
+cannot take away a chair someone sits on, they can always stand, and a moderator's removal or a
+cascade stands them up (helped down if their floor went). Unstuck while seated frees the seat and
+takes you to the Town Square. Tap a spot up to three storeys away (or on your own storey): you walk
+there up or down any flights and ladders on the way — at most three of them per route; a ladder on
+the way is climbed with the ordinary climb (the server's), and if the climb does not come within 3 s
+the walk ends with "Couldn’t get there". Not yet: helpers' stairs, and the buildable overlay, map and
+pointing per storey (tap an upstairs seat from its own storey, or use E / the action button).
+
+### Loft ladder
+
+A flight of stairs needs 5 m of run; the one-drag 4 x 4 m room has no room for one. The **Loft
+ladder** (Build tab) does: a 1 m wide wooden ladder leaning against a wall of your house, under a
+gap left in your upper floor (leave one 2 m tile out). Walk up to it and press E or tap it — "Climb
+up" — and you climb through the gap onto the floor above in about 0.6 s; at the top, "Climb down"
+takes you back. Others see you climb up the rungs and arrive at the right height, never through the
+floor. The rules (shared `ladderRule`, so the ghost and the server agree): your own wall behind it
+("A ladder stands against one of your walls"), your own floor under it and to step onto ("A ladder
+needs your floor above to step onto", "You can only build on top of your own pieces"); nothing of the
+storey above over it or a hand's breadth around it ("Leave a gap in your floor above the ladder");
+the first metre of the landing clear ("Keep the top of the ladder clear"); never in a doorway or the
+metre inside it ("A ladder can’t block a doorway"); the metre in front of it walkable ("Keep the
+metre in front of the ladder clear"); helpers may not place one ("Ladders are the owner’s to build");
+caps, the rate limit and bans as for any piece. Once it stands, nothing may be built over its gap or
+on its landing's first metre ("Keep the gap over the ladder open"). The server climbs you: only from
+your level within reach of its spot, only to a spot you can stand on with nobody on it, one climb at
+a time. A ladder is a way down like a flight: removing a ladder, its landing or the floor under
+someone is never refused; whoever upstairs is left without a way down is helped down (to a ladder's
+foot or a flight's, even the one just removed). `BUILD_UPSTAIRS=0`: placing and climbing are refused
+("Ladders are switched off"); existing ladders stay drawn.
 
 ## Cove Meadow (new land)
 
@@ -782,6 +825,9 @@ trees, lamps or other nature of its own.
 - **Tests:** `shared/test/meadow.test.ts`; browser suite `npm run e2e:meadow` (port `MEADOW_PORT`
   2691: walk there by click-to-move, build a roofed hut by touch, restart, late joiner, the map).
   Screenshots: `docs/screenshots/meadow/`.
+- **The entrance is solid (cycle 07):** the two gateposts and five lantern posts along the Meadow
+  Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
+  unchanged, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
 ## Rendering cost (measured)
 
@@ -1019,7 +1065,14 @@ would reveal people you cannot see).
   'card'}`). **Reply** on a letter (pigeonhole or home letterbox) uses the reply route only, from the
   pigeonholes, the desk or your own letterbox (`via: 'reply'`). Your home's letterbox lists your
   letters through the same `letterList` path as the pigeonholes (marks them read everywhere).
-- Not yet: an arrival toast.
+- **You have a letter** (cycle 07): when a letter arrives you get a note, a badge on Home and a mark
+  on the map; only you see them. All of it comes from your own `lettersWaiting` on your own client
+  (`client/src/ui/letterNotice.ts`; no server change): a note "You have a letter waiting at the Post
+  House" ("…or your letterbox" with a home) with **Show me** (opens the map) once per increase and
+  never while **Receive letters** is off (it waits while a helpers invite shows); the unread count on
+  the **Home** button; the Post House always labelled on the map, with an envelope on it and on your
+  own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
+  always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
 
 ## Moderation and admin
 
@@ -1098,7 +1151,7 @@ These were not checked, or were checked only in a limited way:
   stone foundations and stage 1 refuses helper ground pieces there (helpers stage 2); L roofs have straight
   slopes and the outer valley reads oddly on unequal wings; Cove Meadow is bare (stage 2); the meadow coast
   shows a faint straight foam line at the north join and a darker shallow patch at the south tip (cosmetic,
-  in the backlog); roof-aim responsiveness in a dense compound of L houses was not measured; signing a home
+  fixed in cycle 07, render-only: `docs/screenshots/meadow/coast-*`); roof-aim responsiveness in a dense compound of L houses was not measured; signing a home
   guest book through a wall is refused by the server (tests) but the refusal was never shown in a browser; a
   cycle 05 pre-change data dir (9b9fe42: pieces on flat and sloped ground, cleared trees, a pinned home,
   letters) loads unchanged on the cycle 05 server and migrates to 1-7 (checked once by script, and by

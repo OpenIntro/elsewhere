@@ -17,6 +17,8 @@ import { CONFIG, FURNITURE, PieceIndex, doorSpots, enclosureAt, homeDoorInteract
 import { NavGrid, findPath } from '../src/player/pathfinding.js';
 import { approachPoint } from '../src/player/navigation.js';
 import { BASE_YAW, ELEVATION } from '../src/player/camera.js';
+import { ladderPiece, loftRoom } from '../../shared/test/ladderFixture.js';
+import { BASE, H as STOREY, SITE, indexOf, stairsHouse } from '../../shared/test/stairsFixture.js';
 import { builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
 
 const YAWS = [0, 1, 2, 3].map((k) => BASE_YAW + (k * Math.PI) / 2);
@@ -246,5 +248,41 @@ describe('a built room (the 4 x 4 hut: doorway south, window wall, a bed and a t
       expect(ground.z).toBeGreaterThan(4.2);
       expect(run(ground, yaw).r, `yaw ${yaw.toFixed(2)}`).toBeNull();
     }
+  });
+});
+
+describe('another storey (a two-storey house with a stairwell; the Loft ladder)', () => {
+  it('upstairs: a tap down the stairwell to the floor below is left to the storey route', () => {
+    const index = indexOf(stairsHouse());
+    const me = { x: SITE.x + 2, z: SITE.z + 2 };
+    const e = enclosureAt(index, { ...me, y: BASE + STOREY + 0.05 })!;
+    expect(e.storey).toBe(1);
+    // The stairwell: west two columns, middle two rows (x -22..-18, z -1..3).
+    const inWell = (p: Vec2) => p.x > SITE.x - 4 && p.x < SITE.x && p.z > SITE.z - 2 && p.z < SITE.z + 2;
+    const walkable = (p: Vec2) => p.x > SITE.x - 3.5 && p.x < SITE.x + 3.5 && p.z > SITE.z - 3.5 && p.z < SITE.z + 3.5 && !inWell(p);
+    let swallowed = 0;
+    for (const yaw of YAWS) {
+      // A ray that crosses this storey's floor plane inside the well, on down to the floor below.
+      const c = { x: SITE.x - 2, y: BASE + STOREY, z: SITE.z };
+      const { o, d } = rayThrough(c, yaw);
+      const t = (o.y - BASE) / -d.y;
+      const room = builtRoom(index, e, BASE + STOREY, yaw, me);
+      expect(resolveIndoorClick(o, d, t, room, [], walkable, true), `yaw ${yaw.toFixed(2)}`).toBeNull();
+      if (resolveIndoorClick(o, d, t, room, [], walkable, false)) swallowed++;
+    }
+    // Unflagged, such rays would have become a walk on this storey (what the flag prevents).
+    expect(swallowed).toBeGreaterThan(0);
+  });
+
+  it('downstairs: the ladder is never a wall or a thing here (its own pick and climb)', () => {
+    const ladder = ladderPiece(0);
+    const index = new PieceIndex();
+    for (const p of [...loftRoom(), ladder]) index.add(p);
+    const me = { x: -17, z: 2 };
+    const e = enclosureAt(index, { ...me, y: ladder.y + 0.05 })!;
+    expect(e).not.toBeNull();
+    const room = builtRoom(index, e, ladder.y, BASE_YAW, me);
+    for (const h of [0.4, 1.2, 2.0]) expect(room.solidAt({ x: ladder.x, z: ladder.z }, ladder.y + h)).toBeNull();
+    expect(clickableIndoors({ id: 'bp:x', kind: 'ladder' } as unknown as Interactable)).toBe(false);
   });
 });

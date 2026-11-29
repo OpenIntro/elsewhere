@@ -27,13 +27,12 @@
  *    to pieces; heap
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, type Room } from '@colyseus/sdk';
 import { C2S, CONFIG, PIECES, PieceIndex, ROOM_NAME, S2C, WORLD_BOUNDS, clearableNature, isWalkable, resolveMovement, validatePlacement, type PieceKind, type PieceLike } from '@elsewhere/shared';
+import { tempDir } from './lib/tempdir.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name: string, def: string) => {
@@ -47,7 +46,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.SCALE_PORT ?? 2634);
 const BASE = `http://localhost:${PORT}`;
 const ADMIN = 'scale-admin-token-0123456789';
-const DATA_DIR = mkdtempSync(path.join(tmpdir(), 'elsewhere-scale-'));
+const DATA_DIR = tempDir('elsewhere-scale-');
 const log = (...a: unknown[]) => console.log('[scale]', ...a);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

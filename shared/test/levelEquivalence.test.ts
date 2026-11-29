@@ -10,6 +10,12 @@
  *
  * After the change the same moves are replayed three ways: as before (no level argument), with an
  * explicit `level: 0`, and through a collision world that carries an upper-level provider.
+ *
+ * Re-recording (cycle 07, Brief MF; ARCHITECTURE.md "Movement fixtures"): only for a change to the
+ * static colliders, and only through `node scripts/rerecord-movement-fixtures.mjs --dry` (prints every
+ * direct change, each within 1.5 m of a new collider, and its knock-ons), then without `--dry`. The re-recorded
+ * fixture keeps `previousSha256`, `previousRowsSha256`, `recordedAt`, `reason` and `changedRows`; the
+ * "diff rule" test below enforces that only those rows differ from the previous recording.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -22,16 +28,21 @@ import {
   levelWorlds,
   type StairsPlacement,
   SPAWN_POINTS,
+  COLLIDERS,
   createCollisionWorld,
+  defaultCollisionWorld,
   groundHeight,
   isWalkable,
+  meadowDecorColliders,
   pieceColliders,
   resolveMovement,
+  type Collider,
   type CollisionWorld,
   type PieceKind,
   type PieceLike,
   type Vec2,
 } from '@elsewhere/shared';
+import { asJson, changedRowsOf, changeRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from './fixtureDiff.js';
 
 const FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'moves-level0.json');
 const R = CONFIG.movement.playerRadius;
@@ -148,17 +159,30 @@ export type Row = [fx: number, fz: number, tx: number, tz: number, radius: numbe
 
 type Mode = 'plain' | 'level0' | 'provider';
 
-function run(seed: number, count: number, mode: Mode): Row[] {
+/**
+ * `without`: static collider ids switched off for this run (in the fixture world and the process-wide
+ * one), so the re-record can replay the island as the previous recording saw it (Brief MF).
+ */
+function run(seed: number, count: number, mode: Mode, without: readonly string[] = []): Row[] {
   const fw = fixtureWorld();
+  const dw = defaultCollisionWorld();
+  for (const id of without) {
+    fw.disabled.add(id);
+    dw.disabled.add(id);
+  }
   const rows: Row[] = [];
-  // `mode` selects how the SAME moves are called; the base commit only knows 'plain'.
-  const call = mode === 'plain' ? plainCalls() : extendedCalls(mode, fw);
-  walk(seed, count, (m) => {
-    const w = m.fixture ? fw : undefined;
-    const out = call.resolve(m.from, m.to, m.radius, w);
-    rows.push([m.from.x, m.from.z, m.to.x, m.to.z, m.radius, m.fixture ? 1 : 0, out.x, out.z, call.walkable(out, m.radius, w) ? 1 : 0, m.probe.x, m.probe.z, call.walkable(m.probe, m.radius, w) ? 1 : 0]);
-    return out;
-  });
+  try {
+    // `mode` selects how the SAME moves are called; the base commit only knows 'plain'.
+    const call = mode === 'plain' ? plainCalls() : extendedCalls(mode, fw);
+    walk(seed, count, (m) => {
+      const w = m.fixture ? fw : undefined;
+      const out = call.resolve(m.from, m.to, m.radius, w);
+      rows.push([m.from.x, m.from.z, m.to.x, m.to.z, m.radius, m.fixture ? 1 : 0, out.x, out.z, call.walkable(out, m.radius, w) ? 1 : 0, m.probe.x, m.probe.z, call.walkable(m.probe, m.radius, w) ? 1 : 0]);
+      return out;
+    });
+  } finally {
+    for (const id of without) dw.disabled.delete(id);
+  }
   return rows;
 }
 
@@ -190,6 +214,31 @@ function extendedCalls(mode: Mode, fw: CollisionWorld): Calls {
 
 const sha = (rows: readonly Row[]) => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 
+/** The fixture file: the recording, plus (after a re-record, Brief MF) the previous hashes and the changed rows. */
+interface Fixture {
+  baseCommit: string;
+  count: number;
+  rows: unknown[];
+  hashCount: number;
+  sha256: string;
+  /** COLLIDERS.length when (re-)recorded; absent: 424, the cycle 05 island the base commit had. */
+  colliderCount?: number;
+  previousSha256?: string;
+  previousRowsSha256?: string;
+  recordedAt?: string;
+  reason?: string;
+  changedRows?: ChangedRow[];
+}
+const loadFixture = () => JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) as Fixture;
+
+/** A row's move: from, target, end; its probe point when the probe's answer changed. */
+function geometry(row: unknown, _i: number, _which: 'old' | 'new', probeChanged: boolean): MoveGeometry {
+  const r = row as (number | null)[];
+  const pt = (x: number | null | undefined, z: number | null | undefined) => (x == null || z == null ? null : { x, z });
+  return { from: pt(r[0], r[1])!, to: pt(r[2], r[3]), end: pt(r[6], r[7])!, probe: probeChanged ? pt(r[9], r[10]) : null };
+}
+const probeChanged = (a: unknown, b: unknown) => (a as unknown[])[11] !== (b as unknown[])[11];
+
 describe('level-0 movement equivalence (fixture recorded on the base commit)', { timeout: 120_000 }, () => {
   const recorded = () => {
     const rows = run(0x5e5e, 2000, 'plain');
@@ -201,7 +250,7 @@ describe('level-0 movement equivalence (fixture recorded on the base commit)', {
     fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });
     fs.writeFileSync(FIXTURE, JSON.stringify({ baseCommit: 'c7fe967', ...r }) + '\n');
   }
-  const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) as { baseCommit: string; count: number; rows: unknown[]; hashCount: number; sha256: string };
+  const fixture = loadFixture();
 
   it('the fixture covers the town, interiors, built pieces and the meadow, blocked and open moves', () => {
     expect(fixture.baseCommit).toBe('c7fe967');
@@ -225,4 +274,69 @@ describe('level-0 movement equivalence (fixture recorded on the base commit)', {
       expect(sha(run(0xc6c6, 20_000, mode))).toBe(fixture.sha256);
     });
   }
+
+  // Brief MF (cycle 07): the diff rule (shared/test/fixtureDiff.ts). Replaying with the meadow posts
+  // switched off reproduces the previous recording; the stored changedRows are exactly the diff between
+  // that replay and today's; rebuilding the previous recording from today's moves and changedRows gives
+  // the previous hashes; every direct change is within 1.5 m of a MEADOW_DECOR collider and every
+  // knock-on directly follows another changed row (ruling 2).
+  it('diff rule: only moves at a meadow post (and their contiguous knock-ons) differ from the previous recording', () => {
+    const changed = fixture.changedRows ?? [];
+    const d = diffAgainst(COLLIDERS.slice(424));
+    expect(sha(d.prevBig)).toBe(fixture.previousSha256 ?? fixture.sha256);
+    expect(sha256(d.prevRows)).toBe(fixture.previousRowsSha256 ?? sha256(fixture.rows));
+    expect(asJson(d.changedRows)).toEqual(changed);
+    expect(sha256(patchToPrevious(d.rows, changed, 'rows'))).toBe(fixture.previousRowsSha256 ?? sha256(fixture.rows));
+    expect(sha(patchToPrevious(d.big, changed, 'hash') as Row[])).toBe(fixture.previousSha256 ?? fixture.sha256);
+    const posts = meadowDecorColliders();
+    expect(ruleViolations(changed, posts)).toEqual([]);
+    for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
+    console.log(`[levelEquivalence] direct changes vs the previous recording: ${changed.filter((c) => c.direct).map((c) => `${c.set}#${c.index} ${c.distance.toFixed(2)} m from ${c.collider}`).join('; ') || 'none'}; change runs: ${changeRuns(changed).map((r) => `${r.set}#${r.start}-${r.end}`).join(', ') || 'none'}`);
+  });
+});
+
+
+/** Replays the fixture's moves with `added` switched off (the previous island) and on the current tree, and diffs them. */
+function diffAgainst(added: readonly Collider[]) {
+  const without = added.map((c) => c.id);
+  const prevRows = run(0x5e5e, 2000, 'plain', without);
+  const prevBig = run(0xc6c6, 20_000, 'plain', without);
+  const rows = run(0x5e5e, 2000, 'plain');
+  const big = run(0xc6c6, 20_000, 'plain');
+  // A row's starting state is its inputs (from, to, radius, world): the walk carries only the position.
+  const startChanged = (a: Row[], b: Row[]) => (i: number) => JSON.stringify(a[i]!.slice(0, 6)) !== JSON.stringify(b[i]!.slice(0, 6));
+  const changedRows = [
+    ...changedRowsOf('rows', prevRows, rows, geometry, probeChanged, added, startChanged(prevRows, rows)),
+    ...changedRowsOf('hash', prevBig, big, geometry, probeChanged, added, startChanged(prevBig, big)),
+  ];
+  return { prevRows, prevBig, rows, big, changedRows };
+}
+
+// Brief MF: the re-record hook (scripts/rerecord-movement-fixtures.mjs runs only this, with -t re-record).
+describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-movement-fixtures.mjs)', { timeout: 300_000 }, () => {
+  it('re-record: replays the previous colliders and the current tree, and reports the changed rows', () => {
+    const fixture = loadFixture();
+    const added = COLLIDERS.slice(fixture.colliderCount ?? 424);
+    const { prevRows, prevBig, rows, big, changedRows } = diffAgainst(added);
+    const reproduced = sha(prevBig) === fixture.sha256 && sha256(prevRows) === sha256(fixture.rows);
+    const violations = ruleViolations(changedRows, added);
+    const report = { fixture: 'shared/test/fixtures/moves-level0.json', reproduced, newColliders: added.map((c) => c.id), previousSha256: fixture.sha256, sha256: sha(big), changedRows, runs: changeRuns(changedRows), violations };
+    fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'moves-level0.json'), JSON.stringify(report, null, 1));
+    if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
+      const next: Fixture = {
+        baseCommit: fixture.baseCommit,
+        count: rows.length,
+        rows: asJson(rows),
+        hashCount: big.length,
+        sha256: sha(big),
+        colliderCount: COLLIDERS.length,
+        previousSha256: fixture.sha256,
+        previousRowsSha256: sha256(fixture.rows),
+        recordedAt: process.env.MOVES_FIXTURE_COMMIT ?? 'unknown',
+        reason: process.env.MOVES_FIXTURE_REASON ?? '',
+        changedRows,
+      };
+      fs.writeFileSync(FIXTURE, JSON.stringify(next) + '\n');
+    }
+  });
 });

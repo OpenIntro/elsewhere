@@ -65,6 +65,8 @@ export const PIECE_KINDS = [
   'record_player',
   // Brief ST (cycle 06): a flight of stairs climbing one storey (shared/src/building/stairs.ts).
   'stairs',
+  // Brief LD (cycle 07): a loft ladder up through a gap in your upper floor (shared/src/building/stairs.ts).
+  'ladder',
 ] as const;
 export type PieceKind = (typeof PIECE_KINDS)[number];
 
@@ -348,6 +350,23 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
     ],
     variants: WOOD,
     hint: 'A flight up one storey to your floor above.',
+  }),
+  // Brief LD: 1 x 0.4 m, its back (local -Z) against your wall under a gap in your floor above; you climb
+  // from the metre in front of it (local +Z). Solid on its own level (its footprint). Rules and spots:
+  // shared/src/building/stairs.ts `ladderRule` / `laddersOf`, shared/src/levels.ts `ladderSpots`.
+  ladder: def({
+    kind: 'ladder',
+    name: 'Loft ladder',
+    category: 'structure',
+    w: 1,
+    d: 0.4,
+    h: H,
+    layer: 'solid',
+    solid: true,
+    structural: false,
+    snap: 0.5,
+    variants: WOOD,
+    hint: 'Up through a gap in your floor above. Fits a small room.',
   }),
 };
 

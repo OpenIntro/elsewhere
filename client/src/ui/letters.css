@@ -7,3 +7,17 @@
 .letter__new { margin-left: 2px; }
 .home-letters { display: flex; flex-direction: column; gap: 8px; }
 .home-letters__line { margin: 0; display: flex; align-items: center; gap: 8px; }
+
+/* "You have a letter" (Brief ML): the note, the Home badge, the map's Post House label and envelope markers. */
+.toast--letter { align-items: center; }
+.toast--letter .toast__icon { color: var(--accent); margin-top: 0; }
+.toast--letter .toast__action { flex: none; }
+.map__label--post { font-size: 3px; font-weight: 600; stroke-width: 0.85px; fill: #5a3a20; }
+.map__home--mine { fill: #d9a372; stroke-dasharray: 0.8 0.6; }
+.map__letter { pointer-events: none; }
+.map__letter-halo { fill: none; stroke: rgba(244, 236, 220, 0.9); stroke-width: 1.4px; stroke-linejoin: round; }
+.map__letter-icon { fill: #fbf3e2; stroke: #8a3b22; stroke-width: 0.4px; stroke-linejoin: round; }
+/* Phones: the note stays in the toast area, clear of the camera buttons down the right edge. */
+@media (max-width: 720px) {
+  .toasts > .toast--letter { align-self: flex-start; max-width: calc(100% - 64px); }
+}

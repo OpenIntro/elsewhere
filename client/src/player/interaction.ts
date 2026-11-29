@@ -10,6 +10,8 @@
  *  - interact results → panels / gentle notices; seats are handled by the
  *    synced `seat` field (LocalPlayer snaps smoothly into the seat pose).
  * The server re-validates range; this is UX only.
+ * Brief LD: built ladders are targetable from both their levels — "Climb up" at the bottom spot on the
+ * ladder's own level, "Climb down" at the top spot one level up (`ladderInteractable`).
  */
 import {
   PIECE_INTERACT_PREFIX,
@@ -22,6 +24,8 @@ import {
   groundHeight,
   isSeatInteractable,
   sameSpace,
+  addInteractableResolver,
+  ladderInteractable,
   type Interactable,
 } from '@elsewhere/shared';
 import { actions, net } from '../net/index.js';
@@ -32,13 +36,50 @@ import { cameraControls, useCameraStore } from './camera.js';
 import { onAction } from './input.js';
 import { interactErrorNotice } from './interactionMessages.js';
 import { extraInteractables } from './extraInteractables.js';
+import { addExtraInteractables } from './extraInteractables.js';
 import { cancelPath, hasPath, walkToInteract } from './navigation.js';
 import { pieces } from '../build/store.js';
+import { levelStandHeight, upstairsEnabled } from '../build/stairsState.js';
 
-/** Brief ST: the level a target is on — a built seat its piece's level, everything else the ground. */
+/**
+ * Brief ST: the level a target is on — a built seat its piece's level, everything else the ground.
+ * Brief LD: a ladder is on both its levels: the one you are on when that is its level or the one above.
+ */
 export function interactableLevel(id: string): number {
   if (!id.startsWith(PIECE_INTERACT_PREFIX)) return 0;
-  return pieces.index.get(pieceIdOfInteract(id) ?? '')?.level ?? 0;
+  const p = pieces.index.get(pieceIdOfInteract(id) ?? '');
+  if (p?.kind === 'ladder') {
+    const mine = runtime.localPlayer.level ?? 0;
+    return mine === p.level || mine === p.level + 1 ? mine : p.level;
+  }
+  return p?.level ?? 0;
+}
+
+/** Brief LD: a built ladder as seen from the level you are on (null: not a ladder, another level, or upstairs off). */
+export function ladderTarget(id: string): Interactable | null {
+  if (!upstairsEnabled() || !id.startsWith(PIECE_INTERACT_PREFIX)) return null;
+  const p = pieces.index.get(pieceIdOfInteract(id) ?? '');
+  return p?.kind === 'ladder' ? ladderInteractable(pieces.index, p, runtime.localPlayer.level ?? 0) : null;
+}
+
+/** Brief LD: the ladders near (x, z), each as seen from your level (targeting and click picking consult them). */
+export function laddersNear(x: number, z: number, r: number): Interactable[] {
+  const out: Interactable[] = [];
+  if (!upstairsEnabled()) return out;
+  const level = runtime.localPlayer.level ?? 0;
+  for (const p of pieces.index.query({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r }, 3)) {
+    if (p.kind !== 'ladder') continue;
+    const it = ladderInteractable(pieces.index, p, level);
+    if (it) out.push(it);
+  }
+  return out;
+}
+
+/** Where a target's marker / pick anchor stands: a ladder's spot on its storey, a built seat's on its piece's storey, else the ground. */
+export function interactableAnchorY(it: Interactable): number {
+  if (it.kind === 'ladder') return levelStandHeight(it.position.x, it.position.z, it.level);
+  const level = it.id.startsWith(PIECE_INTERACT_PREFIX) ? (pieces.index.get(pieceIdOfInteract(it.id) ?? '')?.level ?? 0) : 0;
+  return level > 0 ? levelStandHeight(it.position.x, it.position.z, level) : groundHeight(it.position.x, it.position.z);
 }
 
 /** Players closer than this can be targeted. */
@@ -176,7 +217,7 @@ export function updateTargeting(): void {
     target.id = it.id;
     target.x = it.position.x;
     target.z = it.position.z;
-    target.y = groundHeight(it.position.x, it.position.z);
+    target.y = interactableAnchorY(it);
     target.height = markerHeight(it);
     ui.setPrompt({ interactableId: it.id, label: it.prompt, name: it.name });
     ui.setPlayerPrompt(null);
@@ -260,6 +301,9 @@ function onChat(): void {
 /** Wire input actions and interact results. Returns cleanup. */
 export function installInteraction(): () => void {
   const offs = [
+    // Brief LD: ladders (client side: the server resolves them in its own ladder branch).
+    addInteractableResolver((id) => ladderTarget(id) ?? undefined),
+    addExtraInteractables(laddersNear),
     onAction('interact', onInteract),
     onAction('contextual', onContextual),
     onAction('escape', onEscape),

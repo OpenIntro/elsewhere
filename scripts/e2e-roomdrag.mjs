@@ -19,9 +19,8 @@
  * Env: ROOMDRAG_PORT, ROOMDRAG_DATA_DIR, ROOMDRAG_SHOTS (screenshot dir), ROOMDRAG_VERBOSE=1,
  *      CLIENT_DIST (serve another client build).
  */
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, PIECE_KINDS, ROOM_NAME, groundHeight } from '@elsewhere/shared';
@@ -30,11 +29,12 @@ import { touchDrag } from './lib/phone.mjs';
 import { resultFile } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.ROOMDRAG_PORT ?? 2693);
 const BASE = `http://localhost:${PORT}`;
-const DATA_DIR = process.env.ROOMDRAG_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), 'elsewhere-roomdrag-'));
+const DATA_DIR = process.env.ROOMDRAG_DATA_DIR ?? tempDir('elsewhere-roomdrag-');
 const SHOTS = process.env.ROOMDRAG_SHOTS ? path.resolve(ROOT, process.env.ROOMDRAG_SHOTS) : null;
 const log = (...a) => console.log('[roomdrag]', ...a);
 
