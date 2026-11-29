@@ -402,11 +402,13 @@ The six town projects, in order (`PROJECTS` in `shared/src/activities.ts`; a wor
 the first three picks up the fourth when it loads; the keeper says "Every project on the list is done"
 only after all six): Lanterns for the Town Square, A weather vane for the General Store, Bunting for
 the dock, Window boxes for the Town Hall (under its two front windows; they fade with the front wall in
-the cutaway), A fire ring for the waterfront (on the sand behind the Boathouse, off every path and off
-every straight walk between doors, spawns and things to use, so nobody walks through the fire: a ring
-of dressed stones, two lantern posts with hanging baskets; the fire burns and the lanterns light by the
-shared lamp clock, by day it smoulders; the Boathouse hides it at the default camera rotation, the
-screenshots are taken from the shore side), Lanterns for the Mossy Bridge (six, on the inner rail posts).
+the cutaway), A fire ring for the waterfront (on the shore sand east of the dock, in front of the east shore
+bench, off every path and off every straight walk between doors, spawns and things to use, so nobody
+walks through the fire: a ring of dressed stones on a packed-sand pad, two lantern posts with hanging
+baskets flanking it; the fire burns and the lanterns light by the shared lamp clock, by day it
+smoulders; since cycle 5 it is in view from the Waterfront at the default camera rotation — checked
+by projecting it in `shared/test/workshopProjects.test.ts` — where it used to hide behind the
+Boathouse; screenshots `docs/screenshots/finish/{before,after}/firering-*`), Lanterns for the Mossy Bridge (six, on the inner rail posts).
 The last three have no colliders and stand only where building is refused, at least 1 m from every
 interactable (`shared/test/workshopProjects.test.ts`). Their triangles together, measured in the dev client (`__ELSEWHERE_WORLD__.breakdown()`): about 15,700 (window boxes 5,672; fire ring about 6,000 with its two lanterns and flames; bridge 4,008 with the six panes), under the 20,000 budget. Screenshots: `docs/screenshots/activities/projects-*` (each outcome by day and night, and `projects-sawhorses-stages.jpg`, the three stages of each on the Workshop sawhorses).
 
@@ -517,9 +519,12 @@ in `client/src/build/`.
     a cleared tree or rock takes the ground's baked contact shade with it (the terrain re-bakes the
     colours around it).
 - **Sloping ground:** house pieces on the ground storey (floors, walls, window walls, doorways, half
-  walls, pillars) stand **level, propped on a stone foundation** — a fieldstone plinth with a capstone
-  course from below the lowest ground under the piece up to its level, and stone steps down from a
-  propped doorway on each side without a floor. The ghost shows the propped position and its
+  walls, pillars) stand **level, propped on a stone foundation** — a coursed fieldstone plinth (staggered
+  stones, pale lime pointing, drawn by the material in world space so neighbouring plinths line up)
+  under a capstone course with bevelled top edges, from below the lowest ground under the piece up to
+  its level, and stone steps with a worn nose down from a propped doorway on each side without a floor.
+  The look is visual only: plinth extents, step count and tread tops are the shared `doorStairsOf` /
+  `walkSurfaceAt` heights (`client/test/foundationLook.test.ts`; at most 1.34 x cycle 04's triangles). The ghost shows the propped position and its
   foundation, and is green only when the server will accept it (same `validatePlacement`).
   - *Which level:* a piece touching a house of yours takes exactly that house's level (walls, floors,
     doorways line up; roofs, upper storeys, homes and the cut-away work as on flat ground); else a
@@ -566,12 +571,14 @@ in `client/src/build/`.
   pieces of someone you blocked or who blocked you, banned and build-banned players cannot build,
   only the owner removes a piece, and Unstuck is always available.
 - **Buildable land:** in build mode the ground within build range is softly tinted in 0.5 m cells —
-  green with the faint 1 m build grid where you can build, a light diagonal hatch where a bush, small
-  rock or tree must be cleared first, a firm brick-red with sparse light dots where the land is protected (the rules
-  above), and bright contour lines (every 0.25 m of height) over the same dark red where the ground
-  is too steep for a foundation (its relief under a 2 x 2 m reference footprint exceeds the
-  foundation limit). The classes differ in lightness and pattern, not only hue (checked through a
-  deuteranopia / protanopia simulation). It is approximate — a piece's foundation depends on its own footprint and your house — so
+  a faint warm straw tint (no grid) where you can build, a soft diagonal hatch where a bush, small
+  rock or tree must be cleared first, a deeper muted brick with sparse light dots along its edge only
+  where the land is protected (the rules above), and an ochre fill inside one amber outline where the
+  ground is too steep for a foundation (its relief under a 2 x 2 m reference footprint exceeds the
+  foundation limit). Cycle 5 made it quieter: about 4–12 % of the cells carry a mark where cycle 04
+  drew a pattern in every cell (`client/test/overlayMarks.test.ts`; the classes themselves are
+  unchanged). The classes differ in lightness and pattern, not only hue (checked through a
+  deuteranopia / protanopia simulation; screenshots `docs/screenshots/finish/{before,after}/overlay-*`). It is approximate — a piece's foundation depends on its own footprint and your house — so
   the piece preview (ghost) has the final say. Cells under existing pieces are not tinted. One draw
   call, rebuilt on the CPU when you move more than 1 m or pieces / cleared plants change (at most
   every 250 ms); off outside build mode, and switchable with **Show buildable land** in the dock's
