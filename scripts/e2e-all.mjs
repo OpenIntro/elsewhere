@@ -59,6 +59,7 @@ const SUITES = [
   { name: 'meadow', script: 'scripts/e2e-meadow.mjs', port: ['MEADOW_PORT', 2691], ifExists: true },
   { name: 'roomdrag', script: 'scripts/e2e-roomdrag.mjs', port: ['ROOMDRAG_PORT', 2693], shots: 'ROOMDRAG_SHOTS', ifExists: true },
   { name: 'helpers', script: 'scripts/e2e-helpers.mjs', port: ['HELPERS_PORT', 2692], ifExists: true },
+  { name: 'meadow2', script: 'scripts/e2e-meadow2.mjs', port: ['MEADOW2_PORT', 2694], ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

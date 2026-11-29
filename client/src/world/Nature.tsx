@@ -8,6 +8,7 @@ import { BufferAttribute, Color, InstancedMesh, LatheGeometry, Matrix4, SphereGe
 import {
   BUSHES,
   DECKS,
+  MEADOW_DECOR,
   PATHS,
   ROCKS,
   TREES,
@@ -23,6 +24,7 @@ import {
   type TreeKind,
 } from '@elsewhere/shared';
 import { cone, cyl, GeoBuilder, lathe, T } from './geom.js';
+import { MEADOW_DRIFTS, MeadowDecor, registerDriftSlot, resetDriftSlots } from './MeadowDecor.js';
 import { registerNatureSlot, resetNatureSlots } from './natureMask.js';
 import { barkMaterial, foliageMaterial, plantMaterial } from './materials.js';
 import { fbm, groundColor, vnoise } from './Terrain.js';
@@ -221,6 +223,10 @@ interface Inst {
   c: Color;
   /** Tree / bush / rock id (players can clear them: see natureMask). */
   id?: string;
+  /** A Cove Meadow wildflower drift's flower (index into MEADOW_DRIFTS): hidden under pieces (MeadowDecor.tsx). */
+  drift?: number;
+  /** Spatial cell to draw it in (default: the cell it stands in). */
+  cell?: string;
 }
 
 /** Instanced meshes split into spatial cells so frustum culling (main + shadow pass) works. */
@@ -230,7 +236,7 @@ function makeInstanced(geo: BufferGeometry, mat: Material, list: Inst[], shadows
   const p = new Vector3();
   for (const it of list) {
     p.setFromMatrixPosition(it.m);
-    const k = `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
+    const k = it.cell ?? `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
     let l = cells.get(k);
     if (!l) cells.set(k, (l = []));
     l.push(it);
@@ -242,6 +248,10 @@ function makeInstanced(geo: BufferGeometry, mat: Material, list: Inst[], shadows
       mesh.setMatrixAt(i, it.m);
       mesh.setColorAt(i, it.c);
       if (it.id) registerNatureSlot(it.id, mesh, i, it.m);
+      if (it.drift !== undefined) {
+        p.setFromMatrixPosition(it.m);
+        registerDriftSlot(mesh, i, it.m, p.x, p.z, it.drift);
+      }
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -267,6 +277,7 @@ function pathDist(x: number, z: number): number {
 export function Nature({ shadows, density }: { shadows: boolean; density: number }) {
   const meshes = useMemo(() => {
     resetNatureSlots();
+    resetDriftSlots();
     const out: InstancedMesh[] = [];
     const rnd = mulberry32(0xa11ce);
     // Trees: 2 variants per kind.
@@ -397,6 +408,64 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
       }
     }
 
+    // Cove Meadow wildflower drifts (cycle 06): dense patches in the meadow's own colours, render-only, in
+    // the existing flower meshes: a whole drift goes into one flower mesh that already exists (its own 36 m
+    // cell's, else the nearest cell's that has one), so no mesh and no draw call is added. Their own seed,
+    // after every pass above: nothing drawn before moves.
+    {
+      const cellOf = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+      const keysIn = new Map<string, Set<string>>();
+      const at = new Vector3();
+      for (const [key, list] of bushLists) {
+        if (!key.startsWith('flowers')) continue;
+        for (const it of list) {
+          at.setFromMatrixPosition(it.m);
+          const c = cellOf(at.x, at.z);
+          let k = keysIn.get(c);
+          if (!k) keysIn.set(c, (k = new Set()));
+          k.add(key);
+        }
+      }
+      // sea-pink (pink + white), buttercup (yellow + orange), clover (white + pink, then lilac)
+      const PREFER = [['flowers0', 'flowers3'], ['flowers1'], ['flowers3', 'flowers2', 'flowers0']] as const;
+      const dr = mulberry32(0xd71f7);
+      const per = Math.max(4, Math.round(7 * density));
+      const cells = [...keysIn.keys()].map((k) => ({ k, i: Number(k.split(',')[0]), j: Number(k.split(',')[1]) }));
+      MEADOW_DRIFTS.forEach(([cx, cz, palette], di) => {
+        const ci = Math.floor(cx / CELL);
+        const cj = Math.floor(cz / CELL);
+        // Nearest cell with a flower mesh (its own first), and the best palette that mesh has.
+        const near = cells.map((c) => ({ ...c, d: Math.hypot(c.i - ci, c.j - cj) })).sort((p, q) => p.d - q.d);
+        const pick = near.find((c) => PREFER[palette]!.some((k) => keysIn.get(c.k)!.has(k))) ?? near[0];
+        const have = pick ? keysIn.get(pick.k)! : new Set<string>();
+        const key = PREFER[palette]!.find((k) => have.has(k)) ?? [...have][0] ?? PREFER[palette]![0]!;
+        const cell = pick?.k;
+        const tilt = dr() * Math.PI;
+        let n = 0;
+        for (let attempt = 0; attempt < per * 6 && n < per; attempt++) {
+          const a = dr() * Math.PI * 2;
+          const r = Math.sqrt(dr()) * 0.9;
+          const ox = Math.cos(a) * r * 1.9;
+          const oz = Math.sin(a) * r * 1.25;
+          const x = cx + ox * Math.cos(tilt) - oz * Math.sin(tilt);
+          const z = cz + ox * Math.sin(tilt) + oz * Math.cos(tilt);
+          const yaw = dr() * 6.28;
+          const s = 0.5 + dr() * 0.4;
+          const h = terrainHeight(x, z);
+          if (h < 0.3 || landDistance(x, z) < 1.2 || pathDist(x, z) < 0.3) continue;
+          n++;
+          pushB(key, { m: T(x, h - 0.02, z, yaw, 0, 0, s), c: jitterColor(dr, 0.08, 0.015), drift: di, ...(cell ? { cell } : {}) });
+        }
+      });
+    }
+
+    // No tuft or flower stands inside a gatepost or lantern post (render-only: removing one moves no other).
+    const inPost = (m: Matrix4) => {
+      const q = new Vector3().setFromMatrixPosition(m);
+      return MEADOW_DECOR.some((d) => Math.hypot(q.x - d.position.x, q.z - d.position.z) < (d.kind === 'gatepost' ? 0.38 : 0.16));
+    };
+    for (const [key, list] of bushLists) bushLists.set(key, list.filter((it) => it.id !== undefined || !inPost(it.m)));
+
     for (const [key, list] of bushLists) {
       const kind = key.replace(/\d+$/, '') as 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft';
       const variant = Number(key.match(/\d+$/)?.[0] ?? 0);
@@ -412,6 +481,7 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
       {meshes.map((m, i) => (
         <primitive key={i} object={m} />
       ))}
+      <MeadowDecor shadows={shadows} />
     </group>
   );
 }

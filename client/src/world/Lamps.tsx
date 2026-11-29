@@ -3,6 +3,8 @@
  * warm light pools on the ground, and a small BUDGETED pool of real point
  * lights (no shadows) assigned each frame to the nearest lamps that are on.
  * On/off comes from synced object state (see objectState.lightOn).
+ * Cove Meadow's five trail lanterns (cycle 06, MeadowDecor.tsx) join the bulbs and halos only: no ground
+ * pool and never a point light (they are not in `lamps`); no synced object, so they follow the clock.
  */
 import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
@@ -12,6 +14,7 @@ import { anchors } from './arch/kit.js';
 import { makeBillboards } from './billboard.js';
 import { env } from './env.js';
 import { blobTexture, bulbMaterial } from './materials.js';
+import { meadowLanternGlows, meadowLanternLevel } from './MeadowDecor.js';
 import { lightOn } from './objectState.js';
 
 const WARM = new Color('#ffc480');
@@ -22,8 +25,12 @@ const _c = new Color();
 export function Lamps({ maxLights, density }: { maxLights: number; density: number }) {
   const lightRefs = useRef<(PointLight | null)[]>([]);
   const state = useRef(new Map<string, number>());
-  const { bulbs, halos, pools, lamps, glows, lightIds } = useMemo(() => {
-    const glows = anchors.glows;
+  const { bulbs, halos, pools, lamps, glows, lightIds, meadowIds } = useMemo(() => {
+    // Island glows first (their instance slots are unchanged), then the meadow lanterns' panes.
+    const meadow = meadowLanternGlows();
+    const glows = [...anchors.glows, ...meadow.map((g) => ({ lightId: g.lightId, position: g.position, size: g.size, kind: 0 as const }))];
+    const haloOf = new Map(meadow.map((g, i) => [anchors.glows.length + i, g.halo]));
+    const meadowIds = meadow.map((g) => g.lightId);
     const lamps = anchors.lamps;
     const bulbs = new InstancedMesh(new SphereGeometry(1, 10, 8), bulbMaterial, Math.max(1, glows.length));
     glows.forEach((g, i) => {
@@ -33,7 +40,7 @@ export function Lamps({ maxLights, density }: { maxLights: number; density: numb
     bulbs.frustumCulled = false;
     const halos = makeBillboards(Math.max(1, glows.length), 'glow', true, false);
     glows.forEach((g, i) => {
-      const s = g.kind === 1 ? 0.55 : 2.2;
+      const s = haloOf.get(i) ?? (g.kind === 1 ? 0.55 : 2.2);
       halos.setMatrixAt(i, _m.makeScale(s, s, s).setPosition(g.position));
     });
     const poolMat = new MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, blending: AdditiveBlending, toneMapped: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -48,7 +55,7 @@ export function Lamps({ maxLights, density }: { maxLights: number; density: numb
     pools.frustumCulled = false;
     pools.renderOrder = 3;
     const lightIds = [...new Set([...glows.map((g) => g.lightId), ...lamps.map((l) => l.lightId)])];
-    return { bulbs, halos, pools, lamps, glows, lightIds };
+    return { bulbs, halos, pools, lamps, glows, lightIds, meadowIds };
   }, []);
   void density;
 
@@ -62,6 +69,7 @@ export function Lamps({ maxLights, density }: { maxLights: number; density: numb
       const cur = st.get(id) ?? target;
       st.set(id, cur + (target - cur) * k);
     }
+    meadowLanternLevel.value = meadowIds.reduce((a, id) => a + (st.get(id) ?? 0), 0) / Math.max(1, meadowIds.length);
     const nightGlow = 0.25 + 0.75 * env.glow;
     const t = env.time;
     glows.forEach((g, i) => {
