@@ -379,6 +379,19 @@ run in three fails one timing check (the remote client renders at 3 fps); the cy
 under the same load. The 40-client load test (flag off) gives 0-18 corrections under that load, the cycle 05
 tree 0-36, so it is the machine, not the stairs engine.
 
+**Cycle 06 tree, final (all seven briefs: S0, LL, M2, SE, H2, GZ, ST; QA).** Twenty-two suites (with `meadow2`,
+`helpers2`, `glaze`, `stairs`), `--jobs 2`, a quiet 4-core machine, no legacy data dir (combined 9/9):
+**183/183 green in 47m 05s** wall-clock (91m 52s of suite time) with the defaults (stairs on): acceptance
+17/17 4m 06s, interiors 9/9 1m 11s, activities 12/12 4m 12s, build 11/11 3m 28s, build2 16/16 6m 17s, roofs
+15/15 9m 15s, combined 9/9 4m 45s, built-interiors 15/15 5m 27s, phone 11/11 4m 34s, camera 9/9 3m 41s, homes
+9/9 4m 48s, posthouse 5/5 2m 23s, terrain 7/7 3m 21s, drag 5/5 2m 45s, homedoor 5/5 1m 55s, meadow 4/4 4m 00s,
+roomdrag 3/3 3m 58s, helpers 5/5 2m 55s, meadow2 4/4 3m 24s, helpers2 4/4 3m 43s, glaze 3/3 5m 28s, stairs 5/5
+6m 12s. With `BUILD_UPSTAIRS=0`: **179/179 in 46m 30s** (89m 23s of suite time; `e2e:stairs` runs its one
+switched-off check, 1/1, instead of five; every other suite as above). `e2e:stairs` alone 3/3 in a row
+(2m 48s-3m 11s); `e2e-player` 14/14 (stairs on); the 40-client load test 0 corrections in three runs with
+the stairs on and three with them off; `e2e:combined` with a data dir written by the cycle 05 server
+10/10.
+
 ## Controls
 
 | Input | Action |
@@ -1072,6 +1085,15 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 06 (QA notes):** Cove Meadow's gateposts and lanterns do not collide (`MEADOW_DECOR_SOLID` is
+  off: switching it on also changes the stairs' recorded ground-movement fixture, so it waits for a
+  decision; backlog). Stairs stage 2a only: one flight per tap-to-move route, no sitting upstairs, no
+  helper stairs, the overlay, map and name prompts are ground-level (backlog: stairs stage 2b). A
+  flight from storey 1 to 2 is drawn up to its landing (fixed in QA) but was checked by unit test only,
+  never in a browser. The glaze night screenshots are the builder's (the daytime and swatch shots were
+  retaken at full quality). `e2e-player` (opt-in) fails one timing check in about one run of three when
+  the machine is busy (also on the cycle 05 tree). The workshop age rule (`WORKSHOP_MIN_PROFILE_AGE_MINUTES`)
+  raises the cost of farming the glazes with fresh guests but does not prevent it.
 - **Cycle 05 (QA notes):** helpers can rarely place ground-floor pieces, because most player houses stand on
   stone foundations and stage 1 refuses helper ground pieces there (helpers stage 2); L roofs have straight
   slopes and the outer valley reads oddly on unequal wings; Cove Meadow is bare (stage 2); the meadow coast
@@ -1138,8 +1160,8 @@ These were not checked, or were checked only in a limited way:
   town) between the camera and that room keeps the old outdoor behaviour (tall walls within 2.6 m
   thin out with a dither, others stay), so at some camera rotations a tall neighbour can still
   hide the room. Rooms are found geometrically (any owner's pieces; ≥ 3 sides at least 70% walled
-  for a roofless room, at most 12 x 12 m); upper floors are not walkable yet, so only ground-floor
-  rooms are exercised in the browser.
+  for a roofless room, at most 12 x 12 m); upstairs, the cutaway shows the storey you stand on
+  (`e2e:stairs` check 3); other storeys are covered by unit tests only.
 - **Keepers and players do not collide**, and the end of the café counter is open: a player can walk
   round behind the counter and stand next to the barista. On a narrow phone a keeper's tag can be cut
   off at the screen edge.
@@ -1155,8 +1177,8 @@ These were not checked, or were checked only in a limited way:
   workers' browser runs alongside; no quiet-machine number yet).
 - **Player building:** built seats work only when you can walk up to them: a chair upstairs or one
   boxed in by furniture has no reachable approach and cannot be sat on. Bushes block placement but
-  never movement (as before); cleared rocks stop blocking movement. Only ground-level pieces collide:
-  upper storeys are visual (players never walk upstairs; steps are a low step, not a staircase).
+  never movement (as before); cleared rocks stop blocking movement. Upper storeys are walkable only by
+  the Stairs piece (stage 2a, see "Stairs"); door steps are a low step, not a staircase.
   Pieces have no hit points, decay or claim areas; the per-player cap, rate limit and admin removal
   are the only limits on how much one person builds. Removing a piece that holds others up is
   refused (remove the top first); admins remove the whole stack. The house roof covers rectangles
