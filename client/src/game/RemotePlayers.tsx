@@ -14,11 +14,16 @@
  * Brief LD: a remote who climbs a ladder arrives at the other end in one patch (a storey up or down);
  * that patch starts the same 0.6 s climb the climber sees (up the rungs, then onto the landing), so
  * nobody is drawn passing through a floor.
+ * Brief JP: a new `jump` (synced anim `jump` with a new animSeq; the synced position is already the
+ * landing) draws the hop's arc from where they were drawn to the landing (on a top, or the ground),
+ * with the jump pose and the jump / land sounds.
  */
 import { useFrame } from '@react-three/fiber';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { CONFIG, angleDelta, getSeat, groundHeight, yawOfRot, type AnimState } from '@elsewhere/shared';
+import { CONFIG, angleDelta, getSeat, groundHeight, jumpArc, yawOfRot, type AnimState } from '@elsewhere/shared';
+import { audio } from '../audio/index.js';
+import { hopPose, type Hop } from '../player/jumpState.js';
 import { standHeight } from '../build/surface.js';
 import { climbBetween, climbPose, type Climb } from '../build/ladderClimb.js';
 import { Character } from '../characters/index.js';
@@ -77,6 +82,9 @@ const RemotePlayer = memo(function RemotePlayer({ id, cached, leavingAt }: { id:
     lastY: 0,
     lastZ: 0,
     climb: null as Climb | null,
+    /** Brief JP: the jump (animSeq) last seen and the hop being drawn. */
+    jumpSeq: info.animSeq,
+    hop: null as Hop | null,
   });
   const infoRef = useRef(info);
   infoRef.current = info;
@@ -118,7 +126,38 @@ const RemotePlayer = memo(function RemotePlayer({ id, cached, leavingAt }: { id:
     }
     const climbing = s.climb ? climbPose(s.climb, now) : null;
     if (s.climb && !climbing) s.climb = null;
-    if (has && climbing && s.init) {
+    // Brief JP: a new jump starts the arc from where we draw them; it lands where the server has them.
+    if (cur.animSeq !== s.jumpSeq) {
+      s.jumpSeq = cur.animSeq;
+      if (cur.anim === 'jump' && s.init && newest && !climbing && !seat) {
+        const y1 = standHeight(newest.x, newest.z, newest.y);
+        const arc = jumpArc(y1 - out.y);
+        s.hop = { x0: out.x, y0: out.y, z0: out.z, x1: newest.x, y1, z1: newest.z, apex: arc.apex, start: now, dur: arc.durationMs };
+        audio.playSfx('jump', { x: out.x, y: out.y, z: out.z }, { gain: 0.5 });
+      }
+    }
+    if (s.hop && newest) {
+      // The landing may reach us a patch after the anim: keep aiming at the newest synced position.
+      s.hop.x1 = newest.x;
+      s.hop.z1 = newest.z;
+      s.hop.y1 = standHeight(newest.x, newest.z, newest.y);
+      s.hop.apex = Math.max(s.hop.apex, jumpArc(s.hop.y1 - s.hop.y0).apex);
+    }
+    const hopping = s.hop && !climbing ? hopPose(s.hop, now) : null;
+    if (s.hop && !hopping) {
+      audio.playSfx('land', { x: s.hop.x1, y: s.hop.y1, z: s.hop.z1 }, { gain: 0.5 });
+      s.hop = null;
+    }
+    if (has && hopping && s.init) {
+      out.x = hopping.x;
+      out.y = hopping.y;
+      out.z = hopping.z;
+      out.rot += angleDelta(out.rot, sample.current.rot) * (1 - Math.exp(-dt * CONFIG.movement.turnSpeed));
+      out.speed = 0;
+      s.px = out.x;
+      s.pz = out.z;
+      s.teleportSeq = r!.teleportSeq ?? 0;
+    } else if (has && climbing && s.init) {
       out.x = climbing.x;
       out.y = climbing.y;
       out.z = climbing.z;
@@ -194,12 +233,14 @@ const RemotePlayer = memo(function RemotePlayer({ id, cached, leavingAt }: { id:
     // Seated wave/interact: upper-body one-shot over the sit base (Character keeps sitting).
     if (seat && (serverAnim === 'wave' || serverAnim === 'interact')) next = serverAnim;
     else if (seat || serverAnim === 'sit') next = 'sit';
+    else if (hopping) next = 'jump';
     else if (SERVER_ANIMS.includes(serverAnim) && out.speed < 0.8) next = serverAnim;
     else next = locomotion(out.speed, s.anim);
     if (next !== s.anim) {
       s.anim = next;
       setAnim(next);
     }
+    out.anim = next;
 
     // Shadow budget: only players near the view focus cast shadows.
     if (now - s.shadowCheck > 500) {

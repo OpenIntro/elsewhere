@@ -61,6 +61,8 @@ export interface RemoteRenderState extends Pose {
   speed: number;
   /** False until the first sample / while fully faded out. */
   visible: boolean;
+  /** Brief JP (appended): the anim drawn this frame (`jump` while the hop's arc plays). */
+  anim?: AnimState;
 }
 
 /**

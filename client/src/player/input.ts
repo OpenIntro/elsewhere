@@ -4,12 +4,15 @@
  *
  * Keys (ignored while typing — ui.textInputFocused or an editable target):
  *   WASD / arrows  move (camera-relative)      Shift  run (inverted by settings.runByDefault)
- *   E              interact with the target    Space  contextual: interact › stand up › wave
- *   Enter          open chat                   Esc    close menu/panel › cancel path › recenter camera
+ *   E              interact with the target    Space  stand up if seated, else jump (Brief JP)
+ *   G              wave                        Enter  open chat
+ *   Esc            close menu/panel › cancel path › recenter camera
  *   Q / R          rotate camera 90°           + / -  zoom          C  recenter camera
  *
  * Pointer on the canvas: click/tap = move / interact / player menu; drag =
  * pan the free camera; wheel / pinch = zoom; two-finger twist = rotate 90°.
+ * Brief JP: a touch double-tap on the world (two taps, the second starting within
+ * DOUBLE_TAP_MS of the first ending and within DOUBLE_TAP_PX of it) jumps toward it.
  *
  * Movement vector is in SCREEN terms: x = right, y = up (forward), -1..1.
  * Convert with screenToWorld() (uses the current, animated camera yaw).
@@ -25,7 +28,29 @@ export interface InputSnapshot {
   source: 'none' | 'keyboard' | 'touch';
 }
 
-export type InputAction = 'interact' | 'contextual' | 'escape' | 'chat';
+export type InputAction = 'interact' | 'contextual' | 'escape' | 'chat' | 'wave';
+
+/**
+ * The action a key fires (outside build mode's own keys; never while typing), or null.
+ * Brief JP: Space is `contextual` (stand up if seated, else jump), G waves, E interacts.
+ */
+export function keyAction(code: string): InputAction | null {
+  switch (code) {
+    case 'KeyE':
+      return 'interact';
+    case 'Space':
+      return 'contextual';
+    case 'KeyG':
+      return 'wave';
+    case 'Enter':
+    case 'NumpadEnter':
+      return 'chat';
+    case 'Escape':
+      return 'escape';
+    default:
+      return null;
+  }
+}
 
 const keys = new Set<string>();
 const touch = { x: 0, y: 0, active: false, run: false };
@@ -83,21 +108,10 @@ export function installInput(): () => void {
       keys.add(code);
       if (e.repeat) return;
       if (keyInterceptor?.(code, e)) return;
+      const action = keyAction(code);
+      if (action === 'chat') e.preventDefault();
+      if (action) emit(action);
       switch (code) {
-        case 'KeyE':
-          emit('interact');
-          break;
-        case 'Space':
-          emit('contextual');
-          break;
-        case 'Enter':
-        case 'NumpadEnter':
-          e.preventDefault();
-          emit('chat');
-          break;
-        case 'Escape':
-          emit('escape');
-          break;
         // Turn the view: [ / ] everywhere (build mode too); Q / R as well outside build mode
         // (while building R turns the piece — the build interceptor takes it first).
         case 'KeyQ':
@@ -222,9 +236,15 @@ export function screenToWorld(mx: number, my: number): { x: number; z: number } 
 // Pointer gestures (installed on the canvas by PlayerSystems)
 // ---------------------------------------------------------------------------
 
+/** Brief JP: when a tap's pointer went down and came up (event times, see pointerEventTime). */
+export interface TapTiming {
+  downAt: number;
+  upAt: number;
+}
+
 export interface PointerHandlers {
-  /** Click / tap at client coordinates. */
-  tap(clientX: number, clientY: number, pointerType: string): void;
+  /** Click / tap at client coordinates (`timing`: Brief JP, appended). */
+  tap(clientX: number, clientY: number, pointerType: string, timing?: TapTiming): void;
   /** Drag pan in pixels (screen delta since the last call). */
   pan(dxPx: number, dyPx: number): void;
   /** Pointer hover (mouse only) for cursor feedback. */
@@ -260,6 +280,66 @@ export function pointerEventTime(e: { timeStamp?: number }, now: number): number
 /** A press that ended within TAP_MAX_MS of starting (event times, see pointerEventTime). */
 export function isTapDuration(downAt: number, upAt: number): boolean {
   return upAt - downAt < TAP_MAX_MS;
+}
+
+// ---------------------------------------------------------------------------
+// Brief JP: double-tap to jump (touch)
+// ---------------------------------------------------------------------------
+
+/** The second tap must start within this long after the first ended… */
+export const DOUBLE_TAP_MS = 300;
+/** …and this close to it (CSS px). */
+export const DOUBLE_TAP_PX = 40;
+
+export interface WorldTap extends TapTiming {
+  x: number;
+  y: number;
+}
+
+/**
+ * Counts double-taps among the taps that may take part (world taps by touch: not on an interactable,
+ * a player or UI, not in build mode). Each tap is already a tap by `installPointer`'s rules (slop,
+ * duration, one pointer on the canvas: the joystick is its own element and never counts).
+ */
+export class DoubleTapDetector {
+  private last: WorldTap | null = null;
+  /** A tap that may take part: true when it is the second of a double-tap (the pair is then used up). */
+  tap(t: WorldTap): boolean {
+    const l = this.last;
+    if (l && t.downAt - l.upAt <= DOUBLE_TAP_MS && t.downAt >= l.downAt && Math.hypot(t.x - l.x, t.y - l.y) <= DOUBLE_TAP_PX) {
+      this.last = null;
+      return true;
+    }
+    this.last = t;
+    return false;
+  }
+  /** A tap that never takes part (on an interactable, a player, UI, build mode): forget the first tap. */
+  reset(): void {
+    this.last = null;
+  }
+}
+
+export type WorldTapRoute = 'build' | 'player' | 'interactable' | 'jump' | 'walk';
+
+/**
+ * Where a canvas tap goes (Brief JP wraps the existing routing): build mode takes it first, then a
+ * player or an interactable under it (unchanged, and never part of a double-tap); otherwise a touch tap
+ * that completes a double-tap jumps (with jumping on), and every other tap walks as before.
+ */
+export function routeWorldTap(o: { building: boolean; pick: 'player' | 'interactable' | null; pointerType: string; jump: boolean }, tap: WorldTap, detector: DoubleTapDetector): WorldTapRoute {
+  if (o.building) {
+    detector.reset();
+    return 'build';
+  }
+  if (o.pick) {
+    detector.reset();
+    return o.pick;
+  }
+  if (o.pointerType !== 'touch' || !o.jump) {
+    detector.reset();
+    return 'walk';
+  }
+  return detector.tap(tap) ? 'jump' : 'walk';
 }
 
 export function installPointer(el: HTMLElement, h: PointerHandlers): () => void {
@@ -384,7 +464,7 @@ export function installPointer(el: HTMLElement, h: PointerHandlers): () => void 
     }
     if (pointers.size < 2) endTwist();
     if (e.type === 'pointerup' && !dragging && !multi && pointers.size === 0 && isTapDuration(p.t, pointerEventTime(e, performance.now())) && !(p.type === 'mouse' && e.button === 2)) {
-      h.tap(e.clientX, e.clientY, p.type);
+      h.tap(e.clientX, e.clientY, p.type, { downAt: p.t, upAt: pointerEventTime(e, performance.now()) });
     }
     if (pointers.size === 0) {
       dragging = false;
