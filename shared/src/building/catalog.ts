@@ -63,6 +63,8 @@ export const PIECE_KINDS = [
   'rug_round',
   'shop_counter',
   'record_player',
+  // Brief ST (cycle 06): a flight of stairs climbing one storey (shared/src/building/stairs.ts).
+  'stairs',
 ] as const;
 export type PieceKind = (typeof PIECE_KINDS)[number];
 
@@ -312,6 +314,27 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   rug_round: def({ kind: 'rug_round', name: 'Round rug', category: 'living', w: 1.6, d: 1.6, h: 0.03, layer: 'surface', solid: false, structural: false, snap: 0.5, variants: RUGS2, hint: 'A braided round rug.' }),
   shop_counter: def({ kind: 'shop_counter', name: 'Shop counter', category: 'kitchen', w: 1.6, d: 0.6, h: 1.0, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A counter with shelves behind.' }),
   record_player: def({ kind: 'record_player', name: 'Record player', category: 'living', w: 0.42, d: 0.36, h: 0.3, layer: 'top', solid: false, structural: false, snap: 0.5, top: true, variants: BRASS_WOOD, hint: 'Stands on a table or a chest.' }),
+  // Brief ST: 2 x 3 m, climbing along local +Z to a landing on your floor above. Ground colliders: a rail
+  // along each side and the space under the upper two thirds, so it is entered only from the bottom end
+  // (shared/src/levels.ts moves a climber on the flight itself). Rules: shared/src/building/stairs.ts.
+  stairs: def({
+    kind: 'stairs',
+    name: 'Stairs',
+    category: 'structure',
+    w: 2,
+    d: 3,
+    h: H,
+    layer: 'solid',
+    solid: true,
+    structural: false,
+    colliders: [
+      { x: -0.94, z: 0, hw: 0.06, hd: 1.5 },
+      { x: 0.94, z: 0, hw: 0.06, hd: 1.5 },
+      { x: 0, z: 0.5, hw: 0.88, hd: 1 },
+    ],
+    variants: WOOD,
+    hint: 'A flight up one storey to your floor above.',
+  }),
 };
 
 export const PIECE_CATEGORIES: readonly { id: PieceCategory; name: string }[] = [

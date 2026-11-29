@@ -14,8 +14,11 @@
  * `BUILD_UPSTAIRS` on or off nobody reaches level 1 this cycle. `pieceColliders` stays level-0
  * only; upper-level colliders are derived here from `PIECES[kind].colliders`.
  */
-import { PIECES, PieceIndex, footprintOf, pieceTop, yawOfRot, type PieceLike, type Rect } from './building.js';
-import { createCollisionWorld, type CollisionWorld, type LevelWorlds } from './collision.js';
+// Brief ST: the rulebook's submodules directly (not the barrel), so building/stairs.ts may use this module.
+import { PIECES } from './building/catalog.js';
+import { footprintOf, pieceTop, yawOfRot, type PieceLike, type Rect } from './building/geometry.js';
+import type { PieceIndex } from './building/pieceIndex.js';
+import { createCollisionWorld, defaultCollisionWorld, isWalkable, isWalkableUpper, resolveMovement, resolveMovementUpper, type CollisionWorld, type LevelWorlds } from './collision.js';
 import { CONFIG } from './config.js';
 import { rotateOffset, type Vec2 } from './math.js';
 import type { BoxCollider } from './world/colliders.js';
@@ -44,7 +47,22 @@ export interface StairsPlacement {
   level: number;
   /** Walk-surface height at the bottom of the run; the top is one storey higher. */
   y: number;
+  /**
+   * Brief ST (optional): how far the run climbs (default one storey). A built flight's rise reaches
+   * its landing's top exactly (shared/src/building/stairs.ts `stairsOf`).
+   */
+  rise?: number;
+  /**
+   * Brief ST (optional): distance from the run's centre line to the inner face of its side rails.
+   * Absent (stage 1 data): the rails stand just outside the footprint. A built flight's rails stand
+   * inside it (`STAIRS_RAIL_INNER`), as its ground colliders do.
+   */
+  rail?: number;
 }
+
+/** Brief ST: a built flight's side rails, inner face from the centre line and thickness (match the catalog's colliders). */
+export const STAIRS_RAIL_INNER = 0.88;
+export const STAIRS_RAIL_THICKNESS = 0.12;
 
 /** World -> stairs-local (inverse of rotateOffset). */
 function toLocal(s: StairsPlacement, p: Vec2): Vec2 {
@@ -64,7 +82,8 @@ export function stairsFootprint(s: StairsPlacement): Rect {
   return { minX: s.x - hw, maxX: s.x + hw, minZ: s.z - hd, maxZ: s.z + hd };
 }
 
-function onStairs(s: StairsPlacement, p: Vec2): boolean {
+/** Brief ST: is p on the flight's footprint (its edges included)? */
+export function onStairs(s: StairsPlacement, p: Vec2): boolean {
   const l = toLocal(s, p);
   return Math.abs(l.x) <= STAIRS_WIDTH / 2 + 1e-9 && Math.abs(l.z) <= STAIRS_LENGTH / 2 + 1e-9;
 }
@@ -72,7 +91,7 @@ function onStairs(s: StairsPlacement, p: Vec2): boolean {
 /** Surface height on a flight of stairs at p (linear along the run). */
 export function stairsHeightAt(s: StairsPlacement, p: Vec2): number {
   const t = Math.min(1, Math.max(0, (toLocal(s, p).z + STAIRS_LENGTH / 2) / STAIRS_LENGTH));
-  return s.y + t * CONFIG.building.storeyHeight;
+  return s.y + t * (s.rise ?? CONFIG.building.storeyHeight);
 }
 
 const rectHas = (r: Rect, p: Vec2, eps = 1e-6) => p.x >= r.minX - eps && p.x <= r.maxX + eps && p.z >= r.minZ - eps && p.z <= r.maxZ + eps;
@@ -193,12 +212,19 @@ export function levelColliders<P extends PieceLike>(index: PieceIndex<P>, level:
   const leaving = flights.filter((s) => s.level === level).map(stairsFootprint);
   // A floor edge is open where a floor, a flight leaving upwards, or a stairwell continues (the
   // stairwell's own rails close its sides and bottom).
-  const landing = (p: Vec2) => floors.some((r) => rectHas(r, p)) || leaving.some((r) => rectHas(r, p));
+  // (Brief ST: floors by a point query of the index — the same floors as a scan, without the scan.)
+  const floorAt = (p: Vec2) => index.query({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z }, 0.01).some((q) => q.level === level && q.kind === 'floor' && rectHas(footprintOf(q), p));
+  const landing = (p: Vec2) => floorAt(p) || leaving.some((r) => rectHas(r, p));
   const covered = (p: Vec2) => landing(p) || arriving.some((a) => rectHas(a.r, p));
   for (const [i, r] of floors.entries()) openEdges(`lvl${level}_f${i}`, r, covered, ['n', 's', 'w', 'e'], out);
   for (const { s, r } of arriving) {
     const [a, b, bottom, top] = stairsSides(s);
-    openEdges(`lvl${level}_s${s.id}`, r, () => false, [a, b, bottom], out);
+    if (s.rail === undefined) openEdges(`lvl${level}_s${s.id}`, r, () => false, [a, b, bottom], out);
+    else {
+      // Brief ST: a built flight's own rails (inside its footprint, as on the ground) and a wall across its bottom.
+      out.push(...railBoxes(s, `lvl${level}_r${s.id}`));
+      openEdges(`lvl${level}_s${s.id}`, r, () => false, [bottom], out);
+    }
     // Top end: open where a landing continues, walled where it does not.
     openEdges(`lvl${level}_t${s.id}`, r, landing, [top], out);
   }
@@ -246,4 +272,117 @@ export function stairsTransition(stairs: readonly StairsPlacement[], from: Vec2,
 /** The rect around a move, padded by the body radius (the `near` of a level query). */
 export function moveBounds(from: Vec2, to: Vec2, radius: number): Rect {
   return { minX: Math.min(from.x, to.x) - radius, maxX: Math.max(from.x, to.x) + radius, minZ: Math.min(from.z, to.z) - radius, maxZ: Math.max(from.z, to.z) + radius };
+}
+
+
+// ---------------------------------------------------------------------------
+// Brief ST (stairs stage 2a): moving on a flight, cached level worlds
+// ---------------------------------------------------------------------------
+
+/** The side rails of a flight as oriented boxes (`rail` inside the footprint, else just outside it). */
+export function railBoxes(s: StairsPlacement, id = `rail_${s.id}`): BoxCollider[] {
+  const inner = s.rail ?? STAIRS_WIDTH / 2;
+  const t = s.rail === undefined ? LEVEL_EDGE_THICKNESS : STAIRS_RAIL_THICKNESS;
+  const yaw = yawOfRot(s.rot);
+  return [-1, 1].map((side, i) => {
+    const o = rotateOffset({ x: side * (inner + t / 2), z: 0 }, yaw);
+    return { id: `${id}_${i}`, shape: 'box' as const, source: 'structure' as const, x: s.x + o.x, z: s.z + o.z, halfWidth: t / 2, halfDepth: STAIRS_LENGTH / 2, yaw };
+  });
+}
+
+/** -1 beyond the bottom end, +1 beyond the top end (within the run's width), 0 otherwise. */
+function beyondEnd(s: StairsPlacement, p: Vec2): -1 | 0 | 1 {
+  const l = toLocal(s, p);
+  if (Math.abs(l.x) > STAIRS_WIDTH / 2 + 1e-9) return 0;
+  return l.z > STAIRS_LENGTH / 2 ? 1 : l.z < -STAIRS_LENGTH / 2 ? -1 : 0;
+}
+
+/** The flight a character at p on `level` is climbing (its bottom stands on that level), if any. */
+export function flightAt(stairs: readonly StairsPlacement[], p: Vec2, level: number): StairsPlacement | undefined {
+  for (const s of stairs) if (s.level === level && onStairs(s, p)) return s;
+  return undefined;
+}
+
+const railWorlds = new WeakMap<StairsPlacement, CollisionWorld>();
+/** A flight on its own: its rails, and only its footprint to stand on. */
+function flightOnly(s: StairsPlacement): CollisionWorld {
+  let w = railWorlds.get(s);
+  if (!w) railWorlds.set(s, (w = createCollisionWorld(railBoxes(s), (p) => onStairs(s, p))));
+  return w;
+}
+
+/**
+ * Brief ST: a move by a character on a flight (its `from` on the footprint, on the flight's own
+ * level). The ground's colliders of the flight itself (the space under it) do not apply to the
+ * climber: the move runs between the rails, and may leave over the top end (onto the landing, the
+ * level above) or the bottom end (back onto the flight's level), each only where the character
+ * can stand. Otherwise it stays on the flight.
+ */
+function flightMove(s: StairsPlacement, worlds: LevelWorlds, from: Vec2, to: Vec2, radius: number, ground?: CollisionWorld): Vec2 {
+  const near = moveBounds(from, to, radius);
+  const up = worlds(s.level + 1, near);
+  const down = s.level === 0 ? null : worlds(s.level, near);
+  const g = ground ?? defaultCollisionWorld();
+  const surface = (p: Vec2) => {
+    if (onStairs(s, p)) return true;
+    const b = beyondEnd(s, p);
+    if (b === 1) return !!up && up.groundWalkable(p);
+    if (b === -1) return s.level === 0 ? g.groundWalkable(p) : !!down && down.groundWalkable(p);
+    return false;
+  };
+  const at = resolveMovement(from, to, radius, createCollisionWorld(flightOnly(s).colliders, surface));
+  if (onStairs(s, at)) return at;
+  const b = beyondEnd(s, at);
+  const ok = b === 1 ? isWalkableUpper(at, radius, up) : b === -1 ? (s.level === 0 ? isWalkable(at, radius, g) : isWalkableUpper(at, radius, down)) : false;
+  return ok ? at : resolveMovement(from, to, radius, flightOnly(s));
+}
+
+/** Brief ST: can a character of `radius` stand at p on `level` (on a flight there: between its rails)? */
+export function standsOnLevel(worlds: LevelWorlds, stairs: readonly StairsPlacement[], level: number, p: Vec2, radius: number, ground?: CollisionWorld): boolean {
+  const f = flightAt(stairs, p, level);
+  if (f) return isWalkable(p, radius, flightOnly(f));
+  if (level === 0) return isWalkable(p, radius, ground);
+  return isWalkableUpper(p, radius, worlds(level, moveBounds(p, p, radius)));
+}
+
+/**
+ * Brief ST: one move with levels — the server's `upstairsMove` and the client's prediction both run
+ * exactly this. On a flight: `flightMove`. Else level 0: `resolveMovement` on the ground world,
+ * unchanged; level >= 1: that level's world. The level then changes only through `stairsTransition`,
+ * and only where the character can stand on the new level.
+ */
+export function levelMove(worlds: LevelWorlds, stairs: readonly StairsPlacement[], level: number, from: Vec2, to: Vec2, radius: number, ground?: CollisionWorld): { at: Vec2; level: number } {
+  const f = stairs.length ? flightAt(stairs, from, level) : undefined;
+  const at = f ? flightMove(f, worlds, from, to, radius, ground) : level === 0 ? resolveMovement(from, to, radius, ground) : resolveMovementUpper(from, to, radius, worlds(level, moveBounds(from, to, radius)));
+  let next = stairs.length ? stairsTransition(stairs, from, at, level) : level;
+  if (next !== level && !standsOnLevel(worlds, stairs, next, at, radius, ground)) next = level;
+  return { at, level: next };
+}
+
+interface LevelCache {
+  stairs: readonly StairsPlacement[];
+  size: number;
+  worlds: Map<number, CollisionWorld | null>;
+}
+const levelCache = new WeakMap<object, LevelCache>();
+
+/**
+ * Brief ST: `levelWorlds` memoised: one whole-level world per level, kept until the stairs list
+ * changes (callers rebuild it from the index on every piece change), the index's size changes, or
+ * `invalidateLevelWorlds` is called. The same colliders and surface as the per-query worlds.
+ */
+export function cachedLevelWorlds<P extends PieceLike>(index: PieceIndex<P>, stairs: readonly StairsPlacement[] = []): LevelWorlds {
+  return (level) => {
+    if (!(level >= 1)) return null;
+    let e = levelCache.get(index);
+    if (!e || e.stairs !== stairs || e.size !== index.size) levelCache.set(index, (e = { stairs, size: index.size, worlds: new Map() }));
+    let w = e.worlds.get(level);
+    if (w === undefined) e.worlds.set(level, (w = levelWorld(index, level, stairs)));
+    return w;
+  };
+}
+
+/** Brief ST: drop the cached level worlds of an index (call on every piece change). */
+export function invalidateLevelWorlds(index: object): void {
+  levelCache.delete(index);
 }

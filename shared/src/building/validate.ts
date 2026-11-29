@@ -17,6 +17,7 @@ import { surfaceUnder, supportsOf } from './support.js';
 import { FOUNDATION_KINDS, foundationBase, floorUnder } from './foundation.js';
 import { restsOn, notYourSupport, helperRefusal, helperWorkUnder, homePropped, helperUnderOthers } from './helperRules.js';
 import { natureBlocking } from './clearing.js';
+import { stairsRule } from './stairs.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -167,6 +168,8 @@ export interface PlacementContext<P extends PieceLike = PieceLike> {
   cleared?: ReadonlySet<string>;
   /** Homes the builder helps with as an accepted helper (shared/src/helpers.ts). Absent / empty: nobody's helper. */
   helping?: readonly HelperHome[];
+  /** Brief ST: every player with the level they stand on (a solid piece upstairs may not overlap one). */
+  playersAt?: readonly { x: number; z: number; level: number }[];
 }
 
 export type PlacementResult =
@@ -294,6 +297,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   const z = req.z;
   const rot = req.rot;
   const level = req.level;
+  if (kind === 'stairs' || level > 0) { const s = stairsRule(req, ctx); if (s) return s; } // Brief ST
   let params: string | undefined;
   if (d.param === 'roof') {
     const r = parseRoofParams(req.params);
