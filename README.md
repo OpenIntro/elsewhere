@@ -796,6 +796,29 @@ the backlog. The baseline script now keeps a protocol client in the room until t
 joined: an emptied room used to be disposed, and the browser then joined a new one at the first spawn point
 (−4.5, −0.6), which failed the same-spawn check in some runs.
 
+**Cycle 05 tree** (cycle 05 QA, all five briefs merged): `npm run perf:baseline -- --write`, then a compare
+run against the committed file passed with identical build counts. The plan now places 1,982 of its pieces
+(the cycle 05 land and margins move where the yards fall), so build triangles are 702,412 (265 groups).
+Whole frame (calls / triangles), measured the same day on the same machine, like for like:
+
+| View | Cycle 05 tree | Same tree without Cove Meadow | Cycle 04 tree (9b9fe42) | Meadow effect (triangles / calls) |
+|---|---|---|---|---|
+| default | 547 / 2,052,180 | 549 / 2,048,292 | 547 / 2,032,148 | +0.19 % / −0.4 % |
+| town_square | 687 / 2,556,776 | 696 / 2,558,936 | 694 / 2,544,768 | −0.08 % / −1.3 % |
+| corner | 150 / 611,676 | 156 / 611,288 | 154 / 596,008 | +0.06 % / −3.8 % |
+| meadow | 212 / 901,352 | 215 / 895,060 | — | +0.70 % / −1.4 % |
+
+"Without Cove Meadow" is this tree with the MD merge reverted (world data, terrain, grass tufts, map,
+audio). Every existing view is inside MD's cap (+3 % whole-frame triangles); MD's builder had measured
+default +0.23 %, Town Square 0 %, corner +1.71 % in isolation — default and Town Square confirmed, the corner
+came out +0.06 % here (the two trees seed 18 pieces differently, which moves the corner's shadow-pass
+triangles by about as much as the meadow's tufts). Calls are 2-9 fewer in every view (the cycle 05 tree seeds 18
+fewer pieces). Against the cycle 04 tree: +1.0 % / +0.5 % / +2.6 % triangles (FP's plinths and
+the build pieces), calls within ±4. Note: the committed cycle 04 file said 371 / 574 / 146 whole-frame calls;
+the same cycle 04 commit measures 547 / 694 / 154 today, so that file's whole-frame numbers came from a
+different browser or renderer setup and are not comparable — the compare gate holds the world's share at
+the reference and so never noticed. Build counts were identical on both days.
+
 ## Homes
 
 A player who has built a house can make it their **home** (one per player). In build mode, pick
