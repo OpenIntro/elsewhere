@@ -6,7 +6,8 @@
  * client/src/activities/Outdoor.tsx (the client file pulls in three.js and
  * React, so it is not imported here). If you move an outcome there, move it
  * here too: this test then re-checks that it stands where building is refused
- * and clear of every interactable.
+ * and clear of every interactable, and that the fire ring can be seen from the
+ * Waterfront at the default camera (cycle 5: it used to hide behind the Boathouse).
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -23,6 +24,8 @@ import {
   distanceToPolyline,
   doorPosition,
   getBuilding,
+  getLocation,
+  groundHeight,
   interiorAt,
   isWalkable,
   keeperLine,
@@ -35,11 +38,11 @@ import {
 const SITES = {
   hallWindowBoxes: { buildingId: 'town_hall', u: [-5.6, -4.3], width: 1.12 },
   fireRing: {
-    centre: { x: -0.8, z: 44.8 },
+    centre: { x: 19.1, z: 47.35 },
     radius: 0.62,
     posts: [
-      { x: -1.72, z: 43.88 },
-      { x: -0.46, z: 43.54 },
+      { x: 20.59, z: 47.55 },
+      { x: 17.99, z: 47.81 },
     ],
   },
   bridgeLanterns: { deckId: 'deck_mossy_bridge', posts: [1, 2, 3] },
@@ -174,5 +177,68 @@ describe('workshop projects', () => {
       }
     expect(walks).toBeGreaterThan(50);
     expect(through).toEqual([]);
+  });
+
+  it('the fire ring is in view from the Waterfront at the default camera (desktop and phones), with no building in front of it', () => {
+    // Frozen copy of client/src/player/camera.ts: BASE_YAW, ELEVATION, ZOOM_DEFAULT and viewportScaleFor
+    // (an orthographic camera at yaw, looking down at ELEVATION, zoom px per metre at 1440 x 900).
+    const yaw = Math.PI / 4;
+    const el = (37 * Math.PI) / 180;
+    const ZOOM = 70;
+    const scaleFor = (w: number, h: number) => Math.min(2.2, Math.max(0.35, Math.pow(h / 900, 0.725) * Math.pow(w / 1440, 0.238)));
+    // The camera follows a player standing at the Waterfront (its location centre; the focus is the ground there).
+    const focus = getLocation('waterfront').center;
+    const fy = groundHeight(focus.x, focus.z);
+    const f = SITES.fireRing;
+    const gy = groundHeight(f.centre.x, f.centre.z);
+    // What must show: the stones and the fire (0.1 - 0.6 m up), and both lanterns (about 1.95 m up).
+    const marks = [
+      { x: f.centre.x, y: gy + 0.1, z: f.centre.z },
+      { x: f.centre.x, y: gy + 0.6, z: f.centre.z },
+      ...f.posts.map((p) => {
+        const dx = f.centre.x - p.x;
+        const dz = f.centre.z - p.z;
+        const l = Math.hypot(dx, dz);
+        return { x: p.x + (dx / l) * 0.5, y: groundHeight(p.x, p.z) + 1.95, z: p.z + (dz / l) * 0.5 };
+      }),
+    ];
+    const screen = (q: { x: number; y: number; z: number }, w: number, h: number) => {
+      const k = ZOOM * scaleFor(w, h);
+      const dx = q.x - focus.x;
+      const dz = q.z - focus.z;
+      const right = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const down = (dx * Math.sin(yaw) + dz * Math.cos(yaw)) * Math.sin(el) - (q.y - fy) * Math.cos(el);
+      return { x: w / 2 + right * k, y: h / 2 + down * k };
+    };
+    // Desktop and phone portrait: inside the frame, 6 % in from every edge. Phone landscape (a very short
+    // view) only inside the frame: the ring sits near its bottom edge there.
+    for (const [w, h, m] of [
+      [1440, 900, 0.06],
+      [390, 844, 0.06],
+      [844, 390, 0],
+    ] as const) {
+      for (const q of marks) {
+        const s = screen(q, w, h);
+        expect(s.x, `${w}x${h} x`).toBeGreaterThan(w * m);
+        expect(s.x, `${w}x${h} x`).toBeLessThan(w * (1 - m));
+        expect(s.y, `${w}x${h} y`).toBeGreaterThan(h * m);
+        expect(s.y, `${w}x${h} y`).toBeLessThan(h * (1 - m));
+      }
+    }
+    // Nothing built stands between the ring and the camera: march from the stones towards the camera and
+    // stay out of every building's block (its walls and roof, roof taken as 0.6 x the wall height, plus any tower).
+    const toCam = { x: Math.sin(yaw) * Math.cos(el), y: Math.sin(el), z: Math.cos(yaw) * Math.cos(el) };
+    const hits: string[] = [];
+    for (const q of [marks[0]!, marks[1]!])
+      for (let t = 0.2; t < 60; t += 0.1) {
+        const p = { x: q.x + toCam.x * t, z: q.z + toCam.z * t };
+        const y = q.y + toCam.y * t;
+        for (const b of BUILDINGS) {
+          const l = rotateOffset({ x: p.x - b.position.x, z: p.z - b.position.z }, -b.yaw);
+          const top = groundHeight(b.position.x, b.position.z) + b.height * 1.6 + (b.tower?.height ?? 0);
+          if (Math.abs(l.x) < b.width / 2 + 0.3 && Math.abs(l.z) < b.depth / 2 + 0.3 && y < top) hits.push(`${b.id} at ${t.toFixed(1)} m`);
+        }
+      }
+    expect(hits).toEqual([]);
   });
 });

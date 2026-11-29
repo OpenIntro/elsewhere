@@ -1,10 +1,16 @@
 /**
  * "Show where I can build": while building, the ground within build range is softly tinted —
- *  - green (with the faint 1 m build grid): you can build here;
- *  - muted terracotta, firm, with sparse light dots: protected (paths, the square, near benches and doors, water, the shore);
- *  - amber contour lines (following the ground's height) over the same terracotta: too steep for a
- *    foundation (the 2 x 2 m reference footprint's relief exceeds the foundation limit);
- *  - a light diagonal hatch: you could build here after clearing a bush, rock or tree.
+ *  - a faint warm (straw) tint, no grid: you can build here;
+ *  - a deeper muted brick fill, with sparse light dots along its edge only: protected (paths, the
+ *    square, near benches and doors, water, the shore) — it reads by lightness (darker than the
+ *    straw by day, lighter than the dark ground by night) and the dotted edge, not only by hue;
+ *  - an ochre fill inside one amber outline: too steep for a foundation (the 2 x 2 m reference
+ *    footprint's relief exceeds the foundation limit);
+ *  - a soft diagonal hatch: you could build here after clearing a bush, rock or tree.
+ * Marks per cell (`OverlayCells.mark`, cycle 5): bits 0-3 = the sides (−x, +x, −z, +z) where a steep cell
+ * meets a drawn cell of another class (the outline is drawn there); `MARK_DOT` = a protected cell in
+ * the edge band (an 8-neighbour of another class) on the even cells of the global 0.5 m lattice, so the
+ * dots keep their place as the disc follows the player.
  *
  * Approximate on purpose: the class comes from the shared predicates at the cell's centre
  * (`buildableAt`, `natureBlocking` with the cleared set) plus the ground relief under a 2 x 2 m
@@ -96,6 +102,8 @@ export interface OverlayCells {
   /** Cell centres (x, z pairs) of the drawn cells. */
   xz: Float32Array;
   cls: Uint8Array;
+  /** Per drawn cell: outline sides (bits 0-3, steep cells) and `MARK_DOT` (protected edge cells). */
+  mark: Uint8Array;
   count: number;
   counts: Record<OverlayClass, number>;
   /** Cells left out because an existing ground-storey piece covers them. */
@@ -181,6 +189,8 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
   const max = ni * nj;
   const xz = new Float32Array(max * 2);
   const cls = new Uint8Array(max);
+  // Drawn cell index per grid slot (-1: not drawn — outside the disc or under a piece), for the marks.
+  const slot = new Int32Array(max).fill(-1);
   const counts: Record<OverlayClass, number> = { buildable: 0, clear: 0, protected: 0, steep: 0 };
   let count = 0;
   let cov = 0;
@@ -200,11 +210,72 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
       xz[count * 2] = cx;
       xz[count * 2 + 1] = cz;
       cls[count] = CLASS_ID[k];
+      slot[j * ni + i] = count;
       counts[k]++;
       count++;
     }
   }
-  return { xz, cls, count, counts, covered: cov };
+  const mark = new Uint8Array(count);
+  const clsAt = (i: number, j: number): number => {
+    if (i < 0 || j < 0 || i >= ni || j >= nj) return -1;
+    const c = slot[j * ni + i]!;
+    return c < 0 ? -1 : cls[c]!;
+  };
+  const P = CLASS_ID.protected;
+  const S = CLASS_ID.steep;
+  for (let j = 0; j < nj; j++)
+    for (let i = 0; i < ni; i++) {
+      const c = slot[j * ni + i]!;
+      if (c < 0) continue;
+      const k = cls[c]!;
+      if (k === S) {
+        let m = 0;
+        for (let s = 0; s < 4; s++) {
+          const n = clsAt(i + SIDES[s]![0], j + SIDES[s]![1]);
+          if (n >= 0 && n !== S) m |= 1 << s;
+        }
+        mark[c] = m;
+      } else if (k === P && (((i0 + i + j0 + j) % 2) + 2) % 2 === 0) {
+        let edge = false;
+        for (let dj = -1; dj <= 1 && !edge; dj++)
+          for (let di = -1; di <= 1; di++) {
+            const n = di || dj ? clsAt(i + di, j + dj) : -1;
+            if (n >= 0 && n !== P) {
+              edge = true;
+              break;
+            }
+          }
+        if (edge) mark[c] = MARK_DOT;
+      }
+    }
+  return { xz, cls, mark, count, counts, covered: cov };
+}
+/** `OverlayCells.mark`: a protected edge cell that carries a dot. */
+export const MARK_DOT = 16;
+/** Outline side bits 0-3: the neighbour at −x, +x, −z, +z. */
+const SIDES: readonly (readonly [number, number])[] = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+];
+/**
+ * Cells that draw a mark (a pattern element over the plain tint): clear-first cells (hatch), protected edge
+ * cells with a dot, steep cells with at least one outline side. Buildable cells draw none. (Cycle 04 drew a
+ * pattern in every cell: the 1 m grid, a dot per protected cell, contours, the hatch.)
+ */
+export function overlayMarkCount(r: OverlayCells): { hatch: number; dot: number; outline: number; total: number } {
+  let hatch = 0;
+  let dot = 0;
+  let outline = 0;
+  for (let c = 0; c < r.count; c++) {
+    const k = r.cls[c]!;
+    const m = r.mark[c]!;
+    if (k === CLASS_ID.clear) hatch++;
+    else if (k === CLASS_ID.protected && m & MARK_DOT) dot++;
+    else if (k === CLASS_ID.steep && m & 15) outline++;
+  }
+  return { hatch, dot, outline, total: hatch + dot + outline };
 }
 /** Class name of a `computeOverlay` class id. */
 export const OVERLAY_CLASSES: readonly OverlayClass[] = ['buildable', 'clear', 'protected', 'steep'];
@@ -257,7 +328,7 @@ export function BuildOverlayToggle({ className = 'build-menu__item', onToggle }:
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span>Show buildable land</span>
-        <span style={{ fontSize: '0.8em', opacity: 0.72 }}>About: green builds · hatched: clear first · lines: too steep</span>
+        <span style={{ fontSize: '0.8em', opacity: 0.72 }}>About: tinted builds · dotted edge: kept clear · hatched: clear first · amber outline: too steep</span>
       </span>
     </button>
   );
@@ -275,10 +346,13 @@ const LIFT = 0.05;
 const srgb = (hex: string) => new Color(hex).convertSRGBToLinear();
 const VERT = /* glsl */ `
 attribute float aClass;
+attribute float aMark;
 varying vec3 vWorld;
 varying float vClass;
+varying float vMark;
 void main() {
   vClass = aClass;
+  vMark = aMark;
   vec4 w = modelMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
@@ -288,58 +362,63 @@ uniform vec3 uCentre;
 uniform float uRange;
 uniform float uOpacity;
 uniform float uDaylight;
-uniform vec3 uGreen;
-uniform vec3 uGrid;
-uniform vec3 uTerra;
+uniform vec3 uWarm;
 uniform vec3 uHatch;
-uniform vec3 uContour;
-uniform vec3 uTerraNight;
+uniform vec3 uBrick;
+uniform vec3 uBrickNight;
 uniform vec3 uDot;
+uniform vec3 uOchre;
+uniform vec3 uAmber;
 varying vec3 vWorld;
 varying float vClass;
+varying float vMark;
+// bit k (0..4) of the cell's mark (the four quad corners carry the same value: no interpolation drift)
+float bit(float m, float k) { return mod(floor(m / exp2(k) + 0.001), 2.0); }
 void main() {
   float d = distance(vWorld.xz, uCentre.xz);
   float fade = 1.0 - smoothstep(uRange * 0.62, uRange, d);
+  float m = floor(vMark + 0.5);
+  // Position inside the 0.5 m cell, 0..1 (cell edges lie on the 0.5 m lattice).
+  vec2 q = fract(vWorld.xz * 2.0);
+  vec2 fq = fwidth(vWorld.xz * 2.0);
   vec3 col;
   float a;
   // At night the ground goes dark: the tint follows (readable, never a glowing carpet). Refusals dim
-  // less than the green, so where you cannot build stays readable at night.
+  // less than the warm tint, so where you cannot build stays readable at night.
   float night = mix(0.42, 1.0, uDaylight);
   if (vClass < 0.5) {
-    // Buildable: a light, quiet fill and the faint 1 m build grid (a pattern cue, not only a hue).
-    vec2 g = 0.5 - abs(fract(vWorld.xz) - 0.5); // distance to the nearest 1 m line
-    vec2 fw = fwidth(vWorld.xz);
-    vec2 l = 1.0 - smoothstep(vec2(0.014), vec2(0.014) + fw * 1.5, g);
-    float line = max(l.x, l.y);
-    col = mix(uGreen, uGrid, line * 0.6) * night;
-    a = 0.17 + line * (0.05 + 0.06 * uDaylight);
+    // Buildable: a faint warm tint, nothing drawn on it.
+    col = uWarm * night;
+    a = mix(0.2, 0.15, uDaylight);
   } else if (vClass < 1.5) {
-    // Clear first: light diagonal hatch.
-    float t = (vWorld.x + vWorld.z) * 3.0;
+    // Clear first: a soft diagonal hatch (two stripes per metre).
+    float t = (vWorld.x + vWorld.z) * 2.0;
     float fw = fwidth(t);
     float s = abs(fract(t) - 0.5);
-    float stripe = smoothstep(0.25 + fw, 0.25 - fw, s);
+    float stripe = smoothstep(0.2 + fw, 0.2 - fw, s);
     col = uHatch * night;
-    a = 0.05 + stripe * 0.36;
+    a = 0.07 + stripe * 0.24;
   } else if (vClass < 2.5) {
-    // Protected: a firm brick-red fill — by day darker than the ground, by night a lighter red than the
-    // dark ground — with a sparse pattern of light dots (one per 0.5 m cell), so it reads by lightness
-    // and pattern, not only by hue (red is dark and dull for protan / deutan eyes, above all at night).
-    vec2 q = fract(vWorld.xz * 2.0) - 0.5;
-    float r = length(q);
-    float fwd = fwidth(r);
-    float spot = 1.0 - smoothstep(0.1 - fwd, 0.1 + fwd, r);
-    col = mix(mix(uTerraNight, uTerra, uDaylight), uDot * mix(0.75, 1.0, uDaylight), spot);
-    a = mix(mix(0.36, 0.42, uDaylight), 0.6, spot);
+    // Protected: a firm muted-brick fill — darker than the straw by day, lighter than the dark ground at
+    // night — and, on its edge band only, one small light dot per marked cell.
+    vec2 c = q - 0.5;
+    float r = length(c * vec2(1.0, 1.0));
+    float fwd = max(fq.x, fq.y) * 0.75;
+    float spot = bit(m, 4.0) * (1.0 - smoothstep(0.13 - fwd, 0.13 + fwd, r));
+    col = mix(mix(uBrickNight, uBrick, uDaylight), uDot * mix(0.8, 1.0, uDaylight), spot);
+    a = mix(mix(0.32, 0.44, uDaylight), 0.6, spot);
   } else {
-    // Too steep for a foundation: bright contour lines every 0.25 m of height over a darker fill.
-    float t = vWorld.y * 4.0;
-    float fw = max(fwidth(t), 1e-4);
-    float c = abs(fract(t) - 0.5);
-    float lineC = smoothstep(0.36 - fw, 0.36 + fw, c); // a band about 0.07 m of height wide
-    vec3 fill = mix(uTerraNight, uTerra, uDaylight) * 0.85;
-    col = mix(fill, uContour * mix(0.8, 1.0, uDaylight), lineC);
-    a = mix(0.34, 0.64, lineC);
+    // Too steep for a foundation: an ochre fill, and one amber outline where the steep patch meets other land
+    // (a 0.05 m line just inside each marked side).
+    float w = 0.1;
+    float e = 0.0;
+    e = max(e, bit(m, 0.0) * (1.0 - smoothstep(w - fq.x, w + fq.x, q.x)));
+    e = max(e, bit(m, 1.0) * (1.0 - smoothstep(w - fq.x, w + fq.x, 1.0 - q.x)));
+    e = max(e, bit(m, 2.0) * (1.0 - smoothstep(w - fq.y, w + fq.y, q.y)));
+    e = max(e, bit(m, 3.0) * (1.0 - smoothstep(w - fq.y, w + fq.y, 1.0 - q.y)));
+    vec3 fill = uOchre * mix(0.62, 1.0, uDaylight);
+    col = mix(fill, uAmber * mix(0.85, 1.0, uDaylight), e);
+    a = mix(0.32, 0.8, e);
   }
   gl_FragColor = vec4(col, a * fade * uOpacity);
   #include <tonemapping_fragment>
@@ -388,6 +467,7 @@ export function BuildableOverlay() {
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(new Float32Array(MAX_CELLS * 4 * 3), 3));
     geo.setAttribute('aClass', new BufferAttribute(new Float32Array(MAX_CELLS * 4), 1));
+    geo.setAttribute('aMark', new BufferAttribute(new Float32Array(MAX_CELLS * 4), 1));
     const idx = new Uint16Array(MAX_CELLS * 6);
     for (let c = 0; c < MAX_CELLS; c++) {
       const v = c * 4;
@@ -403,13 +483,13 @@ export function BuildableOverlay() {
         uRange: { value: CONFIG.building.range },
         uOpacity: { value: 0 },
         uDaylight: envUniforms.uDaylight,
-        uGreen: { value: srgb('#b4e09a') },
-        uGrid: { value: srgb('#eef7df') },
-        uTerra: { value: srgb('#7e3326') },
+        uWarm: { value: srgb('#f6dfa8') },
         uHatch: { value: srgb('#f3ead2') },
-        uContour: { value: srgb('#f2c873') },
-        uTerraNight: { value: srgb('#b85a46') },
-        uDot: { value: srgb('#f1d2c4') },
+        uBrick: { value: srgb('#76402f') },
+        uBrickNight: { value: srgb('#a06a5b') },
+        uDot: { value: srgb('#f0dccf') },
+        uOchre: { value: srgb('#9c6a2c') },
+        uAmber: { value: srgb('#f4bd4f') },
       },
       transparent: true,
       depthWrite: false,
@@ -496,8 +576,10 @@ const cornerCache = new Map<number, number>();
 function writeGeometry(geo: BufferGeometry, r: OverlayCells): void {
   const pos = geo.getAttribute('position') as BufferAttribute;
   const cls = geo.getAttribute('aClass') as BufferAttribute;
+  const mk = geo.getAttribute('aMark') as BufferAttribute;
   const P = pos.array as Float32Array;
   const C = cls.array as Float32Array;
+  const M = mk.array as Float32Array;
   const h = OVERLAY_CELL / 2;
   const n = Math.min(r.count, MAX_CELLS);
   // Corners lie on the 0.5 m lattice: keyed, so neighbouring quads share exact heights (no cracks), and
@@ -523,9 +605,11 @@ function writeGeometry(geo: BufferGeometry, r: OverlayCells): void {
       P[o + v * 3 + 1] = corner(xs[v]!, zs[v]!);
       P[o + v * 3 + 2] = zs[v]!;
       C[c * 4 + v] = r.cls[c]!;
+      M[c * 4 + v] = r.mark[c]!;
     }
   }
   pos.needsUpdate = true;
   cls.needsUpdate = true;
+  mk.needsUpdate = true;
   geo.setDrawRange(0, n * 6);
 }

@@ -194,8 +194,9 @@ function DockBunting() {
 // ---------------------------------------------------------------------------
 // Projects 4-6: window boxes on the Town Hall, a fire ring on the waterfront,
 // lanterns on the Mossy Bridge. No colliders: everything sits on a facade,
-// the sand behind the Boathouse (off every path and walk line) or the bridge
-// rails, where building is refused; nothing
+// the shore sand in front of the east shore bench (off every path and walk
+// line, in view from the Waterfront) or the bridge rails, where building is
+// refused; nothing
 // seat-shaped and nothing knee-high in the walking line (the planters hang).
 // The same numbers are frozen in shared/test/workshopProjects.test.ts, which
 // checks each footprint against buildableAt and the interactables.
@@ -205,16 +206,19 @@ export const PROJECT_SITES = {
   /** Under the two front windows of the Town Hall (walk-in hall: `win(… 'front', u, y0 + 0.9 …)`). */
   hallWindowBoxes: { buildingId: 'town_hall', u: [-5.6, -4.3] as const, width: 1.12, sill: 0.9 },
   /**
-   * On the sand behind the Boathouse, between its back wall and the Smooth Pebble: off every path and
-   * off every straight walk between doors, spawns and things to use (checked in the shared test).
+   * On the shore sand east of the dock, in front of the east shore bench (inside its kept-clear margin)
+   * with the sea beyond: in view from the Waterfront at the default camera (cycle 5; it used to stand
+   * behind the Boathouse, hidden by it), off every path and off every straight walk between doors,
+   * spawns and things to use. The two posts flank it, one each side on screen. All checked in the
+   * shared test (shared/test/workshopProjects.test.ts, a frozen copy of these numbers).
    */
   fireRing: {
-    centre: { x: -0.8, z: 44.8 },
+    centre: { x: 19.1, z: 47.35 },
     /** Outer radius of the stones (the sand apron reaches 0.06 m further). */
     radius: 0.62,
     posts: [
-      { x: -1.72, z: 43.88 },
-      { x: -0.46, z: 43.54 },
+      { x: 20.59, z: 47.55 },
+      { x: 17.99, z: 47.81 },
     ] as const,
   },
   /** On top of the inner rail posts (k = 1..3 of 0..4) on both sides of the Mossy Bridge. */
@@ -382,10 +386,15 @@ export function fireRingGeometry(): Map<string, BufferGeometry> {
   const B = new GeoBuilder(43);
   const c = s.centre;
   const gy = groundHeight(c.x, c.z);
+  // On a gently sloping shore the sand apron is a low packed pad reaching down to the lowest ground under it,
+  // so the stones (which sit on it) never float on the downhill side.
+  let drop = 0;
+  for (let a = 0; a < 24; a++) drop = Math.max(drop, gy - groundHeight(c.x + Math.sin((a / 24) * Math.PI * 2) * (s.radius + 0.06), c.z + Math.cos((a / 24) * Math.PI * 2) * (s.radius + 0.06)));
+  const padH = 0.03 + drop;
   B.at(T(c.x, gy, c.z), () => {
     // a shallow hearth of packed ash and sand, then a ring of dressed stones
     B.add('solid', cyl(s.radius - 0.12, s.radius - 0.08, 0.05, 18), '#4b4440', T(0, 0.0, 0), { ao: false });
-    B.add('solid', cyl(s.radius + 0.03, s.radius + 0.06, 0.03, 20), '#c9b998', T(0, -0.005, 0), { ao: false });
+    B.add('solid', cyl(s.radius + 0.03, s.radius + 0.06, padH, 20), '#c9b998', T(0, 0.01 - padH / 2, 0), { ao: false });
     const n = 10;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + B.random() * 0.08;
