@@ -39,6 +39,7 @@
     "e2e:roomdrag": "node scripts/e2e-roomdrag.mjs",
     "e2e:helpers": "node scripts/e2e-helpers.mjs",
     "e2e:meadow2": "node scripts/e2e-meadow2.mjs",
+    "e2e:helpers2": "node scripts/e2e-helpers2.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

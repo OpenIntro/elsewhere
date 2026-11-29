@@ -324,11 +324,13 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
     maxH = Math.max(maxH, h);
   }
   // Helpers (shared/src/helpers.ts): inside a home the builder helps with, no roofs and, on the ground, furniture only
-  // and never in a house on a stone foundation. Without `ctx.helping` nothing here runs.
+  // and in a house on a stone foundation only on the owner's floor. Without `ctx.helping` nothing here runs.
   const host = ctx.helping?.length ? helperHomeAt(ctx.helping, fp) : null;
   const rel = host ? { helperId: ctx.builderId, ownerId: host.ownerId } : null;
-  if (host && (d.category === 'roof' || (level === 0 && !d.mount && !d.top))) {
-    const why = helperMayPlace(kind, [], rel, homePropped(ctx.index, host));
+  // Stage 2 (Brief H2): a ground piece's supports are the owner's floor tiles under it (supportsOf of the hosted probe).
+  const hostedProbe = host ? { ...probe, hostId: host.ownerId } : null;
+  if (host && hostedProbe && (d.category === 'roof' || (level === 0 && !d.mount && !d.top))) {
+    const why = helperMayPlace(kind, d.category === 'roof' ? [] : supportsOf(ctx.index, hostedProbe), rel, homePropped(ctx.index, host));
     if (why) return helperRefusal(why);
   }
   // A roof never rests on helper work (the helper could no longer remove it): its own words for the owner.
@@ -408,9 +410,11 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
       if (foreign) return notYourSupport(ctx, foreign);
     }
   }
-  if (host) {
+  if (host && hostedProbe) {
     // A helper's piece: the helper rule over what holds it, and nothing of anyone else's may come to rest on it.
-    const why = helperMayPlace(kind, supports, rel, supports.length ? false : homePropped(ctx.index, host)) ?? (helperUnderOthers(ctx.index, probe, ctx.builderId) ? 'helper_under' : null);
+    // On the ground (no table / wall under it) what holds it is the owner's floor tiles, if any (Brief H2).
+    const held = supports.length || level > 0 ? supports : supportsOf(ctx.index, hostedProbe);
+    const why = helperMayPlace(kind, held, rel, held.length ? false : homePropped(ctx.index, host)) ?? (helperUnderOthers(ctx.index, probe, ctx.builderId) ? 'helper_under' : null);
     if (why) return helperRefusal(why);
   }
 

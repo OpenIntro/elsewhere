@@ -9,6 +9,10 @@
  *    foundation;
  *  - never on another helper's pieces, never a roof (stage 1), never a ground piece in a house whose
  *    walls stand on a stone foundation (`foundationBase` is per owner), never ground walls / floors.
+ * Stage 2 (Brief H2): in a house on a stone foundation a helper may now furnish the owner's ground
+ * floor — a ground-level non-structure piece whose footprint stands on the owner's floor tiles rests on
+ * them (`supportsOf` for a hosted piece), so removing a tile takes it. Bare slope stays refused; roofs
+ * stay the owner's.
  * The owner never rests anything on helper pieces, and nobody else rests on either. Such a piece
  * records the owner as its host (`build_pieces.host_profile_id`, set once, never changed): the host
  * may remove it forever, whatever happens to the home or the relation later.
@@ -43,7 +47,7 @@ export type HelperRefusal = 'not_helper' | 'helper_roof' | 'helper_propped' | 'h
 export const HELPER_REFUSAL_TEXT: Readonly<Record<HelperRefusal, string>> = {
   not_helper: 'You can only build on top of your own pieces',
   helper_roof: 'Helpers can’t put roofs on — the roof is the owner’s to build',
-  helper_propped: 'This house stands on a stone foundation — helpers can add wall things, table-tops and upper storeys here, not pieces on the ground floor',
+  helper_propped: 'This house stands on a stone foundation — helpers put furniture here on the owner’s floor (centred on a tile), not on the bare ground',
   helper_ground: 'Helpers add furniture on the ground floor — the ground walls and floors are the owner’s',
   helper_support: 'That piece is another helper’s — rest yours on the owner’s pieces or your own',
   helper_under: 'Someone else’s piece would rest on it — helpers build only where nothing of anyone else’s depends on them',
@@ -60,17 +64,24 @@ export const HELPER_ROOF_KINDS: ReadonlySet<PieceKind> = new Set<PieceKind>(['ho
 export const HELPER_GROUND_STRUCTURE: ReadonlySet<PieceKind> = new Set<PieceKind>(['floor', 'wall', 'wall_window', 'doorway', 'half_wall', 'pillar', 'steps']);
 
 /**
- * May an accepted helper place a piece of `kind` resting on `supports` (what holds it up; empty for a
- * piece on the ground or on a ground floor tile) inside the owner's home? `propped`: the home's walls
- * stand on a stone foundation. Null when it may, else the refusal.
+ * May an accepted helper place a piece of `kind` resting on `supports` (what holds it up: empty for a
+ * piece on the bare ground; the owner's ground floor tiles under a ground piece, as `supportsOf` finds
+ * them for a hosted piece) inside the owner's home? `propped`: the home's walls stand on a stone
+ * foundation. Null when it may, else the refusal.
+ *
+ * Stage 2 (Brief H2): a ground-level non-structure piece standing on the OWNER's floor tiles is allowed
+ * in a propped house too (the floor holds it: removing the tile takes it). On the bare ground of a
+ * propped house it is still `helper_propped`; ground structure is `helper_ground` either way.
  */
-export function helperMayPlace(kind: PieceKind, supports: readonly Pick<PieceLike, 'ownerId'>[], rel: HelperRelation | null, propped: boolean): HelperRefusal | null {
+export function helperMayPlace(kind: PieceKind, supports: readonly (Pick<PieceLike, 'ownerId'> & Partial<Pick<PieceLike, 'kind' | 'level'>>)[], rel: HelperRelation | null, propped: boolean): HelperRefusal | null {
   if (!rel || !rel.helperId || !rel.ownerId || rel.helperId === rel.ownerId) return 'not_helper';
   if (HELPER_ROOF_KINDS.has(kind)) return 'helper_roof';
-  if (!supports.length) {
+  const onGroundFloor = supports.length > 0 && supports.every((s) => s.kind === 'floor' && s.level === 0);
+  if (!supports.length || onGroundFloor) {
     if (HELPER_GROUND_STRUCTURE.has(kind)) return 'helper_ground';
-    if (propped) return 'helper_propped';
-    return null;
+    if (!supports.length) return propped ? 'helper_propped' : null;
+    // Only the owner's own floor holds helper furniture (a third player's tile counts as the bare ground).
+    return supports.every((s) => s.ownerId === rel.ownerId) || !propped ? null : 'helper_propped';
   }
   for (const s of supports) if (s.ownerId !== rel.helperId && s.ownerId !== rel.ownerId) return 'helper_support';
   return null;
