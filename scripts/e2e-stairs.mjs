@@ -11,8 +11,8 @@
  *
  * The house (staged through the real server path with A's own session: a protocol client sending
  * C2S.buildPlace, every rule validated): 6 x 8 m (a 2 x 3 m flight with its clear metre in front and
- * a metre of landing needs 5 m of run, more than a 4 x 4 m room holds), wall lines x -25..-19,
- * z -3..5, a doorway in the south wall, a ground floor, an upper floor with a stairwell over the
+ * a metre of landing needs 5 m of run, more than a 4 x 4 m room holds), wall lines x -21..-15,
+ * z 0..8, a doorway in the south wall, a ground floor, an upper floor with a stairwell over the
  * middle column, walls on both storeys and a house roof.
  *
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
@@ -33,7 +33,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
-import { CONFIG, PIECES, ROOM_NAME } from '@elsewhere/shared';
+import { CONFIG, PIECES, ROOM_NAME, footprintOf, groundRange } from '@elsewhere/shared';
 import { assert, buildState, choosePiece, hopToward, keyboardWalk, onCanvas, openBuild, closeBuild, placeHere, query, rotateTo, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
@@ -48,35 +48,48 @@ const H = CONFIG.building.storeyHeight;
 const log = (...a) => console.log('[stairs]', ...a);
 
 // --- the house -------------------------------------------------------------------------------
-const BOX = { x0: -25, x1: -19, z0: -3, z1: 5 };
-const COLS = [-24, -22, -20];
-const ROWS = [-2, 0, 2, 4];
-const DOOR = { x: -24, z: 5 };
-/** The flight: climbing north (rot 2) up the middle column, from z 2 to its top end at z -1. */
-const FLIGHT = { kind: 'stairs', x: -22, z: 0.5, rot: 2, level: 0, variant: 'oak' };
-const ENTRY = { x: -22, z: 2.75 };
-const BOTTOM = { x: -22, z: 1.8 };
-const LANDING = { x: -22, z: -1.7 };
-const UPSTAIRS_B = { x: -20, z: -1.6 };
-const OUTSIDE = { x: -24, z: 7.6 };
-const INSIDE = { x: -23.6, z: 3.3 };
+/**
+ * Origin of the house: open buildable land west of the Town Square with nothing in the way (found with
+ * buildableAt / staticObstacleAt / natureBlocking over 6 x 8 m plus the doorway's outside). The ground
+ * rises ~0.9 m across it, so the house stands propped on a stone foundation.
+ */
+const O = { x: -21, z: 0 };
+const at = (dx, dz) => ({ x: O.x + dx, z: O.z + dz });
+const BOX = { x0: O.x, x1: O.x + 6, z0: O.z, z1: O.z + 8 };
+const COLS = [1, 3, 5].map((d) => O.x + d);
+const ROWS = [1, 3, 5, 7].map((d) => O.z + d);
+const MID = O.x + 3;
+const DOOR = at(1, 8);
+/** The flight: climbing north (rot 2) up the middle column, from O.z + 5 to its top end at O.z + 2. */
+const FLIGHT = { kind: 'stairs', ...at(3, 3.5), rot: 2, level: 0, variant: 'oak' };
+const ENTRY = at(3, 5.75);
+const BOTTOM = at(3, 4.8);
+const LANDING = at(3, 1.3);
+const UPSTAIRS_B = at(5, 1.4);
+const UPSTAIRS_A = at(1, 1.4);
+const OUTSIDE = at(1, 10.6);
+const INSIDE = at(1.4, 6.3);
 
 function housePlan() {
   const out = [];
   for (const level of [0, 1]) {
     for (const x of COLS) {
       out.push({ kind: 'wall', x, z: BOX.z0, rot: 0, level, variant: 'cream' });
-      out.push({ kind: level === 0 && x === DOOR.x ? 'doorway' : x === -22 ? 'wall_window' : 'wall', x, z: BOX.z1, rot: 0, level, variant: 'cream' });
+      out.push({ kind: level === 0 && x === DOOR.x ? 'doorway' : x === MID ? 'wall_window' : 'wall', x, z: BOX.z1, rot: 0, level, variant: 'cream' });
     }
     for (const z of ROWS) {
-      out.push({ kind: z === 0 ? 'wall_window' : 'wall', x: BOX.x0, z, rot: 1, level, variant: 'cream' });
+      out.push({ kind: z === ROWS[1] ? 'wall_window' : 'wall', x: BOX.x0, z, rot: 1, level, variant: 'cream' });
       out.push({ kind: 'wall', x: BOX.x1, z, rot: 1, level, variant: 'cream' });
     }
     if (level === 0) for (const x of COLS) for (const z of ROWS) out.push({ kind: 'floor', x, z, rot: 0, level: 0, variant: 'planks' });
   }
   // The upper floor, with a stairwell over the flight (middle column, the two middle rows).
-  for (const x of COLS) for (const z of ROWS) if (!(x === -22 && (z === 0 || z === 2))) out.push({ kind: 'floor', x, z, rot: 0, level: 1, variant: 'planks' });
-  out.push({ kind: 'house_roof', x: -22, z: 1, rot: 0, level: 2, variant: 'clay', params: { w: 6, d: 8, style: 'gable', pitch: 1 } });
+  for (const x of COLS) for (const z of ROWS) if (!(x === MID && (z === ROWS[1] || z === ROWS[2]))) out.push({ kind: 'floor', x, z, rot: 0, level: 1, variant: 'planks' });
+  // The ground storey from the highest ground down, so the whole house takes one level (the slope rule).
+  const high = (p) => groundRange(footprintOf(p)).max;
+  const ground = out.filter((p) => p.level === 0).sort((p, q) => high(q) - high(p));
+  out.splice(0, out.length, ...ground, ...out.filter((p) => p.level > 0));
+  out.push({ kind: 'house_roof', ...at(3, 4), rot: 0, level: 2, variant: 'clay', params: { w: 6, d: 8, style: 'gable', pitch: 1 } });
   return out;
 }
 
@@ -174,11 +187,12 @@ async function joystickWalk(page, waypoints, { reach = 0.35, timeout = 60_000 } 
         const d = Math.hypot(wp.x - s.local.x, wp.z - s.local.z);
         if (d < reach) break;
         if (Date.now() - t0 > timeout) throw new Error(`joystick walk timed out before (${wp.x}, ${wp.z}); at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs?.level}`);
-        const y = s.stairs?.y ?? 0;
-        const p0 = await query(page, 'worldToScreen', s.local.x, s.local.z, y);
-        const p1 = await query(page, 'worldToScreen', wp.x, wp.z, y);
-        const sx = p1.x - p0.x;
-        const sy = p1.y - p0.y;
+        // The knob is camera-relative (up = away from the camera, right = screen right), as WASD.
+        const dx = wp.x - s.local.x;
+        const dz = wp.z - s.local.z;
+        const yaw = s.view.yaw;
+        const sx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+        const sy = dx * Math.sin(yaw) + dz * Math.cos(yaw);
         const n = Math.hypot(sx, sy) || 1;
         // Ease off near the waypoint (a part push walks slower).
         const push = d < 0.8 ? 30 : 48;
@@ -273,6 +287,10 @@ try {
 
   await check('2. A walks up with the keyboard: server level 1, y = the floor top; B sees A there with a name tag; A walks down by tapping a ground spot', async () => {
     assert(flightId, 'no flight');
+    // B waits outside the house, near enough for name tags, on the line from the landing towards its
+    // camera (so the landing is in the middle of the phone's narrow screen).
+    const yawB = (await snap(b)).view.yaw;
+    await hopToward(b, { x: LANDING.x + Math.sin(yawB) * 8, z: LANDING.z + Math.cos(yawB) * 8 }, 1.2, 180_000);
     await hopToward(a, ENTRY, 0.5, 60_000);
     await keyboardWalk(a, [ENTRY, BOTTOM, LANDING], { reach: 0.4, timeout: 60_000 });
     const sa = await serverLevel(a, 1, 'A on level 1 (server)');
@@ -286,8 +304,15 @@ try {
     }, 'B draws A upstairs', 20_000);
     const remote = sb.stairs.players.find((p) => p.id === sa.sessionId);
     const name = (await snap(a)).players.find((p) => p.id === sa.sessionId)?.name;
-    const tag = await b.evaluate((n) => [...document.querySelectorAll('.ew-label')].some((el) => !el.classList.contains('ew-off') && el.textContent?.includes(n) && Number(getComputedStyle(el.parentElement).opacity) > 0.05), name);
-    assert(tag, `no visible name tag for ${name} on B`);
+    const tag = await b
+      .waitForFunction((n) => [...document.querySelectorAll('.ew-label')].some((el) => !el.classList.contains('ew-off') && el.textContent?.includes(n) && Number(getComputedStyle(el.parentElement).opacity) > 0.05), name, { timeout: 15_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!tag) {
+      const labels = await b.evaluate(() => [...document.querySelectorAll('.ew-label')].map((el) => `${el.textContent}|${el.className}|${el.parentElement.style.opacity}|${el.parentElement.style.transform}`));
+      const sb2 = await snap(b);
+      throw new Error(`no visible name tag for ${name} on B; labels ${JSON.stringify(labels)}; B at (${sb2.local.x.toFixed(1)}, ${sb2.local.z.toFixed(1)}) halfWidth ${sb2.view.halfWidth?.toFixed(1)}`);
+    }
     await shot(a, 'upstairs-cutaway-desktop');
     // Down by tapping a ground spot outside the doorway: the route goes down the flight.
     await tapAt(a, OUTSIDE);
@@ -297,7 +322,7 @@ try {
     const t0 = Date.now();
     for (;;) {
       const s = await snap(a);
-      if (Math.abs(s.local.x - FLIGHT.x) < 1 && s.local.z > -1 && s.local.z < 2) sawFlight = true;
+      if (Math.abs(s.local.x - FLIGHT.x) < 1 && s.local.z > FLIGHT.z - 1.5 && s.local.z < FLIGHT.z + 1.5) sawFlight = true;
       if (!s.motion?.path && s.local.speed < 0.05 && Math.hypot(s.local.x - OUTSIDE.x, s.local.z - OUTSIDE.z) < 0.6) break;
       if (Date.now() - t0 > 60_000) throw new Error(`tap walk did not arrive: at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs.level}, path ${JSON.stringify(s.motion?.path)?.slice(0, 200)}`);
       await sleep(150);
@@ -340,8 +365,9 @@ try {
     await waitSnap(b, (s) => s.stairs.level === 0, 'B predicts level 0', 10_000);
     const notice = await b.waitForFunction(() => document.body.innerText.includes('You were helped down'), null, { timeout: 10_000 }).then(() => true).catch(() => false);
     assert(notice, 'no notice on B');
-    await hopToward(b, OUTSIDE, 0.8, 120_000);
-    return `B helped down to (${at.x.toFixed(2)}, ${at.z.toFixed(2)}), level 0, walkable; notice shown; walked out to (${OUTSIDE.x}, ${OUTSIDE.z})`;
+    const away = { x: O.x + 4.5, z: O.z + 11.5 };
+    const sAway = await hopToward(b, away, 1.2, 120_000);
+    return `B helped down to (${at.x.toFixed(2)}, ${at.z.toFixed(2)}), level 0, walkable; notice shown; walked out to (${sAway.local.x.toFixed(1)}, ${sAway.local.z.toFixed(1)})`;
   });
 
   await check('5. restart with A upstairs: A resumes on level 1 at the same spot; zero console errors', async () => {
@@ -356,7 +382,7 @@ try {
     await waitSnap(a, (s) => s.stairs.flights === 1, 'A knows the flight again', 15_000);
     await hopToward(a, { x: DOOR.x, z: DOOR.z + 1.4 }, 0.8);
     await hopToward(a, ENTRY, 0.5, 120_000);
-    await keyboardWalk(a, [ENTRY, BOTTOM, LANDING, { x: -24, z: -1.6 }], { reach: 0.4, timeout: 60_000 });
+    await keyboardWalk(a, [ENTRY, BOTTOM, LANDING, UPSTAIRS_A], { reach: 0.4, timeout: 60_000 });
     const before = me(await serverLevel(a, 1, 'A upstairs before the restart'));
     await sleep(3500); // the position flush (every 2 s)
     restarting = true;
