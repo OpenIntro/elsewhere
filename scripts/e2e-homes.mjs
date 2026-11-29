@@ -320,7 +320,9 @@ try {
   await check('2. B walks up by tap-to-move and sees "· A’s home · 1 inside" while A stands inside, and no count once A leaves', async () => {
     // A walks in through the doorway (click-to-move); server position inside the room.
     await hopToward(a, DOORSTEP, 1.0);
-    await hopToward(a, INSIDE_A, 0.45, 120_000);
+    // Within 1 m of the spot is inside the room: since cycle 04 the home's letterbox stands ~0.9 m from
+    // INSIDE_A, so a tap right on the spot picks the letterbox and the hop helper taps beside it instead.
+    await hopToward(a, INSIDE_A, 1.0, 120_000);
     const inA = (await snap(a)).players.find((p) => p.id === idA);
     assert(inA.x > HUT.x0 && inA.x < HUT.x1 && inA.z > HUT.z0 && inA.z < HUT.z1, `A (server) not inside: ${inA.x}, ${inA.z}`);
     await hopToward(b, APPROACH, 0.9);

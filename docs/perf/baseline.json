@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-11-28T23:26:44.439Z",
+  "measuredAt": "2026-11-29T01:06:06.458Z",
   "setup": {
     "client": "dev (tsx server + Vite)",
     "viewport": "1440x900",
@@ -10,7 +10,7 @@
     "seeding": {
       "planned": 2000,
       "refused": {},
-      "ms": 52768
+      "ms": 68610
     }
   },
   "note": "Counts are what is compared; frame times on a software renderer say nothing about real devices.",
@@ -39,39 +39,39 @@
         "chunkSize": 48,
         "all": {
           "drawCalls": 277,
-          "triangles": 706376,
+          "triangles": 706688,
           "instances": 2000
         },
         "visible": {
-          "drawCalls": 125,
-          "triangles": 431204,
-          "pieces": 25
+          "drawCalls": 126,
+          "triangles": 439550,
+          "pieces": 41
         }
       },
       "frame": {
-        "calls": 367,
-        "triangles": 1734430,
+        "calls": 371,
+        "triangles": 1777620,
         "callsRange": [
-          367,
-          367
+          371,
+          371
         ],
         "build": {
-          "main": 125,
-          "shadow": 101
+          "main": 126,
+          "shadow": 103
         }
       },
       "meter": {
-        "fps": 1.2668271193214922,
-        "p50Ms": 578,
-        "p95Ms": 2252.89990234375,
-        "calls": 367,
-        "triangles": 1734430,
-        "window": 38,
-        "n": 38,
-        "avg": 789.3736917596115,
-        "p95": 2252.89990234375,
-        "max": 5560.7001953125,
-        "over50": 38
+        "fps": 0.8338905932513304,
+        "p50Ms": 894.7999877929688,
+        "p95Ms": 2381.300048828125,
+        "calls": 371,
+        "triangles": 1777620,
+        "window": 52,
+        "n": 52,
+        "avg": 1199.1980819702148,
+        "p95": 2381.300048828125,
+        "max": 9672.400390625,
+        "over50": 52
       }
     },
     "town_square": {
@@ -97,39 +97,39 @@
         "chunkSize": 48,
         "all": {
           "drawCalls": 277,
-          "triangles": 706376,
+          "triangles": 706688,
           "instances": 2000
         },
         "visible": {
-          "drawCalls": 166,
-          "triangles": 578686,
-          "pieces": 381
+          "drawCalls": 170,
+          "triangles": 584300,
+          "pieces": 437
         }
       },
       "frame": {
-        "calls": 566,
-        "triangles": 2380284,
+        "calls": 574,
+        "triangles": 2391476,
         "callsRange": [
-          566,
-          566
+          573,
+          574
         ],
         "build": {
-          "main": 166,
-          "shadow": 127
+          "main": 170,
+          "shadow": 129
         }
       },
       "meter": {
-        "fps": 0.7771577749911645,
-        "p50Ms": 1083.9000244140625,
-        "p95Ms": 2603.89990234375,
-        "calls": 566,
-        "triangles": 2380284,
-        "window": 35,
-        "n": 35,
-        "avg": 1286.7400059291294,
-        "p95": 2603.89990234375,
-        "max": 6496.7001953125,
-        "over50": 35
+        "fps": 0.4379892381779416,
+        "p50Ms": 1566.699951171875,
+        "p95Ms": 5890.2001953125,
+        "calls": 574,
+        "triangles": 2391476,
+        "window": 36,
+        "n": 36,
+        "avg": 2283.1611209445527,
+        "p95": 5890.2001953125,
+        "max": 11681.7001953125,
+        "over50": 36
       }
     },
     "corner": {
@@ -155,39 +155,39 @@
         "chunkSize": 48,
         "all": {
           "drawCalls": 277,
-          "triangles": 706376,
+          "triangles": 706688,
           "instances": 2000
         },
         "visible": {
-          "drawCalls": 44,
-          "triangles": 111652,
+          "drawCalls": 45,
+          "triangles": 122338,
           "pieces": 0
         }
       },
       "frame": {
-        "calls": 147,
-        "triangles": 572766,
+        "calls": 146,
+        "triangles": 583004,
         "callsRange": [
-          147,
-          147
+          146,
+          148
         ],
         "build": {
-          "main": 44,
+          "main": 45,
           "shadow": 19
         }
       },
       "meter": {
-        "fps": 1.5407241419924074,
-        "p50Ms": 515.5999755859375,
-        "p95Ms": 1005.9000244140625,
-        "calls": 147,
-        "triangles": 572766,
-        "window": 44,
-        "n": 44,
-        "avg": 649.0454538518733,
-        "p95": 1005.9000244140625,
-        "max": 4053.89990234375,
-        "over50": 44
+        "fps": 0.5852226271671016,
+        "p50Ms": 1214.800048828125,
+        "p95Ms": 4302.2998046875,
+        "calls": 146,
+        "triangles": 583004,
+        "window": 35,
+        "n": 35,
+        "avg": 1708.7514282226562,
+        "p95": 4302.2998046875,
+        "max": 11421.5,
+        "over50": 35
       }
     }
   }

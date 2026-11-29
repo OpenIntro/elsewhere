@@ -130,6 +130,16 @@ const scene = interiorScene();
 const MSG = 'Dear neighbour, I left you this at your door. — B';
 const LINE = 'What a lovely little hut!';
 const DOORSTEP = { x: -18.8, z: 5.4 };
+/** Inside the hut, a step from the doorway (-19, 3). */
+const INSIDE_B = { x: -18.6, z: 1.7 };
+/** B (touch) in through the doorway: to the doorstep, then a tap inside (tap-to-move routes through the doorway). */
+async function walkInB() {
+  const s = await snap(b);
+  const inHut = (q) => q.x > HUT.x0 && q.x < HUT.x1 && q.z > HUT.z0 && q.z < HUT.z1;
+  if (inHut(s.local)) return;
+  await hop(b, DOORSTEP, 1.0, 180_000);
+  await hop(b, INSIDE_B, 1.0, 120_000);
+}
 const NEAR_A = { x: -16.6, z: 6.6 };
 let sidA = '';
 let sidB = '';
@@ -253,7 +263,10 @@ try {
     // A stands at the letterbox, a metre away: step over to the book first (its prompt then wins).
     await useThing(a, book, { panel: 'panel-homebook', approach: doorThings.get(book).position, near: 0.5, timeout: 120_000 });
     await waitSnap(a, (x) => x.homeDoor?.book?.owner === pidA && Array.isArray(x.homeDoor.book.entries), 'A has the book open', 15_000);
-    await useThing(b, book, { panel: 'panel-homebook', timeout: 180_000 });
+    // B walks in through the doorway first (the book stands 0.7 m inside it; walking straight at it can
+    // stop outside the wall within reach of the tap helper's 1.3 m, where nothing can be signed).
+    await walkInB();
+    await useThing(b, book, { panel: 'panel-homebook', approach: INSIDE_B, near: 1.0, timeout: 180_000 });
     await waitSnap(b, (x) => x.homeDoor?.book?.owner === pidA && Array.isArray(x.homeDoor.book.entries), 'B has the book open', 15_000);
     const sb0 = await snap(b);
     const inside = sb0.local.x > HUT.x0 && sb0.local.x < HUT.x1 && sb0.local.z > HUT.z0 && sb0.local.z < HUT.z1 + 0.6;
@@ -289,7 +302,8 @@ try {
     let form = false;
     while (Date.now() - t0 < 120_000) {
       await closePanel(b);
-      await useThing(b, book, { panel: 'panel-homebook', timeout: 60_000 });
+      await walkInB();
+      await useThing(b, book, { panel: 'panel-homebook', approach: INSIDE_B, near: 1.0, timeout: 60_000 });
       form = !!(await b.waitForSelector('[data-testid=homebook-input]', { timeout: 4000 }).catch(() => null));
       if (form) break;
       await sleep(8000);

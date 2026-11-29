@@ -8,7 +8,7 @@
  * against the camera the player sees). Every action is a real input.
  */
 import { CONFIG, getInteractable, getInterior, groundHeight, interiorAt, isWalkable } from '@elsewhere/shared';
-import { assert, keyboardRoute, onCanvas, query, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
+import { assert, boardsAim, keyboardRoute, onCanvas, query, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
 
 const ELEVATION = (37 * Math.PI) / 180;
 
@@ -154,7 +154,9 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
       else await page.keyboard.press('KeyE');
       if (await page.waitForSelector(`[data-testid=${panel}]`, { timeout: 15_000 }).catch(() => null)) return;
     }
-    const y = (interior?.floorY ?? 0) + 0.7;
+    // A town interior's floor; outdoors the boards of a built floor there (a propped house stands above
+    // the ground) or the ground itself — not y 0, which on the island's hills is under the ground.
+    const y = (interior?.floorY ?? (await boardsAim(page, it.position.x, it.position.z)).y ?? groundHeight(it.position.x, it.position.z)) + 0.7;
     const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
     if (p && (await onCanvas(page, p.x, p.y))) {
       const pick = await query(page, 'pick', p.x, p.y, page.__touch ? 'touch' : 'mouse');
