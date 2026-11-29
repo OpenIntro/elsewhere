@@ -782,6 +782,9 @@ trees, lamps or other nature of its own.
 - **Tests:** `shared/test/meadow.test.ts`; browser suite `npm run e2e:meadow` (port `MEADOW_PORT`
   2691: walk there by click-to-move, build a roofed hut by touch, restart, late joiner, the map).
   Screenshots: `docs/screenshots/meadow/`.
+- **The entrance is solid (cycle 07):** the two gateposts and five lantern posts along the Meadow
+  Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
+  unchanged, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
 ## Rendering cost (measured)
 

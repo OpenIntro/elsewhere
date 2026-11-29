@@ -109,7 +109,7 @@ function build(): Collider[] {
   for (const t of TREES) out.push(circle(`col_${t.id}`, 'tree', t.position, t.trunkRadius));
   for (const r of ROCKS) out.push(circle(`col_${r.id}`, 'rock', r.position, r.radius));
   // Cycle 06 (appended last, so every earlier collider keeps its place): Cove Meadow's gateposts and lantern
-  // posts — only while MEADOW_DECOR_SOLID is on (it is off: see meadow.ts).
+  // posts — only while MEADOW_DECOR_SOLID is on (on since cycle 07: see meadow.ts).
   if (MEADOW_DECOR_SOLID) out.push(...meadowDecorColliders());
   return out;
 }
