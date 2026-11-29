@@ -22,6 +22,7 @@ Format:
 | 3 | Workshop finale: glaze colours | new feature | M | **approved with changes** → Brief GZ |
 | 4 | Stairs engine, stage 1 (flag off) | update (engine) | M | **approved with changes** → Brief SE |
 | 5 | L roofs that look right | update | S | **approved with changes** → Brief LL: mesh look only; **Rotate (`mainWing`) deferred** |
+| owner | "Let's add stairs as an option" (stairs stage 2, pulled in by the owner) | update | M (upper bound; split as stage 2a) | **approved** → Brief ST (appended below), merged **last**, branching after S0 and SE have merged |
 
 Six briefs: S0 alone, then five in parallel. Placement-rule editors are H2 and GZ only. `BuildUi.tsx`
 is edited by GZ only; `actions.ts` by nobody. No migration (next free stays **#8**).
@@ -251,9 +252,12 @@ ARCHITECTURE. Later briefs name **functions**; the module is wherever S0 put the
 
 **Merge order:**
 - **S0 alone**: merge, then QA runs the full gate once.
-- Then branch the rest from that commit and merge **LL → M2 → SE → H2 → GZ**. The engine lands
-  before the two rules editors, so their runs cover it with the flag off; GZ goes last as the second
-  rules editor.
+- Then branch the rest from that commit and merge **LL → M2 → SE → H2 → GZ → ST**. The engine lands
+  before the two rules editors, so their runs cover it with the flag off; GZ goes last of the
+  original slate as the second rules editor.
+- **ST** (owner request) branches from the merge of S0 + SE (and rebases onto H2 and GZ before its
+  own merge). It merges **last** and is the only brief that turns `BUILD_UPSTAIRS` on. Its file and
+  function ownership is in the ST section below.
 
 **Common rules:**
 - Real multiplayer only; server-authoritative.
@@ -530,12 +534,13 @@ footprint.
 | GZ | Placement of every existing variant; Workshop counting; activity suites | `e2e:activities`, `e2e:combined`, `e2e:build`, `e2e:glaze` |
 | SE | Movement for everyone (flag off); schema patch; resume; Unstuck | `e2e-player` (movement, reconnect), `e2e:acceptance`, `e2e:interiors`, `e2e:phone`, the load test (`load-clients.mts`, 40 clients, corrections 0) |
 | LL | L roof look, cutaway clip on L | `e2e:roofs`, `e2e:built-interiors`, screenshots |
+| ST | Movement for everyone, now with the flag **on** (ground moves must stay identical); every placement (new kind in the catalog and its validate line); removal while players are upstairs; resume; interactions by level; cutaway; remote heights; homes, helpers, room drag, foundations | `e2e-player`, `e2e:acceptance`, `e2e:interiors`, `e2e:phone`, `e2e:build`, `e2e:build2`, `e2e:terrain`, `e2e:roomdrag`, `e2e:helpers`, `e2e:helpers2`, `e2e:homes`, `e2e:built-interiors`, `e2e:roofs`, `e2e:stairs`; the load test (40 clients, 0 corrections) with the flag on; a full `e2e:all` once with `BUILD_UPSTAIRS=0` |
 
 ## After cycle 06 — in order
 
 | # | Item | Note |
 |---|---|---|
-| 1 | Walking upstairs (stairs stage 2) | Needs SE. One of that cycle's two rules editors (stairs catalog piece, `walkSurfaceAt` → `levelSurfaceAt`); `BUILD_UPSTAIRS` on when green. Fold in **Rotate on L roofs** (`mainWing` in `roofs.ts`) only if that cycle's second rules slot is free; else item 8. |
+| 1 | Stairs stage 2b | Stage 2a is Brief ST, this cycle (owner request). 2b covers what ST leaves out: tap-to-move routes across more than one flight; sitting on seats upstairs; helpers building stairs; the build overlay and map per storey; per-storey NavGrid polish. Fold in **Rotate on L roofs** (`mainWing` in `roofs.ts`) if that cycle has a free rules slot; else item 8. |
 | 2 | Pickups and hidden discoveries can't be walled off | S, `protected.ts`; measure first. |
 | 3 | Meadow nature (clearable) with a "covered by a piece" rule | Needs `clearing.ts` ownership; the existing whole-list tests get an explicit, documented old-prefix filter. |
 | 4 | Doors that close, stage 1 (no latch) | After stairs stage 2; D6 constraints. |
@@ -547,3 +552,192 @@ footprint.
 | 10 | A second land patch | Only if the meadow fills. |
 | 11 | World-wide online count | A standing chore. |
 | — | Adaptive quality; real Postgres / Supabase | **Needs the owner.** |
+
+---
+
+## Owner request: Brief ST — Stairs you can build and climb (stairs stage 2a), M
+
+The owner asked "let's add stairs as an option", which pulls stairs stage 2 into this cycle. Read
+against SE's stage 1: branch `cycle6-brief-se`, commit `81b4122`. It provides:
+- `shared/src/levels.ts` with `levelSurfaceAt`, upper-level colliders, `stairsTransition` at four
+  rotations and stairwell rails;
+- the optional `level` in `collision.ts`;
+- `PlayerState.level` and `MovePayload.level?`, never trusted;
+- `BUILD_UPSTAIRS`, off;
+- `upstairsMove`, `resumeLevel`, `savedPosition`;
+- Unstuck, every teleport and seat exits resetting to level 0;
+- level worlds rebuilt per query;
+- no client code.
+
+**Size.** Everything in the owner's sentence is more than one builder can do in one cycle. ST is
+therefore **stage 2a, the smallest version that is genuinely usable**: build stairs, walk up and down
+(keys, joystick, tap), be seen at the right height, never be trapped. **Stage 2b** (after-cycle-06
+#1) adds:
+- tap-to-move routes across more than one flight;
+- sitting on seats upstairs (refused with its own text in 2a);
+- helpers placing stairs (refused in 2a);
+- the buildable overlay, map and click-picking polish per storey.
+
+### What the player gets
+
+- A **Stairs** piece in the Build tab: a 2 x 3 m wooden flight in the house's style. It is placed on
+  your ground floor or the ground inside your own house, and climbs one storey to a landing on your
+  upper floor. It also works on houses with stone foundations, and from storey 1 to storey 2.
+- Walking onto the bottom step with the keyboard or the joystick takes you up. You walk on the upper
+  floor, whose edges and walls stop you, and back down the same way.
+- Tapping or clicking a spot on the floor you are on walks you there. Tapping a spot on the storey
+  above or below (one flight away) walks you via the stairs.
+- Other players see you upstairs at the right height, with your name tag, speech bubble and shadow.
+- Inside a house, the cutaway shows the storey you are on: the roof and every storey above you are
+  hidden, and the floor you stand on stays.
+
+### Hard constraints (binding; each has a test)
+
+1. **Nobody can be trapped upstairs.**
+   - Unstuck always works from any level and lands on the ground in the Town Square (SE).
+   - After **any** committed removal (own, cascade, admin, `adminRemoveProfile`), every player at
+     level ≥ 1, in every room instance, is re-checked. If they no longer stand on a surface of their
+     level, **or** no flight down is reachable from where they stand on that level, the server
+     moves them down safely. The destination is the foot of the nearest remaining flight down in
+     that house, else the walkable ground just outside the house's doorway, else a Town Square
+     spawn. Level 0, a correction to their client, and a gentle notice ("You were helped down —
+     the stairs changed").
+   - Restart / reconnect: `resumeLevel` keeps a saved level only when the floor and a reachable
+     flight down still exist; otherwise the player resumes on the ground at the same safety
+     fallback.
+   - A placement of a solid piece at level ≥ 1 that would overlap a player standing on that level
+     is refused, like "a solid piece over any player" on the ground.
+2. **Nobody is griefed out of their own pieces by stairs.** Removing stairs or a floor is **never
+   refused because someone stands on it**. People are moved instead, so a visitor upstairs can
+   never pin the owner's house. Stairs rest on the ground or the ground floor like furniture: no
+   new support or cascade edges, and no change to `removalPlan`.
+3. **Own pieces only.**
+   - The flight, the floor it stands on (if any) and the landing are all the builder's own.
+   - Helpers are refused stairs in 2a with their own text: "Stairs are the owner's to build".
+   - Stairs count against caps and the rate limit like any piece.
+4. **Never blocks a way in or out.** The flight's footprint and a 1 m clear entry in front of its
+   bottom step must not overlap any doorway's walk-through gap or the 1 m inside it. The entry must
+   be walkable. The rule refuses with "Stairs can't block a doorway".
+5. **Headroom and an opening above.**
+   - No piece of the storey above may cover the flight's footprint except the landing beyond its top
+     end. That landing is one of the builder's floor tiles at level + 1, touching the top edge.
+   - No solid piece at level + 1 may stand in the first 1 m of the landing.
+   - Refused texts: "Leave an opening above the stairs" / "Stairs need your floor to land on".
+6. **The ground stays byte-identical.** SE's recorded fixtures (2,000 moves and the sha256 over
+   20,000) pass with the flag **on**, now that it is the default.
+7. **Server authority.** The client's claimed level is never trusted (SE): levels change only
+   through `stairsTransition` on the server's own stairs list derived from the piece index.
+8. **A switch.** `BUILD_UPSTAIRS` defaults to **on**; `0` / `false` turns it off.
+   - With it off: placing stairs is refused ("Stairs are switched off"); existing stairs stay,
+     rendered but not climbable; everyone stays at level 0; saved upper positions resume on the
+     ground at the safety fallback.
+   - The client learns the switch from `welcome` (protocol append).
+
+### Ownership (cannot collide with H2 / GZ)
+
+ST merges last and rebases onto everything before it.
+
+| Where | ST owns |
+|---|---|
+| `shared/src/building/catalog.ts` | the `stairs` entry appended to `PieceKind` and `PIECES` (category `structure`, level 0..maxLevel−1, solid, with its level-0 colliders: side rails along the flight and the space under its upper two thirds; enterable only from the bottom end). Nothing else in the file. |
+| new `shared/src/building/stairs.ts` | `stairsRule(req, ctx)` (constraints 3-5 and the upstairs-overlap check), `stairsOf(index)` (`StairsPlacement[]` from pieces), `routeDownExists(index, stairs, p, level)`, `safeDropFor(index, stairs, p, level)` |
+| `shared/src/building/validate.ts` | **one line** in `validatePlacement`, placed after GZ's first-statement lock check and before the kind branches: `if (kind === 'stairs' \|\| level > 0) { const s = stairsRule(…); if (s) return s; }`. Also one optional field appended to `PlacementContext`: `playersAt?: { x, z, level }[]`. H2's helper branch and GZ's lock line are untouched. |
+| `shared/src/helpers.ts` | one entry: `'stairs'` appended to `HELPER_GROUND_STRUCTURE` (keeps `helpers.test.ts` l.126 true; H2 has merged by then) |
+| `shared/src/levels.ts` | caching (`levelWorlds` memoised per index version + stairs list, invalidated on piece change) and anything stage 2a needs |
+| `server/src/rooms/WorldRoom.ts` | `room.upstairs.stairs` fed from `stairsOf(index)` (refreshed on build changes), the `upstairs` default from env, `handleInteract` (a target must be on the player's level: static interactables and ground pieces at 0, built seats at their piece level; seats at level ≥ 1 are refused with "Sitting upstairs comes later"), the resume safety check |
+| `server/src/building/index.ts` | a new `relocateStranded()` called after every committed removal (own, cascade, admin, profile), and passing `playersAt` into validation. Nothing else (GZ owns `setUnlocked`). |
+| `server/src/env.ts`, `.env.example`, `shared/src/protocol.ts` | `BUILD_UPSTAIRS` default on; `welcome.upstairs` appended |
+| `client/src/player/LocalPlayer.tsx` | prediction with `level`: `resolveMovement(…, level)` on the default world with `levels` from the client's cached `levelWorlds(pieces.index, stairsOf(pieces.index))`; `y` from `levelSurfaceAt`; sends `MovePayload.level`; applies corrections including level |
+| `client/src/player/pathfinding.ts`, `navigation.ts` | a `NavGrid` per storey built from that level's collision world over the house bounds, cached and refreshed with `refreshNavRect`; a route across **one** flight (bottom → top or top → bottom) joining two grids. The level-0 grid is unchanged. |
+| `client/src/player/picking.ts` (screen → world) | when the local player is at level ≥ 1, or the tap hits a built floor or stairs, pick the floor surface of the hit storey (raycast against floor and stairs instances) instead of the ground plane |
+| `client/src/player/interaction.ts` | targeting only on the player's level |
+| `client/src/game/RemotePlayers.tsx` | nothing if `standHeight` already follows the synced `y`; otherwise use the synced `y` for level ≥ 1 |
+| `client/src/build/builtCutaway.ts` + the cut/fade section of `client/src/build/BuildLayer.tsx` | the enclosure's storey from the local player's level; hide the roof and everything above that storey; keep the floor they stand on |
+| new `client/src/build/stairsMesh.ts` + the `case 'stairs'` line in the `meshes2.ts` template switch | the flight mesh (treads, stringers, rail on the open side), ≤ 600 triangles; the palette thumbnail comes from the real template. LL owns the L generator only. |
+| `client/src/build/sync.ts` | the client's stairs list and level-world cache, refreshed on snapshot and deltas |
+| new tests, `scripts/e2e-stairs.mjs`, README (Controls, Player building "Stairs", env table), ARCHITECTURE ("Levels" stage 2a) | all |
+
+`BuildUi.tsx` and `actions.ts` are **not** edited: the palette is catalog-driven, and aiming and
+placing use the generic ghost and the storey control. If a palette tab needs listing, it is the
+catalog category.
+
+### Scope out (stage 2b or later)
+
+- Routes across two or more flights.
+- Sitting upstairs (refused with its text).
+- Helper stairs (refused).
+- The buildable overlay, map and name prompts per storey.
+- Interiors of town buildings upstairs.
+- Ladders or spiral stairs.
+- Doors.
+
+### Acceptance criteria
+
+1. **`shared/test/stairsRule.test.ts`**, the placement rule:
+   - ok: on the ground inside your room; on your ground floor in a **propped** house; from
+     storey 1 to 2;
+   - refused, each with its text: no landing; a floor over the flight (no opening); a solid piece in
+     the first 1 m of the landing; footprint or entry over a doorway gap or its inside 1 m; entry
+     into a wall; a helper builder; someone else's floor or landing; flag off;
+   - a solid level-1 piece over a player at level 1 is refused;
+   - caps and the rate limit apply as for any piece (server test).
+2. **`shared/test/stairsRoute.test.ts`**, the route-down rules: `routeDownExists` and
+   `safeDropFor`:
+   - true with the stairs, false after the stairs or the floor under the player is removed;
+   - false when level-1 walls cut the player off from the flight's top;
+   - the fallback order is the foot of the stairs, then outside the doorway, then a Town Square
+     spawn.
+3. **`shared/test/levelEquivalence.test.ts`** (SE's, unchanged) passes with the flag default on. A
+   new micro-benchmark: level-0 `resolveMovement` mean time within the existing +10% gate.
+   `levelWorlds` with the cache: an upstairs move across 2,000 pieces costs ≤ 0.2 ms p95 in Node
+   (logged and asserted), and a piece change invalidates the cache (a test).
+4. **`server/test/stairs.test.ts`**:
+   - a scripted walk up a built flight reaches level 1 (server `y` = the floor top) and down
+     returns to 0, at all four rotations and on a propped house;
+   - with a player upstairs, the owner removes the stairs → the player is moved to the stairs' foot
+     at level 0 with a notice; the owner removes the floor under them → moved down; the owner's
+     removal is never refused;
+   - `adminRemoveProfile` of the owner while someone is upstairs → moved down;
+   - restart with a player saved upstairs and the stairs gone → resumes on the ground;
+   - flag off: stairs placement refused, existing stairs not climbable, saved level resumes on the
+     ground;
+   - interacting with a ground mailbox or a ground chair from level 1 → refused; sitting on a
+     level-1 built chair → refused with its text;
+   - Unstuck from level 1 → Town Square, level 0 (SE, still green).
+5. **`client/test/stairsClient.test.ts`**:
+   - prediction up and down the flight matches the server's `upstairsMove` on the same inputs (the
+     same positions and levels over a 3 s scripted walk);
+   - the per-storey `NavGrid` finds a path on level 1 and refuses walking off an edge;
+   - a one-flight route from a ground point to a level-1 point goes through the flight;
+   - the cutaway at level 1 hides the roof and storey 2 and keeps storey 1's floor.
+6. Every existing test passes **unchanged**, except:
+   - SE tests that asserted the flag's default off, rewritten to "on" with the same checks;
+   - the `helpers.test.ts` l.126 set, which stays true with the appended entry.
+
+   `npm test` and typecheck are green.
+7. **`npm run e2e:stairs`** (new, `STAIRS_PORT` 2697, desktop A + Pixel 7 touch B, `launchBrowser`;
+   registered in `e2e-all.mjs`) passes twice in a row with **five checks**:
+   1. A builds a 4x4 house with an upper floor (staged through the real server path) and places the
+      **Stairs** through the real build UI. B sees the flight.
+   2. A walks up with the keyboard. The server level is 1 and the server `y` is the floor top. B's
+      snapshot shows A at that height (remote `y` within 0.1 m) with a name tag. A walks down by
+      tapping a ground spot through the stairs.
+   3. B (phone, joystick) walks up. A's cutaway is unaffected outside the house; B's cutaway hides
+      the roof and keeps the upper floor.
+   4. With B upstairs, A removes the stairs. B is moved to the ground (server level 0, a walkable
+      spot), gets the notice, and can walk away. A's removal succeeded.
+   5. Restart with A upstairs: A resumes on level 1 at the same spot. Zero console errors.
+8. **Screenshots** (`docs/screenshots/stairs/`): the flight in a house by day and night; the
+   upstairs cutaway on desktop and phone; a remote player upstairs seen from outside.
+9. **Docs.** README: the Stairs control row, the Player building "Stairs" paragraph and the env row
+   `BUILD_UPSTAIRS` (default on). `.env.example` gains the line. ARCHITECTURE: "Levels" updated to
+   stage 2a, with the 2b list.
+
+### Regressions QA must watch for ST
+
+See the ST row in "Regressions QA must watch". In particular:
+- ground movement with the flag on (`e2e-player`, the load test with 0 corrections);
+- placement of every existing kind (the new validate line runs for every level ≥ 1 placement);
+- removal flows with someone upstairs;
+- resume after restart;
+- one full `e2e:all` with `BUILD_UPSTAIRS=0`.
