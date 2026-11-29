@@ -357,11 +357,11 @@ purpose. At full quality (`E2E_GFX=full`): terrain 7/7 in 5m 01s, build2 16/16 i
 ran on the machine part of the time). At full quality: drag 5/5 in 4m 28s, homedoor 5/5 in 1m 55s.
 
 **Cycle 05 tree (cycle 05 QA).** Eighteen suites (with `meadow`, `roomdrag`, `helpers`), `--jobs 2`,
-`COMB_LEGACY_DATA_DIR` (a DB made by 9b9fe42's server): **187/187 green in 37m 26s** wall-clock (74m 13s of
+`COMB_LEGACY_DATA_DIR` (a DB made by 9b9fe42's server): **168/168 green in 37m 26s** wall-clock (74m 13s of
 suite time): acceptance 17/17 5m 01s, interiors 9/9 1m 15s, activities 12/12 3m 54s, build 11/11 3m 20s, build2
 16/16 6m 13s, roofs 15/15 9m 44s, combined 10/10 4m 56s, built-interiors 15/15 5m 43s, phone 11/11 4m 41s, camera
 9/9 3m 46s, homes 9/9 5m 09s, posthouse 5/5 2m 25s, terrain 7/7 3m 10s, drag 5/5 2m 47s, homedoor 5/5 1m 58s,
-meadow 4/4 3m 44s, roomdrag 3/3 3m 48s, helpers 5/5 2m 38s. The pass before it was 186/187 (homes check 7 aimed
+meadow 4/4 3m 44s, roomdrag 3/3 3m 48s, helpers 5/5 2m 38s. The pass before it was 167/168 (homes check 7 aimed
 a floor tile under the phone's joystick; the suite now picks the nearest spot on screen, then 3/3 alone). At full
 quality: meadow 4/4 in 4m 23s, roomdrag 3/3 in 5m 09s, roofs 15/15 in 13m 47s.
 
@@ -371,8 +371,8 @@ builders shared the 4-core machine (load average 25-29): acceptance 17/17 5m 01s
 activities 12/12 4m 46s, build 11/11 5m 35s, build2 16/16 10m 12s, roofs 15/15 13m 16s, combined 9/9 7m 13s,
 built-interiors 15/15 8m 18s, phone 11/11 6m 58s, camera 9/9 5m 10s, homes 9/9 9m 45s, posthouse 5/5 3m 17s,
 terrain 7/7 5m 21s, drag 5/5 5m 23s, homedoor 5/5 3m 12s, meadow 4/4 5m 57s, roomdrag 3/3 6m 13s, helpers 5/5
-5m 57s, meadow2 4/4 4m 47s (and 4/4 again alone in 3m 25s). The cycle 05 line above lists 168 checks in its
-rows, not 187. `e2e-player` (opt-in) is 14/14 at load average ~5, but under load average 10-13 about one
+5m 57s, meadow2 4/4 4m 47s (and 4/4 again alone in 3m 25s). (The cycle 05 line above first said 187/187; its
+per-suite rows add up to 168, corrected in cycle 06 QA.) `e2e-player` (opt-in) is 14/14 at load average ~5, but under load average 10-13 about one
 run in three fails one timing check (the remote client renders at 3 fps); the cycle 05 tree fails the same way
 under the same load. The 40-client load test (flag off) gives 0-18 corrections under that load, the cycle 05
 tree 0-36, so it is the machine, not the stairs engine.
