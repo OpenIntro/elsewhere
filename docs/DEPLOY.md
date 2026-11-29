@@ -66,6 +66,14 @@ Everything players make (profiles, buildings, letters, the Gazette) lives on thi
 fly secrets set SESSION_SECRET=$(openssl rand -hex 32)
 ```
 
+On Windows PowerShell, `openssl` is usually missing. Use this instead:
+
+```powershell
+fly secrets set SESSION_SECRET=$(-join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) }))
+```
+
+Confirm it was saved with `fly secrets list`.
+
 Optional, to switch on the moderation and admin tools:
 
 ```sh
@@ -85,6 +93,10 @@ fly scale count 1
 
 The first command builds the image and starts the server. The second makes sure only one machine
 runs.
+
+A first deploy takes roughly 5 to 15 minutes. If it sits at `pushing layer` for much longer, stop it
+with Ctrl+C and run `fly deploy` again; if it sticks again, run `fly deploy --depot=false` to use
+Fly's other builder.
 
 ### 7. Check that it works
 
