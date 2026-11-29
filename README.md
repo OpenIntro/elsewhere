@@ -348,6 +348,15 @@ purpose. At full quality (`E2E_GFX=full`): terrain 7/7 in 5m 01s, build2 16/16 i
 4m 32s, posthouse 5/5 2m 13s, terrain 7/7 3m 09s, drag 5/5 2m 34s, homedoor 5/5 1m 58s (other agents' builds
 ran on the machine part of the time). At full quality: drag 5/5 in 4m 28s, homedoor 5/5 in 1m 55s.
 
+**Cycle 05 tree (cycle 05 QA).** Eighteen suites (with `meadow`, `roomdrag`, `helpers`), `--jobs 2`,
+`COMB_LEGACY_DATA_DIR` (a DB made by 9b9fe42's server): **187/187 green in 37m 26s** wall-clock (74m 13s of
+suite time): acceptance 17/17 5m 01s, interiors 9/9 1m 15s, activities 12/12 3m 54s, build 11/11 3m 20s, build2
+16/16 6m 13s, roofs 15/15 9m 44s, combined 10/10 4m 56s, built-interiors 15/15 5m 43s, phone 11/11 4m 41s, camera
+9/9 3m 46s, homes 9/9 5m 09s, posthouse 5/5 2m 25s, terrain 7/7 3m 10s, drag 5/5 2m 47s, homedoor 5/5 1m 58s,
+meadow 4/4 3m 44s, roomdrag 3/3 3m 48s, helpers 5/5 2m 38s. The pass before it was 186/187 (homes check 7 aimed
+a floor tile under the phone's joystick; the suite now picks the nearest spot on screen, then 3/3 alone). At full
+quality: meadow 4/4 in 4m 23s, roomdrag 3/3 in 5m 09s, roofs 15/15 in 13m 47s.
+
 ## Controls
 
 | Input | Action |
@@ -996,6 +1005,15 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 05 (QA notes):** helpers can rarely place ground-floor pieces, because most player houses stand on
+  stone foundations and stage 1 refuses helper ground pieces there (helpers stage 2); L roofs have straight
+  slopes and the outer valley reads oddly on unequal wings; Cove Meadow is bare (stage 2); the meadow coast
+  shows a faint straight foam line at the north join and a darker shallow patch at the south tip (cosmetic,
+  in the backlog); roof-aim responsiveness in a dense compound of L houses was not measured; signing a home
+  guest book through a wall is refused by the server (tests) but the refusal was never shown in a browser; a
+  cycle 05 pre-change data dir (9b9fe42: pieces on flat and sloped ground, cleared trees, a pinned home,
+  letters) loads unchanged on the cycle 05 server and migrates to 1-7 (checked once by script, and by
+  `e2e:combined` 6b).
 - **Real Postgres and Supabase were never run.** Only the embedded PGlite path was exercised (all
   tests and e2e runs). The `pg` driver path, the Supabase pooler and **Supabase JWT verification**
   (HS256 and JWKS) have unit coverage at most and were never run against a real database or a
