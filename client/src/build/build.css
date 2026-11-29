@@ -240,6 +240,11 @@
   .build-swatches { order: 1; }
   .build-status { font-size: 12.5px; }
 }
+/* Narrow phones (360 px): six swatches (cycle 06 glazes) and the storey control share one row, as four did. */
+@media (max-width: 380px) {
+  .build-swatches { gap: 5px; }
+  .build-swatch { width: 24px; height: 24px; }
+}
 
 /* Landscape phones: short viewport → a compact dock. */
 @media (max-height: 500px) and (orientation: landscape) {
@@ -343,6 +348,10 @@
   .build-dock:not(.is-touch) .build-bar { gap: 5px; }
   .build-dock:not(.is-touch) .build-swatches { gap: 5px; padding-left: 2px; }
   .build-dock:not(.is-touch) .build-swatch { width: 24px; height: 24px; }
+  /* (Cycle 6 QA: six swatches — walls and house roofs with the Workshop glazes — in a 3 x 2 grid that is
+     narrower than four in a row and no taller than the bar, so a wall in Room mode still keeps one row.) */
+  .build-dock:not(.is-touch) .build-swatches:has(> :nth-child(5)) { display: grid; grid-template-rows: repeat(2, 20px); grid-auto-flow: column; gap: 6px; }
+  .build-dock:not(.is-touch) .build-swatches:has(> :nth-child(5)) .build-swatch { width: 20px; height: 20px; }
   .build-dock:not(.is-touch) .build-actions { gap: 2px; }
   .build-dock:not(.is-touch) .build-actions .build-act:not(.build-act--quiet) { width: 44px; }
   .build-dock:not(.is-touch) .build-act--quiet { width: 32px; }
