@@ -3,8 +3,9 @@
  * background after load), the active path, and an optional "interact on
  * arrival" target. Module-level, read by LocalPlayer every frame.
  */
-import { CONFIG, getInteractable, isSeatInteractable, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, LADDER_CLIMB_MS, getInteractable, isSeatInteractable, pieceInteractId, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
+import { useUiStore } from '../state/uiStore.js';
 import { NavGrid, findPath, pathLength, type PathResult } from './pathfinding.js';
 
 export type ArrivalAction = { kind: 'interact'; id: string } | { kind: 'player'; sessionId: string } | null;
@@ -103,6 +104,11 @@ export interface StoreySource {
   version: number;
   /** Floor tiles' rects on a level near a point (bounds of that storey's grid). */
   floorsNear: (level: number, p: Vec2, reach: number) => { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  /**
+   * Brief LU: every flight and ladder between levels (shared `levelLinks` over the client's pieces).
+   * Absent: the flights in `stairs` only.
+   */
+  links?: readonly LevelLink[];
 }
 let storeySource: StoreySource | null = null;
 /** The build layer registers the client's pieces as the storey source. */
@@ -136,45 +142,223 @@ export function storeyGrid(level: number, p: Vec2, src: StoreySource | null = st
   return grid;
 }
 
-/** Flight-local point to world. */
-function onFlight(s: StairsPlacement, lx: number, lz: number): Vec2 {
-  const o = rotateOffset({ x: lx, z: lz }, yawOfRot(s.rot));
-  return { x: s.x + o.x, z: s.z + o.z };
+// ---------------------------------------------------------------------------
+// Brief LU: routes across any mix of flights and ladders (shared `levelLinks`), at most 3 links
+// ---------------------------------------------------------------------------
+
+/** The most links (flights or ladders) one route crosses. */
+export const MAX_ROUTE_LINKS = 3;
+/** Links considered for a route: those with an end this near the start or the goal. */
+const LINK_REACH = 24;
+/** The cost of crossing a link, in metres of walking (a flight's run; a ladder's climb). */
+const LINK_COST = { stairs: 4.2, ladder: 5 } as const;
+/** How long the server has to answer a route's climb with its `climb` move. */
+export const CLIMB_TIMEOUT_MS = 3000;
+export const ROUTE_FAILED_TEXT = 'Couldn’t get there';
+
+/**
+ * One part of a route. `walk`: on `level` through `points`; `stairs`: up or down a flight's centre line
+ * (`points`, ending at its other spot, on `toLevel`); `ladder`: the climb interact for `linkId` (the
+ * server moves you to its other spot, on `toLevel`; `points` holds that spot).
+ */
+export interface RouteStep {
+  kind: 'walk' | 'stairs' | 'ladder';
+  level: number;
+  toLevel: number;
+  points: Vec2[];
+  linkId?: string;
 }
+export interface LevelRoute {
+  steps: RouteStep[];
+  goal: Vec2;
+  exact: boolean;
+  /** How many links (flights and ladders) it crosses. */
+  links: number;
+}
+
 /** Just past a flight's top end, on its landing. */
 export function stairsTop(s: StairsPlacement): Vec2 {
-  return onFlight(s, 0, 1.5 + 0.6);
+  const o = rotateOffset({ x: 0, z: 1.5 + 0.6 }, yawOfRot(s.rot));
+  return { x: s.x + o.x, z: s.z + o.z };
+}
+
+/** Flights as links (for a source without `links`). */
+function stairsLinks(stairs: readonly StairsPlacement[]): LevelLink[] {
+  return stairs.map((s) => ({ kind: 'stairs' as const, id: s.id, fromLevel: s.level, toLevel: s.level + 1, bottom: stairsFoot(s), top: stairsTop(s) }));
+}
+const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+/** A flight's run between its spots (its foot is 2.1 m before its centre, its landing spot 2.1 m past). */
+function flightRun(l: LevelLink, up: boolean): Vec2[] {
+  const lo = lerp(l.bottom, l.top, 1 / 4.2);
+  const hi = lerp(l.bottom, l.top, 3.2 / 4.2);
+  return up ? [lo, hi, { ...l.top }] : [hi, lo, { ...l.bottom }];
+}
+
+interface RouteState {
+  node: number;
+  k: number;
+  cost: number;
+  prev: RouteState | null;
+  /** How this state was reached: the walk on the storey (null: already at the link's spot) and the link crossed. */
+  via: { walk: PathResult | null; link: LevelLink; up: boolean } | null;
 }
 
 /**
- * Brief ST: a route from `from` on `fromLevel` to `to` on `toLevel`. The same level: a path on that
- * storey's grid (the ground's for 0). One storey apart: to the nearest flight joining them, up or
- * down its centre line, then on to the target on the other storey. Further apart (stage 2b): null.
+ * Brief LU: a route from `from` on `fromLevel` to `to` on `toLevel` over the links (flights and ladders)
+ * of `src`, crossing at most `maxLinks`. A small graph: nodes are the start and each link's two spots;
+ * edges are the walks between spots on one storey (that storey's NavGrid path, the ground's for level 0;
+ * only paths that reach the spot) and the links themselves. The cheapest route by walking length wins
+ * (Dijkstra), an exact arrival before any inexact one. On one storey a direct path that reaches the
+ * point is taken as before, and with no exact route the direct path to the nearest reachable point.
+ * Null when the goal's storey cannot be reached within `maxLinks`.
+ */
+export function planLevelRoute(from: Vec2, fromLevel: number, to: Vec2, toLevel: number, ground: NavGrid, src: StoreySource | null = storeySource, maxLinks = MAX_ROUTE_LINKS): LevelRoute | null {
+  const gridOf = (level: number, near: Vec2) => (level === 0 ? ground : storeyGrid(level, near, src));
+  const walks = new Map<string, PathResult | null>();
+  const walk = (level: number, a: Vec2, b: Vec2): PathResult | null => {
+    const key = `${level}:${a.x},${a.z}>${b.x},${b.z}`;
+    if (walks.has(key)) return walks.get(key)!;
+    const g = gridOf(level, a);
+    const r = g ? findPath(g, a, b) : null;
+    walks.set(key, r);
+    return r;
+  };
+  const single = (r: PathResult): LevelRoute => ({ steps: [{ kind: 'walk', level: fromLevel, toLevel: fromLevel, points: r.points }], goal: r.goal, exact: r.exact, links: 0 });
+  const direct = fromLevel === toLevel ? walk(fromLevel, from, to) : null;
+  if (direct?.exact) return single(direct);
+  if (!src) return direct ? single(direct) : null;
+  const near = (p: Vec2) => Math.hypot(p.x - from.x, p.z - from.z) <= LINK_REACH || Math.hypot(p.x - to.x, p.z - to.z) <= LINK_REACH;
+  const links = (src.links ?? stairsLinks(src.stairs)).filter((l) => near(l.bottom) || near(l.top));
+  // Nodes: 0 = the start; 1 + 2i = link i's bottom spot, 2 + 2i = its top spot.
+  const nodeAt = (n: number): { level: number; p: Vec2 } => {
+    if (n === 0) return { level: fromLevel, p: from };
+    const l = links[(n - 1) >> 1]!;
+    return (n - 1) % 2 === 0 ? { level: l.fromLevel, p: l.bottom } : { level: l.toLevel, p: l.top };
+  };
+  const best = new Map<string, number>();
+  const queue: RouteState[] = [{ node: 0, k: 0, cost: 0, prev: null, via: null }];
+  let found: { s: RouteState; last: PathResult; cost: number } | null = null;
+  while (queue.length) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const s = queue.shift()!;
+    if (found && s.cost >= found.cost) break;
+    if ((best.get(`${s.node}:${s.k}`) ?? Infinity) < s.cost) continue;
+    const here = nodeAt(s.node);
+    if (s.node !== 0 && here.level === toLevel) {
+      const last = walk(here.level, here.p, to);
+      const c = last ? s.cost + pathLength(here.p, last.points) + (last.exact ? 0 : 1e6) : Infinity;
+      if (last && (!found || c < found.cost)) found = { s, last, cost: c };
+    }
+    if (s.k >= maxLinks) continue;
+    for (const [i, l] of links.entries()) {
+      for (const up of [true, false]) {
+        const entry = up ? { level: l.fromLevel, p: l.bottom, node: 1 + 2 * i } : { level: l.toLevel, p: l.top, node: 2 + 2 * i };
+        if (entry.level !== here.level) continue;
+        const exit = up ? 2 + 2 * i : 1 + 2 * i;
+        let w: PathResult | null = null;
+        let len = 0;
+        if (entry.node !== s.node) {
+          w = walk(here.level, here.p, entry.p);
+          if (!w || !w.exact) continue;
+          len = pathLength(here.p, w.points);
+        }
+        const cost = s.cost + len + LINK_COST[l.kind];
+        const key = `${exit}:${s.k + 1}`;
+        if ((best.get(key) ?? Infinity) <= cost) continue;
+        best.set(key, cost);
+        queue.push({ node: exit, k: s.k + 1, cost, prev: s, via: { walk: w, link: l, up } });
+      }
+    }
+  }
+  if (!found) return direct ? single(direct) : null;
+  if (!found.last.exact && direct) return single(direct);
+  const chain: RouteState[] = [];
+  for (let s: RouteState | null = found.s; s && s.via; s = s.prev) chain.unshift(s);
+  const steps: RouteStep[] = [];
+  let level = fromLevel;
+  for (const s of chain) {
+    const { walk: w, link: l, up } = s.via!;
+    if (w && w.points.length) steps.push({ kind: 'walk', level, toLevel: level, points: w.points });
+    const next = up ? l.toLevel : l.fromLevel;
+    if (l.kind === 'stairs') steps.push({ kind: 'stairs', level, toLevel: next, points: flightRun(l, up), linkId: l.id });
+    else steps.push({ kind: 'ladder', level, toLevel: next, points: [{ ...(up ? l.top : l.bottom) }], linkId: l.id });
+    level = next;
+  }
+  if (found.last.points.length) steps.push({ kind: 'walk', level, toLevel: level, points: found.last.points });
+  return { steps, goal: found.last.goal, exact: found.last.exact, links: chain.length };
+}
+
+/**
+ * Brief ST: a route from `from` on `fromLevel` to `to` on `toLevel`, as one polyline. Brief LU: through
+ * `planLevelRoute` (any mix of flights and ladders, at most 3 links); a ladder's crossing appears as its
+ * far spot (the climb itself is the server's). Null when the storeys differ and no route joins them.
  */
 export function planRoute(from: Vec2, fromLevel: number, to: Vec2, toLevel: number, ground: NavGrid, src: StoreySource | null = storeySource): PathResult | null {
-  const gridOf = (level: number, near: Vec2) => (level === 0 ? ground : storeyGrid(level, near, src));
-  if (fromLevel === toLevel) {
-    const g = gridOf(fromLevel, from);
-    return g ? findPath(g, from, to) : null;
+  const r = planLevelRoute(from, fromLevel, to, toLevel, ground, src);
+  if (!r || (fromLevel !== toLevel && !r.links)) return null;
+  return { points: r.steps.flatMap((s) => s.points), goal: r.goal, exact: r.exact };
+}
+
+/** The walking part of a route up to its first ladder, and that ladder's step (null: none). */
+function firstLeg(r: LevelRoute): { points: Vec2[]; ladder: RouteStep | null } {
+  const points: Vec2[] = [];
+  for (const s of r.steps) {
+    if (s.kind === 'ladder') return { points, ladder: s };
+    points.push(...s.points);
   }
-  if (Math.abs(toLevel - fromLevel) !== 1 || !src) return null;
-  const up = toLevel > fromLevel;
-  const flights = src.stairs.filter((s) => s.level === (up ? fromLevel : toLevel));
-  const entryOf = (s: StairsPlacement) => (up ? stairsFoot(s) : stairsTop(s));
-  const exitOf = (s: StairsPlacement) => (up ? stairsTop(s) : stairsFoot(s));
-  flights.sort((a, b) => Math.hypot(entryOf(a).x - from.x, entryOf(a).z - from.z) - Math.hypot(entryOf(b).x - from.x, entryOf(b).z - from.z));
-  for (const s of flights) {
-    const g1 = gridOf(fromLevel, from);
-    const g2 = gridOf(toLevel, exitOf(s));
-    if (!g1 || !g2) continue;
-    const a = findPath(g1, from, entryOf(s));
-    if (!a || !a.exact) continue;
-    const b = findPath(g2, exitOf(s), to);
-    if (!b) continue;
-    const run = up ? [onFlight(s, 0, -1.1), onFlight(s, 0, 1.1)] : [onFlight(s, 0, 1.1), onFlight(s, 0, -1.1)];
-    return { points: [...a.points, ...run, exitOf(s), ...b.points], goal: b.goal, exact: b.exact };
-  }
-  return null;
+  return { points, ladder: null };
+}
+
+/** Brief LU: a route under way that goes on past a ladder (what follows is re-planned after the climb). */
+interface RouteOn {
+  goal: Vec2;
+  level: number;
+  opts: { onArrive?: ArrivalAction; arriveNear?: Vec2; arriveRadius?: number; run?: boolean };
+  /** The ladder this leg ends at: its interact id, the level it takes you to and the spot you climb from. */
+  ladder: { interactId: string; toLevel: number; from: Vec2 };
+}
+let routeOn: RouteOn | null = null;
+/** A climb a route sent, waiting for the server's `climb` move. */
+let climbWait: { route: RouteOn; sentAt: number; landedAt: number | null; timer: ReturnType<typeof setInterval> | null } | null = null;
+/** How near its ladder's spot a route's walk ends before it climbs (the server allows 1.6 m plus its slack). */
+const LADDER_ARRIVE = 0.5;
+
+function stopClimbWait(): void {
+  if (climbWait?.timer) clearInterval(climbWait.timer);
+  climbWait = null;
+}
+
+/** Brief LU: is a route waiting for its climb (tests, the debug view)? */
+export function routeClimbPending(): boolean {
+  return climbWait !== null;
+}
+
+/**
+ * The route's walk reached its ladder, and LocalPlayer's arrival sends the ordinary climb interact: wait
+ * for the server's climb (our level changes with its `climb` correction), let the climb be drawn, then go
+ * on, re-planned from the new storey. 3 s without the climb ends the route with "Couldn't get there".
+ */
+function awaitClimb(route: RouteOn): void {
+  stopClimbWait();
+  const w: NonNullable<typeof climbWait> = { route, sentAt: performance.now(), landedAt: null, timer: null };
+  climbWait = w;
+  w.timer = setInterval(() => {
+    if (climbWait !== w) return;
+    const lp = runtime.localPlayer;
+    const t = performance.now();
+    if ((lp.level ?? 0) === route.ladder.toLevel) {
+      if (w.landedAt === null) w.landedAt = t;
+      if (t - w.landedAt < LADDER_CLIMB_MS + 60) return; // the climb is still being drawn
+      stopClimbWait();
+      if (!walkTo(route.goal, { ...route.opts, level: route.level })) useUiStore.getState().notify('info', ROUTE_FAILED_TEXT, 2500);
+      return;
+    }
+    if (Math.hypot(lp.x - route.ladder.from.x, lp.z - route.ladder.from.z) > 2) return stopClimbWait(); // walked away
+    if (t - w.sentAt > CLIMB_TIMEOUT_MS) {
+      stopClimbWait();
+      useUiStore.getState().notify('info', ROUTE_FAILED_TEXT, 2500);
+    }
+  }, 50);
 }
 
 export function hasPath(): boolean {
@@ -183,6 +367,13 @@ export function hasPath(): boolean {
 
 export function cancelPath(): void {
   if (!nav.goal && !nav.onArrive) return;
+  // Brief LU: the route's walk ended at its ladder (its climb interact is sent right after this): go on after the climb.
+  const r = routeOn;
+  routeOn = null;
+  if (r?.ladder && nav.onArrive?.kind === 'interact' && nav.onArrive.id === r.ladder.interactId) {
+    const lp = runtime.localPlayer;
+    if (Math.hypot(lp.x - r.ladder.from.x, lp.z - r.ladder.from.z) <= LADDER_ARRIVE + 0.25) awaitClimb(r);
+  }
   nav.points = [];
   nav.index = 0;
   nav.goal = null;
@@ -198,19 +389,53 @@ export function cancelPath(): void {
 export function walkTo(target: Vec2, opts: { onArrive?: ArrivalAction; arriveNear?: Vec2; arriveRadius?: number; run?: boolean; level?: number } = {}): boolean {
   const lp = runtime.localPlayer;
   if (!lp.ready) return false;
+  // Brief LU: a re-plan of a route's leg (LocalPlayer, stuck) asks for the route's own goal and arrival again.
+  if (routeOn?.ladder && opts.onArrive?.kind === 'interact' && opts.onArrive.id === routeOn.ladder.interactId) {
+    target = routeOn.goal;
+    opts = { ...routeOn.opts, level: routeOn.level };
+  }
+  stopClimbWait();
+  routeOn = null;
   const from = { x: lp.x, z: lp.z };
   const fromLevel = lp.level ?? 0;
   const toLevel = opts.level ?? 0;
-  const res = fromLevel === 0 && toLevel === 0 ? findPath(navGrid(), from, target) : planRoute(from, fromLevel, target, toLevel, navGrid());
+  let res: PathResult | null;
+  let ladder: RouteStep | null = null;
+  if (fromLevel === 0 && toLevel === 0) res = findPath(navGrid(), from, target);
+  else {
+    // Brief LU: up and down flights and ladders (at most 3 links); this leg runs to the first ladder.
+    const route = planLevelRoute(from, fromLevel, target, toLevel, navGrid());
+    if (!route || (fromLevel !== toLevel && !route.links)) return false;
+    const leg = firstLeg(route);
+    ladder = leg.ladder;
+    res = { points: leg.points, goal: route.goal, exact: route.exact };
+  }
   if (!res) return false;
+  let onArrive = opts.onArrive ?? null;
+  let arriveNear = opts.arriveNear ?? null;
+  let arriveRadius = opts.arriveRadius ?? 0;
+  if (ladder) {
+    // Walk to the ladder's spot; arriving sends the ordinary climb interact (the server decides).
+    const spot = res.points.at(-1) ?? from;
+    const interactId = pieceInteractId(ladder.linkId!);
+    const keep: RouteOn['opts'] = {};
+    if (opts.onArrive) keep.onArrive = opts.onArrive;
+    if (opts.arriveNear) keep.arriveNear = opts.arriveNear;
+    if (opts.arriveRadius !== undefined) keep.arriveRadius = opts.arriveRadius;
+    if (opts.run !== undefined) keep.run = opts.run;
+    routeOn = { goal: { x: target.x, z: target.z }, level: toLevel, opts: keep, ladder: { interactId, toLevel: ladder.toLevel, from: spot } };
+    onArrive = { kind: 'interact', id: interactId };
+    arriveNear = spot;
+    arriveRadius = LADDER_ARRIVE;
+  }
   nav.goalLevel = toLevel;
   nav.points = res.points;
   nav.index = 0;
   nav.goal = res.goal;
   nav.exact = res.exact;
-  nav.onArrive = opts.onArrive ?? null;
-  nav.arriveNear = opts.arriveNear ?? null;
-  nav.arriveRadius = opts.arriveRadius ?? 0;
+  nav.onArrive = onArrive;
+  nav.arriveNear = arriveNear;
+  nav.arriveRadius = arriveRadius;
   nav.run = opts.run ?? pathLength({ x: lp.x, z: lp.z }, res.points) > AUTO_RUN_DISTANCE;
   nav.version++;
   nav.startedAt = performance.now();
@@ -244,6 +469,13 @@ export function withinUseRange(id: string, at: Vec2): boolean {
   return !!it && Math.hypot(at.x - it.position.x, at.z - it.position.z) <= (it.radius ?? CONFIG.interaction.radius) && sameSpace(at, it.position);
 }
 
+/** Brief LU: the storey an interactable is used from (a ladder: the level it is seen from; a seat: its storey; else the ground). */
+function levelOf(it: Interactable): number {
+  if ('level' in it && typeof it.level === 'number') return it.level;
+  if (isSeatInteractable(it)) return it.seats[0]?.level ?? 0;
+  return 0;
+}
+
 /** Walk to an interactable and interact on arrival (or immediately if already in range). */
 export function walkToInteract(id: string): 'now' | 'walking' | 'failed' {
   const it = getInteractable(id);
@@ -254,7 +486,7 @@ export function walkToInteract(id: string): 'now' | 'walking' | 'failed' {
     cancelPath();
     return 'now';
   }
-  const ok = walkTo(approachPoint(it, { x: lp.x, z: lp.z }), { onArrive: { kind: 'interact', id }, arriveNear: it.position, arriveRadius: radius });
+  const ok = walkTo(approachPoint(it, { x: lp.x, z: lp.z }), { onArrive: { kind: 'interact', id }, arriveNear: it.position, arriveRadius: radius, level: levelOf(it) });
   return ok ? 'walking' : 'failed';
 }
 
