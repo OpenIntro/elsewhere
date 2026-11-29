@@ -118,7 +118,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_RATE_CAPACITY` / `BUILD_RATE_PER_SECOND` | `8` / `2` | Per-profile token bucket for place, remove, clear and edit (survives reconnects). |
 | `BUILD_CLEAR_DAILY` | `20` | Clears one profile may make per real day: a bush or small rock uses 1, a tree 3. |
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
-| `BUILD_UPSTAIRS` | off | `1`/`true` switches on the level-aware movement engine (stairs stage 1). There is no stairs piece yet, so on or off nobody leaves the ground level. |
+| `BUILD_UPSTAIRS` | on | Stairs you can build and climb. `0`/`false` switches them off: placing stairs is refused ("Stairs are switched off"), existing stairs stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -214,6 +214,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:meadow` | Cove Meadow (new land): own production server (port `MEADOW_PORT`, default 2691, fresh temp data dir, default settings), desktop A (1440x900, mouse) + Pixel 7 touch B (+ a late desktop joiner C); 4 named checks — A walks by click-to-move from the Residential lane onto the meadow (server position on the new land, off the old island), B on the meadow sees buildable overlay cells and builds a 2x2 hut with a roof by touch (floor, walls, doorway, the roof tool) and A sees every piece, after a server restart the hut is there and C's map shows the new coast and the "Cove Meadow" label, zero console errors. Logic: `shared/test/meadow.test.ts` (old-land heights bit-identical, frozen nature, reachability, the new coast). `MEADOW_SHOTS=<dir>`; `MEADOW_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:roomdrag` | room drag and "Floor this room": own production server (port `ROOMDRAG_PORT`, default 2693, fresh temp data dir, default settings), desktop A (mouse) + Pixel 7 touch B; 3 named checks — A in Room mode drags one 4 x 4 room on flat ground and the server (a fresh protocol client's snapshot) holds 7 walls + 1 doorway, seen by B; B drags a 4 x 4 room on a 0.56 m slope by touch and taps Place (every piece on one level, the floors placed) and A walks in up the door steps onto the boards (server position); A in an older floorless propped hut taps **Floor this room** and the floors appear on both at the hut's level with A standing on the boards, zero console errors. Logic: `client/test/roomDrag.test.ts`. `ROOMDRAG_SHOTS=<dir>`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:glaze` | the Workshop's glaze colours: own production server (port `GLAZE_PORT`, default 2696, fresh temp data dir; `WORKSHOP_STAGE_CONTRIBUTIONS=2,2,2`, `WORKSHOP_STAGE_DISTINCT=2,2,2`, `WORKSHOP_DAILY_CONTRIBUTIONS=1000`, `WORKSHOP_MIN_PROFILE_AGE_MINUTES=0`); B's 4x4 walls are staged with B's own token on a staging server (`BUILD_RANGE=400`, where a forged locked wall is refused), then the real server runs 3 named checks — desktop A (anvil) and Pixel 7 touch B (kiln) play all seven projects through (the four swatches greyed with "stage 1 of 3" before, unlocked on both palettes after), B puts a sea-green house roof on its walls by tap + Place and A has it sea-green, still unlocked (and still sea-green) after a server restart, zero console errors. Logic: `shared/test/glaze.test.ts`, `server/test/glaze.test.ts`. `GLAZE_SHOTS=<dir>` also stages two more houses (sage + honey, oxblood + sea-green) and shoots each by day and after dusk; `GLAZE_CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:stairs` | stairs you can build and climb: own production server (port `STAIRS_PORT`, default 2697, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 6 x 8 m two-storey house is staged with A's own token; 5 named checks — A places the Stairs through the build UI and B sees the flight, A walks up with the keyboard (server level 1, server y the floor top; B draws A there within 0.1 m with a name tag) and walks down by tapping a ground spot outside (the route goes down the flight), B walks up with the joystick (A's cutaway outside untouched; B's hides the roof and keeps the upper floor), A removes the stairs with B upstairs (B on the ground at the stairs' foot, on a walkable spot, with "You were helped down — the stairs changed", walks away; A's removal succeeds), a restart with A upstairs resumes A on level 1 at the same spot, zero console errors. Logic: `shared/test/stairsRule.test.ts`, `shared/test/stairsRoute.test.ts`, `server/test/stairs.test.ts`, `client/test/stairsClient.test.ts`. Screenshots with `STAIRS_SHOTS=docs/screenshots/stairs`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers2` | helpers stage 2, furnishing a propped house: own production server (port `HELPERS2_PORT`, default 2695); A's 4 x 4 hut on the slope (walls on a stone foundation, four floor tiles, house roof) is staged with A's own token on a staging server and made home, and B is invited and accepts there; then the real server runs 4 named checks — B (Pixel 7, touch) places a bed and a rug on A's floor and A's card says "Added by B for you", A removes the floor tile under the bed (the bed goes on both clients, B gets "… took down a floor that held one of your pieces …"), A uninvites B and removes B's rug (gone on both), zero console errors. Logic: `shared/test/helpers2.test.ts` (incl. the 500-sequence property test and the `directDependents` fixture), `server/test/helpers2.test.ts`. `HELPERS2_CLIENT_DIST` serves another client build |
@@ -251,6 +252,7 @@ phone and camera).
 | `e2e:helpers` | `HELPERS_PORT` | 2692 |
 | `e2e:helpers2` | `HELPERS2_PORT` | 2695 |
 | `e2e:glaze` | `GLAZE_PORT` | 2696 |
+| `e2e:stairs` | `STAIRS_PORT` | 2697 |
 | `e2e:roomdrag` | `ROOMDRAG_PORT` | 2693 |
 | `e2e:meadow2` | `MEADOW2_PORT` | 2694 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
@@ -407,6 +409,7 @@ tree 0-36, so it is the machine, not the stairs engine.
 | Activity sheets on a phone | the piano, keepers, the poll, the curiosity table and the boards open as a short "peek" sheet and the camera frames you and the thing you use above it; drag the handle (or tap it) for the full sheet and back, drag it down from the peek or tap ✕ to close; starting to type (notice, guest book) opens the full sheet |
 | Remove tool | click / tap one of your pieces, or one a helper added for you → Remove (a piece holding up more of yours goes last; other people's pieces resting on it go with it, and they get a notice), signs → Edit words; someone else's piece → Report; a bush / small rock → Clear |
 | Clear tool | click / tap a bush or small rock → Clear bush / Clear rock |
+| Stairs | walk onto the bottom step (keys or joystick) to go up a storey; walk back onto the flight from its landing to go down. Click / tap a spot on the floor you are on to walk there; a spot one storey above or below walks you there via the stairs |
 | Built seats | walk up to a built chair / bench / sofa / bed and press E (or the action button), or click it |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
@@ -701,6 +704,36 @@ stove 304, sink 92, fireplace 264, bathtub 296, chest 156, barrel 288, floor lam
 tall plant 652, small plant 176, wall shelf 148, picture 96, wall clock 272, mirror 24, curtains 120,
 round rug 288, shop counter 136, record player 136. House roofs are instanced per style + size + shape
 (roofs of the same dimensions share one instanced mesh), the rest per kind + style.
+
+### Stairs (stage 2a)
+
+**Stairs** (Build tab) are a 2 x 3 m wooden flight climbing one storey. Place one on your ground floor,
+or the ground inside your house, so that its top end meets one of **your** floor tiles on the storey
+above (the landing); it works the same on a house on a stone foundation, and from storey 1 to
+storey 2. Walk onto the bottom step (keys or joystick) and you climb; at the top you are on the upper
+floor, whose open edges and walls stop you, and you come down the same way. Tapping a spot on the
+floor you are on walks you there; tapping a spot one storey up or down walks you via the stairs.
+Other players see you upstairs at the right height, with your name tag and bubble; inside, the
+cutaway shows your storey (the roof and the storeys above go, the floor you stand on stays).
+
+The rules (shared `stairsRule`, so the ghost and the server agree): your own flight, floor and
+landing only ("You can only build on top of your own pieces"); helpers may not place stairs ("Stairs
+are the owner’s to build"); the flight and the metre in front of its bottom step stay clear of every
+doorway's walk-through gap and the metre either side of it, and that metre must be walkable ("Stairs
+can’t block a doorway"); nothing of the storey above over the flight and nothing solid on the first
+metre of its landing ("Leave an opening above the stairs"); the landing must be your floor ("Stairs
+need your floor to land on"). Pieces placed later on the storey above keep that opening clear too,
+and a solid piece is never placed over someone standing upstairs. Stairs count against your caps and
+the rate limit like any piece.
+
+Nobody is trapped upstairs: after any removal (your own, the pieces that fall with it, a moderator's,
+a removed profile) everyone upstairs who no longer stands on a floor, or can no longer walk to a
+flight down, is helped down — to the foot of the nearest flight in that house, else just outside its
+doorway, else the Town Square — with "You were helped down — the stairs changed". Removing stairs or
+a floor is never refused because someone stands on it. A saved upstairs position resumes upstairs
+only while that floor and a flight down still exist; Unstuck always works. Not yet (stage 2b): routes
+across more than one flight, sitting upstairs ("Sitting upstairs comes later"), helpers' stairs, and
+the buildable overlay, map and pointing polish per storey. `BUILD_UPSTAIRS=0` switches stairs off.
 
 ## Cove Meadow (new land)
 

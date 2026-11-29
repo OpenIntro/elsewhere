@@ -41,6 +41,7 @@
     "e2e:meadow2": "node scripts/e2e-meadow2.mjs",
     "e2e:helpers2": "node scripts/e2e-helpers2.mjs",
     "e2e:glaze": "node scripts/e2e-glaze.mjs",
+    "e2e:stairs": "node scripts/e2e-stairs.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

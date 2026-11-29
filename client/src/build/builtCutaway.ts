@@ -48,6 +48,26 @@ export function mountsOn<P extends PieceLike>(index: PieceIndex<P>, wallIds: rea
   return out.sort();
 }
 
+/**
+ * Brief ST: what the built cutaway hides right now (written by BuildLayer each frame): storey picking
+ * skips hidden floors, so a tap inside a house on the ground never lands on the hidden floor above.
+ */
+export const cutawayView: { hidden: ReadonlySet<string>; storey: number } = { hidden: new Set(), storey: 0 };
+
+/**
+ * Brief ST: the height to find the room at for a player on `level` — the base of that storey's walls
+ * (so the cutaway's storey is the player's level: climbing a flight stays on the storey below until
+ * the landing), else the player's own height.
+ */
+export function storeyProbeY<P extends PieceLike>(index: PieceIndex<P>, p: Vec2 & { y: number }, level: number): number {
+  let y: number | null = null;
+  for (const q of index.query({ minX: p.x - 6, maxX: p.x + 6, minZ: p.z - 6, maxZ: p.z + 6 })) {
+    if (q.level !== level || !PIECES[q.kind].structural) continue;
+    if (y === null || Math.abs(q.y - p.y) < Math.abs(y - p.y)) y = q.y;
+  }
+  return y === null ? p.y : y + 0.05;
+}
+
 export interface CutawayPlan {
   /** Walls cut down to a stub. */
   cut: string[];

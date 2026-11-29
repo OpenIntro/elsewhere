@@ -18,6 +18,7 @@ import { FOUNDATION_KINDS, foundationBase, floorUnder } from './foundation.js';
 import { restsOn, notYourSupport, helperRefusal, helperWorkUnder, homePropped, helperUnderOthers } from './helperRules.js';
 import { natureBlocking } from './clearing.js';
 import { getProject } from '../activities.js';
+import { stairsRule } from './stairs.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -177,6 +178,8 @@ export interface PlacementContext<P extends PieceLike = PieceLike> {
    * passes its set; absent = locks not enforced (client previews, where locked swatches can't be chosen).
    */
   unlocked?: ReadonlySet<string>;
+  /** Brief ST: every player with the level they stand on (a solid piece upstairs may not overlap one). */
+  playersAt?: readonly { x: number; z: number; level: number }[];
 }
 
 export type PlacementResult =
@@ -318,6 +321,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   const z = req.z;
   const rot = req.rot;
   const level = req.level;
+  if (kind === 'stairs' || level > 0) { const s = stairsRule(req, ctx); if (s) return s; } // Brief ST
   let params: string | undefined;
   if (d.param === 'roof') {
     const r = parseRoofParams(req.params);

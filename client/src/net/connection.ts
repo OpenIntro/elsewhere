@@ -346,7 +346,7 @@ export class NetClient {
       cb.onAdd('players', (p: PlayerStateView, id: string) => {
         store().upsertPlayer(toInfo(p, id));
         if (id === room.sessionId) {
-          Object.assign(runtime.localPlayer, { ready: true, x: p.x, y: p.y, z: p.z, rot: p.rot });
+          Object.assign(runtime.localPlayer, { ready: true, x: p.x, y: p.y, z: p.z, rot: p.rot, level: p.level ?? 0 }); // Brief ST: level
         } else {
           const r = ensureRemote(id);
           r.anim = p.anim;

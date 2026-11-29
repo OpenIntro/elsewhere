@@ -46,9 +46,16 @@ import {
   levelSurfaceAt,
   levelWorld,
   moveBounds,
-  resolveMovementUpper,
   isWalkableUpper,
-  stairsTransition,
+  cachedLevelWorlds,
+  levelMove,
+  PIECES,
+  pieceIdOfInteract,
+  routeDownExists,
+  safeDropFor,
+  setStairsEnabled,
+  stairsOf,
+  STAIRS_TEXT,
   type PieceLike,
   type StairsPlacement,
   type Vec2,
@@ -107,11 +114,26 @@ export function resumeLevel(saved: { x: number; z: number; level?: unknown } | n
   if (!saved || !isFiniteNumber(saved.x) || !isFiniteNumber(saved.z) || !index) return null;
   const level = saved.level;
   if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > CONFIG.building.maxLevel) return null;
-  const at = { x: saved.x, z: saved.z };
+  let at = { x: saved.x, z: saved.z };
   const r = CONFIG.movement.playerRadius;
-  if (!isWalkableUpper(at, r, levelWorld(index, level, stairs, moveBounds(at, at, r)))) return null;
+  if (!isWalkableUpper(at, r, levelWorld(index, level, stairs, moveBounds(at, at, r)))) {
+    // Brief ST: a saved spot rounded to the centimetre can graze a wall someone stood against: nudge it
+    // (at most 0.3 m, on that level), rather than dropping them to the ground.
+    const world = levelWorld(index, level, stairs, moveBounds(at, at, r + 0.4));
+    const q = world ? findNearestWalkable(at, r, 0.3, world) : null;
+    if (!q) return null;
+    at = q;
+  }
+  // Brief ST: and only with a flight down within walking reach (nobody resumes trapped upstairs).
+  if (!routeDownExists(index, stairs, at, level)) return null;
   const y = levelSurfaceAt(index, at, level, stairs);
   return y === null ? null : { ...at, level, y };
+}
+
+/** Brief ST: a saved position upstairs (level >= 1)? */
+function savedUpstairs(saved: unknown): saved is { x: number; z: number; level: number } {
+  const s = saved as { x?: unknown; z?: unknown; level?: unknown } | null | undefined;
+  return !!s && isFiniteNumber(s.x) && isFiniteNumber(s.z) && typeof s.level === 'number' && s.level >= 1;
 }
 
 /** The position saved for a player: `{x, z}` on the ground (as before), plus `level` upstairs. */
@@ -136,12 +158,8 @@ export interface UpstairsConfig {
 export function upstairsMove(index: PieceIndex<PieceLike> | undefined, stairs: readonly StairsPlacement[], level: number, from: Vec2, target: Vec2): { at: Vec2; level: number; y: number } {
   const r = CONFIG.movement.playerRadius;
   const pieces = index ?? EMPTY_INDEX;
-  const at = level === 0 ? resolveMovement(from, target, r) : resolveMovementUpper(from, target, r, levelWorld(pieces, level, stairs, moveBounds(from, target, r)));
-  let next = stairs.length ? stairsTransition(stairs, from, at, level) : level;
-  if (next !== level) {
-    const ok = next === 0 ? isWalkable(at, r) : isWalkableUpper(at, r, levelWorld(pieces, next, stairs, moveBounds(at, at, r)));
-    if (!ok) next = level;
-  }
+  // Brief ST: the shared `levelMove` (the client predicts with the same function), on cached level worlds.
+  const { at, level: next } = levelMove(cachedLevelWorlds(pieces, stairs), stairs, level, from, target, r);
   const y = levelSurfaceAt(pieces, at, next, stairs) ?? groundHeight(at.x, at.z);
   return { at, level: next, y };
 }
@@ -167,10 +185,20 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private animTimers = new Map<string, TimerHandle>();
   /** Brief SE: BUILD_UPSTAIRS and the stairs list (empty: there is no stairs piece yet). */
   upstairs: UpstairsConfig = { enabled: ENV.buildUpstairs, stairs: [] };
+  /** Brief ST: unsubscribes the stairs list from building changes. */
+  private stopStairs: (() => void) | null = null;
 
   override async onCreate(): Promise<void> {
     this.svc = services();
     this.ctx = this.createContext();
+    // Brief ST: the stairs list is the piece index's flights, refreshed on every committed build change.
+    setStairsEnabled(this.upstairs.enabled);
+    const building = this.svc.building;
+    if (building) {
+      const refresh = () => void (this.upstairs.stairs = stairsOf(building.index));
+      refresh();
+      this.stopStairs = building.onChange(refresh);
+    }
     this.setPatchRate(1000 / CONFIG.network.patchRateHz);
 
     const facts = this.svc.collective.facts();
@@ -246,16 +274,22 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       anim: 'idle',
       location: locationAt(pos)?.id ?? '',
     });
-    if (this.upstairs.enabled) {
+    const up = this.upstairs.enabled ? resumeLevel(profile.lastPosition, this.svc.building?.index, this.upstairs.stairs) : null;
+    if (up) {
       // Brief SE: keep a saved upstairs level only with BUILD_UPSTAIRS on, and only where its floor still is.
-      const up = resumeLevel(profile.lastPosition, this.svc.building?.index, this.upstairs.stairs);
-      if (up) {
-        player.x = up.x;
-        player.z = up.z;
-        player.y = up.y;
-        player.level = up.level;
-        player.location = locationAt(up)?.id ?? '';
-      }
+      player.x = up.x;
+      player.z = up.z;
+      player.y = up.y;
+      player.level = up.level;
+      player.location = locationAt(up)?.id ?? '';
+    } else if (this.svc.building && savedUpstairs(profile.lastPosition)) {
+      // Brief ST: saved upstairs but not resumed there (floor or flight gone, or the switch off): on the
+      // ground at the same safety fallback as a stranded player (the flight's foot, the doorway, the square).
+      const drop = safeDropFor(this.svc.building.index, stairsOf(this.svc.building.index), { x: profile.lastPosition.x, z: profile.lastPosition.z }, 1);
+      player.x = drop.x;
+      player.z = drop.z;
+      player.y = groundHeight(drop.x, drop.z);
+      player.location = locationAt(drop)?.id ?? '';
     }
     this.state.players.set(client.sessionId, player);
     this.moves.set(client.sessionId, { lastAt: Date.now(), budget: MOVE_BUDGET_CAP, seq: 0 });
@@ -331,6 +365,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   }
 
   override async onDispose(): Promise<void> {
+    this.stopStairs?.();
     roomRegistry.delete(this.ctx);
     await this.saveAllProfiles();
     for (const h of this.svc.hooks) await h.onRoomDispose?.(this.ctx);
@@ -547,7 +582,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     // A claimed level is never trusted (Brief SE): a claim other than the server's level is corrected.
     const forgedLevel = m.level !== undefined && m.level !== p.level;
     if (dist(resolved, claimed) > CONFIG.movement.correctionThreshold || forgedLevel) {
-      this.sendTo(sid, S2C.correction, { x: p.x, z: p.z, y: p.y, seq, reason });
+      this.sendTo(sid, S2C.correction, p.level ? { x: p.x, z: p.z, y: p.y, seq, reason, level: p.level } : { x: p.x, z: p.z, y: p.y, seq, reason });
     }
   }
 
@@ -558,9 +593,22 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private async handleInteract(sid: string, m: C2SPayloads['interact']): Promise<void> {
     const p = this.state.players.get(sid);
     if (!p) return;
+    // Brief ST: a target is on one level (the island's things and ground pieces 0, built seats their
+    // piece's level) and only reachable from it. Seats upstairs come in stage 2b.
+    const built = typeof m.id === 'string' && m.id.startsWith(PIECE_INTERACT_PREFIX) ? this.svc.building?.index.get(pieceIdOfInteract(m.id) ?? '') : undefined;
+    const targetLevel = built?.level ?? 0;
+    if (built && targetLevel > 0 && PIECES[built.kind].seats) {
+      this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'forbidden' });
+      this.ctx.notice(sid, { level: 'info', code: 'sit_upstairs', text: STAIRS_TEXT.sitUpstairs });
+      return;
+    }
     const target = typeof m.id === 'string' ? getInteractable(m.id) : undefined;
     if (!target) {
       this.sendTo(sid, S2C.interactResult, { id: String(m.id), ok: false, error: 'not_found' });
+      return;
+    }
+    if ((p.level ?? 0) !== targetLevel) {
+      this.sendTo(sid, S2C.interactResult, { id: target.id, ok: false, error: 'too_far' });
       return;
     }
     const range = (target.radius ?? CONFIG.interaction.radius) + CONFIG.interaction.serverSlack;

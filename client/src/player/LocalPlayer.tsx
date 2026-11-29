@@ -18,8 +18,8 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, resolveMovement, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
-import { standHeight } from '../build/surface.js';
+import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
+import { clientStairs, levelStandHeight, predictMove } from '../build/stairsState.js';
 import { Character } from '../characters/index.js';
 import { perfAdd } from '../game/perf.js';
 import { net, registerDebugSection } from '../net/index.js';
@@ -117,7 +117,7 @@ export function leaveSeat(seatRef: string, seq: number, nowMs: number): void {
   motion.leaveUntil = nowMs + 2000;
 }
 
-export function applyCorrection(c: { x: number; z: number; y: number; seq: number; reason: string }, nowMs = performance.now()): void {
+export function applyCorrection(c: { x: number; z: number; y: number; seq: number; reason: string; level?: number }, nowMs = performance.now()): void {
   const lp = runtime.localPlayer;
   if (!lp.ready) return;
   if (c.reason === 'seated') return; // pose is driven by the seat while seated
@@ -129,13 +129,16 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
   }
   let tx = c.x;
   let tz = c.z;
+  // Brief ST: the server's level comes with the correction (absent: the ground).
+  let level = c.level ?? 0;
   const slot = c.seq % HISTORY;
   if (c.reason !== 'teleport' && histSeq[slot] === c.seq) {
     // Re-base: keep the movement predicted since that seq, shifted by the server's delta,
     // and re-run it through collision from the authoritative point.
-    const rebased = resolveMovement({ x: c.x, z: c.z }, { x: lp.x + (c.x - histX[slot]!), z: lp.z + (c.z - histZ[slot]!) });
-    tx = rebased.x;
-    tz = rebased.z;
+    const rebased = predictMove({ x: c.x, z: c.z }, { x: lp.x + (c.x - histX[slot]!), z: lp.z + (c.z - histZ[slot]!) }, level);
+    tx = rebased.at.x;
+    tz = rebased.at.z;
+    level = rebased.level;
   }
   const err = Math.hypot(tx - lp.x, tz - lp.z);
   if (err > SNAP_DISTANCE) {
@@ -147,7 +150,8 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
   }
   lp.x = tx;
   lp.z = tz;
-  lp.y = groundHeight(tx, tz);
+  lp.level = level;
+  lp.y = level || clientStairs().length ? levelStandHeight(tx, tz, level) : groundHeight(tx, tz);
   if (c.reason === 'teleport' || err > SNAP_DISTANCE) {
     motion.vx = motion.vz = 0;
     if (err > SNAP_DISTANCE) cancelPath();
@@ -198,6 +202,8 @@ export function LocalPlayer() {
       vz: motion.vz,
       offset: Math.hypot(motion.ox, motion.oz),
       seat: motion.seatRef,
+      level: runtime.localPlayer.level ?? 0, // Brief ST
+      y: runtime.localPlayer.y,
       path: nav.goal
         ? {
             goal: nav.goal,
@@ -351,6 +357,7 @@ export function LocalPlayer() {
                     onArrive: nav.onArrive,
                     run: nav.run,
                     arriveRadius: nav.arriveRadius,
+                    level: nav.goalLevel,
                     ...(nav.arriveNear ? { arriveNear: nav.arriveNear } : {}),
                   };
                   if (!walkTo(goal, opts)) cancelPath();
@@ -375,7 +382,9 @@ export function LocalPlayer() {
         motion.vz += (desiredZ - motion.vz) * k;
         if (desiredX === 0 && desiredZ === 0 && motion.vx * motion.vx + motion.vz * motion.vz < 0.0025) motion.vx = motion.vz = 0;
         if (motion.vx !== 0 || motion.vz !== 0) {
-          const next = resolveMovement({ x: lp.x, z: lp.z }, { x: lp.x + motion.vx * dt, z: lp.z + motion.vz * dt });
+          const step = predictMove({ x: lp.x, z: lp.z }, { x: lp.x + motion.vx * dt, z: lp.z + motion.vz * dt }, lp.level ?? 0);
+          const next = step.at;
+          lp.level = step.level;
           // Velocity becomes what actually happened (sliding along walls loses the blocked component).
           if (dt > 0) {
             motion.vx = (next.x - lp.x) / dt;
@@ -401,7 +410,7 @@ export function LocalPlayer() {
       }
       lp.anim = seat ? 'idle' : locomotionFor(speed, lp.anim);
       ground = groundHeight(lp.x, lp.z);
-      lp.y = standHeight(lp.x, lp.z, ground);
+      lp.y = levelStandHeight(lp.x, lp.z, lp.level ?? 0);
       void running;
       maybeSend(lp, live, !!seat, dt);
     }
@@ -412,7 +421,7 @@ export function LocalPlayer() {
     motion.oz *= bk;
     if (Math.abs(motion.ox) < 1e-4) motion.ox = 0;
     if (Math.abs(motion.oz) < 1e-4) motion.oz = 0;
-    const targetY = seat ? ground + seat.height : standHeight(lp.x, lp.z, ground);
+    const targetY = seat ? ground + seat.height : levelStandHeight(lp.x, lp.z, lp.level ?? 0);
     if (!motion.ryInit) {
       motion.ry = targetY;
       motion.ryInit = true;
@@ -458,6 +467,7 @@ function maybeSend(lp: typeof runtime.localPlayer, live: boolean, seated: boolea
           rot: lp.rot,
           anim: lp.anim,
           seq: lp.seq,
+          level: lp.level ?? 0, // Brief ST: never trusted; a different server level answers with a correction
         })
       ) {
         const slot = lp.seq % HISTORY;

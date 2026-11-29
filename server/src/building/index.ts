@@ -80,6 +80,14 @@ import {
   type PieceWire,
   type RateLimitRule,
   type Vec2,
+  STAIRS_TEXT,
+  cachedLevelWorlds,
+  invalidateLevelWorlds,
+  routeDownExists,
+  safeDropFor,
+  stairsOf,
+  standsOnLevel,
+  type StairsPlacement,
 } from '@elsewhere/shared';
 import type { MemoryService } from '../memory/index.js';
 import type { ModerationService } from '../moderation/index.js';
@@ -169,6 +177,12 @@ export interface BuildingService extends RoomHooks {
   adminRemove(ids: readonly string[]): Promise<string[]>;
   /** Admin: remove every piece a profile owns (and what rests on them). */
   adminRemoveProfile(profileId: string): Promise<string[]>;
+  /**
+   * Brief ST: after a committed removal, everyone upstairs (every room) who no longer stands on their
+   * level or can no longer reach a flight down is helped down (level 0, a correction, a notice).
+   * `removed`: the pieces just taken away (a removed flight's foot still counts). Returns how many.
+   */
+  relocateStranded(removed?: readonly PieceRecord[]): number;
   list(opts?: { ownerId?: string; limit?: number }): PieceRecord[];
   /** The compact snapshot (cached until the next change). */
   snapshotChunks(): BuildSnapshotPayload[];
@@ -329,6 +343,18 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       for (const sid of ctx.sessionIds()) {
         const p = ctx.getPlayer(sid);
         if (p) out.push({ x: p.x, z: p.z });
+      }
+    }
+    return out;
+  };
+
+  /** Brief ST: every player in every room of this world with the level they stand on. */
+  const playersAtLevels = (): { x: number; z: number; level: number }[] => {
+    const out: { x: number; z: number; level: number }[] = [];
+    for (const ctx of rooms) {
+      for (const sid of ctx.sessionIds()) {
+        const p = ctx.getPlayer(sid);
+        if (p) out.push({ x: p.x, z: p.z, level: p.level ?? 0 });
       }
     }
     return out;
@@ -551,7 +577,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       }
 
       const t0 = performance.now();
-      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
+      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
       const dt = performance.now() - t0;
       vstats.count++;
       vstats.total += dt;
@@ -566,7 +592,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (await blockedNear(profile.id, v)) return fail('blocked');
 
       // Re-validate after the async checks (another request may have landed meanwhile), then commit synchronously.
-      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
+      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
       if (!again.ok) return fail(again.reason, again.label);
       if (index.size >= opts.maxPerWorld) return fail('world_cap');
       if (index.countFor(profile.id) >= opts.maxPerPlayer) return fail('player_cap');
@@ -620,6 +646,30 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       result(ctx, sid, reqId, 'remove', null, { pieceId: p.id });
       changed({ removed: gone });
       notifyCascade(profile.displayName, profile.id, p, gone);
+      service.relocateStranded(gone);
+    },
+
+    relocateStranded(removed = []) {
+      invalidateLevelWorlds(index);
+      const stairs = stairsOf(index);
+      const worlds = cachedLevelWorlds(index, stairs);
+      const r = CONFIG.movement.playerRadius;
+      const gone: StairsPlacement[] = removed.filter((q) => q.kind === 'stairs').map((q) => ({ id: q.id, x: q.x, z: q.z, rot: q.rot, level: q.level, y: q.y }));
+      let moved = 0;
+      for (const ctx of rooms) {
+        for (const sid of ctx.sessionIds()) {
+          const p = ctx.getPlayer(sid);
+          if (!p || !(p.level >= 1)) continue;
+          const at = { x: p.x, z: p.z };
+          if (standsOnLevel(worlds, stairs, p.level, at, r, collision) && routeDownExists(index, stairs, at, p.level, worlds)) continue;
+          const drop = safeDropFor(index, stairs, at, p.level, { removed: gone, ground: collision });
+          p.level = 0;
+          ctx.teleport(sid, drop.x, drop.z); // on the ground, with a correction to their client
+          ctx.notice(sid, { level: 'info', code: 'helped_down', text: STAIRS_TEXT.helpedDown });
+          moved++;
+        }
+      }
+      return moved;
     },
 
     unstuck(ctx, sid) {
@@ -788,6 +838,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       for (const id of all) removeLive(id);
       broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids: all, by: 'admin' }));
       changed({ removed: gone });
+      service.relocateStranded(gone);
       return all;
     },
 

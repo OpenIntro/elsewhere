@@ -33,6 +33,7 @@ import { foundationStats } from './Foundations.js';
 import { runtime } from '../state/runtime.js';
 import { natureVisible, resetNatureHidden, setNatureHidden } from '../world/natureMask.js';
 import { markDirty, pieces, useBuildStore } from './store.js';
+import { clientStairs, setUpstairsEnabled, upstairsEnabled } from './stairsState.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
 import { installHomeHelpers } from '../ui/panels/HomeHelpers.js';
 
@@ -168,6 +169,9 @@ export function installBuildSync(): () => void {
         net.send(C2S.buildSync, {});
       }
     }),
+    // Brief ST: the stairs switch (BUILD_UPSTAIRS) comes with `welcome`; the client's stairs list and
+    // level worlds (stairsState.ts) follow every snapshot and delta through `pieces.version`.
+    net.on(S2C.welcome, (w) => setUpstairsEnabled(w.upstairs !== false)),
     net.on(S2C.buildSnapshot, (s) => {
       if (s.reset || !incoming) {
         incoming = [];
@@ -276,6 +280,14 @@ export function installBuildSync(): () => void {
       if (it) out.push(it);
     }
     return out;
+  });
+
+  // Brief ST: levels as this client sees them (its own prediction, every player's synced level and
+  // height, and the height each remote is drawn at).
+  registerDebugSection('stairs', () => {
+    const players: { id: string; name: string; x: number; z: number; y: number; level: number; renderY: number | null }[] = [];
+    net.state?.players?.forEach((p, id) => players.push({ id, name: p.name, x: p.x, z: p.z, y: p.y, level: (p as { level?: number }).level ?? 0, renderY: runtime.remotes.get(id)?.render?.y ?? null }));
+    return { enabled: upstairsEnabled(), flights: clientStairs().length, level: runtime.localPlayer.level ?? 0, y: runtime.localPlayer.y, players };
   });
 
   registerDebugSection('build', () => {

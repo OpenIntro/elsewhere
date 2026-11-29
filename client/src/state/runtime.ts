@@ -26,6 +26,8 @@ export interface LocalPlayerRuntime {
   vz?: number;
   /** |velocity| (m/s). */
   speed?: number;
+  /** Brief ST: the level the local player stands on (0 = the ground), predicted with the server's rules. */
+  level?: number;
 }
 
 export interface PoseSnapshot {

@@ -61,7 +61,7 @@ export const OWNER_ON_HELPER_TEXT = 'That was added by a helper — you can only
 /** Roof pieces (category 'roof': house roofs, legacy tiles, gables, chimneys): no helper roofs in stage 1. */
 export const HELPER_ROOF_KINDS: ReadonlySet<PieceKind> = new Set<PieceKind>(['house_roof', 'roof_flat', 'roof_slope', 'roof_peak', 'gable', 'chimney']);
 /** Ground-storey structure (category 'structure'): the owner's house, never a helper's. */
-export const HELPER_GROUND_STRUCTURE: ReadonlySet<PieceKind> = new Set<PieceKind>(['floor', 'wall', 'wall_window', 'doorway', 'half_wall', 'pillar', 'steps']);
+export const HELPER_GROUND_STRUCTURE: ReadonlySet<PieceKind> = new Set<PieceKind>(['floor', 'wall', 'wall_window', 'doorway', 'half_wall', 'pillar', 'steps', 'stairs']);
 
 /**
  * May an accepted helper place a piece of `kind` resting on `supports` (what holds it up: empty for a

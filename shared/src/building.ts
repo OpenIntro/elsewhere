@@ -191,3 +191,35 @@ export {
   stackOnto,
   nextInRun,
 } from './building/run.js';
+// Brief ST (cycle 06): the Stairs piece's rules (shared/src/building/stairs.ts), imported then
+// re-exported by name (the module list in shared/test/buildingApi.test.ts records S0's split).
+import {
+  STAIRS_TEXT,
+  STAIRS_ENTRY,
+  STAIRS_LANDING_CLEAR,
+  HOUSE_REACH,
+  setStairsEnabled,
+  stairsEnabled,
+  landingStrip,
+  entryStrip,
+  stairsFoot,
+  stairsRule,
+  stairsOf,
+  routeDownExists,
+  safeDropFor,
+} from './building/stairs.js';
+export {
+  STAIRS_TEXT,
+  STAIRS_ENTRY,
+  STAIRS_LANDING_CLEAR,
+  HOUSE_REACH,
+  setStairsEnabled,
+  stairsEnabled,
+  landingStrip,
+  entryStrip,
+  stairsFoot,
+  stairsRule,
+  stairsOf,
+  routeDownExists,
+  safeDropFor,
+};
