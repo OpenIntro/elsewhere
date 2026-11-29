@@ -20,6 +20,11 @@ export interface WorldPath {
   points: readonly Vec2[];
   /** Locations this path connects (for wayfinding / signposts). */
   connects: readonly LocationId[];
+  /**
+   * Added after the island's nature was generated (Cove Meadow, cycle 05): nature generation ignores
+   * it, so no tree, rock or bush id or position shifts (`world/nature.ts`).
+   */
+  natureNeutral?: boolean;
 }
 
 const p = (x: number, z: number): Vec2 => ({ x, z });
@@ -146,6 +151,18 @@ export const PATHS: readonly WorldPath[] = [
     width: 1.8,
     points: [p(-15, -38.5), p(-20, -40.8), p(-23.4, -42.2), p(-24.6, -48.2), p(-22.5, -52.5), p(-18, -56), p(-14.5, -57.3)],
     connects: ['woods', 'the_unknown'],
+  },
+  // Cove Meadow (cycle 05; appended): from the west side of the Residential loop, between the Post
+  // House's garden fence and House 4, out to the meadow. Routed clear of every tree, rock, bush and
+  // fence, so nothing that is kept, clearable or fenced changes.
+  {
+    id: 'trail_cove_meadow',
+    name: 'Meadow Trail',
+    surface: 'dirt',
+    width: 1.4,
+    points: [p(-42.07, 20.9), p(-46, 20.75), p(-51.5, 20.3), p(-55.6, 20.6), p(-58.4, 24.8)],
+    connects: ['residential', 'cove_meadow'],
+    natureNeutral: true,
   },
 ];
 

@@ -33,6 +33,8 @@ import {
   foundationBase,
   foundationOf,
   groundRange,
+  isOnIsland,
+  isOnLand,
   refusalText,
   roofSpanAt,
   terrainHeight,
@@ -100,10 +102,19 @@ describe('flat ground: the answers recorded before props stand', () => {
   });
   it(`lone non-house pieces (${fx.out.filter((o) => o.site === 'lone').length}: benches, lamps, crates, fences…) answer exactly as before, anywhere`, () => {
     const released: string[] = [];
+    const onNewLand: string[] = [];
     for (const o of fx.out.filter((o) => o.site === 'lone')) {
       const now = validatePlacement(o.req, ctx(new PieceIndex()));
       const what = `${o.req.kind}@${o.req.x},${o.req.z}`;
       const recordedLabel = (o.res as { label?: string }).label;
+      if (!o.res.ok && o.res.reason === 'out_of_bounds' && now.ok) {
+        // Cycle 05 (Cove Meadow) added land: an off-island refusal recorded then may now be allowed, but
+        // only where the piece stands off the old island's 0.5 m margin and wholly on the new land.
+        const at = footprintSamples(footprintOf({ kind: o.req.kind as PieceLike['kind'], x: o.req.x as number, z: o.req.z as number, rot: o.req.rot as number }));
+        expect(at.some((q) => !isOnIsland(q.x, q.z, 0.5)) && at.every((q) => isOnLand(q.x, q.z, 0.5)), what).toBe(true);
+        onNewLand.push(what);
+        continue;
+      }
       if (!o.res.ok && o.res.reason === 'protected' && (now.ok || (now.reason === 'protected' && now.label !== recordedLabel))) {
         // Cycle 04 (more room to build) shrank some margins: a refusal recorded then may now be allowed
         // (or refused by the next protected thing along), but only where the pre-cycle-04 margins
@@ -117,6 +128,8 @@ describe('flat ground: the answers recorded before props stand', () => {
     }
     // Only a handful of the 120 move (pieces right at a path verge or a small thing).
     expect(released.length, released.join(' ')).toBeLessThanOrEqual(6);
+    // The one recorded spot out at sea that Cove Meadow now covers.
+    expect(onNewLand.sort()).toEqual(['fence@-32,50']);
   });
 });
 

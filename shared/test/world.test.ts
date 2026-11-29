@@ -12,6 +12,7 @@ import {
   getInteractable,
   groundHeight,
   isOnIsland,
+  isOnLand,
   isSeatInteractable,
   isWalkable,
   islandOutline,
@@ -58,14 +59,16 @@ describe('island', () => {
 });
 
 describe('locations', () => {
-  it('has exactly the 9 locations', () => {
+  it('has exactly the 9 locations, plus Cove Meadow (cycle 05, appended last)', () => {
     expect(LOCATIONS.map((l) => l.id).sort()).toEqual(
-      ['cafe', 'general_store', 'residential', 'the_unknown', 'town_hall', 'town_square', 'waterfront', 'woods', 'workshop'].sort(),
+      ['cafe', 'general_store', 'residential', 'the_unknown', 'town_hall', 'town_square', 'waterfront', 'woods', 'workshop', 'cove_meadow'].sort(),
     );
+    expect(LOCATIONS[LOCATIONS.length - 1]!.id).toBe('cove_meadow');
   });
-  it('every location centre is on the island and locationAt finds it', () => {
+  it('every location centre is on the island (Cove Meadow: on the new land) and locationAt finds it', () => {
     for (const l of LOCATIONS) {
-      expect(isOnIsland(l.center.x, l.center.z, 2), l.id).toBe(true);
+      if (l.id === 'cove_meadow') expect(isOnLand(l.center.x, l.center.z, 2) && !isOnIsland(l.center.x, l.center.z), l.id).toBe(true);
+      else expect(isOnIsland(l.center.x, l.center.z, 2), l.id).toBe(true);
       expect(locationAt(l.center)?.id).toBe(l.id);
     }
   });

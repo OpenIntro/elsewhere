@@ -39,7 +39,7 @@ import { BUSHES, ROCKS, TREES } from './world/nature.js';
 import { DECKS, PATHS, deckAt } from './world/paths.js';
 import { SPAWN_POINTS } from './world/spawn.js';
 import { FOUNTAIN, PORTAL_ARCH, STANDING_STONES } from './world/structures.js';
-import { WALKABLE_MIN_HEIGHT, WORLD_BOUNDS, isOnIsland, terrainHeight } from './world/terrain.js';
+import { WALKABLE_MIN_HEIGHT, WORLD_BOUNDS, isOnIsland, isOnLand, terrainHeight } from './world/terrain.js';
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -800,7 +800,10 @@ export function buildableAt(p: Vec2): BuildableResult {
 
 /** `buildableAt` under another margin set (NATURE_MARGINS decides clearing; tests measure with it). */
 export function buildableAtWith(p: Vec2, margins: MarginSet): BuildableResult {
-  if (p.x < WORLD_BOUNDS.minX || p.x > WORLD_BOUNDS.maxX || p.z < WORLD_BOUNDS.minZ || p.z > WORLD_BOUNDS.maxZ || !isOnIsland(p.x, p.z, 0.5)) return { code: 'out_of_bounds' };
+  // Build margins: the enlarged island (Cove Meadow included). NATURE_MARGINS keep the old island, so
+  // what may be cleared never changes (beach rocks and reeds by the old coast stay where they are).
+  const onLand = margins === NATURE_MARGINS ? isOnIsland(p.x, p.z, 0.5) : isOnLand(p.x, p.z, 0.5);
+  if (p.x < WORLD_BOUNDS.minX || p.x > WORLD_BOUNDS.maxX || p.z < WORLD_BOUNDS.minZ || p.z > WORLD_BOUNDS.maxZ || !onLand) return { code: 'out_of_bounds' };
   if (deckAt(p)) return { code: 'protected', label: 'the dock' };
   if (terrainHeight(p.x, p.z) <= WALKABLE_MIN_HEIGHT + 0.08) return { code: 'water' };
   const pz = protectedZoneAt(p, margins.building);

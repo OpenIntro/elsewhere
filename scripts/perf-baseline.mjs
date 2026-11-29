@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Rendering baseline for player building: seeds the 2,000-piece mix through the REAL server path and
- * reads what the build layer and the whole frame cost in three fixed views. Test tooling only.
+ * reads what the build layer and the whole frame cost in four fixed views (three before cycle 05). Test tooling only.
  *
  *   npm run perf:baseline                       (needs shared built: `npm run build -w shared` or `npm run build`)
  *   node scripts/perf-baseline.mjs [--pieces 2000] [--out <file>] [--no-compare] [--write] [--views a,b,a]
@@ -21,6 +21,7 @@
  *                the default spawn, camera following you (world state fixed: it follows the server otherwise)
  *   town_square  `… &cam=town_square`
  *   corner       `… &cam=-62,-74,30`                           a corner of the island with no pieces in view
+ *   meadow       `… &cam=-55.5,46.5,30`                        Cove Meadow (cycle 05), the new land, bare
  * Each view: `snapshot().buildRender` — all groups (`drawCalls` / `triangles`: every instanced mesh with
  * instances) and `visible` (meshes whose bounding sphere meets the camera frustum, and the pieces in view),
  * the whole frame (`buildRender.frame`: the renderer's calls / triangles, shadow pass included; median of
@@ -47,7 +48,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG, PIECES, PieceIndex, SPAWN_POINTS, WORLD_BOUNDS, clearableNature, validatePlacement } from '@elsewhere/shared';
+import { CONFIG, INTERACTABLES, PATHS, PIECES, PieceIndex, SPAWN_POINTS, WORLD_BOUNDS, clearableNature, distanceToPolyline, footprintOf, footprintSamples, isOnIsland, validatePlacement } from '@elsewhere/shared';
 import { resultFile } from './lib/report.mjs';
 import { builderClient } from './lib/seed.mjs';
 
@@ -80,8 +81,10 @@ const ALL_VIEWS = [
   { name: 'default', query: '' },
   { name: 'town_square', query: '&cam=town_square' },
   { name: 'corner', query: '&cam=-62,-74,30' },
+  // Cycle 05: Cove Meadow, the new land (bare in stage 1; the seeding plan keeps to the old island).
+  { name: 'meadow', query: '&cam=-55.5,46.5,30' },
 ];
-/** `--views a,b,a` (diagnostics: measure some views, repeats allowed, in that order); the baseline uses all three. */
+/** `--views a,b,a` (diagnostics: measure some views, repeats allowed, in that order); the baseline uses all four. */
 const VIEWS = arg('views', '')
   ? arg('views', '')
       .split(',')
@@ -169,13 +172,37 @@ async function startVite() {
 // The 2,000-piece mix (same plan as scripts/build-scale.mts), checked locally with the shared rulebook.
 // ---------------------------------------------------------------------------
 const CLEARED = new Set(clearableNature().keys());
+/**
+ * The plan stays on the island as it was before Cove Meadow (cycle 05): a ground piece must stand
+ * wholly within the old island's 0.5 m margin, as building's bounds were then. New land would otherwise
+ * take huts from the hut pass and end the fill pass earlier, moving ~290 pieces out of the existing
+ * views, so the comparison would no longer be like for like. The meadow view shows the bare meadow.
+ */
+const onOldIsland = (kind, x, z, rot, level) => level > 0 || footprintSamples(footprintOf({ kind, x, z, rot })).every((q) => isOnIsland(q.x, q.z, 0.5));
+/**
+ * The Meadow Trail and its signpost (cycle 05) protect a strip of the old land too. A ground piece there
+ * keeps its slot in the plan without being placed (a placeholder, dropped at the end), so the pieces
+ * after it — and where the fill pass ends — stay those of the cycle 04 plan.
+ */
+const MEADOW_TRAIL = PATHS.find((q) => q.id === 'trail_cove_meadow');
+const MEADOW_SIGN = INTERACTABLES.find((i) => i.id === 'sign_cove_meadow');
+const onMeadowTrail = (kind, x, z, rot, level) =>
+  level === 0 &&
+  footprintSamples(footprintOf({ kind, x, z, rot })).some(
+    (q) => (MEADOW_TRAIL && distanceToPolyline(q, MEADOW_TRAIL.points) < MEADOW_TRAIL.width / 2 + 0.5 + 1e-6) || (MEADOW_SIGN && Math.hypot(q.x - MEADOW_SIGN.position.x, q.z - MEADOW_SIGN.position.z) < 1.6 + 1e-6),
+  );
 function planPieces() {
   const ix = new PieceIndex();
   const out = [];
   let n = 0;
   const tryPut = (seeder, kind, x, z, rot = 0, level = 0, params, text) => {
+    if (!onOldIsland(kind, x, z, rot, level)) return false;
     const variant = PIECES[kind].variants[(x + z + level) % PIECES[kind].variants.length | 0]?.id ?? PIECES[kind].variants[0].id;
     const v = validatePlacement({ kind, variant, x, z, rot, level, ...(params ? { params } : {}) }, { index: ix, builderId: `s${seeder}`, builderPos: null, players: [], cleared: CLEARED });
+    if (!v.ok && v.reason === 'protected' && (v.label === MEADOW_TRAIL?.name || v.label === MEADOW_SIGN?.name) && onMeadowTrail(kind, x, z, rot, level)) {
+      out.push({ placeholder: true });
+      return true;
+    }
     if (!v.ok) return false;
     ix.add({ id: `l${n++}`, kind, x, z, rot, level, y: v.y, ownerId: `s${seeder}`, ...(v.params ? { params: v.params } : {}) });
     out.push({ seeder, kind, variant, x, z, rot, level, ...(params ? { params } : {}), ...(text ? { text } : {}) });
@@ -195,7 +222,7 @@ function planPieces() {
         ['doorway', cx - 1, cz + 1, 0, 0],
         ['wall_window', cx + 1, cz + 1, 0, 0],
       ];
-      if (!hut.every(([k, x, z, r]) => validatePlacement({ kind: k, variant: PIECES[k].variants[0].id, x, z, rot: r, level: 0 }, { index: ix, builderId: `s${s}`, builderPos: null, players: [] }).ok)) continue;
+      if (!hut.every(([k, x, z, r]) => onOldIsland(k, x, z, r, 0) && validatePlacement({ kind: k, variant: PIECES[k].variants[0].id, x, z, rot: r, level: 0 }, { index: ix, builderId: `s${s}`, builderPos: null, players: [] }).ok)) continue;
       for (const [k, x, z, r, l] of hut) if (out.length < N) tryPut(s, k, x, z, r, l);
       const storeys = plot % 2 === 0 ? 2 : 1;
       if (storeys === 2) for (const [k, x, z, r] of hut) if (out.length < N && k !== 'floor') tryPut(s, k === 'doorway' ? 'wall_window' : k, x, z, r, 1);
@@ -226,7 +253,7 @@ function planPieces() {
       tryPut(s, k % 2 ? 'pillar' : 'lamp', cx, cz);
     }
   }
-  return out;
+  return out.filter((o) => !o.placeholder);
 }
 
 const seedTokens = [];

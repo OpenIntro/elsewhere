@@ -17,6 +17,7 @@ import {
   distanceToPolyline,
   getLocation,
   inlandDistance,
+  landDistance,
   mulberry32,
   terrainHeight,
   type TreeKind,
@@ -361,6 +362,38 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
         const s = 0.8 + rnd() * 0.9;
         const c = tmpC.clone().multiplyScalar(1.06 + rnd() * 0.12);
         pushB(`tuft${tufts % 3}`, { m: T(x, h - 0.02, z, rnd() * 6.28, 0, 0, s * 1.2, s * (0.55 + rnd() * 0.4), s * 1.2), c });
+      }
+    }
+
+    // Cove Meadow (cycle 05): grass tufts and a few wildflowers on the new land, by `landDistance`. Its
+    // own seeded pass over the meadow's box (old-land points the pass above already covers are
+    // skipped), so every tuft and flower on the old island stays exactly where it was.
+    {
+      const mr = mulberry32(0xc0de5);
+      const target = Math.round(150 * density);
+      let n = 0;
+      for (let attempt = 0; attempt < 6000 && n < target; attempt++) {
+        const x = -72 + mr() * 46;
+        const z = 14 + mr() * 52;
+        const roll = mr();
+        const s = 0.8 + mr() * 0.9;
+        const yaw = mr() * 6.28;
+        const k = mr();
+        if (inlandDistance(x, z) >= 2.2 || landDistance(x, z) < 2.2) continue;
+        const h = terrainHeight(x, z);
+        if (h < 0.3) continue;
+        if (pathDist(x, z) < 0.15) continue;
+        groundColor(x, z, h, tmpC, pave);
+        if (pave.cell > 0.2 || pave.grain > 0.5) continue;
+        if (collidesAt({ x, z }, 0.25)) continue;
+        n++;
+        const clump = fbm(x * 0.12 + 5, z * 0.12 - 3);
+        if (roll < 0.1 && clump > 0.5) {
+          pushB(`flowers${n % 4}`, { m: T(x, h - 0.02, z, yaw, 0, 0, s * 0.6), c: jitterColor(mr, 0.1, 0.02) });
+        } else {
+          const c = tmpC.clone().multiplyScalar(1.06 + k * 0.12);
+          pushB(`tuft${n % 3}`, { m: T(x, h - 0.02, z, yaw, 0, 0, s * 1.2, s * (0.55 + k * 0.4), s * 1.2), c });
+        }
       }
     }
 

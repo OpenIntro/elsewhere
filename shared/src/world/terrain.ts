@@ -11,6 +11,9 @@
 import { clamp, distanceToPolyline, lerp, smoothstep, type Vec2 } from '../math.js';
 import { BUILDINGS } from './buildings.js';
 import { LOCATIONS } from './locations.js';
+import { meadowDistance, meadowFrame, meadowReach, meadowSeaHeight, MEADOW } from './meadow.js';
+
+export { MEADOW, MEADOW_MAX_HOLLOW, meadowDistance, meadowDistanceAt, meadowFrame, meadowReach } from './meadow.js';
 
 export const WATER_LEVEL = 0;
 /** Ground must be this far above water to be walkable (unless on a deck). */
@@ -85,6 +88,38 @@ export function islandOutline(segments = 256): Vec2[] {
 }
 
 // ---------------------------------------------------------------------------
+// The enlarged island: the old island plus Cove Meadow (meadow.ts). `inlandDistance`, `isOnIsland`
+// and `islandOutline` keep their old meaning (what may be cleared is decided on them); these three
+// describe the land as it is now, and building's bounds use them.
+// ---------------------------------------------------------------------------
+
+/** Signed distance-ish to the coast of the enlarged island: max(inlandDistance, meadowDistance). */
+export function landDistance(x: number, z: number): number {
+  return Math.max(inlandDistance(x, z), meadowDistance(x, z));
+}
+
+/** True if (x, z) is on the enlarged island (old land or Cove Meadow) by at least `margin`. */
+export function isOnLand(x: number, z: number, margin = 0): boolean {
+  // Old land first (the common case, and the cheap one); the meadow only when that says no.
+  return inlandDistance(x, z) >= margin || meadowDistance(x, z) >= margin;
+}
+
+/** Sampled coastline of the enlarged island (counter-clockwise, star-shaped from the origin; same sampling as islandOutline). */
+export function landOutline(segments = 256): Vec2[] {
+  const out: Vec2[] = [];
+  const r0 = shoreRadius(MEADOW.theta);
+  for (let i = 0; i < segments; i++) {
+    const theta = -Math.PI + (i / segments) * Math.PI * 2;
+    let ds = (theta - MEADOW.theta) % (Math.PI * 2);
+    if (ds > Math.PI) ds -= Math.PI * 2;
+    if (ds < -Math.PI) ds += Math.PI * 2;
+    const r = shoreRadius(theta) + meadowReach(ds * r0);
+    out.push({ x: Math.cos(theta) * r, z: Math.sin(theta) * r });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Creek through The Woods (carved below water level; crossed by a bridge).
 // ---------------------------------------------------------------------------
 
@@ -126,7 +161,11 @@ function rawHeight(x: number, z: number): number {
   const d = inlandDistance(x, z);
   if (d < 0) {
     // Seabed slopes away from the shore.
-    return Math.max(-6, 0.25 + d * 0.5);
+    const seabed = Math.max(-6, 0.25 + d * 0.5);
+    // Cove Meadow (meadow.ts): new land over the old sea only; every old-land height is untouched.
+    const f = meadowFrame(x, z);
+    if (Math.abs(f.s) > MEADOW.halfLength + 40) return seabed;
+    return meadowSeaHeight(x, z, -d, f.s, seabed);
   }
   const shore = smoothstep(0, 10, d);
   const hills =

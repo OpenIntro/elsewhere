@@ -1,5 +1,5 @@
 /**
- * The nine named places of The Commons. Centers/radii are used for: map labels,
+ * The named places of The Commons. Centers/radii are used for: map labels,
  * "you are entering…" toasts, proximity events, terrain flattening pads, World
  * Memory attribution (`locationId`) and the Gazette.
  */
@@ -14,7 +14,8 @@ export type LocationId =
   | 'workshop'
   | 'woods'
   | 'the_unknown'
-  | 'waterfront';
+  | 'waterfront'
+  | 'cove_meadow';
 
 export interface Location {
   id: LocationId;
@@ -111,6 +112,16 @@ export const LOCATIONS: readonly Location[] = [
     radius: 12,
     description: 'A sandy shore, a wooden dock reaching into the sea, and benches facing the sunset.',
     flatten: true,
+    ambience: 'shore',
+  },
+  // Cycle 05 (appended): new open land on the south-west coast (world/meadow.ts). Never flattened.
+  {
+    id: 'cove_meadow',
+    name: 'Cove Meadow',
+    center: { x: -55.5, z: 46.5 },
+    radius: 14,
+    description: 'Open, rolling grass on a new headland past the gardens. Nothing is built here yet.',
+    flatten: false,
     ambience: 'shore',
   },
 ];
