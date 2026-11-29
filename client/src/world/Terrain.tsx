@@ -329,12 +329,15 @@ export function groundColor(x: number, z: number, h: number, out: Color, pave: P
  * shallows, as a dark patch in the water hard against the beach (seen at Cove Meadow's south tip). The
  * directional shadow fades out from the waterline to 0.45 m below it; land above the water is unchanged.
  */
-const DIR_SHADOW =
+export const DIR_SHADOW =
   'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
 const DIR_SHADOW_FADED =
   'directLight.color *= ( directLight.visible && receiveShadow ) ? mix( 1.0, getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ), smoothstep( -0.45, 0.0, vWPos.y ) ) : 1.0;';
-/** lights_fragment_begin with the seabed's shadow fade (unchanged if this three.js words it differently). */
-const LIGHTS_BEGIN = ShaderChunk.lights_fragment_begin.replace(DIR_SHADOW, DIR_SHADOW_FADED);
+/**
+ * lights_fragment_begin with the seabed's shadow fade. If a three.js upgrade words this line differently
+ * the replace is silently a no-op: client/test/terrainShadowFade.test.ts fails then.
+ */
+export const LIGHTS_BEGIN = ShaderChunk.lights_fragment_begin.replace(DIR_SHADOW, DIR_SHADOW_FADED);
 
 const terrainMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0 });
 terrainMaterial.customProgramCacheKey = () => 'terrain';
