@@ -512,6 +512,8 @@ export interface WelcomePayload {
     /** Unix ms when the portal falls dormant again (0 when dormant). */
     portalAwakeUntil?: number;
   };
+  /** Brief ST (appended): BUILD_UPSTAIRS — stairs can be built and climbed (absent: on). */
+  upstairs?: boolean;
 }
 
 export interface CorrectionPayload {
@@ -522,6 +524,8 @@ export interface CorrectionPayload {
   /** Last move seq the server processed. */
   seq: number;
   reason: 'speed' | 'collision' | 'seated' | 'teleport' | 'invalid';
+  /** Brief ST (appended): the level the server has you on (absent: 0, the ground). */
+  level?: number;
 }
 
 export interface ChatMessage {

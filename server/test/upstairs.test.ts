@@ -506,8 +506,8 @@ describe('BUILD_UPSTAIRS off, or on with no stairs (production): level is always
     expect(offWithStairs).toEqual(off);
     expect(onNoStairs).toEqual(off);
   });
-  it('BUILD_UPSTAIRS is read from the environment and is off by default', async () => {
-    for (const [v, on] of [[undefined, false], ['', false], ['1', true], ['true', true], ['0', false], ['yes', false]] as const) {
+  it('BUILD_UPSTAIRS is read from the environment and is on by default', async () => {
+    for (const [v, on] of [[undefined, true], ['', true], ['1', true], ['true', true], ['0', false], ['false', false], ['yes', true]] as const) {
       vi.resetModules();
       if (v === undefined) delete process.env.BUILD_UPSTAIRS;
       else vi.stubEnv('BUILD_UPSTAIRS', v);
@@ -587,7 +587,7 @@ describe('wire compatibility: `level` is appended to PlayerState', () => {
   });
 });
 
-describe('live: a real @colyseus/sdk client (flag off, as in production)', { timeout: 60_000 }, () => {
+describe('live: a real @colyseus/sdk client (flag on, as in production)', { timeout: 60_000 }, () => {
   it('joins, sees level 0, moves, and a forged level claim gets a correction', async () => {
     vi.restoreAllMocks(); // real time for the network
     const { defineRoom, defineServer } = await import('@colyseus/core');

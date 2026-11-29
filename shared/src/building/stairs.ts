@@ -15,7 +15,7 @@
 import { CONFIG } from '../config.js';
 import { defaultCollisionWorld, findNearestWalkable, isWalkable, isWalkableUpper, penetration, type CollisionWorld, type LevelWorlds } from '../collision.js';
 import { helperHomeAt } from '../helpers.js';
-import { cachedLevelWorlds, onStairs, STAIRS_LENGTH, STAIRS_RAIL_INNER, STAIRS_WIDTH, stairsFootprint, type StairsPlacement } from '../levels.js';
+import { cachedLevelWorlds, flightAt, onStairs, STAIRS_LENGTH, STAIRS_RAIL_INNER, STAIRS_WIDTH, stairsFootprint, type StairsPlacement } from '../levels.js';
 import { rotateOffset, type Vec2 } from '../math.js';
 import type { BoxCollider } from '../world/colliders.js';
 import { pickSpawnPoint } from '../world/spawn.js';
@@ -245,6 +245,9 @@ export function routeDownExists<P extends PieceLike>(index: PieceIndex<P>, stair
   const radius = CONFIG.movement.playerRadius;
   const down = stairs.filter((s) => s.level + 1 === level);
   const world = worlds(level, { minX: p.x - 14, maxX: p.x + 14, minZ: p.z - 14, maxZ: p.z + 14 });
+  // On a flight that climbs on from this level: the walk down starts at its foot.
+  const climbing = flightAt(stairs, p, level);
+  if (climbing) p = stairsFoot(climbing);
   if (!world || !isWalkableUpper(p, radius, world)) return false;
   if (!down.length) return false;
   if (down.some((s) => onStairs(s, p))) return true;
