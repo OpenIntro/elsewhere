@@ -220,9 +220,9 @@ Three recorded fixtures pin movement against the real island colliders: `shared/
 1. `node scripts/rerecord-movement-fixtures.mjs --dry` runs each test file's `re-record` hook (`vitest -t re-record`, `MOVES_FIXTURE_REPORT`). It replays every fixture twice — with the colliders appended since the recording (`COLLIDERS` beyond the fixture's `colliderCount`, 424 when absent) switched off through `CollisionWorld.disabled`, which must reproduce the stored recording exactly, and on the current tree — and prints each changed row: inputs, old output, new output, and the distance from the move's start, end, swept segment and target segment (and its probe, when that answer changed) to the nearest new collider.
 2. The rule (`shared/test/fixtureDiff.ts`, cycle 07 ruling):
    - Every **direct** change is within 1.5 m (`DIFF_RULE_METRES`). A direct change is a row whose starting state (position, level, carried budget and clock, the move sent) equals the previous recording's but whose result differs.
-   - Every other changed row is a **knock-on**: a direct change comes before it in the same walk segment (re-seats every 25 moves in the shared walk, 100 in the room walk, none in the unseated walk).
+   - Every other changed row is a **knock-on**, and its previous row must be changed too (ruling 2: causation, not segment boundaries). So each run of changed rows starts with a direct change and continues without a gap until the starting state matches again. No run may exceed 150 rows, and there is no numeric tolerance.
 
-   The script prints the direct changes and the knock-on runs. If any check fails, it exits 1 and writes nothing.
+   The script prints the direct changes and the runs. If any check fails, it exits 1 and writes nothing.
 3. Only if it passes: `node scripts/rerecord-movement-fixtures.mjs --reason "..."` rewrites each changed fixture with `{ colliderCount, previousSha256, previousRowsSha256, recordedAt: <commit>, reason, changedRows }` beside the new recording.
 4. Commit the fixtures and paste the printed diff into the PR description.
 

@@ -193,6 +193,19 @@ residue is left over from the direct change at #782 and survives the re-seat at 
 reaches the cap at #808, the room fixture breaks clause 3. Nothing was re-recorded, and
 `MEADOW_DECOR_SOLID` stays off pending a further ruling.
 
+### Ruling 2 (orchestrator)
+
+Clause 3 is defined by causation, not by segment boundaries:
+
+3'. A knock-on row is a changed row whose starting state differs from the previous recording. Every
+knock-on row must follow directly after another changed row, direct or knock-on. So each run of
+changed rows starts with a direct change (clause 2) and continues without a gap until the starting
+state again equals the previous recording. A changed row that is not direct and whose predecessor is
+unchanged fails. Sanity cap: no run may be longer than 150 rows.
+
+There is no numeric tolerance: a 2e-14 budget residue is a real difference and is recorded as a
+knock-on. Clauses 1, 2 and 4 stand. Rows #800–807 now pass as the tail of the run that starts at #782.
+
 ### Regressions QA must watch
 
 `e2e:meadow`, `e2e:meadow2`, `e2e:terrain`, `e2e-player` (movement, reconnect), `server-integration`

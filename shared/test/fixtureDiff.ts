@@ -9,9 +9,12 @@
  *     identical to the previous recording, its result different — lies within `DIFF_RULE_METRES` of a
  *     new collider (its start, end, the swept segment between them, the segment to its target, and its
  *     isWalkable probe point when that answer changed);
- *  3. every other changed row is a KNOCK-ON: its starting state differs, and a direct change comes
- *     before it in the same chained walk segment (the walks re-seat every `segment` moves: 25 in the
- *     shared walk, 100 in the room walk), so the changes end at or before the next re-seat;
+ *  3. (ruling 2: causation, not segment boundaries) every other changed row is a KNOCK-ON: its
+ *     starting state differs, and the row before it is changed too (direct or knock-on). So each run
+ *     of changed rows starts with a direct change and continues without a gap until the starting
+ *     state again equals the previous recording. A changed row that is not direct and whose
+ *     predecessor is unchanged fails, and no run is longer than `MAX_RUN` (150) rows. No numeric
+ *     tolerance: a 2e-14 difference in the carried budget is a real difference;
  *  4. every row not listed in `changedRows` equals the previous recording exactly.
  *
  * The procedure (`node scripts/rerecord-movement-fixtures.mjs --dry`, then without `--dry`) is in
@@ -154,32 +157,30 @@ export function patchToPrevious(newRows: readonly unknown[], changed: readonly C
   return out;
 }
 
-/** A run of knock-on rows after a direct change, inside one walk segment. */
-export interface KnockOnRun {
+/** Sanity cap (ruling 2): no run of changed rows is longer than this. */
+export const MAX_RUN = 150;
+
+/** A run of changed rows: contiguous indices in one set, normally starting with a direct change. */
+export interface ChangeRun {
   set: ChangedRow['set'];
-  /** The direct change it follows. */
-  after: number;
   start: number;
   end: number;
   length: number;
+  /** Direct changes inside the run (the first should be `start`). */
+  direct: number[];
 }
 
-/** The knock-on runs (consecutive knock-on rows in one segment), each with the direct change before it (-1: none). */
-export function knockOnRuns(changed: readonly ChangedRow[], segment: number): KnockOnRun[] {
-  const runs: KnockOnRun[] = [];
-  const lastDirect = new Map<string, number>();
-  for (const c of [...changed].sort((x, y) => (x.set === y.set ? x.index - y.index : x.set < y.set ? -1 : 1))) {
-    const seg = Math.floor(c.index / segment);
-    const key = `${c.set}:${seg}`;
-    if (c.direct) {
-      lastDirect.set(key, c.index);
-      continue;
-    }
+/** The runs of contiguous changed rows, per set, in index order. */
+export function changeRuns(changed: readonly ChangedRow[]): ChangeRun[] {
+  const runs: ChangeRun[] = [];
+  const sorted = [...changed].sort((x, y) => (x.set === y.set ? x.index - y.index : x.set < y.set ? -1 : 1));
+  for (const c of sorted) {
     const prev = runs.at(-1);
-    if (prev && prev.set === c.set && prev.end === c.index - 1 && Math.floor(prev.start / segment) === seg) {
+    if (prev && prev.set === c.set && prev.end === c.index - 1) {
       prev.end = c.index;
       prev.length++;
-    } else runs.push({ set: c.set, after: lastDirect.get(key) ?? -1, start: c.index, end: c.index, length: 1 });
+      if (c.direct) prev.direct.push(c.index);
+    } else runs.push({ set: c.set, start: c.index, end: c.index, length: 1, direct: c.direct ? [c.index] : [] });
   }
   return runs;
 }
@@ -192,19 +193,21 @@ export interface Violation {
 }
 
 /**
- * The rule (2 and 3 above): direct changes within DIFF_RULE_METRES of `colliders` (distance recomputed
- * from the stored geometry); knock-ons only after a direct change earlier in the same `segment`.
+ * The rule (clauses 2 and 3' above): direct changes within DIFF_RULE_METRES of `colliders` (distance
+ * recomputed from the stored geometry); a knock-on only right after another changed row; runs at most
+ * MAX_RUN rows.
  */
-export function ruleViolations(changed: readonly ChangedRow[], colliders: readonly Collider[], segment: number): Violation[] {
+export function ruleViolations(changed: readonly ChangedRow[], colliders: readonly Collider[]): Violation[] {
   const out: Violation[] = [];
-  const directAt = (set: string, seg: number, before: number) => changed.some((d) => d.direct && d.set === set && Math.floor(d.index / segment) === seg && d.index < before);
+  const isChanged = new Set(changed.map((c) => `${c.set}#${c.index}`));
   for (const c of changed) {
     if (c.direct) {
       const d = Math.max(nearestColliderDistance(c.oldMove, colliders).distance, nearestColliderDistance(c.newMove, colliders).distance);
       if (!(d <= DIFF_RULE_METRES)) out.push({ set: c.set, index: c.index, why: `direct change ${d.toFixed(3)} m from the nearest new collider` });
-    } else if (!directAt(c.set, Math.floor(c.index / segment), c.index)) {
-      out.push({ set: c.set, index: c.index, why: `knock-on with no direct change before it in its segment (moves ${Math.floor(c.index / segment) * segment}–${Math.floor(c.index / segment) * segment + segment - 1})` });
+    } else if (!isChanged.has(`${c.set}#${c.index - 1}`)) {
+      out.push({ set: c.set, index: c.index, why: 'knock-on whose previous row is unchanged (its run does not start with a direct change)' });
     }
   }
+  for (const r of changeRuns(changed)) if (r.length > MAX_RUN) out.push({ set: r.set, index: r.start, why: `run ${r.set}#${r.start}-${r.end} is ${r.length} rows (cap ${MAX_RUN})` });
   return out;
 }

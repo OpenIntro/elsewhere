@@ -17,10 +17,11 @@
  * starting state (position, level, carried budget, the move sent) equals the previous recording's but
  * whose result differs — lies within 1.5 m of a new collider (its start, end, the swept segment, the
  * segment to its target, and its probe point when that answer changed); every other changed row is a
- * KNOCK-ON that follows a direct change in the same walk segment (the walks re-seat every 25 moves in
- * the shared walk, 100 in the room walk), so the changes end at or before the next re-seat. Anything
- * else: exit 1 and nothing is written. Prints the direct changes (inputs, old and new output, distance)
- * and the knock-on runs (start, end, length); --verbose also prints every knock-on row.
+ * KNOCK-ON whose previous row is also changed (ruling 2: causation, not segment boundaries), so each
+ * run of changed rows starts with a direct change and runs without a gap until the starting state
+ * matches again; no run longer than 150 rows; no numeric tolerance. Anything else: exit 1 and nothing
+ * is written. Prints the direct changes (inputs, old and new output, distance) and the runs (start,
+ * end, length); --verbose also prints every knock-on row.
  *
  * Without --dry and only if the rule holds, the hooks rewrite each fixture that changed, storing
  * { previousSha256, recordedAt: <commit>, reason, changedRows } beside the new recording. Commit the
@@ -69,19 +70,19 @@ function print(reports) {
   for (const r of reports) {
     const direct = r.changedRows.filter((c) => c.direct);
     bad += r.violations.length + (r.reproduced ? 0 : 1);
-    console.log(`\n== ${r.fixture}  (walk re-seats every ${r.segment} moves)`);
+    console.log(`\n== ${r.fixture}`);
     console.log(`   previous recording reproduced with the new colliders off: ${r.reproduced ? 'yes' : 'NO'}`);
     console.log(`   new colliders: ${r.newColliders.join(', ') || '(none)'}`);
     console.log(`   sha256 ${r.previousSha256} -> ${r.sha256}`);
-    console.log(`   changed rows: ${r.changedRows.length} (stored rows ${r.changedRows.filter((c) => c.set === 'rows').length}, hashed moves ${r.changedRows.filter((c) => c.set === 'hash').length}): ${direct.length} direct, ${r.changedRows.length - direct.length} knock-on in ${r.knockOnRuns.length} run(s); rule broken by ${r.violations.length}`);
+    console.log(`   changed rows: ${r.changedRows.length} (stored rows ${r.changedRows.filter((c) => c.set === 'rows').length}, hashed moves ${r.changedRows.filter((c) => c.set === 'hash').length}): ${direct.length} direct, ${r.changedRows.length - direct.length} knock-on; ${r.runs.length} run(s); rule broken by ${r.violations.length}`);
     console.log('   direct changes (same starting state, different result):');
     for (const c of direct) {
       console.log(`   ${c.distance <= RULE_METRES ? 'ok ' : 'FAR'} ${c.set}#${c.index}  from ${pt(c.newMove.from)} to ${pt(c.newMove.to)}  end ${pt(c.oldMove.end)} -> ${pt(c.newMove.end)}  ${c.distance.toFixed(3)} m from ${c.collider}`);
       console.log(`       old ${JSON.stringify(c.old)}`);
       console.log(`       new ${JSON.stringify(c.new)}`);
     }
-    console.log('   knock-on runs (starting state differs; after the direct change named):');
-    for (const k of r.knockOnRuns) console.log(`   ${k.after >= 0 ? 'ok ' : 'BAD'} ${k.set}#${k.start}-${k.end} (${k.length} rows) after direct ${k.after >= 0 ? `${k.set}#${k.after}` : '(none in its segment)'}`);
+    console.log('   runs of changed rows (each must start with a direct change; knock-ons follow without a gap; at most 150 rows):');
+    for (const k of r.runs) console.log(`   ${k.direct[0] === k.start && k.length <= 150 ? 'ok ' : 'BAD'} ${k.set}#${k.start}-${k.end} (${k.length} rows; direct ${k.direct.map((d) => `#${d}`).join(', ') || 'none'}; knock-ons ${k.length - k.direct.length})`);
     if (verbose)
       for (const c of r.changedRows.filter((c) => !c.direct)) {
         console.log(`   knock-on ${c.set}#${c.index}  old ${JSON.stringify(c.old)}`);
@@ -95,10 +96,10 @@ function print(reports) {
 const reports = hooks({});
 const bad = print(reports);
 if (bad) {
-  console.error(`\nRULE BROKEN: ${bad} violation(s) (a direct change more than ${RULE_METRES} m from every new collider, a knock-on with no direct change before it in its segment, or a previous recording not reproduced). Nothing written.`);
+  console.error(`\nRULE BROKEN: ${bad} violation(s) (a direct change more than ${RULE_METRES} m from every new collider, a knock-on whose previous row is unchanged, a run over 150 rows, or a previous recording not reproduced). Nothing written.`);
   process.exit(1);
 }
-console.log(`\nRule holds: every direct change is within ${RULE_METRES} m of a new collider and every knock-on follows one in its segment.`);
+console.log(`\nRule holds: every direct change is within ${RULE_METRES} m of a new collider and every knock-on continues a run that starts with one.`);
 if (dry) process.exit(0);
 
 let commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();

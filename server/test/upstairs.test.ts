@@ -46,7 +46,7 @@ import type { RoomContext } from '../src/rooms/RoomContext.js';
 import { PlayerState, WorldState } from '../src/rooms/schema.js';
 import { WorldRoom, resumeLevel, savedPosition } from '../src/rooms/WorldRoom.js';
 import { makeWorld, type World } from './helpers.js';
-import { asJson, changedRowsOf, knockOnRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
+import { asJson, changedRowsOf, changeRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
 
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
 const ROOM_FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'moves-level0-room.json');
@@ -280,8 +280,8 @@ describe('level-0 room movement is unchanged (fixture recorded on the base commi
   // switched off reproduces the previous recording; the stored changedRows are exactly the diff between
   // that replay and today's; rebuilding the previous recording from today's moves and changedRows gives
   // the previous hashes; every direct change is within 1.5 m of a MEADOW_DECOR collider and every
-  // knock-on follows a direct change in its 100-move segment.
-  it('diff rule: only moves at a meadow post (and their knock-ons until the re-seat) differ from the previous recording', async () => {
+  // knock-on directly follows another changed row (ruling 2).
+  it('diff rule: only moves at a meadow post (and their contiguous knock-ons) differ from the previous recording', async () => {
     const f = loadRoomFixture();
     const changed = f.changedRows ?? [];
     const d = await diffAgainst(COLLIDERS.slice(424));
@@ -291,13 +291,11 @@ describe('level-0 room movement is unchanged (fixture recorded on the base commi
     expect(sha256(patchToPrevious(d.cur.rows, changed, 'rows'))).toBe(f.previousRowsSha256 ?? sha256(f.rows));
     expect(sha256(patchToPrevious(d.cur.big, changed, 'hash'))).toBe(f.previousSha256 ?? f.sha256);
     const posts = meadowDecorColliders();
-    expect(ruleViolations(changed, posts, SEGMENT)).toEqual([]);
+    expect(ruleViolations(changed, posts)).toEqual([]);
     for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
   });
 });
 
-/** The room walk re-seats every 100 moves (`recordWalk`). */
-const SEGMENT = 100;
 
 /** A room row's move: start and target (collected by recordWalk), end (the server's position after it). */
 const roomGeometry =
@@ -329,8 +327,8 @@ describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-mo
     const added = COLLIDERS.slice(f.colliderCount ?? 424);
     const { prev, cur, changedRows } = await diffAgainst(added);
     const reproduced = prev.sha256 === f.sha256 && sha256(prev.rows) === sha256(f.rows);
-    const violations = ruleViolations(changedRows, added, SEGMENT);
-    const report = { fixture: 'server/test/fixtures/moves-level0-room.json', segment: SEGMENT, reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.sha256, changedRows, knockOnRuns: knockOnRuns(changedRows, SEGMENT), violations };
+    const violations = ruleViolations(changedRows, added);
+    const report = { fixture: 'server/test/fixtures/moves-level0-room.json', reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.sha256, changedRows, runs: changeRuns(changedRows), violations };
     fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'moves-level0-room.json'), JSON.stringify(report, null, 1));
     if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
       const next: RoomFixture = {

@@ -44,7 +44,7 @@ import {
 import type { RoomContext } from '../src/rooms/RoomContext.js';
 import { WorldRoom } from '../src/rooms/WorldRoom.js';
 import { makeWorld, type World } from './helpers.js';
-import { asJson, changedRowsOf, knockOnRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
+import { asJson, changedRowsOf, changeRuns, patchToPrevious, ruleViolations, sha256, type ChangedRow, type MoveGeometry } from '../../shared/test/fixtureDiff.js';
 
 const MOVE_BUDGET_CAP = CONFIG.movement.runSpeed * 0.6 + CONFIG.movement.distanceSlack;
 const FIXTURE = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures', 'unseated-moves.json');
@@ -379,8 +379,6 @@ interface Start {
   to: Vec2 | null;
   state: string;
 }
-/** The unseated walk never re-seats: it is one chained segment. */
-const SEGMENT = 1000;
 
 async function unseatedWalk(without: readonly string[] = [], starts?: Start[]) {
   now = 1_800_000_000_000; // as beforeEach sets it: each run starts on the same clock
@@ -491,7 +489,7 @@ describe('unseated moves are unchanged (recorded fixture of 1,000 moves)', { tim
     expect(asJson(d.changedRows)).toEqual(changed);
     expect(sha256(patchToPrevious(d.cur.rows, changed, 'rows'))).toBe(fixture.previousSha256 ?? fixture.sha256);
     const posts = meadowDecorColliders();
-    expect(ruleViolations(changed, posts, SEGMENT)).toEqual([]);
+    expect(ruleViolations(changed, posts)).toEqual([]);
     for (const c of changed.filter((c) => c.direct)) expect(posts.map((p) => p.id)).toContain(c.collider);
   });
 });
@@ -514,8 +512,8 @@ describe.runIf(process.env.MOVES_FIXTURE_REPORT)('re-record (scripts/rerecord-mo
     const added = COLLIDERS.slice(f.colliderCount ?? 424);
     const { prev, cur, changedRows } = await diffAgainst(added);
     const reproduced = JSON.stringify(prev.recorded) === JSON.stringify(Object.fromEntries(RECORD_KEYS.map((k) => [k, f[k]])));
-    const violations = ruleViolations(changedRows, added, SEGMENT);
-    const report = { fixture: 'server/test/fixtures/unseated-moves.json', segment: SEGMENT, reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.recorded.sha256, changedRows, knockOnRuns: knockOnRuns(changedRows, SEGMENT), violations };
+    const violations = ruleViolations(changedRows, added);
+    const report = { fixture: 'server/test/fixtures/unseated-moves.json', reproduced, newColliders: added.map((c) => c.id), previousSha256: f.sha256, sha256: cur.recorded.sha256, changedRows, runs: changeRuns(changedRows), violations };
     fs.writeFileSync(path.join(process.env.MOVES_FIXTURE_REPORT!, 'unseated-moves.json'), JSON.stringify(report, null, 1));
     if (process.env.MOVES_FIXTURE_WRITE && reproduced && changedRows.length && violations.length === 0) {
       const next: UnseatedFixture = {
