@@ -35,6 +35,7 @@ docs/     this file
 | `npm run e2e:meadow` | Cove Meadow: walk onto the new land, build a roofed hut there by touch, restart, late joiner, the map (needs `npm run build`; port `MEADOW_PORT`, default 2691) |
 | `npm run e2e:helpers` | help build my home: invite / accept, helper chair and picture, helper roof refused, the cascade notice, restart (needs `npm run build`; port `HELPERS_PORT`, default 2692) |
 | `npm run e2e:roomdrag` | room drag on flat ground and on a slope, Floor this room (needs `npm run build`; port `ROOMDRAG_PORT`, default 2693) |
+| `npm run e2e:meadow2` | Cove Meadow stage 2: gateposts, lanterns dark by day and lit after dusk, the trail walked by click-to-move, flowers hidden under a crate (needs `npm run build`; port `MEADOW2_PORT`, default 2694) |
 | `npm run e2e:homedoor` | things by your home's door: letterbox, guest book, signing through a wall refused (needs `npm run build`; port `HOMEDOOR_PORT`, default 2678) |
 | `npm run perf:baseline` | build-layer rendering counts in three fixed views on the dev client with 2,000 seeded pieces; compares with `docs/perf/baseline.json` (tsx server `PERF_SERVER_PORT` 2672, Vite `PERF_VITE_PORT` 2673) |
 | `npm run e2e:all` | every production-server browser suite in sequence with one summary table and `e2e-results/summary.json` (needs `npm run build`; `--only`, `--repeat N`, `--jobs N`, `--with-player`, `--with-ui`); server spawn for all suites is `scripts/lib/server.mjs`, browser launch is `scripts/lib/gfx.mjs` (below) |
