@@ -16,3 +16,4 @@ export * from './buildEnclosure.js';
 export * from './homes.js';
 export * from './helpers.js';
 export * from './levels.js';
+export * from './jump.js';

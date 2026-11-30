@@ -144,6 +144,11 @@ export interface PieceDef {
   top?: boolean;
   /** Offers its top (at height h) to `top` pieces. */
   surface?: boolean;
+  /**
+   * Brief JP: a player can jump onto its top (at height h) and stand there (shared/src/jump.ts). Only
+   * low, sturdy ground pieces; never a boundary (walls, fences, gates, pillars) or a seat.
+   */
+  standTop?: boolean;
   /** Seats (sit interaction). */
   seats?: readonly PieceSeatSpec[];
   /** Parametric piece (house roof): size/style come with the piece (PieceLike.params). */
@@ -289,12 +294,12 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   steps: def({ kind: 'steps', name: 'Steps', category: 'structure', w: 2, d: 1, h: 0.36, layer: 'base', solid: false, structural: false, maxLevel: 0, variants: FLOOR, hint: 'A low stone step up to a door.' }),
   fence: def({ kind: 'fence', name: 'Fence', category: 'garden', w: 2, d: 0.16, h: 0.95, layer: 'solid', solid: true, structural: false, maxLevel: 0, variants: WOOD, hint: 'A picket fence, 2 m.' }),
   gate: def({ kind: 'gate', name: 'Gate', category: 'garden', w: 2, d: 0.16, h: 0.95, layer: 'solid', solid: true, structural: false, maxLevel: 0, colliders: POSTS_2M, variants: WOOD, hint: 'An open garden gate.' }),
-  table: def({ kind: 'table', name: 'Table', category: 'kitchen', surface: true, w: 1.4, d: 0.9, h: 0.78, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'A sturdy farmhouse table.' }),
+  table: def({ kind: 'table', standTop: true, name: 'Table', category: 'kitchen', surface: true, w: 1.4, d: 0.9, h: 0.78, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'A sturdy farmhouse table.' }),
   bench: def({ kind: 'bench', name: 'Bench', category: 'garden', seats: [{ x: -0.4, z: 0.04, h: 0.48, yaw: 0 }, { x: 0.4, z: 0.04, h: 0.48, yaw: 0 }], w: 1.6, d: 0.5, h: 0.85, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'A garden bench.' }),
   chair: def({ kind: 'chair', name: 'Chair', category: 'kitchen', seats: [{ x: 0, z: 0.04, h: 0.5, yaw: 0 }], w: 0.6, d: 0.6, h: 0.95, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'A ladder-back chair.' }),
   lamp: def({ kind: 'lamp', name: 'Lamp', category: 'garden', w: 0.4, d: 0.4, h: 2.1, layer: 'solid', solid: true, structural: false, snap: 0.5, light: true, variants: IRON, hint: 'Lights itself at dusk.' }),
   planter: def({ kind: 'planter', name: 'Planter', category: 'garden', w: 1, d: 0.5, h: 0.75, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: FLOWERS, hint: 'A box of flowers.' }),
-  crate: def({ kind: 'crate', name: 'Crate', category: 'garden', surface: true, w: 0.8, d: 0.8, h: 0.72, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'For keeping things in.' }),
+  crate: def({ kind: 'crate', standTop: true, name: 'Crate', category: 'garden', surface: true, w: 0.8, d: 0.8, h: 0.72, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'For keeping things in.' }),
   rug: def({ kind: 'rug', name: 'Rug', category: 'living', w: 2, d: 1.4, h: 0.03, layer: 'surface', solid: false, structural: false, snap: 0.5, variants: RUG, hint: 'Woven, soft underfoot.' }),
   sign: def({ kind: 'sign', name: 'Signpost', category: 'sign', w: 0.8, d: 0.3, h: 1.35, layer: 'solid', solid: true, structural: false, snap: 0.5, text: true, maxLevel: 0, variants: WOOD, hint: 'A little signpost with your words.' }),
   // --- Round 2 -----------------------------------------------------------------
@@ -307,17 +312,17 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   sofa: def({ kind: 'sofa', name: 'Sofa', category: 'living', w: 1.8, d: 0.85, h: 0.85, layer: 'solid', solid: true, structural: false, snap: 0.5, seats: [{ x: -0.42, z: 0.05, h: 0.44, yaw: 0 }, { x: 0.42, z: 0.05, h: 0.44, yaw: 0 }], variants: FABRIC, hint: 'Two seats, soft cushions.' }),
   armchair: def({ kind: 'armchair', name: 'Armchair', category: 'living', w: 0.9, d: 0.85, h: 0.9, layer: 'solid', solid: true, structural: false, snap: 0.5, seats: [{ x: 0, z: 0.05, h: 0.44, yaw: 0 }], variants: FABRIC, hint: 'A deep armchair.' }),
   stool: def({ kind: 'stool', name: 'Stool', category: 'kitchen', w: 0.45, d: 0.45, h: 0.62, layer: 'solid', solid: true, structural: false, snap: 0.5, seats: [{ x: 0, z: 0, h: 0.62, yaw: 0 }], variants: WOOD, hint: 'For counters and corners.' }),
-  desk: def({ kind: 'desk', name: 'Desk', category: 'living', w: 1.3, d: 0.65, h: 0.76, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A writing desk with a drawer.' }),
-  dining_table: def({ kind: 'dining_table', name: 'Dining table', category: 'kitchen', w: 1.8, d: 1.0, h: 0.76, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'Long enough for friends.' }),
+  desk: def({ kind: 'desk', standTop: true, name: 'Desk', category: 'living', w: 1.3, d: 0.65, h: 0.76, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A writing desk with a drawer.' }),
+  dining_table: def({ kind: 'dining_table', standTop: true, name: 'Dining table', category: 'kitchen', w: 1.8, d: 1.0, h: 0.76, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'Long enough for friends.' }),
   bookshelf: def({ kind: 'bookshelf', name: 'Bookshelf', category: 'living', w: 1.2, d: 0.4, h: 1.9, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: WOOD, hint: 'Full of well-read books.' }),
-  dresser: def({ kind: 'dresser', name: 'Dresser', category: 'bedbath', w: 1.1, d: 0.5, h: 0.95, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: BRASS_WOOD, hint: 'Drawers; things can stand on top.' }),
-  kitchen_counter: def({ kind: 'kitchen_counter', name: 'Counter', category: 'kitchen', w: 1.2, d: 0.65, h: 0.92, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: KITCHEN, hint: 'A kitchen counter with cupboards.' }),
+  dresser: def({ kind: 'dresser', standTop: true, name: 'Dresser', category: 'bedbath', w: 1.1, d: 0.5, h: 0.95, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: BRASS_WOOD, hint: 'Drawers; things can stand on top.' }),
+  kitchen_counter: def({ kind: 'kitchen_counter', standTop: true, name: 'Counter', category: 'kitchen', w: 1.2, d: 0.65, h: 0.92, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: KITCHEN, hint: 'A kitchen counter with cupboards.' }),
   stove: def({ kind: 'stove', name: 'Stove', category: 'kitchen', w: 0.8, d: 0.65, h: 0.95, layer: 'solid', solid: true, structural: false, snap: 0.5, light: true, variants: IRONWARE, hint: 'A wood stove; it glows in the evening.' }),
   sink: def({ kind: 'sink', name: 'Sink', category: 'kitchen', w: 0.9, d: 0.6, h: 0.92, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: KITCHEN, hint: 'A deep stone sink.' }),
   fireplace: def({ kind: 'fireplace', name: 'Fireplace', category: 'living', w: 1.4, d: 0.6, h: 1.45, layer: 'solid', solid: true, structural: false, snap: 0.5, light: true, variants: BRICK, hint: 'A hearth that glows from dusk.' }),
   bathtub: def({ kind: 'bathtub', name: 'Bathtub', category: 'bedbath', w: 1.7, d: 0.8, h: 0.62, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: IRONWARE, hint: 'A roll-top tub on little feet.' }),
-  chest: def({ kind: 'chest', name: 'Chest', category: 'bedbath', w: 0.9, d: 0.55, h: 0.58, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A blanket chest.' }),
-  barrel: def({ kind: 'barrel', name: 'Barrel', category: 'garden', w: 0.62, d: 0.62, h: 0.9, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A stout barrel.' }),
+  chest: def({ kind: 'chest', standTop: true, name: 'Chest', category: 'bedbath', w: 0.9, d: 0.55, h: 0.58, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A blanket chest.' }),
+  barrel: def({ kind: 'barrel', standTop: true, name: 'Barrel', category: 'garden', w: 0.62, d: 0.62, h: 0.9, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A stout barrel.' }),
   floor_lamp: def({ kind: 'floor_lamp', name: 'Floor lamp', category: 'living', w: 0.42, d: 0.42, h: 1.6, layer: 'solid', solid: true, structural: false, snap: 0.5, light: true, variants: FABRIC, hint: 'A standing lamp, lit at dusk.' }),
   table_lamp: def({ kind: 'table_lamp', name: 'Table lamp', category: 'living', w: 0.32, d: 0.32, h: 0.46, layer: 'top', solid: false, structural: false, snap: 0.5, top: true, light: true, variants: FABRIC, hint: 'Stands on a table, desk or counter.' }),
   plant_tall: def({ kind: 'plant_tall', name: 'Tall plant', category: 'decor', w: 0.6, d: 0.6, h: 1.35, layer: 'solid', solid: true, structural: false, snap: 0.5, variants: POTS, hint: 'A leafy plant in a big pot.' }),
@@ -328,7 +333,7 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   mirror: def({ kind: 'mirror', name: 'Mirror', category: 'decor', w: 0.6, d: 0.05, h: 1.0, layer: 'mount', solid: false, structural: false, snap: 1, mount: { y0: 0.9, y1: 1.9, depth: 0.05 }, variants: BRASS_WOOD, hint: 'A tall mirror.' }),
   curtains: def({ kind: 'curtains', name: 'Curtains', category: 'decor', w: 1.3, d: 0.08, h: 1.3, layer: 'mount', solid: false, structural: false, snap: 1, mount: { y0: 0.85, y1: 2.15, depth: 0.08, windowOnly: true }, variants: FABRIC, hint: 'For a wall with a window.' }),
   rug_round: def({ kind: 'rug_round', name: 'Round rug', category: 'living', w: 1.6, d: 1.6, h: 0.03, layer: 'surface', solid: false, structural: false, snap: 0.5, variants: RUGS2, hint: 'A braided round rug.' }),
-  shop_counter: def({ kind: 'shop_counter', name: 'Shop counter', category: 'kitchen', w: 1.6, d: 0.6, h: 1.0, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A counter with shelves behind.' }),
+  shop_counter: def({ kind: 'shop_counter', standTop: true, name: 'Shop counter', category: 'kitchen', w: 1.6, d: 0.6, h: 1.0, layer: 'solid', solid: true, structural: false, snap: 0.5, surface: true, variants: WOOD, hint: 'A counter with shelves behind.' }),
   record_player: def({ kind: 'record_player', name: 'Record player', category: 'living', w: 0.42, d: 0.36, h: 0.3, layer: 'top', solid: false, structural: false, snap: 0.5, top: true, variants: BRASS_WOOD, hint: 'Stands on a table or a chest.' }),
   // Brief ST: 2 x 3 m, climbing along local +Z to a landing on your floor above. Ground colliders: a rail
   // along each side and the space under the upper two thirds, so it is entered only from the bottom end

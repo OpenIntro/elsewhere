@@ -5,7 +5,8 @@
  *    nearby remote PLAYER. Writes ui.prompt / ui.playerPrompt (never both)
  *    and `target` (read by the in-world TargetIndicator).
  *  - E / HUD prompt / touch button → interact with the target (or open the
- *    player menu); Space → contextual (interact › stand › wave); Esc → close
+ *    player menu); Space → contextual (Brief JP: stand up if seated, else jump;
+ *    no jump while building or with PLAYER_JUMP off); G → wave; Esc → close
  *    menu/panel › cancel path › recenter camera; Enter → open chat.
  *  - interact results → panels / gentle notices; seats are handled by the
  *    synced `seat` field (LocalPlayer snaps smoothly into the seat pose).
@@ -38,7 +39,8 @@ import { interactErrorNotice } from './interactionMessages.js';
 import { extraInteractables } from './extraInteractables.js';
 import { addExtraInteractables } from './extraInteractables.js';
 import { cancelPath, hasPath, walkToInteract } from './navigation.js';
-import { pieces } from '../build/store.js';
+import { jumpEnabled, requestJump } from './jumpState.js';
+import { pieces, useBuildStore } from '../build/store.js';
 import { levelStandHeight, upstairsEnabled } from '../build/stairsState.js';
 
 /**
@@ -276,10 +278,23 @@ function onInteract(): void {
   if (isSeated()) requestStand();
 }
 
+/**
+ * Brief JP: what Space does — stand up when seated (it never jumps out of a seat), else jump (not while
+ * building, not with jumping switched off). It no longer interacts (E does) or waves (G does).
+ */
+export function contextualAction(o: { seated: boolean; building: boolean; jump: boolean }): 'stand' | 'jump' | 'none' {
+  if (o.seated) return 'stand';
+  if (o.building || !o.jump) return 'none';
+  return 'jump';
+}
+
 function onContextual(): void {
-  const ui = useUiStore.getState();
-  if (ui.prompt) return interactNow(ui.prompt.interactableId);
-  if (isSeated()) return requestStand();
+  const a = contextualAction({ seated: isSeated(), building: useBuildStore.getState().mode !== 'off', jump: jumpEnabled() });
+  if (a === 'stand') requestStand();
+  else if (a === 'jump') requestJump();
+}
+
+function onWave(): void {
   actions.emote('wave');
 }
 
@@ -304,6 +319,7 @@ export function installInteraction(): () => void {
     addExtraInteractables(laddersNear),
     onAction('interact', onInteract),
     onAction('contextual', onContextual),
+    onAction('wave', onWave),
     onAction('escape', onEscape),
     onAction('chat', onChat),
     net.on(S2C.interactResult, (r) => {

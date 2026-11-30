@@ -96,6 +96,8 @@ import {
   ladderSpots,
   laddersOf,
   stairsEnabled,
+  isWalkable,
+  overTop,
 } from '@elsewhere/shared';
 import type { MemoryService } from '../memory/index.js';
 import type { ModerationService } from '../moderation/index.js';
@@ -191,6 +193,11 @@ export interface BuildingService extends RoomHooks {
    * `removed`: the pieces just taken away (a removed flight's foot still counts). Returns how many.
    */
   relocateStranded(removed?: readonly PieceRecord[]): number;
+  /**
+   * Brief JP: anyone standing on (or landing on) the top of a piece that just went is put down on the
+   * nearest walkable ground (no fall). Called next to `relocateStranded` after every committed removal.
+   */
+  dropPerched(removed?: readonly PieceRecord[]): number;
   list(opts?: { ownerId?: string; limit?: number }): PieceRecord[];
   /** The compact snapshot (cached until the next change). */
   snapshotChunks(): BuildSnapshotPayload[];
@@ -705,6 +712,27 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       changed({ removed: gone });
       notifyCascade(profile.displayName, profile.id, p, gone);
       service.relocateStranded(gone);
+      service.dropPerched(gone);
+    },
+
+    dropPerched(removed = []) {
+      const tops = removed.filter((q) => q.level === 0 && PIECES[q.kind]?.standTop);
+      if (!tops.length) return 0;
+      const r = CONFIG.movement.playerRadius;
+      let moved = 0;
+      for (const ctx of rooms) {
+        for (const sid of ctx.sessionIds()) {
+          const p = ctx.getPlayer(sid);
+          if (!p || (p.level ?? 0) !== 0) continue;
+          const at = { x: p.x, z: p.z };
+          if (!tops.some((q) => overTop(q, at))) continue;
+          // Where the piece stood is usually free ground now; else the nearest walkable spot.
+          const to = isWalkable(at, r, collision) ? at : (findNearestWalkable(at, r, 4, collision) ?? findNearestWalkable(at, r, 8, collision) ?? at);
+          ctx.teleport(sid, to.x, to.z);
+          moved++;
+        }
+      }
+      return moved;
     },
 
     relocateStranded(removed = []) {
@@ -910,6 +938,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids: all, by: 'admin' }));
       changed({ removed: gone });
       service.relocateStranded(gone);
+      service.dropPerched(gone);
       return all;
     },
 

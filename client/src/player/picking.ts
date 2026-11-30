@@ -8,7 +8,7 @@
  * The active camera + canvas are registered by PlayerSystems.
  */
 import { Raycaster, Vector2, Vector3, type Camera } from 'three';
-import { CONFIG, INTERACTABLES, PIECES, PIECE_INTERACT_PREFIX, pieceIdOfInteract, footprintOf, groundHeight, pieceTop, type Interactable, type PieceIndex, type PieceLike, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, INTERACTABLES, PIECES, PIECE_INTERACT_PREFIX, pieceIdOfInteract, footprintOf, groundHeight, pieceTop, standTopOf, type Interactable, type PieceIndex, type PieceLike, type Vec2 } from '@elsewhere/shared';
 import { cutawayView } from '../build/builtCutaway.js';
 import { pieces } from '../build/store.js';
 import { useGameStore } from '../state/gameStore.js';
@@ -70,6 +70,33 @@ export function storeyFromScreen(clientX: number, clientY: number): (Vec2 & { le
   const d = ray.ray.direction;
   const lp = runtime.localPlayer;
   return pickStorey({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, index, lp.level ?? 0, g, cutawayView.hidden, lp.ready ? { x: lp.x, z: lp.z } : g);
+}
+
+/**
+ * Brief JP: the point on a standable top (crate, table, counter…) under a screen point, within `reach`
+ * of you on the ground storey, or null. A double-tap on a top aims the jump at it (the camera ray is
+ * tested against each nearby top's plane; the nearest hit in front of the ground wins).
+ */
+export function standTopFromScreen(clientX: number, clientY: number, reach = CONFIG.jump.distance + 1.5): Vec2 | null {
+  const g = groundFromScreen(clientX, clientY);
+  const lp = runtime.localPlayer;
+  if (!lp.ready || (lp.level ?? 0) !== 0 || !pieces.index.size) return null;
+  const o = ray.ray.origin;
+  const d = ray.ray.direction;
+  if (d.y >= 0) return null;
+  let bestT = g ? (g.x - o.x) * d.x + (groundHeight(g.x, g.z) - o.y) * d.y + (g.z - o.z) * d.z : Infinity;
+  let best: Vec2 | null = null;
+  for (const q of pieces.index.query({ minX: lp.x - reach, maxX: lp.x + reach, minZ: lp.z - reach, maxZ: lp.z + reach })) {
+    const h = standTopOf(q);
+    if (h === null) continue;
+    const t = (h - o.y) / d.y;
+    if (!(t > 0) || t >= bestT) continue;
+    const p = { x: o.x + d.x * t, z: o.z + d.z * t };
+    if (!inRect(footprintOf(q), p)) continue;
+    best = p;
+    bestT = t;
+  }
+  return best;
 }
 
 /** The pure part of `storeyFromScreen` (tests): ray origin / direction, your level, the ground hit, ids the cutaway hides. */
