@@ -23,5 +23,9 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: true,
     chunkSizeWarningLimit: 2000,
+    // CSS for older phone browsers too (Safari 14 / Chrome 90 have no dvh): the minifier otherwise drops
+    // the `height: …vh` fallback written before each `…dvh` line, and the avatar maker's stage collapses
+    // to zero height there. JS keeps Vite's default target.
+    cssTarget: ['chrome90', 'safari14', 'firefox90', 'edge90'],
   },
 });

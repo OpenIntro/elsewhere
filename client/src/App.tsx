@@ -4,6 +4,8 @@ import { audio } from './audio/index.js';
 import { AudioDirector } from './audio/AudioDirector.js';
 import { installBuildInput, installBuildSync } from './build/index.js';
 import { GameCanvas } from './game/GameCanvas.js';
+import { isPhone } from './game/device.js';
+import { ErrorChip } from './ui/ErrorScreen.js';
 import { installDebugHook, net } from './net/index.js';
 import { useGameStore } from './state/gameStore.js';
 import { useUiStore } from './state/uiStore.js';
@@ -22,6 +24,11 @@ let flowStarted = false;
 
 // Only first-time visitors need onboarding (and its customization screen): load it on demand.
 const Onboarding = lazy(() => import('./ui/Onboarding.js').then((m) => ({ default: m.Onboarding })));
+
+/** On a phone the world canvas waits until onboarding (and its avatar preview canvas) is done. */
+export function worldDeferred(phase: string, phone = isPhone): boolean {
+  return phone && phase === 'onboarding';
+}
 
 /** Shown once the arrival veil has lifted. */
 function welcomeBack(name: string): void {
@@ -136,7 +143,10 @@ export function App() {
   return (
     <>
       <AudioDirector />
-      <GameCanvas />
+      {/* Phones: one live WebGL context at a time. The avatar maker has its own canvas, so the world's
+          (hidden behind the onboarding veil anyway) starts once onboarding is over. */}
+      {worldDeferred(phase) ? null : <GameCanvas />}
+      <ErrorChip />
       {phase === 'playing' ? (
         <>
           <Hud />

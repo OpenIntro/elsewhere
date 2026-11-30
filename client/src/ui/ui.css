@@ -527,8 +527,8 @@ kbd {
 /* --- Customization ------------------------------------------------------ */
 .customize { display: grid; gap: 18px; min-height: 0; }
 .customize--screen { grid-template-columns: minmax(280px, 1fr) minmax(360px, 460px); flex: 1; align-items: center; }
-.customize--screen .customize__stage { height: min(76dvh, 700px); }
-.customize--screen .customize__panel { height: min(76dvh, 640px); }
+.customize--screen .customize__stage { height: min(76vh, 700px); height: min(76dvh, 700px); }
+.customize--screen .customize__panel { height: min(76vh, 640px); height: min(76dvh, 640px); }
 .customize--panel { grid-template-columns: minmax(220px, 0.9fr) minmax(300px, 1.1fr); }
 .customize__stage {
   position: relative;
@@ -1322,8 +1322,9 @@ kbd {
   .intro__choices { padding-bottom: 2vh; }
   .onboard__customize { gap: 10px; }
   .customize--screen, .customize--panel { grid-template-columns: 1fr; grid-template-rows: auto auto; gap: 10px; }
-  .customize--screen .customize__stage { min-height: 0; height: 34dvh; }
-  .customize--panel .customize__stage { min-height: 0; height: 30dvh; }
+  /* vh first: a browser without dvh drops the dvh line, and a stage with no height is a zero-height preview. */
+  .customize--screen .customize__stage { min-height: 0; height: 34vh; height: 34dvh; }
+  .customize--panel .customize__stage { min-height: 0; height: 30vh; height: 30dvh; }
   .customize__panel { padding: 14px; border-radius: 22px; }
   .customize__options { overflow: visible; }
   .customize__actions { position: sticky; bottom: 0; padding: 10px 0 calc(var(--safe-b) + 2px); margin: 0 -14px -14px; padding-inline: 14px; background: linear-gradient(180deg, transparent, rgba(29, 24, 20, 0.96) 30%); border-radius: 0 0 22px 22px; }
@@ -1386,7 +1387,7 @@ kbd {
   .toasts { width: min(360px, 40vw); top: calc(var(--hud-top) + 2px); }
   .onboard { padding-top: calc(var(--safe-t) + 8px); padding-bottom: calc(var(--safe-b) + 8px); }
   .onboard__steps { display: none; }
-  .customize--screen .customize__panel { height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px); padding: 12px; gap: 10px; }
+  .customize--screen .customize__panel { height: calc(100vh - var(--safe-t) - var(--safe-b) - 16px); height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px); padding: 12px; gap: 10px; }
   .customize .tabs button { min-height: 36px; }
   .customize--screen, .customize--panel { grid-template-columns: 0.8fr 1.2fr; grid-template-rows: none; }
   .customize--screen .customize__stage, .customize--panel .customize__stage { height: auto; min-height: 220px; }
