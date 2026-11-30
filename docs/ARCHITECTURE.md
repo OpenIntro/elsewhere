@@ -226,6 +226,8 @@ Three recorded fixtures pin movement against the real island colliders: `shared/
 3. Only if it passes: `node scripts/rerecord-movement-fixtures.mjs --reason "..."` rewrites each changed fixture with `{ colliderCount, previousSha256, previousRowsSha256, recordedAt: <commit>, reason, changedRows }` beside the new recording.
 4. Commit the fixtures and paste the printed diff into the PR description.
 
+A collider that **moves** (rather than being appended) is re-recorded from the last recording made before that collider existed: restore that fixture file, then run the same script (third MF ruling, cycle 07). The MF rework moved the gateposts 1.9 m apart this way, from the e0c34b6 recordings.
+
 Each fixture test also enforces the rule:
 - It replays with the colliders beyond 424 switched off and checks that this reproduces the previous hashes.
 - It checks that the stored `changedRows` are exactly the diff against that replay.

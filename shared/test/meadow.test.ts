@@ -396,13 +396,14 @@ describe('AC2: the meadow takes nothing over', () => {
       const before = keysOf(flood(sp.position, WITHOUT_POSTS));
       expect(before.length, sp.id).toBe(37857);
       expect(sha(before.join(',')), sp.id).toBe('c906aadacceea640');
-      // Brief MF (cycle 07): with the posts solid (MEADOW_DECOR_SOLID on) the fill is 37,830 cells: the
-      // 27 old-land cells lost are all at a post (within the player radius + 0.35 m of its collider),
-      // nothing is gained, and nothing elsewhere is cut off.
+      // Brief MF (cycle 07): with the posts solid (MEADOW_DECOR_SOLID on) the fill is 37,834 cells (37,830
+      // before the MF rework moved the gateposts 1.9 m apart and thinned them): the 23 old-land cells lost
+      // are all at a post (within the player radius + 0.35 m of its collider), nothing is gained, and
+      // nothing elsewhere is cut off.
       const s = flood(sp.position);
       const keys = keysOf(s);
-      expect(keys.length, sp.id).toBe(37830);
-      expect(sha(keys.join(',')), sp.id).toBe('cbb5eeccaca036f6');
+      expect(keys.length, sp.id).toBe(37834);
+      expect(sha(keys.join(',')), sp.id).toBe('c5b3054063c7854e');
       const after = new Set(keys);
       const had = new Set(before);
       const lost = before.filter((k) => !after.has(k));

@@ -57,27 +57,34 @@ function postFrame(d: MeadowDecorItem): Matrix4 {
   return T(d.position.x, groundHeight(d.position.x, d.position.z), d.position.z, Math.atan2(u.x, u.z));
 }
 
-/** A low dry-stone pillar of rounded fieldstones under a flat cap stone, a cushion of moss on top. */
-function gatepost(B: GeoBuilder, h: number): void {
+/**
+ * A low dry-stone gatepost: a slab-like pillar of flat fieldstones under a flat cap stone, a cushion of
+ * moss on top. Sized from its collider (MF rework, cycle 07: 0.18 m across the trail x 0.4 m along it, so
+ * the gate is 1.9 m wide and click-to-move fits through it): `across` and `along` are its half extents.
+ * Local +z faces the trail (postFrame), so z is across the trail and x along it.
+ */
+function gatepost(B: GeoBuilder, h: number, across: number, along: number): void {
   const tone = () => mix(P.stoneMid, mix(P.stone, '#a9a08a', 0.5), B.random());
   // a broad footing stone half sunk in the turf, and a mortar-dark core so gaps read as depth
-  B.add('solid', ico(1, 0), shade(P.stoneMid, 0.92), T(0, 0.02, 0, B.random() * 6, 0, 0, 0.32, 0.1, 0.3), { jitter: 0.05 });
-  B.add('solid', box(0.34, h - 0.14, 0.34), shade(P.stoneDark, 0.8), T(0, (h - 0.14) / 2, 0), { ao: true });
+  B.add('solid', ico(1, 0), shade(P.stoneMid, 0.92), T(0, 0.02, 0, B.random() * 0.4, 0, 0, along + 0.08, 0.1, across + 0.07), { jitter: 0.05 });
+  B.add('solid', box(along * 2 - 0.04, h - 0.14, across * 2 - 0.03), shade(P.stoneDark, 0.8), T(0, (h - 0.14) / 2, 0), { ao: true });
+  // rounded fieldstones laid in courses, three to a course, the joints staggered course by course; they
+  // stand ~2 cm proud of the collider on the trail side, as the cycle 06 pillar's did
   const courses = 4;
   const ch = (h - 0.16) / courses;
   for (let c = 0; c < courses; c++) {
     const y = 0.06 + ch * (c + 0.5);
-    const turn = (c % 2) * (Math.PI / 4) + B.random() * 0.3;
-    for (let k = 0; k < 4; k++) {
-      const a = turn + (k * Math.PI) / 2;
-      const r = 0.12 + B.random() * 0.02;
-      B.add('solid', ico(1, 0), tone(), T(Math.sin(a) * r, y + (B.random() - 0.5) * 0.03, Math.cos(a) * r, a + B.random() * 0.6, (B.random() - 0.5) * 0.3, (B.random() - 0.5) * 0.3, 0.15 + B.random() * 0.03, ch * 0.62, 0.12 + B.random() * 0.03), { jitter: 0.06 });
+    const shift = (c % 2 ? 1 : -1) * along * 0.14;
+    for (const k of [-1, 0, 1]) {
+      const x = Math.max(-along * 0.66, Math.min(along * 0.66, shift + k * along * 0.66));
+      const len = along * 0.4 + B.random() * 0.03;
+      B.add('solid', ico(1, 0), tone(), T(x, y + (B.random() - 0.5) * 0.03, (B.random() - 0.5) * 0.015, (B.random() - 0.5) * 0.5, (B.random() - 0.5) * 0.25, (B.random() - 0.5) * 0.25, len, ch * 0.64, across + 0.02 + B.random() * 0.012), { jitter: 0.06 });
     }
   }
   // cap stone, slightly proud of the pillar, and moss along its top
-  B.add('solid', rbox(0.5, 0.1, 0.48, 0.04), shade(P.stone, 0.97), T(0, h - 0.07, 0, B.random() * 0.1), { jitter: 0.03 });
-  B.add('solid', sphere(0.15, 6, 4), mix(P.leaf, '#7f9a52', 0.5), T(0.04, h - 0.01, -0.03, 0, 0, 0, 1.3, 0.38, 1.1), { ao: false });
-  B.add('solid', sphere(0.08, 5, 3), mix(P.leafLight, '#e7a0a6', 0.12), T(-0.12, h - 0.02, 0.1, 0, 0, 0, 1, 0.45, 1), { ao: false });
+  B.add('solid', rbox(along * 2 + 0.08, 0.1, across * 2 + 0.06, 0.035), shade(P.stone, 0.97), T(0, h - 0.07, 0, (B.random() - 0.5) * 0.06), { jitter: 0.03 });
+  B.add('solid', sphere(0.12, 6, 4), mix(P.leaf, '#7f9a52', 0.5), T(0.05, h - 0.01, 0, 0, 0, 0, 1.4, 0.36, across * 6), { ao: false });
+  B.add('solid', sphere(0.07, 5, 3), mix(P.leafLight, '#e7a0a6', 0.12), T(-0.12, h - 0.02, 0.02, 0, 0, 0, 1, 0.45, 1), { ao: false });
 }
 
 /** A turned wooden post on a stone footing; a crook arm towards the trail; an iron lantern hung from it. */
@@ -103,7 +110,7 @@ function lanternPost(B: GeoBuilder, h: number): void {
 /** The posts' geometry (one bucket, 'solid'). */
 export function meadowDecorGeometry(): Map<string, BufferGeometry> {
   const B = new GeoBuilder(606);
-  for (const d of MEADOW_DECOR) B.at(postFrame(d), () => (d.kind === 'gatepost' ? gatepost(B, d.height) : lanternPost(B, d.height - 0.1)));
+  for (const d of MEADOW_DECOR) B.at(postFrame(d), () => (d.kind === 'gatepost' && d.shape.type === 'box' ? gatepost(B, d.height, d.shape.halfWidth, d.shape.halfDepth) : lanternPost(B, d.height - 0.1)));
   return B.build();
 }
 
