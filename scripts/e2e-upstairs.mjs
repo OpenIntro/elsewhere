@@ -409,7 +409,9 @@ try {
       await serverLevel(a, 1, 'A on storey 1 (server)');
       await keyboardWalk(a, [at(4.6, 1.3), at(4.6, 5.6)], { reach: 0.5, timeout: 60_000 });
       // The last steps by a tap on storey 1 (tap-to-move stops right at the spot).
-      await tapWalk(a, BY_CHAIR, 1, 0.3, 60_000);
+      // (Beside the chair, not behind it from the camera: the chair's pick stands where it is drawn on
+      // storey 1, so a floor spot it hides on screen is the chair, not the floor.)
+      await tapWalk(a, [BY_CHAIR, at(4.2, 7.0), at(5.0, 6.2), at(3.9, 7.3)], 1, 0.3, 60_000);
       const id = `bp:${chairId}`;
       const seated = (s) => s.players.find((p) => p.id === s.sessionId)?.seat?.startsWith(id);
       let sa = null;

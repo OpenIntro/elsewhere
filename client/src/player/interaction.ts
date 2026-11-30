@@ -77,9 +77,11 @@ export function laddersNear(x: number, z: number, r: number): Interactable[] {
   return out;
 }
 
-/** Where a target's marker / pick anchor stands: a ladder's spot on its storey, else the ground. */
+/** Where a target's marker / pick anchor stands: a ladder's spot on its storey, a built seat's on its piece's storey, else the ground. */
 export function interactableAnchorY(it: Interactable): number {
-  return it.kind === 'ladder' ? levelStandHeight(it.position.x, it.position.z, it.level) : groundHeight(it.position.x, it.position.z);
+  if (it.kind === 'ladder') return levelStandHeight(it.position.x, it.position.z, it.level);
+  const level = it.id.startsWith(PIECE_INTERACT_PREFIX) ? (pieces.index.get(pieceIdOfInteract(it.id) ?? '')?.level ?? 0) : 0;
+  return level > 0 ? levelStandHeight(it.position.x, it.position.z, level) : groundHeight(it.position.x, it.position.z);
 }
 
 /** Players closer than this can be targeted. */

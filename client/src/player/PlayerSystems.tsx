@@ -13,9 +13,10 @@ import { registerDebugQuery, registerDebugSection, sampleBuffer, sampleRemote } 
 import { runtime, type PoseSnapshot, type RemoteRuntime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { ELEVATION, ZOOM_MAX, ZOOM_MIN, cameraControls, cameraRuntime, useCameraStore } from './camera.js';
-import { DoubleTapDetector, installInput, installPointer, routeWorldTap } from './input.js';
+import { DOUBLE_TAP_MS, DoubleTapDetector, installInput, installPointer, routeWorldTap } from './input.js';
 import { jumpEnabled, noteTap, requestJump, tapLog } from './jumpState.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
+import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
 import { cancelPath, navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
 import { groundFromScreen, pickAt, standTopFromScreen, storeyFromScreen, view3d, worldToScreen } from './picking.js';
@@ -54,9 +55,11 @@ export function PlayerSystems() {
     let lastBuildHover = 0;
     // Brief JP: a touch double-tap on the world jumps toward it (the first tap still walks at once).
     const doubleTap = new DoubleTapDetector();
+    const indoorUse = new DeferredIndoorUse();
     const offPointer = installPointer(el, {
       tap(x, y, type, timing) {
         const now = performance.now();
+        indoorUse.cancel(); // a newer tap (the jump's second one included) replaces a waiting indoor use
         const worldTap = { x, y, downAt: timing?.downAt ?? now, upAt: timing?.upAt ?? now };
         // Build mode owns taps/clicks on the world (aim / place / select).
         if (buildPointer.tap(x, y, type)) return void routeWorldTap({ building: true, pick: null, pointerType: type, jump: false }, worldTap, doubleTap);
@@ -85,6 +88,18 @@ export function PlayerSystems() {
         }
         // Brief ST: the spot on the storey the tap hits (a storey above or below walks via the stairs).
         const g = storeyFromScreen(x, y);
+        // Inside a room, a click on its furniture / far walls stays inside (the ground ray goes through them).
+        const inside = indoorClick(x, y, g);
+        if (inside?.kind === 'interact') {
+          const id = inside.id;
+          // A touch tap may be the first of a jump double-tap: the use waits out the window (see DeferredIndoorUse).
+          if (type === 'touch' && jumpEnabled()) indoorUse.schedule(() => interactWith(id), DOUBLE_TAP_MS);
+          else interactWith(id);
+          noteTap('walk', true);
+          return;
+        }
+        if (inside?.kind === 'walk') return noteTap('walk', walkTo(inside.at, { level: runtime.localPlayer.level ?? 0 }));
+        if (inside?.kind === 'stay') return noteTap('walk', false);
         noteTap('walk', g ? walkTo({ x: g.x, z: g.z }, { level: g.level }) : false);
       },
       pan(dx, dy) {
@@ -127,6 +142,7 @@ export function PlayerSystems() {
     registerDebugQuery('worldToScreen', (x: number, z: number, y?: number) => worldToScreen(x, y ?? groundHeight(x, z), z, { x: 0, y: 0 }));
     registerDebugQuery('groundFromScreen', (x: number, y: number) => groundFromScreen(x, y, { x: 0, z: 0 }));
     registerDebugQuery('storeyFromScreen', (x: number, y: number) => storeyFromScreen(x, y)); // Brief ST
+    registerDebugQuery('indoorClick', (x: number, y: number) => indoorClick(x, y, storeyFromScreen(x, y))); // what a tap there does from inside a room
     registerDebugQuery('isWalkable', (x: number, z: number) => isWalkable({ x, z }));
     registerDebugQuery('interactable', (id: string) => INTERACTABLES.find((i) => i.id === id) ?? null);
     // On-screen height of the local character (px) vs the canvas height — used to tune default framing.
@@ -169,6 +185,7 @@ export function PlayerSystems() {
 
     return () => {
       offPointer();
+      indoorUse.cancel();
       offInput();
       offInteraction();
       offGrid();

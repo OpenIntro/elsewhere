@@ -32,6 +32,7 @@ import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { launchBrowser } from './lib/gfx.mjs';
 import { tempDir } from './lib/tempdir.mjs';
+import { interiorAt } from '@elsewhere/shared';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -187,6 +188,10 @@ async function goInteract(page, id, done, tries = 40) {
         if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) continue;
         const g = await query(page, 'groundFromScreen', tx, ty);
         if (!g || !(await query(page, 'isWalkable', g.x, g.z))) continue;
+        // Not a building's floor under its closed roof (the bare ground ray reaches it through the roof):
+        // that walks in through the door, and from inside, taps on its far walls stay inside.
+        const room = interiorAt(g)?.id;
+        if (room && room !== interiorAt(s.local)?.id && room !== interiorAt(it.position)?.id) continue;
         tap = { tx, ty };
         break search;
       }
