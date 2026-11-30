@@ -66,6 +66,7 @@ const SUITES = [
   { name: 'ladder', script: 'scripts/e2e-ladder.mjs', port: ['LADDER_PORT', 2699], shots: 'LADDER_SHOTS', ifExists: true },
   { name: 'upstairs', script: 'scripts/e2e-upstairs.mjs', port: ['UPSTAIRS_PORT', 2698], shots: 'UPSTAIRS_SHOTS', ifExists: true },
   { name: 'jump', script: 'scripts/e2e-jump.mjs', port: ['JUMP_PORT', 2700], shots: 'JUMP_SHOTS', ifExists: true },
+  { name: 'blank', script: 'scripts/e2e-blank.mjs', port: ['BLANK_PORT', 2702], shots: 'BLANK_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

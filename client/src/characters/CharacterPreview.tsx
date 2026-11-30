@@ -4,13 +4,23 @@
  * turntable with drag-to-rotate (with inertia), responsive framing. Updates
  * live as the appearance changes and plays the requested animation.
  */
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { CanvasTexture, PCFSoftShadowMap, type Group, type OrthographicCamera, type PerspectiveCamera } from 'three';
 import type { AnimState, Appearance, ItemId } from '@elsewhere/shared';
 import { Character } from './Character.js';
 import { getCharacter } from './cache.js';
+import { FlatPreview } from './FlatPreview.js';
 import { gfxProfile } from '../game/gfxProfile.js';
+import { isPhone } from '../game/device.js';
+import { SafeCanvas } from '../game/SafeCanvas.js';
+
+/**
+ * Phones get a lighter preview (in-game it shares the GPU with the world canvas): pixel ratio capped
+ * at 1.5 instead of 2 (a 3.5x phone would otherwise draw at 2x) and a 512 shadow map.
+ */
+const PREVIEW_DPR: [number, number] = isPhone ? [1, 1.5] : [1, 2];
+const PREVIEW_SHADOW_MAP = isPhone ? 512 : 1024;
 
 export interface CharacterPreviewProps {
   appearance: Appearance;
@@ -133,7 +143,17 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
       onPointerCancel={onUp}
     >
       {/* ?gfx=test (headless suites): no shadow map, no MSAA, low pixel ratio; the drag / yaw logic is the same. */}
-      <Canvas shadows={gfxProfile ? false : { type: PCFSoftShadowMap }} camera={{ position: [0, 1.2, 4.2], fov: 30 }} dpr={gfxProfile ? gfxProfile.pixelRatio : [1, 2]} gl={{ alpha: true, antialias: !gfxProfile }} style={{ position: 'absolute', inset: 0 }}>
+      {/* SafeCanvas: no WebGL, a lost context or a shader failure shows the flat preview (with "Try 3D again"), never a blank page. */}
+      <SafeCanvas
+        where="preview"
+        faultOnShaderError
+        renderFault={(fault, retry) => <FlatPreview appearance={appearance} reason={fault.message} onRetry={retry} small={!className} />}
+        shadows={gfxProfile ? false : { type: PCFSoftShadowMap }}
+        camera={{ position: [0, 1.2, 4.2], fov: 30 }}
+        dpr={gfxProfile ? gfxProfile.pixelRatio : PREVIEW_DPR}
+        gl={{ alpha: true, antialias: !gfxProfile }}
+        style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+      >
         <Framing height={height} />
         <hemisphereLight args={['#fff4e6', '#6b5a4c', 0.75]} />
         {/* key: warm, high, front-left */}
@@ -142,7 +162,7 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
           intensity={2.2}
           color="#ffe9d2"
           castShadow
-          shadow-mapSize={[1024, 1024]}
+          shadow-mapSize={[PREVIEW_SHADOW_MAP, PREVIEW_SHADOW_MAP]}
           shadow-camera-left={-1.5}
           shadow-camera-right={1.5}
           shadow-camera-top={2.5}
@@ -168,7 +188,7 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
           <circleGeometry args={[1.6, 40]} />
           <shadowMaterial transparent opacity={0.18} />
         </mesh>
-      </Canvas>
+      </SafeCanvas>
     </div>
   );
 }

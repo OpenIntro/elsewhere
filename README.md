@@ -208,6 +208,7 @@ The server is a single process on a single port.
 | `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building") |
 | `node scripts/interior-screenshots.mjs [devUrl]` | every interior day/night on desktop and phone + exteriors at night + the four camera rotations → `docs/screenshots/interiors/` (dev client; uses `?inside=`) |
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
+| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 7 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; no uncaught page errors. `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
@@ -268,6 +269,7 @@ phone and camera).
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
 | `e2e:built-interiors` | `BINT_PORT` | 2641 |
 | `e2e:phone` | `PHONE_PORT` | 2642 |
+| `e2e:blank` | `BLANK_PORT` | 2702 |
 | `e2e:doors` | `DOORS_PORT` | 2643 |
 | `e2e:camera` | `CAMERA_PORT` | 2644 |
 | `e2e:homes` | `HOMES_PORT` | 2671 |
@@ -401,6 +403,18 @@ switched-off check, 1/1, instead of five; every other suite as above). `e2e:stai
 (2m 48s-3m 11s); `e2e-player` 14/14 (stairs on); the 40-client load test 0 corrections in three runs with
 the stairs on and three with them off; `e2e:combined` with a data dir written by the cycle 05 server
 10/10.
+
+### If the screen goes blank on a phone
+
+The page should never go blank any more: a render error anywhere shows an error screen with the
+short error text, "Try again" and "Reload the page"; the 3D views are guarded on their own (a WebGL
+context that cannot be created, a lost context that does not come back, a shader that fails to
+compile). The avatar maker then shows a flat preview in your colours with "Try 3D again", and you can
+still continue into the world. Uncaught errors while the game keeps running show as a small line at
+the bottom of the screen. Nothing is sent anywhere: **read the error line off the phone and send it
+to us**, with the phone model and browser. On phones the world's 3D view now starts only after
+onboarding (one WebGL context at a time). `npm run e2e:blank` checks all of this on phone emulation;
+it cannot reproduce a real phone's GPU or driver.
 
 ## Controls
 
