@@ -114,7 +114,51 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
         break;
       }
     }
-    last = { tap: [Math.round(x), Math.round(y)], ground: await query(page, 'groundFromScreen', x, y), pick: await query(page, 'pick', x, y, kind) };
+    // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
+    // in the room (cycle 07 indoor clicks: player/indoorClick.ts), so it never leads out towards a target
+    // beyond that wall. Tap instead where the plain walk applies (out through the door / a cut-away wall,
+    // or the room's floor) and whose ground is nearest the target, as a player would aim for the door.
+    let indoor = (await query(page, 'indoorClick', x, y).catch(() => null));
+    if (indoor && indoor.kind !== 'walk' && typeof s.motion?.y === 'number') {
+      // First the target as drawn on the floor the player stands on (a built floor stands above the ground).
+      const f = await query(page, 'worldToScreen', target.x, target.z, s.motion.y);
+      if (f && inside(f.x, f.y) && (await onCanvas(page, f.x, f.y)) && !(await query(page, 'pick', f.x, f.y, kind))) {
+        const r = (await query(page, 'indoorClick', f.x, f.y).catch(() => null));
+        if (!r || r.kind === 'walk') {
+          x = f.x;
+          y = f.y;
+          indoor = null;
+        }
+      }
+    }
+    if (indoor && indoor.kind !== 'walk') {
+      const here = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+      let best = null;
+      const step = Math.max(36, Math.round(vp.width / 24));
+      for (let py = vp.height * m; py <= vp.height * (1 - m); py += step) {
+        for (let px = vp.width * 0.08; px <= vp.width * 0.92; px += step) {
+          // Where a tap there walks: the room's own resolution, else the storey / ground spot under it.
+          const g = (await query(page, 'storeyFromScreen', px, py)) ?? (await query(page, 'groundFromScreen', px, py));
+          if (!g) continue;
+          const d0 = Math.hypot(g.x - target.x, g.z - target.z);
+          if (d0 >= here - 0.05 || (best && d0 >= best.d)) continue;
+          if ((await query(page, 'pick', px, py, kind)) || !(await onCanvas(page, px, py))) continue;
+          const r = (await query(page, 'indoorClick', px, py).catch(() => null));
+          if (r && r.kind !== 'walk') continue;
+          const dest = r ? r.at : g;
+          const d = Math.hypot(dest.x - target.x, dest.z - target.z);
+          if (d >= here - 0.05 || (best && d >= best.d)) continue;
+          if (!r && !g.level && !(await query(page, 'isWalkable', g.x, g.z))) continue;
+          best = { x: px, y: py, d };
+        }
+      }
+      if (best) {
+        x = best.x;
+        y = best.y;
+        indoor = null;
+      }
+    }
+    last = { tap: [Math.round(x), Math.round(y)], ground: await query(page, 'groundFromScreen', x, y), pick: await query(page, 'pick', x, y, kind), ...(indoor ? { indoor } : {}) };
     await tapOrClick(page, x, y);
     await sleep(300);
     await waitSnap(page, (q) => !q.motion?.path && q.local.speed < 0.05, 'hop finished', 40_000);

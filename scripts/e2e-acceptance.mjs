@@ -182,7 +182,9 @@ async function goInteract(page, id, done, tries = 40) {
     let tap = null;
     const base = Math.atan2(dy, dx);
     search: for (const k of [1, 0.7, 1.3, 0.5]) {
-      for (const da of [0, 0.35, -0.35, 0.7, -0.7]) {
+      // Wider angles last: a town building straight ahead (the Town Hall between the square and the
+      // runes) leaves no ground in the narrow cone; walk round it (cycle 07 QA: check 6, 3 of 6 runs alone).
+      for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.75, -1.75]) {
         const tx = Math.max(50, Math.min(vp.width - 50, me.x + Math.cos(base + da) * step * k));
         const ty = Math.max(130, Math.min(vp.height - 170, me.y + Math.sin(base + da) * step * k));
         if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) continue;
@@ -196,7 +198,8 @@ async function goInteract(page, id, done, tries = 40) {
         break search;
       }
     }
-    assert(tap, `no free ground to walk toward ${id}`);
+    if (!tap) await shot(page, `fail-${isTouch(page) ? 'phone' : 'desktop'}-${id}-noground`);
+    assert(tap, `no free ground to walk toward ${id}: at ${JSON.stringify({ x: +s.local.x.toFixed(2), z: +s.local.z.toFixed(2) })} in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(it.position)} on screen ${JSON.stringify(ground)}, panel ${JSON.stringify(s.ui?.panel ?? null)}`);
     await tapOrClick(page, tap.tx, tap.ty);
     await sleep(1600);
   }

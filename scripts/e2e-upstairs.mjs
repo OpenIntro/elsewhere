@@ -76,7 +76,7 @@ const UP2 = at(3, 1.2);
 const ROUND1 = [at(4.6, 1.3), at(4.6, 6.5), at(1, 6.5)];
 /** The chair on storey 1 (open to the sky) in the +Z corner against the east wall, facing west; where A stands to sit on it. */
 const CHAIR = { kind: 'chair', ...at(5.5, 7.5), rot: 3, level: 1, variant: 'oak' };
-const BY_CHAIR = at(4.6, 6.6);
+const BY_CHAIR = at(4.6, 6.6); // 1.27 m from the chair (its reach is 1.6 m)
 /** Where people wait outside (the doorway side), the ground spot A taps, the storey-1 spot B taps. */
 const OUTSIDE_B = at(5, 11.5);
 const TAP_GROUND = [8.8, 9.2, 9.6, 8.6, 10].flatMap((dz) => [3, 2, 4, 1.5].map((dx) => at(dx, dz)));
@@ -238,6 +238,12 @@ async function tapWalk(page, cand, level, near = 0.6, timeout = 90_000) {
       tried.push(`(${c.x}, ${c.z}) pick ${JSON.stringify(pick)} storey ${JSON.stringify(st)}`);
       continue;
     }
+    // Inside a room a tap the room keeps (its far wall or furniture: cycle 07 indoor clicks) walks nowhere.
+    const indoor = await query(page, 'indoorClick', q.x, q.y);
+    if (indoor && indoor.kind !== 'walk') {
+      tried.push(`(${c.x}, ${c.z}) indoor ${JSON.stringify(indoor)}`);
+      continue;
+    }
     p = c;
     sp = q;
     break;
@@ -251,8 +257,8 @@ async function tapWalk(page, cand, level, near = 0.6, timeout = 90_000) {
   const t0 = Date.now();
   for (;;) {
     const s = await snap(page);
-    if (!s.motion?.path && s.local.speed < 0.05 && Math.hypot(s.local.x - p.x, s.local.z - p.z) < near && (s.stairs.level ?? 0) === level) return { tap: { x: Math.round(sp.x), y: Math.round(sp.y) }, at: p, path: path0, end: s };
-    if (Date.now() - t0 > timeout) throw new Error(`tap walk to (${p.x}, ${p.z}) L${level} did not arrive: at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs.level}, path ${JSON.stringify(s.motion?.path)?.slice(0, 240)}; started ${JSON.stringify(path0)?.slice(0, 240)}`);
+    if (!s.motion?.path && s.local.speed < 0.05 && Math.hypot(s.local.x - p.x, s.local.z - p.z) < near && (s.stairs.level ?? 0) === level) return { tap: { x: Math.round(sp.x), y: Math.round(sp.y) }, at: p, path: path0, end: s, tried };
+    if (Date.now() - t0 > timeout) throw new Error(`tap walk to (${p.x}, ${p.z}) L${level} did not arrive: at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) level ${s.stairs.level}, path ${JSON.stringify(s.motion?.path)?.slice(0, 240)}; started ${JSON.stringify(path0)?.slice(0, 240)}; passed over ${tried.join('; ').slice(0, 900)}`);
     await sleep(150);
   }
 }
@@ -407,12 +413,40 @@ try {
       await hopToward(a, { x: DOOR.x, z: DOOR.z + 1.4 }, 0.8);
       await climbByKeys(a, ENTRY1, BOTTOM1, 0, [LANDING1]);
       await serverLevel(a, 1, 'A on storey 1 (server)');
-      await keyboardWalk(a, [at(4.6, 1.3), at(4.6, 5.6)], { reach: 0.5, timeout: 60_000 });
+      // Along x −16 (1 m clear of flight 1's top end at x −19..−17): the old route along x −16.4 let the
+      // keyboard steering drift back onto the flight's top end, which (by the stairs rule) walks A down it
+      // (cycle 07 QA: 3 of 19 runs found A on the ground here; traced below).
+      // (QA trace: A's own position and level while walking on storey 1, logged if A's level changes.)
+      const trace = [];
+      let tracing = true;
+      const tracer = (async () => {
+        while (tracing) {
+          const q = await snap(a).catch(() => null);
+          const m = q && me(q);
+          if (m) trace.push(`(${m.x.toFixed(2)},${m.z.toFixed(2)})L${m.level}`);
+          await sleep(200);
+        }
+      })();
+      await keyboardWalk(a, [at(5, 1.3), at(5, 5.6)], { reach: 0.5, timeout: 60_000 }).finally(() => (tracing = false));
+      await tracer;
+      if (trace.some((t) => !t.endsWith('L1'))) log(`check 4: A's level changed during the storey-1 keyboard walk: ${trace.join(' ')}`);
+      {
+        const q = await snap(a);
+        log(`check 4: after the keyboard walk on storey 1: client (${q.local.x.toFixed(2)}, ${q.local.z.toFixed(2)}) level ${q.stairs.level} y ${q.stairs.y?.toFixed?.(2)}; server ${JSON.stringify(q.stairs.players.find((p) => p.id === q.sessionId))}`);
+      }
       // The last steps by a tap on storey 1 (tap-to-move stops right at the spot).
       // (Beside the chair, not behind it from the camera: the chair's pick stands where it is drawn on
       // storey 1, so a floor spot it hides on screen is the chair, not the floor.)
-      await tapWalk(a, [BY_CHAIR, at(4.2, 7.0), at(5.0, 6.2), at(3.9, 7.3)], 1, 0.3, 60_000);
+      const walked = await tapWalk(a, [BY_CHAIR, at(4.2, 7.0), at(5.0, 6.2), at(3.9, 7.3)], 1, 0.3, 60_000);
       const id = `bp:${chairId}`;
+      // The spots nearer the chair are under its pick on A's screen (a tap there is the chair), so the tap
+      // can land on the last one, 1.61 m from it, and stop 1.58-1.60 m away: at the edge of its 1.6 m
+      // reach, where the prompt flickers and E can go to nothing (cycle 07 QA: 2 of 5 runs). A player then
+      // steps closer: a few keyboard steps to BY_CHAIR (1.27 m from it) when the tap left A over 1.35 m off.
+      const off = Math.hypot(walked.end.local.x - CHAIR.x, walked.end.local.z - CHAIR.z);
+      if (off > 1.35) await keyboardWalk(a, [BY_CHAIR], { reach: 0.25, timeout: 30_000 });
+      log(`check 4: stepped closer by keys: ${off > 1.35} (${off.toFixed(2)} m from the chair after the tap)`);
+      log(`check 4: tap spot (${walked.at.x}, ${walked.at.z}); A stopped at (${walked.end.local.x.toFixed(2)}, ${walked.end.local.z.toFixed(2)}), ${Math.hypot(walked.end.local.x - CHAIR.x, walked.end.local.z - CHAIR.z).toFixed(2)} m from the chair (its reach ${Math.max(1.6, Math.max(PIECES.chair.w, PIECES.chair.d) / 2 + 1.1).toFixed(2)} m); target ${JSON.stringify(walked.end.target ?? null)}; passed over ${walked.tried.join('; ').slice(0, 600)}`);
       const seated = (s) => s.players.find((p) => p.id === s.sessionId)?.seat?.startsWith(id);
       let sa = null;
       for (let i = 0; i < 3 && !sa; i++) {

@@ -262,7 +262,7 @@ try {
 
   await check('4. a protected spot and a spot where B stands are refused on A with a visible reason (and never sent)', async () => {
     // B comes over and stands still west of the hut.
-    await hopToward(b, WEST, 0.8);
+    await hopToward(b, WEST, 0.4); // close: A aims a wall at B’s rounded spot, which within 0.8 m can fall behind the hut on A’s screen
     await zoomOut(b, 2);
     const sa0 = await waitSnap(a, (s) => posOf(s, idB) && Math.hypot(posOf(s, idB).x - WEST.x, posOf(s, idB).z - WEST.z) < 1.2, 'A sees B west of the hut', 30_000);
     const count = sa0.build.count;

@@ -21,7 +21,13 @@
  *  3. B (phone) double-taps toward a table: the first tap starts a walk, the second jumps, B lands on the
  *     table (server y = its top); a single tap afterwards still walks; a tap on a bench still sits
  *  4. A, facing a built wall 0.5 m away, presses Space: the server keeps A on its side of the wall
- *  5. Zero console errors on both pages
+ *  5. Indoors (cycle 07 QA): in A's walled 4 x 4 m room with a menu board on its north wall and a table
+ *     under it, B (phone) double-taps the table top: B lands on it and the menu does not open (the
+ *     first tap's indoor use of the board waits out the double-tap window and the jump cancels it); a
+ *     single tap on the table afterwards does what `indoorClick` says (the board's menu opens after the
+ *     wait) and never takes B out of the room; A walks in and presses Space facing a crate there and
+ *     lands on it
+ *  6. Zero console errors on both pages
  *
  * With PLAYER_JUMP=0 / false in the environment the suite runs ONE check instead: both clients know the
  * switch (welcome.jump false), Space and a double-tap make nobody hop (the server position stays, no
@@ -58,8 +64,31 @@ const BENCH = { kind: 'bench', x: -21.5, z: 1.5, rot: 0, level: 0, variant: 'oak
 const WALL = { kind: 'wall', x: -17, z: 4.5, rot: 0, level: 0, variant: 'cream' };
 const W0 = { x: -17, z: 1 };
 const W1 = { x: -17, z: WALL.z - 0.12 - 0.5 - R };
+/**
+ * Check 5's room (cycle 07 QA): A's walled 4 x 4 m room (no roof) in the yard (built after check 4), x −20..−16, z −1..3,
+ * its doorway at (−19, 3); a menu board on the north wall’s inner face at x −17 and a table under it,
+ * close enough that a tap on the table's body is "the board" by `indoorClick` (within 1.5 m).
+ */
+const ROOM = { x0: -20, z0: -1, x1: -16, z1: 3 };
+const ROOM_WALLS = [
+  { kind: 'wall', x: ROOM.x0 + 1, z: ROOM.z0, rot: 0 },
+  { kind: 'wall', x: ROOM.x0 + 3, z: ROOM.z0, rot: 0 },
+  { kind: 'wall', x: ROOM.x0, z: ROOM.z0 + 1, rot: 1 },
+  { kind: 'wall', x: ROOM.x0, z: ROOM.z0 + 3, rot: 1 },
+  { kind: 'wall', x: ROOM.x1, z: ROOM.z0 + 1, rot: 1 },
+  { kind: 'wall', x: ROOM.x1, z: ROOM.z0 + 3, rot: 1 },
+  { kind: 'doorway', x: ROOM.x0 + 1, z: ROOM.z1, rot: 0 },
+  { kind: 'wall_window', x: ROOM.x0 + 3, z: ROOM.z1, rot: 0 },
+].map((p) => ({ ...p, level: 0, variant: 'cream' }));
+const ROOM_BOARD = { kind: 'menu_board', x: ROOM.x0 + 3, z: ROOM.z0, rot: 0, level: 0, variant: 'green', text: JSON.stringify({ t: 'Yard kitchen', l: [['Fig cake', '2', 'p']] }) };
+const ROOM_TABLE = { kind: 'table', x: ROOM.x0 + 3, z: ROOM.z0 + 1.5, rot: 0, level: 0, variant: 'oak' };
+/** B's spot: south of the table, 0.75 m from its edge (as check 3's B_AT). */
+const ROOM_B = { x: ROOM_TABLE.x, z: ROOM_TABLE.z + 0.45 + 0.75 };
+const ROOM_DOOR_OUT = { x: ROOM.x0 + 1, z: ROOM.z1 + 1.4 };
+const ROOM_DOOR_IN = { x: ROOM.x0 + 1, z: ROOM.z1 - 1.0 };
+const inRoom = (q) => q.x > ROOM.x0 && q.x < ROOM.x1 && q.z > ROOM.z0 && q.z < ROOM.z1;
 const variantOf = (kind, v) => (PIECES[kind].variants.some((q) => q.id === v) ? v : PIECES[kind].variants[0].id);
-for (const p of [TABLE, BENCH, WALL]) p.variant = variantOf(p.kind, p.variant);
+for (const p of [TABLE, BENCH, WALL, ...ROOM_WALLS, ROOM_BOARD, ROOM_TABLE]) p.variant = variantOf(p.kind, p.variant);
 
 /** A protocol client holding an existing session token (A's own: the real server path). */
 async function stager(base, token) {
@@ -77,7 +106,7 @@ async function stager(base, token) {
     return r;
   };
   return {
-    place: (p) => ask('build_place', { kind: p.kind, variant: p.variant, x: p.x, z: p.z, rot: p.rot ?? 0, level: p.level ?? 0 }),
+    place: (p) => ask('build_place', { kind: p.kind, variant: p.variant, x: p.x, z: p.z, rot: p.rot ?? 0, level: p.level ?? 0, ...(p.text ? { text: p.text } : {}) }),
     clear: (id) => ask('build_clear', { id }),
     remove: (id) => ask('build_remove', { id }),
     leave: () => room.leave().catch(() => undefined),
@@ -91,6 +120,10 @@ async function placeAll(token, plan) {
       let r = await st.place(p);
       if (!r.ok && r.natureId) {
         await st.clear(r.natureId);
+        r = await st.place(p);
+      }
+      for (let i = 0; i < 10 && !r.ok && r.reason === 'rate_limited'; i++) {
+        await sleep(800);
         r = await st.place(p);
       }
       if (!r.ok) throw new Error(`staging refused ${p.kind}@${p.x},${p.z}: ${r.reason} ${r.message ?? ''}`);
@@ -411,7 +444,148 @@ try {
       return `A at z ${before.z.toFixed(2)} (wall face ${(WALL.z - 0.12).toFixed(2)}; body ${face.toFixed(2)} m from it), after Space z ${after.z.toFixed(2)}: still on A's side`;
     });
 
-    await check('5. Zero console errors on both pages', async () => {
+    await check('5. Indoors: B (phone) double-taps a table under a wall menu board and lands on it (the menu does not open); a single tap there afterwards stays in the room; A presses Space facing a crate in the room and lands on it', async () => {
+      // A out of the way of the room's south wall (check 4 left A by the yard wall, on its line).
+      await hopToward(a, { x: -12.5, z: -3 }, 0.6, 150_000);
+      await sleep(500);
+      const ids = await placeAll(tokenA, [...ROOM_WALLS, ROOM_BOARD, ROOM_TABLE]).catch(async (e) => {
+        const q = await snap(a);
+        throw new Error(`${e.message}; players ${JSON.stringify(q.players.map((p) => [p.id === sidA ? 'A' : p.id === sidB ? 'B' : p.id, +p.x.toFixed(2), +p.z.toFixed(2)]))}`);
+      });
+      const boardId = ids[ROOM_WALLS.length];
+      const roomTableId = ids[ROOM_WALLS.length + 1];
+      await waitSnap(b, (q) => q.build.pieces?.some((p) => p.id === roomTableId), 'B sees the room', 20_000);
+      const rt = (await snap(b)).build.pieces.find((p) => p.id === roomTableId);
+      const rtTop = rt.y + PIECES.table.h;
+      const menuPanel = async () => ((await snap(b)).ui?.panel ?? null) === 'menu' || !!(await b.$('[data-testid=panel-menu]'));
+      // B in through the doorway, south of the table.
+      await hopToward(b, ROOM_DOOR_OUT, 0.8, 180_000);
+      await hopToward(b, ROOM_DOOR_IN, 0.6, 120_000);
+      let up = null;
+      let lastTwo = [];
+      const tries = [];
+      for (let attempt = 0; attempt < 3 && !up; attempt++) {
+        await hopToward(b, ROOM_B, 0.4, 120_000).catch((e) => {
+          throw new Error(`${e.message}; jump ${JSON.stringify(tries)}`);
+        });
+        if (await menuPanel()) await b.locator('[data-testid=sheet-close]').first().tap().catch(() => undefined);
+        await sleep(900);
+        assert(inRoom((await snap(b)).local), `B is not in the room: ${JSON.stringify((await snap(b)).local)}`);
+        // A point on the table top where neither tap picks anything (the board's pick spot is low, in
+        // front of its wall, near the table): prefer one that indoorClick resolves to the board, so the
+        // deferred indoor use is what the jump must cancel.
+        let sp = null;
+        let resolves = null;
+        const looked = [];
+        for (const [fx, fz] of [[0, 0.3], [0.3, 0.3], [-0.3, 0.3], [0, 0.1], [0.5, 0.3], [-0.5, 0.3], [0.3, 0], [-0.3, 0], [0, 0]]) {
+          const q = await query(b, 'worldToScreen', rt.x + fx, rt.z + fz, rtTop);
+          if (!q || !(await onCanvas(b, q.x, q.y)) || !(await onCanvas(b, q.x + 3, q.y + 2))) continue;
+          if ((await query(b, 'pick', q.x, q.y, 'touch')) || (await query(b, 'pick', q.x + 3, q.y + 2, 'touch'))) {
+            looked.push(`(${fx},${fz}) picks`);
+            continue;
+          }
+          const res = await query(b, 'indoorClick', q.x, q.y);
+          looked.push(`(${fx},${fz}) ${res?.kind ?? 'null'}`);
+          if (!sp || (res?.kind === 'interact' && resolves?.kind !== 'interact')) {
+            sp = q;
+            resolves = res;
+          }
+          if (resolves?.kind === 'interact') break;
+        }
+        assert(sp, `no point on the table top is free of picks: ${looked.join('; ')}`);
+        const from = (await snap(b)).local;
+        // The two taps' pointer event times as the page saw them (the double-tap rule reads these).
+        await b.evaluate(() => {
+          const log = (window.__qaTaps = []);
+          for (const type of ['pointerdown', 'pointerup']) document.addEventListener(type, (e) => log.push({ type, t: Math.round(e.timeStamp), seen: Math.round(performance.now()) }), { capture: true });
+        });
+        await b.touchscreen.tap(sp.x, sp.y);
+        await b.touchscreen.tap(sp.x + 3, sp.y + 2);
+        const events = await b.evaluate(() => window.__qaTaps.splice(0));
+        const ups = events.filter((e) => e.type === 'pointerup');
+        const downs = events.filter((e) => e.type === 'pointerdown');
+        const gap = ups[0] && downs[1] ? downs[1].t - ups[0].t : null;
+        up = await waitServer(b, sidB, (p) => Math.abs(p.y - rtTop) < 0.02, 'B on the room table (server y)', 8_000).catch(() => null);
+        await sleep(900); // past the double-tap window: a use the jump failed to cancel would have opened by now
+        const q = await snap(b);
+        lastTwo = q.taps.slice(-2);
+        const opened = await menuPanel();
+        tries.push({ from: { x: +from.x.toFixed(2), z: +from.z.toFixed(2) }, gapMs: gap, events: events.map((e) => `${e.type[7]}${e.t}/${e.seen}`).join(' '), indoorClick: resolves, looked: looked.join('; '), taps: lastTwo.map((t) => `${t.route}:${t.ok}`), up: !!up, menuOpened: opened });
+        if (up) assert(!opened, `B jumped onto the table but the menu opened too: ${JSON.stringify(tries)}`);
+        if (!up) {
+          if (opened) await b.locator('[data-testid=sheet-close]').first().tap().catch(() => undefined);
+          await sleep(1000);
+        }
+      }
+      assert(up, `B never landed on the room's table: ${JSON.stringify(tries)}`);
+      assert(lastTwo.length === 2 && lastTwo[1].route === 'jump' && lastTwo[1].ok, `taps: ${JSON.stringify(lastTwo)}`);
+      const fp = footprintOf(ROOM_TABLE);
+      assert(up.x >= fp.minX && up.x <= fp.maxX && up.z >= fp.minZ && up.z <= fp.maxZ, `B at (${up.x}, ${up.z}) is not over the table`);
+      await waitSnap(b, (q) => q.jump.perch === roomTableId && !q.jump.jumping, 'B perched on the room table (client)', 10_000);
+      await shot(b, 'jump-indoor-table-phone');
+      // Down again (a tap on the floor by the doorway), then ONE tap on the table's body: whatever it
+      // resolves to, it must not take B outside; when it resolves to the board, the menu opens after the wait.
+      // Off the table by a tap on the room's floor (as check 3 walks off outdoors).
+      const offTries = [];
+      for (let i = 0; i < 3 && (await snap(b)).jump.perch; i++) {
+        await sleep(700);
+        const fp0 = await query(b, 'worldToScreen', ROOM_B.x - 0.6 * i, ROOM_B.z + 0.2 * i);
+        const how = { pick: await query(b, 'pick', fp0.x, fp0.y, 'touch'), indoorClick: await query(b, 'indoorClick', fp0.x, fp0.y), storey: await query(b, 'storeyFromScreen', fp0.x, fp0.y) };
+        await b.touchscreen.tap(fp0.x, fp0.y);
+        await sleep(400);
+        const q = await snap(b);
+        offTries.push({ ...how, tap: q.taps.at(-1), path: q.motion?.path?.goal ?? null });
+        await waitSnap(b, (x) => !x.jump.perch, 'B off the table', 6_000).catch(() => null);
+      }
+      let stuckOnTop = null;
+      if ((await snap(b)).jump.perch) {
+        stuckOnTop = offTries;
+        // Down another way (a hop: Space works on the phone page's keyboard too), to finish the check.
+        await b.keyboard.press('Space');
+        await waitSnap(b, (q) => !q.jump.perch && !q.jump.jumping, 'B off the table (hop)', 15_000);
+      }
+      await hopToward(b, ROOM_B, 0.5, 120_000);
+      await sleep(900);
+      const body = await query(b, 'worldToScreen', rt.x + 0.4, rt.z + 0.45, rt.y + 0.4);
+      assert(body && (await onCanvas(b, body.x, body.y)), 'the table body is not on screen');
+      const bodyPick = await query(b, 'pick', body.x, body.y, 'touch');
+      const single = bodyPick ? { pick: bodyPick } : await query(b, 'indoorClick', body.x, body.y);
+      await b.touchscreen.tap(body.x, body.y);
+      await sleep(200);
+      const early = await menuPanel();
+      await sleep(1800);
+      const late = await menuPanel();
+      const afterSingle = (await snap(b)).local;
+      assert(inRoom(afterSingle), `a single tap on the table took B out of the room: ${JSON.stringify(afterSingle)} (resolved ${JSON.stringify(single)})`);
+      if (single?.kind === 'interact' && single.id === `bp:${boardId}`) assert(late, `the tap resolved to the board but no menu opened (${JSON.stringify(single)})`);
+      if (late) await b.locator('[data-testid=sheet-close]').first().tap().catch(() => undefined);
+      // A (desktop): in through the doorway; Space facing a crate placed ahead of A in the room.
+      await hopToward(a, ROOM_DOOR_OUT, 0.8, 180_000);
+      await hopToward(a, ROOM_DOOR_IN, 0.6, 120_000);
+      await hopToward(a, { x: ROOM.x0 + 1.1, z: ROOM.z0 + 2.4 }, 0.4, 120_000);
+      await sleep(800);
+      const sa = await snap(a);
+      assert(inRoom(sa.local), `A is not in the room: ${JSON.stringify(sa.local)}`);
+      const c = crateFor(sa.local);
+      assert(c && inRoom({ x: c.x, z: c.z }), `no crate spot ahead of A in the room: ${JSON.stringify({ local: sa.local, c })}`);
+      const [crateId] = await placeAll(tokenA, [{ kind: 'crate', x: c.x, z: c.z, rot: 0, level: 0, variant: PIECES.crate.variants[0].id }]);
+      await waitSnap(a, (q) => q.build.pieces?.some((p) => p.id === crateId), 'A sees the room crate', 20_000);
+      const crate = (await snap(a)).build.pieces.find((p) => p.id === crateId);
+      const top = crate.y + PIECES.crate.h;
+      await a.keyboard.press('Space');
+      const onCrate = await waitServer(a, sidA, (p) => Math.abs(p.y - top) < 0.02, 'A on the room crate (server y)');
+      const cfp = footprintOf(crate);
+      assert(onCrate.x >= cfp.minX && onCrate.x <= cfp.maxX && onCrate.z >= cfp.minZ && onCrate.z <= cfp.maxZ, `A at (${onCrate.x}, ${onCrate.z}) is not over the crate`);
+      await waitSnap(b, (q) => {
+        const r = seen(q, sidA);
+        return r && r.renderY !== null && Math.abs(r.renderY - top) < 0.1;
+      }, 'B draws A on the room crate', 15_000);
+      await shot(a, 'jump-indoor-crate-desktop');
+      assert(!stuckOnTop, `indoors, a tap on the room's floor does not walk B off the table: ${JSON.stringify(stuckOnTop)}`);
+      return `${tries.length} double-tap(s) ${JSON.stringify(tries)}; B on the table y ${up.y.toFixed(2)} (top ${rtTop.toFixed(2)}), no menu; off the table by ${offTries.length} floor tap(s) ${JSON.stringify(offTries.map((t) => [t.indoorClick?.kind ?? null, t.tap?.route, t.tap?.ok, t.path]))}; single tap on the table body resolved ${JSON.stringify(single)}: menu open after 200 ms ${early}, after 2 s ${late}, B still in the room at (${afterSingle.x.toFixed(2)}, ${afterSingle.z.toFixed(2)}); A on crate ${crateId} at (${c.x}, ${c.z}) y ${onCrate.y.toFixed(2)}`;
+    });
+
+    await check('6. Zero console errors on both pages', async () => {
       assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
       return '0 console errors';
     });

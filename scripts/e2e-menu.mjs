@@ -19,7 +19,11 @@
  *     B holding it; A's panel tally shows ×1 and A got the note; no item text in A's chat or bubbles
  *  4. A edits the menu (Edit words); B's next order from the old panel is refused with "The menu just
  *     changed"; after reopening (and the cooldown) B orders again and it succeeds
- *  5. B reports the menu (the server records the decoded menu); zero console / page errors on both pages
+ *  5. (cycle 07 QA) Inside the shop, the board by click (A, desktop) and by tap (B, phone, double-tap
+ *     to jump on): at its pick spot the menu panel opens, nobody jumps or walks out, and A orders from the
+ *     click-opened panel; on the board's drawn face (away from the pick spot) a click / tap never takes
+ *     the player outside (each face point's resolution is logged; the face centre is clicked and tapped)
+ *  6. B reports the menu (the server records the decoded menu); zero console / page errors on both pages
  *
  * Orders are free: prices are display text and nothing anywhere is paid (server/test/menuOrder.test.ts).
  * BUILD_RANGE=400: the staging client does not walk. With MENU_SHOTS set (e.g. docs/screenshots/menu)
@@ -33,7 +37,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MENU_FREE_TEXT, MENU_TEXT, PIECES, addInteractableResolver, parseMenu, pieceMenuInteractable } from '@elsewhere/shared';
-import { assert, buildState, choosePiece, closeBuild, onCanvas, openBuild, placeHere, press, query, screenOf, sleep, snap, waitSnap, zoomOut } from './lib/browser.mjs';
+import { assert, buildState, cameraSettled, choosePiece, closeBuild, onCanvas, openBuild, placeHere, press, query, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
 import { closePanel, hop, useThing } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
@@ -116,6 +120,7 @@ const OUTSIDE_B = { x: -17.6, z: 4.1 };
 const INSIDE_B = { x: -18.6, z: 1.7 };
 const INSIDE_A = { x: -17.4, z: 1.9 };
 const DOORSTEP = { x: -18.8, z: 5.4 };
+const cameraSettledSafe = (page) => cameraSettled(page).catch(() => undefined);
 const inHut = (q) => q.x > HUT.x0 && q.x < HUT.x1 && q.z > HUT.z0 && q.z < HUT.z1;
 let sidA = '';
 let sidB = '';
@@ -346,7 +351,120 @@ try {
     return `old panel → "${shown1}"; reopened (${items.join(', ')}) → "${r2.text}"`;
   });
 
-  await check('5. B reports the menu (the server records the decoded menu); zero console / page errors on both pages', async () => {
+  await check('5. Inside the shop: a click (A, desktop) and a tap (B, phone) on the board open the menu (no jump, no walk outside); A orders from it; clicks / taps on the board face stay inside', async () => {
+    assert(board, 'no board from check 1');
+    await closePanel(a);
+    await closePanel(b);
+    await walkInA();
+    await walkInB();
+    const it = known.get(`bp:${board.id}`);
+    const wall = (await buildState(a)).pieces.find((p) => p.x === BOARD.x && p.z === BOARD.z && p.level === 0 && PIECES[p.kind].structural);
+    const out = [];
+    /** Where on screen `page` picks the board (scanning around its pick anchor), or null. */
+    const pickSpot = async (page) => {
+      const kind = page.__touch ? 'touch' : 'mouse';
+      const c = await query(page, 'worldToScreen', it.position.x, it.position.z, wall.y + 0.7);
+      for (const [dx, dy] of [[0, 0], [0, -8], [0, 8], [8, 0], [-8, 0], [0, -16], [0, 16]]) {
+        const x = c.x + dx;
+        const y = c.y + dy;
+        if ((await query(page, 'pick', x, y, kind))?.id === it.id && (await onCanvas(page, x, y))) return { x, y };
+      }
+      return null;
+    };
+    const jumped = async (page, sid) => {
+      const s = await snap(page);
+      const me = s.jump?.players?.find((p) => p.id === sid);
+      return !!s.jump?.jumping || !!s.jump?.perch || me?.anim === 'jump';
+    };
+    /** One click / tap (or a touch double-tap) at the board's pick spot: the menu opens, nobody jumps or leaves the shop. */
+    const atPickSpot = async (label, page, sid, double, { strict = true } = {}) => {
+      await cameraSettledSafe(page);
+      const sp = await pickSpot(page);
+      assert(sp, `${label}: no screen point picks the board`);
+      const before = (await snap(page)).local;
+      const taps0 = (await snap(page)).taps?.length ?? 0;
+      let second = null;
+      await tapOrClick(page, sp.x, sp.y);
+      if (double) {
+        // A second tap right after (a double-tap on the board, as an impatient player might).
+        await sleep(60);
+        second = { pick: await query(page, 'pick', sp.x + 2, sp.y + 1, 'touch'), panel: (await snap(page)).ui?.panel ?? null };
+        await page.touchscreen.tap(sp.x + 2, sp.y + 1);
+        await sleep(120);
+        const s2 = await snap(page);
+        second.path = s2.motion?.path?.goal ?? null;
+        second.after = { pick: await query(page, 'pick', sp.x + 2, sp.y + 1, 'touch'), ground: await query(page, 'groundFromScreen', sp.x + 2, sp.y + 1), indoorClick: await query(page, 'indoorClick', sp.x + 2, sp.y + 1), playerMenu: s2.ui?.playerMenu ?? null, players: s2.players.map((p) => [p.id === sidA ? 'A' : p.id === sidB ? 'B' : p.id, +p.x.toFixed(2), +p.z.toFixed(2)]), camera: s2.camera?.focus ?? null };
+      }
+      await page.waitForSelector('[data-testid=panel-menu]', { timeout: 15_000 });
+      await sleep(150);
+      const route = (await snap(page)).motion?.path ?? null;
+      await sleep(1500);
+      const s = await snap(page);
+      const taps = (s.taps ?? []).slice(taps0).map((t) => `${t.route}:${t.ok}`);
+      const how = `${page.__touch ? (double ? 'double-tap' : 'tap') : 'click'} at (${Math.round(sp.x)}, ${Math.round(sp.y)})`;
+      const left = inHut(s.local) ? null : `${label} left the shop after a ${how}:`;
+      if (left && !strict) {
+        out.push(`OBSERVED (cycle 07 QA defect, not asserted): ${left} (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}); second tap ${JSON.stringify(second)}`);
+        log(out.at(-1));
+        return;
+      }
+      assert(inHut(s.local), `${label} left the shop after a ${how}: (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) from (${before.x.toFixed(2)}, ${before.z.toFixed(2)}); taps after the first ${JSON.stringify(taps)}; walk ${JSON.stringify(route)?.slice(0, 300)}; board read spot ${JSON.stringify(it.position)}; second tap ${JSON.stringify(second)}`);
+      assert(!(await jumped(page, sid)), `${label} jumped after a ${how}`);
+      out.push(`${label} ${how} opened the menu (taps ${JSON.stringify(taps)}), still inside`);
+    };
+    await atPickSpot('A', a, sidA, false);
+    const r = await orderLine(a, 2);
+    assert(r.ok && r.label === 'Seed bun', `A's order from the click-opened panel: ${JSON.stringify(r)}`);
+    await waitSnap(a, (x) => x.ui?.held === 'order_parcel', 'A holds the order', 10_000);
+    out.push(`A ordered: "${r.text}"`);
+    await closePanel(a);
+    await atPickSpot('B', b, sidB, false);
+    await closePanel(b);
+    await walkInB();
+    // A double-tap on the board (phone): the first tap opens the menu at once and the phone's sheet
+    // re-frames the camera, so the second tap can land on the ground outside and walk B out of the
+    // shop. Reported as a defect in cycle 07 QA; observed and logged here, not asserted.
+    await atPickSpot('B', b, sidB, true, { strict: false });
+    await closePanel(b);
+    await walkInB();
+    // The board's drawn face: a 3 x 3 grid of points on it (0.9 x 1.0 m, 1.1-2.1 m up the wall's inner side).
+    for (const [label, page] of [['A', a], ['B', b]]) {
+      // A out of the shop before B looks (A, standing between B and the board, is what B's taps pick).
+      if (label === 'B') await hop(a, DOORSTEP, 0.9, 180_000);
+      await cameraSettledSafe(page);
+      const kind = page.__touch ? 'touch' : 'mouse';
+      const face = [];
+      for (const fy of [1.2, 1.6, 2.0]) {
+        for (const fx of [-0.35, 0, 0.35]) {
+          const p = await query(page, 'worldToScreen', BOARD.x + fx, BOARD.z + 0.16, wall.y + fy);
+          if (!p || !(await onCanvas(page, p.x, p.y))) {
+            face.push(`(${fx},${fy}) off-canvas`);
+            continue;
+          }
+          const pick = await query(page, 'pick', p.x, p.y, kind);
+          const res = pick ? null : await query(page, 'indoorClick', p.x, p.y);
+          const g = pick || res ? null : await query(page, 'storeyFromScreen', p.x, p.y);
+          const what = pick ? `pick:${pick.id === it.id ? 'board' : pick.id}` : res ? (res.kind === 'walk' ? `walk(${res.at.x.toFixed(1)},${res.at.z.toFixed(1)})` : res.kind === 'interact' ? `interact:${res.id === it.id ? 'board' : res.id}` : res.kind) : g ? `ground(${g.x.toFixed(1)},${g.z.toFixed(1)})` : 'none';
+          face.push(`(${fx},${fy})→${what}`);
+          if (res?.kind === 'walk') assert(inHut(res.at), `${label}: a ${kind} on the board face at (${fx}, ${fy}) walks outside to ${JSON.stringify(res.at)}`);
+          if (g) assert(inHut(g), `${label}: a ${kind} on the board face at (${fx}, ${fy}) falls through to the ground outside ${JSON.stringify(g)}`);
+        }
+      }
+      // Click / tap the face centre for real: the player stays inside.
+      const c = await query(page, 'worldToScreen', BOARD.x, BOARD.z + 0.16, wall.y + 1.6);
+      await tapOrClick(page, c.x, c.y);
+      await sleep(2500);
+      const s = await snap(page);
+      const opened = !!(await page.$('[data-testid=panel-menu]'));
+      assert(inHut(s.local), `${label}: a ${kind} on the board's face centre took the player out to (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
+      out.push(`${label} face [${face.join(' ')}]; centre ${kind}: ${opened ? 'menu opened' : 'no menu'}, still inside at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
+      log(`${label} face: ${face.join(' ')}; centre ${kind} opened the menu: ${opened}`);
+      await closePanel(page);
+    }
+    return out.join('; ');
+  });
+
+  await check('6. B reports the menu (the server records the decoded menu); zero console / page errors on both pages', async () => {
     if (!(await b.$('[data-testid=panel-menu]'))) await useThing(b, `bp:${board.id}`, { panel: 'panel-menu', approach: INSIDE_B, near: 1.0, timeout: 90_000 });
     await press(b, '[data-testid=panel-menu] [data-testid=menu-report]');
     let rep = null;
