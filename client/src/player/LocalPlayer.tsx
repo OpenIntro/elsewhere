@@ -16,16 +16,24 @@
  * Sends C2S.move at CONFIG.movement.sendRateHz while the pose changes.
  * Brief LD: a `climb` correction (the server moved us up or down a ladder) plays a 0.6 s climb along the
  * ladder (vertical first, then over onto the landing); input, paths and moves wait until it ends.
+ * Brief JP: a jump request (Space / a double-tap, player/jumpState.ts) is predicted with the shared
+ * `planJump` and sent as `C2S.jump`; the hop then plays as an arc (input, paths and moves wait, as the
+ * server does not apply moves in the air). Landing on a top leaves us perched: moves then follow the
+ * shared `perchMove` (stay on the top, or step down beside it). The server's `jump` correction is where
+ * the jump really landed; perching is always re-derived from the corrected position.
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import type { Group } from 'three';
-import { C2S, CONFIG, S2C, angleDelta, getSeat, groundHeight, isWalkable, yawOfRot, type AnimState, type LocomotionAnim } from '@elsewhere/shared';
-import { clientStairs, levelStandHeight, predictMove } from '../build/stairsState.js';
+import { C2S, CONFIG, S2C, angleDelta, defaultCollisionWorld, getSeat, groundHeight, isWalkable, jumpArc, onFlight, overTop, perchMove, planJump, standTopAt, standTopOf, yawOfRot, type AnimState, type LocomotionAnim, type PieceRecord } from '@elsewhere/shared';
+import { clientLevelWorlds, clientStairs, levelStandHeight, predictMove } from '../build/stairsState.js';
+import { pieces, useBuildStore } from '../build/store.js';
+import { audio } from '../audio/index.js';
+import { hopPose, jumpEnabled, takeJumpRequest, type Hop } from './jumpState.js';
 import { climbBetween, climbPose, type Climb } from '../build/ladderClimb.js';
 import { Character } from '../characters/index.js';
 import { perfAdd } from '../game/perf.js';
-import { net, registerDebugSection } from '../net/index.js';
+import { net, registerDebugQuery, registerDebugSection } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
 import { useSettingsStore } from '../state/settingsStore.js';
@@ -81,7 +89,31 @@ const motion = {
   frozen: false,
   /** Brief LD: the ladder climb being drawn (null: none). */
   climb: null as Climb | null,
+  /** Brief JP: the hop being drawn (null: none), how many we started (the local jump pose's seq). */
+  jump: null as Hop | null,
+  jumps: 0,
+  /** Brief JP: the piece whose top we stand on ('' = none). */
+  perch: '',
 };
+
+/** Brief JP: the top we stand on, if it is still there and we are over it. */
+function perchedPiece(at: { x: number; z: number }, level: number): PieceRecord | null {
+  if (!motion.perch || level) return null;
+  const p = pieces.index.get(motion.perch);
+  return p && overTop(p, at) ? p : null;
+}
+
+/** Where our feet are: the top we stand on, else the floor / ground (levelStandHeight). */
+function feetHeight(x: number, z: number, level: number): number {
+  const top = perchedPiece({ x, z }, level);
+  return top ? (standTopOf(top) ?? levelStandHeight(x, z, level)) : levelStandHeight(x, z, level);
+}
+
+/** Re-derive perching from a position the server gave us (on a standable top: perched there). */
+function derivePerch(x: number, z: number, level: number): void {
+  const top = level ? null : standTopAt(pieces.index, { x, z });
+  motion.perch = top?.id ?? '';
+}
 
 /** Recent sent moves (seq → predicted position) for correction re-basing. */
 const HISTORY = 64;
@@ -100,6 +132,8 @@ function resetMotion(): void {
   motion.leaveSeq = -1;
   motion.leaveUntil = 0;
   motion.climb = null;
+  motion.jump = null;
+  motion.perch = '';
   histSeq.fill(-1);
   cancelPath();
 }
@@ -133,8 +167,40 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
     motion.forceSend = true;
     return;
   }
+  if (c.reason === 'jump') {
+    // Brief JP: where the server landed our jump (or kept us, when it refused it).
+    const level = c.level ?? 0;
+    derivePerch(c.x, c.z, level);
+    const y = feetHeight(c.x, c.z, level);
+    const h = motion.jump;
+    if (h && Math.hypot(c.x - h.x0, c.z - h.z0) < 0.05 && Math.hypot(h.x1 - h.x0, h.z1 - h.z0) > 0.05) {
+      // Refused: no hop after all (back where we took off).
+      motion.ox += lp.x - c.x;
+      motion.oz += lp.z - c.z;
+      motion.jump = null;
+    } else if (h) {
+      h.x1 = c.x;
+      h.z1 = c.z;
+      h.y1 = y;
+      h.apex = Math.max(h.apex, jumpArc(y - h.y0).apex);
+    } else {
+      motion.ox += lp.x - c.x;
+      motion.oz += lp.z - c.z;
+    }
+    lp.x = c.x;
+    lp.z = c.z;
+    lp.level = level;
+    lp.y = y;
+    motion.vx = motion.vz = 0;
+    motion.lastSentX = c.x;
+    motion.lastSentZ = c.z;
+    cancelPath();
+    return;
+  }
   if (c.reason === 'climb') {
     // Brief LD: up or down a ladder — the server has us at the other end already; draw the climb there.
+    motion.jump = null;
+    motion.perch = '';
     const from = { x: lp.x, z: lp.z };
     lp.x = c.x;
     lp.z = c.z;
@@ -154,13 +220,25 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
   // Brief ST: the server's level comes with the correction (absent: the ground).
   let level = c.level ?? 0;
   const slot = c.seq % HISTORY;
+  if (c.reason === 'teleport') motion.jump = null; // Brief JP: a teleport ends any hop
+  // Brief JP: perched where the server has us? Then the re-based movement follows the top's rules.
+  const top = level ? null : standTopAt(pieces.index, { x: c.x, z: c.z });
+  motion.perch = top?.id ?? '';
   if (c.reason !== 'teleport' && histSeq[slot] === c.seq) {
     // Re-base: keep the movement predicted since that seq, shifted by the server's delta,
     // and re-run it through collision from the authoritative point.
-    const rebased = predictMove({ x: c.x, z: c.z }, { x: lp.x + (c.x - histX[slot]!), z: lp.z + (c.z - histZ[slot]!) }, level);
-    tx = rebased.at.x;
-    tz = rebased.at.z;
-    level = rebased.level;
+    const shifted = { x: lp.x + (c.x - histX[slot]!), z: lp.z + (c.z - histZ[slot]!) };
+    if (top) {
+      const m = perchMove(top, { x: c.x, z: c.z }, shifted);
+      tx = m.at.x;
+      tz = m.at.z;
+      if (!m.perched) motion.perch = '';
+    } else {
+      const rebased = predictMove({ x: c.x, z: c.z }, shifted, level);
+      tx = rebased.at.x;
+      tz = rebased.at.z;
+      level = rebased.level;
+    }
   }
   const err = Math.hypot(tx - lp.x, tz - lp.z);
   if (err > SNAP_DISTANCE) {
@@ -173,7 +251,7 @@ export function applyCorrection(c: { x: number; z: number; y: number; seq: numbe
   lp.x = tx;
   lp.z = tz;
   lp.level = level;
-  lp.y = level || clientStairs().length ? levelStandHeight(tx, tz, level) : groundHeight(tx, tz);
+  lp.y = motion.perch ? feetHeight(tx, tz, level) : level || clientStairs().length ? levelStandHeight(tx, tz, level) : groundHeight(tx, tz);
   if (c.reason === 'teleport' || err > SNAP_DISTANCE) {
     motion.vx = motion.vz = 0;
     if (err > SNAP_DISTANCE) cancelPath();
@@ -237,6 +315,21 @@ export function LocalPlayer() {
           }
         : null,
     }));
+    // Brief JP: jumping as this client sees it (its own hop and perch; every player's synced pose and
+    // anim; the height and anim each remote is drawn with).
+    registerDebugSection('jump', () => {
+      const players: { id: string; x: number; y: number; z: number; anim: string; animSeq: number; renderY: number | null; renderAnim: string | null }[] = [];
+      net.state?.players?.forEach((p, id) => {
+        const r = runtime.remotes.get(id)?.render;
+        players.push({ id, x: p.x, y: p.y, z: p.z, anim: p.anim, animSeq: p.animSeq, renderY: r?.y ?? null, renderAnim: r?.anim ?? null });
+      });
+      return { enabled: jumpEnabled(), jumping: !!motion.jump, perch: motion.perch, jumps: motion.jumps, drawnY: motion.ry, players };
+    });
+    // Brief JP: how a remote is drawn right now (height and anim), cheap enough to poll every frame.
+    registerDebugQuery('remoteRender', (id: string) => {
+      const r = runtime.remotes.get(id)?.render;
+      return r ? { x: r.x, y: r.y, z: r.z, anim: r.anim ?? null, visible: r.visible } : null;
+    });
     return () => {
       for (const o of offs) o();
       document.removeEventListener('visibilitychange', vis);
@@ -305,6 +398,36 @@ export function LocalPlayer() {
       }
       motion.climb = null;
       motion.ry = levelStandHeight(lp.x, lp.z, lp.level ?? 0);
+    }
+
+    // --- Brief JP: a jump request starts a hop; the hop plays out before anything else moves us -----
+    const wantJump = takeJumpRequest();
+    if (wantJump && !motion.jump && !seat && !motion.leaving && live) startJump(lp, wantJump.yaw ?? lp.rot, info?.seat ?? '');
+    if (motion.jump) {
+      const pose = hopPose(motion.jump, performance.now());
+      if (pose) {
+        if (nav.goal) cancelPath();
+        lp.vx = lp.vz = lp.speed = 0;
+        motion.vx = motion.vz = 0;
+        motion.ry = pose.y;
+        motion.ryInit = true;
+        const bk = Math.exp(-frameDt * BLEND);
+        motion.ox *= bk;
+        motion.oz *= bk;
+        if (g) {
+          g.visible = true;
+          g.position.set(pose.x + motion.ox, pose.y, pose.z + motion.oz);
+          g.rotation.y = lp.rot;
+        }
+        if (animRef.current !== 'jump') {
+          animRef.current = 'jump';
+          setAnim('jump');
+        }
+        return;
+      }
+      motion.jump = null;
+      motion.ry = feetHeight(lp.x, lp.z, lp.level ?? 0);
+      audio.playSfx('land', { x: lp.x, y: lp.y, z: lp.z });
     }
 
     if (manual) {
@@ -428,9 +551,20 @@ export function LocalPlayer() {
         motion.vz += (desiredZ - motion.vz) * k;
         if (desiredX === 0 && desiredZ === 0 && motion.vx * motion.vx + motion.vz * motion.vz < 0.0025) motion.vx = motion.vz = 0;
         if (motion.vx !== 0 || motion.vz !== 0) {
-          const step = predictMove({ x: lp.x, z: lp.z }, { x: lp.x + motion.vx * dt, z: lp.z + motion.vz * dt }, lp.level ?? 0);
-          const next = step.at;
-          lp.level = step.level;
+          const to = { x: lp.x + motion.vx * dt, z: lp.z + motion.vz * dt };
+          // Brief JP: standing on a top, moves follow its rules (stay on it, or step down beside it).
+          const top = perchedPiece(lp, lp.level ?? 0);
+          let next: { x: number; z: number };
+          if (top) {
+            const m = perchMove(top, { x: lp.x, z: lp.z }, to);
+            next = m.at;
+            if (!m.perched) motion.perch = '';
+          } else {
+            motion.perch = '';
+            const step = predictMove({ x: lp.x, z: lp.z }, to, lp.level ?? 0);
+            next = step.at;
+            lp.level = step.level;
+          }
           // Velocity becomes what actually happened (sliding along walls loses the blocked component).
           if (dt > 0) {
             motion.vx = (next.x - lp.x) / dt;
@@ -456,7 +590,7 @@ export function LocalPlayer() {
       }
       lp.anim = seat ? 'idle' : locomotionFor(speed, lp.anim);
       ground = groundHeight(lp.x, lp.z);
-      lp.y = levelStandHeight(lp.x, lp.z, lp.level ?? 0);
+      lp.y = motion.perch ? feetHeight(lp.x, lp.z, lp.level ?? 0) : levelStandHeight(lp.x, lp.z, lp.level ?? 0);
       void running;
       maybeSend(lp, live, !!seat, dt);
     }
@@ -467,7 +601,7 @@ export function LocalPlayer() {
     motion.oz *= bk;
     if (Math.abs(motion.ox) < 1e-4) motion.ox = 0;
     if (Math.abs(motion.oz) < 1e-4) motion.oz = 0;
-    const targetY = seat ? ground + seat.height : levelStandHeight(lp.x, lp.z, lp.level ?? 0);
+    const targetY = seat ? ground + seat.height : motion.perch ? feetHeight(lp.x, lp.z, lp.level ?? 0) : levelStandHeight(lp.x, lp.z, lp.level ?? 0);
     if (!motion.ryInit) {
       motion.ry = targetY;
       motion.ryInit = true;
@@ -493,7 +627,7 @@ export function LocalPlayer() {
   if (!me) return null;
   return (
     <group ref={group} name="local-player">
-      <Character appearance={me.appearance} anim={anim} animSeq={me.animSeq} held={me.held} />
+      <Character appearance={me.appearance} anim={anim} animSeq={anim === 'jump' ? motion.jumps : me.animSeq} held={me.held} />
     </group>
   );
 }
@@ -528,6 +662,44 @@ function maybeSend(lp: typeof runtime.localPlayer, live: boolean, seated: boolea
       }
     }
   }
+}
+
+/**
+ * Brief JP: start a hop along `yaw` (the request from Space / a double-tap). Predicted with the shared
+ * `planJump` on our pieces, sent as `C2S.jump` (the server plans it again from its own state). Not while
+ * building, seated, climbing, on a flight, or over the jump rate limit (net's client-side bucket).
+ */
+function startJump(lp: typeof runtime.localPlayer, yaw: number, seatRef: string): void {
+  if (!jumpEnabled() || seatRef || motion.climb || useBuildStore.getState().mode !== 'off') return;
+  const level = lp.level ?? 0;
+  const stairs = clientStairs();
+  const from = { x: lp.x, z: lp.z };
+  if (onFlight(stairs, from, level)) return;
+  const now = performance.now();
+  const perchedOn = perchedPiece(from, level);
+  const plan = planJump({ index: pieces.index, from, level, yaw, perchedOn, world: defaultCollisionWorld(), upper: stairs.length || level ? { worlds: clientLevelWorlds(), stairs } : null });
+  // net's client-side bucket mirrors the server's jump rate limit: a refused send predicts nothing.
+  const seq = lp.seq + 1;
+  if (!net.send(C2S.jump, { seq, yaw, x: plan.at.x, z: plan.at.z })) return;
+  lp.seq = seq;
+  cancelPath();
+  const y0 = motion.ryInit ? motion.ry : lp.y;
+  motion.jump = { x0: lp.x + motion.ox, y0, z0: lp.z + motion.oz, x1: plan.at.x, y1: plan.toY, z1: plan.at.z, apex: plan.apex + (plan.fromY - y0), start: now, dur: plan.durationMs };
+  motion.ox = motion.oz = 0;
+  motion.jumps = (motion.jumps + 1) % 65536;
+  motion.perch = plan.kind === 'top' && plan.piece ? plan.piece.id : '';
+  lp.x = plan.at.x;
+  lp.z = plan.at.z;
+  lp.level = plan.level;
+  lp.y = plan.kind === 'top' ? plan.toY : levelStandHeight(plan.at.x, plan.at.z, plan.level);
+  lp.rot = yaw;
+  lp.vx = lp.vz = lp.speed = 0;
+  motion.vx = motion.vz = 0;
+  // The server has us at the landing once it plans the jump: no extra move for it.
+  motion.lastSentX = lp.x;
+  motion.lastSentZ = lp.z;
+  motion.lastSentRot = lp.rot;
+  audio.playSfx('jump', { x: from.x, y: y0, z: from.z });
 }
 
 function arrive(): void {

@@ -24,7 +24,8 @@ export const ROOM_NAME = 'world';
 // Shared enums
 // ---------------------------------------------------------------------------
 
-export const ANIM_STATES = ['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'interact'] as const;
+/** Brief JP (appended): `jump` — a hop is in the air (server-set with `animSeq++`; clients draw the arc). */
+export const ANIM_STATES = ['idle', 'walk', 'run', 'sit', 'wave', 'dance', 'interact', 'jump'] as const;
 export type AnimState = (typeof ANIM_STATES)[number];
 /** Animations the client may claim in a move message (others are server-driven). */
 export const LOCOMOTION_ANIMS = ['idle', 'walk', 'run'] as const satisfies readonly AnimState[];
@@ -241,6 +242,8 @@ export const C2S = {
   lettersReceive: 'letters_receive',
   /** Help build my home (server/src/homes/helpers.ts): invite / accept / decline / uninvite / leave / list. */
   homeHelper: 'home_helper',
+  /** Brief JP: jump along `yaw` (the server computes the hop and its landing; see shared/src/jump.ts). */
+  jump: 'jump',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -259,6 +262,19 @@ export interface MovePayload {
   level?: number;
 }
 export type StandPayload = Record<string, never>;
+/** Brief JP: a jump. The server plans the hop itself (`planJump`); it never trusts a landing. */
+export interface JumpPayload {
+  /** The same per-client sequence as moves (echoed in the `jump` correction). */
+  seq: number;
+  /** The facing to jump along (radians, as `rot`). */
+  yaw: number;
+  /**
+   * Where the client predicted it lands (optional). Never applied: it only tells the server whether
+   * the client needs a `jump` correction.
+   */
+  x?: number;
+  z?: number;
+}
 export interface EmotePayload {
   emote: EmoteId;
 }
@@ -404,6 +420,7 @@ export interface C2SPayloads {
   [C2S.letterRecipients]: Record<string, never>;
   [C2S.lettersReceive]: LettersReceivePayload;
   [C2S.homeHelper]: HomeHelperPayload;
+  [C2S.jump]: JumpPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +533,8 @@ export interface WelcomePayload {
   };
   /** Brief ST (appended): BUILD_UPSTAIRS — stairs can be built and climbed (absent: on). */
   upstairs?: boolean;
+  /** Brief JP (appended): PLAYER_JUMP — Space / a double-tap jumps (absent: on). */
+  jump?: boolean;
 }
 
 export interface CorrectionPayload {
@@ -526,7 +545,8 @@ export interface CorrectionPayload {
   /** Last move seq the server processed. */
   seq: number;
   /** Brief LD (appended): `climb` — the server moved you up or down a ladder (clients draw the climb). */
-  reason: 'speed' | 'collision' | 'seated' | 'teleport' | 'invalid' | 'climb';
+  /** Brief JP (appended): `jump` — where the server landed your jump (or kept you, when it refused it). */
+  reason: 'speed' | 'collision' | 'seated' | 'teleport' | 'invalid' | 'climb' | 'jump';
   /** Brief ST (appended): the level the server has you on (absent: 0, the ground). */
   level?: number;
 }

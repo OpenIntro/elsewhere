@@ -1,7 +1,8 @@
 /**
  * Procedural animation: weighted cross-fades between full-body base states
  * (idle / walk / run / sit / dance), an upper-body one-shot layer (wave /
- * interact) that returns to the base state when done, and additive layers
+ * interact) that returns to the base state when done, a full-body jump layer
+ * (Brief JP: crouch, stretch, tuck, land; ~0.6 s), and additive layers
  * (blink, look-around, expressions, carry pose, hair spring, breathing).
  *
  * Pose buffers hold per-bone offsets from the rest pose:
@@ -18,6 +19,36 @@ export type BaseState = 'idle' | 'walk' | 'run' | 'sit' | 'dance';
 export type OneShot = 'wave' | 'interact';
 const BASE_STATES: readonly BaseState[] = ['idle', 'walk', 'run', 'sit', 'dance'];
 const ONE_SHOT_DURATION: Record<OneShot, number> = { wave: 2.0, interact: 1.0 };
+/** Brief JP: the jump layer's length (s): crouch, take off, tuck in the air, land. */
+export const JUMP_POSE_DURATION = 0.62;
+
+/**
+ * Brief JP: the jump pose at u (0..1 of JUMP_POSE_DURATION), full body: a crouch before take-off, a
+ * stretch as the feet leave, a tuck at the top of the arc, and a soft knee-bend on landing.
+ */
+function jumpPose(o: Pose, u: number) {
+  const crouch = smooth(u / 0.12) * (1 - smooth((u - 0.12) / 0.1)) + smooth((u - 0.82) / 0.08) * (1 - smooth((u - 0.92) / 0.08));
+  const stretch = smooth((u - 0.1) / 0.1) * (1 - smooth((u - 0.3) / 0.15));
+  const tuck = smooth((u - 0.32) / 0.15) * (1 - smooth((u - 0.68) / 0.14));
+  armsRest(o);
+  // legs: knees and hips bend in the crouch and the tuck, straighten in the stretch
+  const knee = 0.85 * crouch + 1.05 * tuck - 0.05 * stretch;
+  set(o, B.kneeL, RX, knee);
+  set(o, B.kneeR, RX, knee * 0.92);
+  set(o, B.hipL, RX, -0.45 * crouch - 0.85 * tuck + 0.12 * stretch);
+  set(o, B.hipR, RX, -0.4 * crouch - 0.75 * tuck + 0.12 * stretch);
+  set(o, B.hips, PY, -0.09 * crouch + 0.03 * stretch);
+  set(o, B.spine, RX, 0.28 * crouch - 0.08 * stretch + 0.16 * tuck);
+  set(o, B.head, RX, -0.12 * crouch + 0.06 * stretch - 0.05 * tuck);
+  // arms: swing back in the crouch, up and forward in the stretch, out for balance in the tuck
+  set(o, B.shoulderL, RX, 0.55 * crouch - 1.25 * stretch - 0.5 * tuck);
+  set(o, B.shoulderR, RX, 0.55 * crouch - 1.25 * stretch - 0.5 * tuck);
+  set(o, B.shoulderL, RZ, 0.16 + 0.5 * tuck);
+  set(o, B.shoulderR, RZ, -0.16 - 0.5 * tuck);
+  set(o, B.elbowL, RX, -0.12 - 0.5 * tuck);
+  set(o, B.elbowR, RX, -0.12 - 0.5 * tuck);
+  squash(o, B.root, -0.06 * crouch + 0.07 * stretch);
+}
 
 /** Bones driven by the one-shot layer (upper body). */
 const UPPER_MASK = [B.spine, B.head, B.shoulderL, B.elbowL, B.shoulderR, B.elbowR];
@@ -261,6 +292,9 @@ export class Animator {
   private oneShotW = 0;
   private oneShotKind: OneShot = 'wave';
   private baseAfter: BaseState = 'idle';
+  /** Brief JP: the jump layer (time into it, weight; -1 = not jumping). */
+  private jumpT = -1;
+  private jumpW = 0;
   private lastBase: BaseState = 'idle';
   private happy = 0;
   private focus = 0;
@@ -293,7 +327,12 @@ export class Animator {
     const changed = inp.anim !== this.lastAnim || inp.animSeq !== this.lastSeq;
     if (!changed) return;
     const anim = inp.anim;
-    if (anim === 'wave' || anim === 'interact') {
+    if (anim === 'jump') {
+      // Brief JP: (re)start the jump layer over the base state the jumper had.
+      this.jumpT = 0;
+      this.oneShot = null;
+      this.baseAfter = this.lastBase === 'sit' ? 'idle' : this.lastBase === 'dance' ? 'idle' : this.lastBase;
+    } else if (anim === 'wave' || anim === 'interact') {
       // (Re)start the one-shot; it fades back into the base state when done.
       this.oneShot = anim;
       this.oneShotKind = anim;
@@ -366,6 +405,19 @@ export class Animator {
           pose[i] = b === B.spine || b === B.head ? pose[i]! * (1 - ow * 0.6) + this.one[i]! * ow : pose[i]! * (1 - ow) + this.one[i]! * ow;
         }
       }
+    }
+
+    // Brief JP: the full-body jump layer
+    if (this.jumpT >= 0) {
+      this.jumpT += dt;
+      if (this.jumpT >= JUMP_POSE_DURATION) this.jumpT = -1;
+    }
+    this.jumpW += ((this.jumpT >= 0 ? 1 : 0) - this.jumpW) * (1 - Math.exp(-dt / 0.05));
+    if (this.jumpW > 0.002) {
+      this.one.fill(0);
+      jumpPose(this.one, this.jumpT >= 0 ? this.jumpT / JUMP_POSE_DURATION : 1);
+      const jw = smooth(this.jumpW);
+      for (let i = 0; i < pose.length; i++) pose[i] = pose[i]! * (1 - jw) + this.one[i]! * jw;
     }
 
     // carry pose (left hand)

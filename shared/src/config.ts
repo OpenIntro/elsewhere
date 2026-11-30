@@ -107,7 +107,33 @@ export const CONFIG = {
     homeBook: { capacity: 4, refillPerSecond: 0.2 },
     /** Help build my home: invite / accept / decline / uninvite / leave / list (server keys it per PROFILE). */
     homeHelper: { capacity: 6, refillPerSecond: 0.25 },
+    /** Brief JP: jumping (C2S.jump). */
+    jump: { capacity: 2, refillPerSecond: 1.5 },
   } satisfies Record<string, RateLimitRule>,
+
+  /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */
+  jump: {
+    /** Longest hop along the facing (m); the move budget can shorten it. */
+    distance: 1.6,
+    /** Standable tops are looked for from this far along the facing (m)… */
+    topMinDistance: 0.6,
+    /** …in steps of this (m). */
+    topStep: 0.05,
+    /** A top at most this far above where you take off (m). */
+    maxRise: 1.0,
+    /** The landing point lies inside the top's footprint shrunk by this (m). */
+    topInset: 0.05,
+    /** The arc rises at least this high above the takeoff (m)… */
+    minApex: 0.5,
+    /** …and always this far above the landing top (m). */
+    apexClearance: 0.25,
+    /** Airtime (ms) for the lowest arc… */
+    minDurationMs: 500,
+    /** …and for the highest. */
+    maxDurationMs: 650,
+    /** The server's airtime is this much shorter than the arc (moves sent right after landing are kept). */
+    airGraceMs: 100,
+  },
 
   clock: {
     /** Real minutes per in-world day (override with DAY_LENGTH_MINUTES on the server). */

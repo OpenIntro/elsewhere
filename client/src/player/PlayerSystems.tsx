@@ -13,12 +13,13 @@ import { registerDebugQuery, registerDebugSection, sampleBuffer, sampleRemote } 
 import { runtime, type PoseSnapshot, type RemoteRuntime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { ELEVATION, ZOOM_MAX, ZOOM_MIN, cameraControls, cameraRuntime, useCameraStore } from './camera.js';
-import { installInput, installPointer } from './input.js';
+import { DOUBLE_TAP_MS, DoubleTapDetector, installInput, installPointer, routeWorldTap } from './input.js';
+import { jumpEnabled, noteTap, requestJump, tapLog } from './jumpState.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
-import { indoorClick } from './indoorClick.js';
+import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
-import { navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
-import { groundFromScreen, pickAt, storeyFromScreen, view3d, worldToScreen } from './picking.js';
+import { cancelPath, navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
+import { groundFromScreen, pickAt, standTopFromScreen, storeyFromScreen, view3d, worldToScreen } from './picking.js';
 
 /** Frame-time ring for the debug hook / load tests. */
 const FRAMES = 600;
@@ -52,14 +53,31 @@ export function PlayerSystems() {
     const offGrid = prebuildNavGrid();
     let lastHover = 0;
     let lastBuildHover = 0;
+    // Brief JP: a touch double-tap on the world jumps toward it (the first tap still walks at once).
+    const doubleTap = new DoubleTapDetector();
+    const indoorUse = new DeferredIndoorUse();
     const offPointer = installPointer(el, {
-      tap(x, y, type) {
+      tap(x, y, type, timing) {
+        const now = performance.now();
+        indoorUse.cancel(); // a newer tap (the jump's second one included) replaces a waiting indoor use
+        const worldTap = { x, y, downAt: timing?.downAt ?? now, upAt: timing?.upAt ?? now };
         // Build mode owns taps/clicks on the world (aim / place / select).
-        if (buildPointer.tap(x, y, type)) return;
+        if (buildPointer.tap(x, y, type)) return void routeWorldTap({ building: true, pick: null, pointerType: type, jump: false }, worldTap, doubleTap);
         const ui = useUiStore.getState();
         if (ui.playerMenu) ui.closePlayerMenu();
         if (useCameraStore.getState().free) cameraControls.recenter();
         const pick = pickAt(x, y, type);
+        const route = routeWorldTap({ building: false, pick: pick?.kind ?? null, pointerType: type, jump: jumpEnabled() }, worldTap, doubleTap);
+        if (route === 'jump') {
+          // The second tap: stop the first tap's walk and hop toward the tapped point (onto a top there
+          // if one is within reach; the server decides).
+          cancelPath();
+          const g = standTopFromScreen(x, y) ?? storeyFromScreen(x, y);
+          const lp = runtime.localPlayer;
+          const yaw = g && Math.hypot(g.x - lp.x, g.z - lp.z) > 0.05 ? Math.atan2(g.x - lp.x, g.z - lp.z) : null;
+          noteTap('jump', requestJump(yaw));
+          return;
+        }
         if (pick?.kind === 'player') {
           if (walkToPlayer(pick.sessionId, pick.at) === 'now') ui.openPlayerMenu(pick.sessionId, type === 'touch' ? 'touch' : 'pointer');
           return;
@@ -72,13 +90,17 @@ export function PlayerSystems() {
         const g = storeyFromScreen(x, y);
         // Inside a room, a click on its furniture / far walls stays inside (the ground ray goes through them).
         const inside = indoorClick(x, y, g);
-        if (inside?.kind === 'interact') return interactWith(inside.id);
-        if (inside?.kind === 'walk') {
-          walkTo(inside.at, { level: runtime.localPlayer.level ?? 0 });
+        if (inside?.kind === 'interact') {
+          const id = inside.id;
+          // A touch tap may be the first of a jump double-tap: the use waits out the window (see DeferredIndoorUse).
+          if (type === 'touch' && jumpEnabled()) indoorUse.schedule(() => interactWith(id), DOUBLE_TAP_MS);
+          else interactWith(id);
+          noteTap('walk', true);
           return;
         }
-        if (inside?.kind === 'stay') return;
-        if (g) walkTo({ x: g.x, z: g.z }, { level: g.level });
+        if (inside?.kind === 'walk') return noteTap('walk', walkTo(inside.at, { level: runtime.localPlayer.level ?? 0 }));
+        if (inside?.kind === 'stay') return noteTap('walk', false);
+        noteTap('walk', g ? walkTo({ x: g.x, z: g.z }, { level: g.level }) : false);
       },
       pan(dx, dy) {
         const zoom = cameraRuntime.zoom * cameraRuntime.viewportScale;
@@ -116,6 +138,7 @@ export function PlayerSystems() {
       return out;
     });
     registerDebugSection('navReady', () => navGrid().ready);
+    registerDebugSection('taps', () => tapLog.slice()); // Brief JP: the last world taps (walk / jump) and whether each took
     registerDebugQuery('worldToScreen', (x: number, z: number, y?: number) => worldToScreen(x, y ?? groundHeight(x, z), z, { x: 0, y: 0 }));
     registerDebugQuery('groundFromScreen', (x: number, y: number) => groundFromScreen(x, y, { x: 0, z: 0 }));
     registerDebugQuery('storeyFromScreen', (x: number, y: number) => storeyFromScreen(x, y)); // Brief ST
@@ -162,6 +185,7 @@ export function PlayerSystems() {
 
     return () => {
       offPointer();
+      indoorUse.cancel();
       offInput();
       offInteraction();
       offGrid();

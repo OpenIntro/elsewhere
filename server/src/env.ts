@@ -100,6 +100,8 @@ export const ENV = {
   version: process.env.npm_package_version ?? '0.1.0',
   /** Brief SE / ST: stairs you can build and climb. On by default; `0` / `false` turns it off (stairs refused, existing ones not climbable, everyone on the ground). */
   buildUpstairs: process.env.BUILD_UPSTAIRS !== '0' && process.env.BUILD_UPSTAIRS !== 'false',
+  /** Brief JP: jumping (Space / a double-tap). On by default; `0` / `false` turns it off (the server refuses jumps, clients do nothing). */
+  playerJump: process.env.PLAYER_JUMP !== '0' && process.env.PLAYER_JUMP !== 'false',
   /** Brief GZ: only profiles at least this many minutes old count as distinct Workshop contributors (0 = all count). */
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
 } as const;

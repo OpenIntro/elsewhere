@@ -236,6 +236,29 @@ export function reachableOn(grid: NavGrid, from: Vec2): (p: Vec2) => boolean {
   };
 }
 
+/**
+ * Brief JP interplay: an indoor "use" from a touch tap that may be the first of a jump double-tap waits
+ * out the double-tap window, so a panel it opens never lands under the second tap; the jump (or any
+ * newer tap) cancels it. A single tap still uses the thing, just that much later.
+ */
+export class DeferredIndoorUse {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  schedule(use: () => void, ms: number): void {
+    this.cancel();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      use();
+    }, ms);
+  }
+  /** Drop a waiting use; true when there was one. */
+  cancel(): boolean {
+    if (!this.timer) return false;
+    clearTimeout(this.timer);
+    this.timer = null;
+    return true;
+  }
+}
+
 const ray = new Raycaster();
 const ndc = new Vector2();
 

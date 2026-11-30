@@ -12,14 +12,15 @@
  *  - in a built room, a click on its far wall or its furniture stays inside, while a click out
  *    through its doorway is still the ground outside.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CONFIG, FURNITURE, PieceIndex, doorSpots, enclosureAt, homeDoorInteractable, type PieceKind, type PieceLike, INTERACTABLES, INTERIORS, getInteractable, getInterior, groundHeight, interiorAnchor, interiorAt, rotateOffset, sameSpace, zoneLocal, type Interactable, type Interior, type Vec2 } from '@elsewhere/shared';
 import { NavGrid, findPath } from '../src/player/pathfinding.js';
 import { approachPoint } from '../src/player/navigation.js';
 import { BASE_YAW, ELEVATION } from '../src/player/camera.js';
+import { DOUBLE_TAP_MS } from '../src/player/input.js';
 import { ladderPiece, loftRoom } from '../../shared/test/ladderFixture.js';
 import { BASE, H as STOREY, SITE, indexOf, stairsHouse } from '../../shared/test/stairsFixture.js';
-import { builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
+import { DeferredIndoorUse, builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
 
 const YAWS = [0, 1, 2, 3].map((k) => BASE_YAW + (k * Math.PI) / 2);
 const grids = new Map<string, NavGrid>();
@@ -284,6 +285,48 @@ describe('another storey (a two-storey house with a stairwell; the Loft ladder)'
     const room = builtRoom(index, e, ladder.y, BASE_YAW, me);
     for (const h of [0.4, 1.2, 2.0]) expect(room.solidAt({ x: ladder.x, z: ladder.z }, ladder.y + h)).toBeNull();
     expect(clickableIndoors({ id: 'bp:x', kind: 'ladder' } as unknown as Interactable)).toBe(false);
+  });
+});
+
+describe('an indoor use from a touch tap and a jump double-tap (Brief JP)', () => {
+  // The call site: a touch tap whose indoor resolution is a use schedules it for DOUBLE_TAP_MS; every
+  // newer tap (the second tap of a double-tap, which jumps) cancels it first.
+  it('a single tap still uses the thing, after the double-tap window', () => {
+    vi.useFakeTimers();
+    try {
+      const use = vi.fn();
+      const gate = new DeferredIndoorUse();
+      gate.schedule(use, DOUBLE_TAP_MS);
+      vi.advanceTimersByTime(DOUBLE_TAP_MS - 1);
+      expect(use).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(use).toHaveBeenCalledTimes(1);
+      expect(gate.cancel()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('the second tap of a double-tap cancels it: the jump happens, no panel under it', () => {
+    vi.useFakeTimers();
+    try {
+      const use = vi.fn();
+      const gate = new DeferredIndoorUse();
+      gate.schedule(use, DOUBLE_TAP_MS);
+      vi.advanceTimersByTime(DOUBLE_TAP_MS / 2);
+      expect(gate.cancel()).toBe(true); // the second tap
+      vi.advanceTimersByTime(DOUBLE_TAP_MS * 2);
+      expect(use).not.toHaveBeenCalled();
+      // A newer use replaces an older one (only the latest tap counts).
+      const a = vi.fn();
+      const b = vi.fn();
+      gate.schedule(a, DOUBLE_TAP_MS);
+      gate.schedule(b, DOUBLE_TAP_MS);
+      vi.advanceTimersByTime(DOUBLE_TAP_MS);
+      expect(a).not.toHaveBeenCalled();
+      expect(b).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -44,6 +44,8 @@
     "e2e:stairs": "node scripts/e2e-stairs.mjs",
     "e2e:ladder": "node scripts/e2e-ladder.mjs",
     "e2e:upstairs": "node scripts/e2e-upstairs.mjs",
+    "e2e:jump": "node scripts/e2e-jump.mjs",
+    "e2e:blank": "node scripts/e2e-blank.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

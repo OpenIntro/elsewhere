@@ -1,0 +1,135 @@
+/* Error screen, error chip, canvas "restoring" note and the flat avatar preview (ui/ErrorScreen.tsx,
+   game/SafeCanvas.tsx, characters/FlatPreview.tsx). Token fallbacks inline: this must render even if
+   the rest of the UI styles did not load. */
+.error-screen {
+  position: fixed;
+  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: radial-gradient(120% 90% at 50% 40%, #2a211b, #15110e);
+  color: var(--text, #f6ead8);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  overflow-y: auto;
+}
+.error-screen__card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 22px;
+  background: rgba(29, 24, 20, 0.92);
+  border: 1px solid rgba(255, 236, 210, 0.13);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+.error-screen__title { margin: 0; font-family: var(--font-display, Georgia, serif); font-size: 1.35rem; font-weight: 600; line-height: 1.25; }
+.error-screen__lede { margin: 0; color: var(--text-2, rgba(246, 234, 216, 0.72)); font-size: 0.95rem; }
+.error-screen__msg {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffd9a8;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.error-screen__more { margin: 0; padding-left: 18px; color: var(--text-2, rgba(246, 234, 216, 0.72)); font-size: 0.8rem; word-break: break-word; }
+.error-screen__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.error-screen__btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 236, 210, 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.error-screen__btn--primary { background: linear-gradient(180deg, #f3cf98, #e9b770); color: #2a1e14; border-color: transparent; }
+.error-screen__link { align-self: center; background: none; border: 0; color: var(--text-2, rgba(246, 234, 216, 0.72)); text-decoration: underline; font: inherit; font-size: 0.85rem; cursor: pointer; padding: 6px; }
+
+.error-chip {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: rgba(60, 22, 16, 0.92);
+  border: 1px solid rgba(255, 170, 140, 0.35);
+  color: #ffe6d8;
+  font: 0.8rem/1.35 var(--font-sans, system-ui, sans-serif);
+}
+.error-chip__text { word-break: break-word; }
+.error-chip__x { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.1); color: inherit; font-size: 1.1rem; cursor: pointer; }
+
+.canvas-restoring {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(29, 24, 20, 0.8);
+  color: #f6ead8;
+  font: 0.8rem var(--font-sans, system-ui, sans-serif);
+  pointer-events: none;
+}
+
+/* Avatar maker without WebGL: a flat figure in the chosen colours. */
+.flat-preview {
+  position: absolute;
+  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  text-align: center;
+}
+.flat-preview__figure { flex: 1 1 auto; min-height: 48px; width: 100%; }
+.flat-preview__note, .flat-preview__retry { flex: none; }
+.flat-preview__note { margin: 0; max-width: 30ch; color: var(--text-2, rgba(246, 234, 216, 0.72)); font: 0.75rem/1.3 var(--font-sans, system-ui, sans-serif); }
+.flat-preview__err {
+  margin: 0;
+  max-width: 36ch;
+  color: #ffd9a8;
+  font: 0.68rem/1.3 ui-monospace, Menlo, Consolas, monospace;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: none;
+}
+/* In the avatar maker the stage's "Surprise me" sits at the bottom: keep the text above it. */
+.customize__stage .flat-preview { padding-bottom: 44px; }
+.flat-preview__retry {
+  pointer-events: auto;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 236, 210, 0.2);
+  background: rgba(29, 24, 20, 0.6);
+  color: #f6ead8;
+  font: 600 0.8rem var(--font-sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+.flat-preview--small .flat-preview__note, .flat-preview--small .flat-preview__err { display: none; }

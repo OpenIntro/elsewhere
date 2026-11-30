@@ -55,6 +55,14 @@ import {
   setStairsEnabled,
   stairsOf,
   ladderInteractable,
+  LADDER_CLIMB_MS,
+  defaultCollisionWorld,
+  onFlight,
+  overTop,
+  perchMove,
+  planJump,
+  standTopOf,
+  type CollisionWorld,
   type PieceLike,
   type StairsPlacement,
   type Vec2,
@@ -79,6 +87,12 @@ interface MoveTrack {
   seq: number;
   /** Brief SU: where the last accepted move left the player (set by handleMove; the walk-off reference). */
   free?: { x: number; z: number };
+  /** Brief JP: in the air until then (ms): moves are not applied, no second jump. */
+  airUntil?: number;
+  /** Brief JP: the piece whose top the player stands on (perched); cleared by every teleport. */
+  perch?: string;
+  /** Brief LD/JP: a ladder climb is drawn until then (ms): no jumping off a ladder. */
+  climbUntil?: number;
 }
 
 const EMPTY_INDEX = new PieceIndex<PieceLike>();
@@ -186,6 +200,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   upstairs: UpstairsConfig = { enabled: ENV.buildUpstairs, stairs: [] };
   /** Brief ST: unsubscribes the stairs list from building changes. */
   private stopStairs: (() => void) | null = null;
+  /** Brief JP: PLAYER_JUMP (tests switch it). */
+  jumpEnabled: boolean = ENV.playerJump;
+  /** Brief JP: the ground collision world jumps and perched moves resolve in (the building service's; tests inject theirs). */
+  collision: CollisionWorld = defaultCollisionWorld();
 
   override async onCreate(): Promise<void> {
     this.svc = services();
@@ -317,6 +335,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       },
       // Brief ST: the client learns BUILD_UPSTAIRS here (off: it predicts nobody climbing).
       upstairs: this.upstairs.enabled,
+      // Brief JP: PLAYER_JUMP (off: the client does nothing on Space or a double-tap).
+      jump: this.jumpEnabled,
     });
     for (const h of this.svc.hooks) await h.onPlayerJoin?.(this.ctx, client.sessionId);
 
@@ -450,6 +470,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   private registerMessages(): void {
     const s = this.svc;
     this.on(C2S.move, 'move', (sid, m) => this.handleMove(sid, m));
+    // Brief JP: rate-limited inside (a refused jump is answered with a correction, so the client un-predicts it).
+    this.on(C2S.jump, null, (sid, m) => this.handleJump(sid, m));
     this.on(C2S.stand, null, (sid) => s.interactions.stand(this.ctx, sid));
     this.on(C2S.emote, 'emote', (sid, m) => this.handleEmote(sid, m.emote));
     this.on(C2S.reaction, 'reaction', (sid, m) => {
@@ -515,6 +537,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const seq = isFiniteNumber(m.seq) ? m.seq : track.seq + 1;
     if (seq <= track.seq) return; // stale / reordered
     track.seq = seq;
+    // Brief JP: in the air, or standing on a top: a separate path (walking below is unchanged).
+    if (track.perch || (track.airUntil ?? 0) > Date.now()) return this.handlePerchedMove(sid, m, p, track, seq);
 
     if (p.seat) {
       // A move away from the seat means the client walked off before it knew it sat: stand it up
@@ -588,6 +612,128 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     const forgedLevel = m.level !== undefined && m.level !== p.level;
     if (dist(resolved, claimed) > CONFIG.movement.correctionThreshold || forgedLevel) {
       this.sendTo(sid, S2C.correction, p.level ? { x: p.x, z: p.z, y: p.y, seq, reason, level: p.level } : { x: p.x, z: p.z, y: p.y, seq, reason });
+    }
+  }
+
+  /**
+   * Brief JP: a jump. The server plans the hop (`planJump`) from its own position, level, perch and move
+   * budget; the payload only gives the facing (and, untrusted, the client's predicted landing, which only
+   * decides whether a correction is needed). Refused (switch off, seated, in the air, climbing, on a
+   * flight, over the rate limit): a `jump` correction to where the player still is.
+   */
+  private handleJump(sid: string, m: C2SPayloads['jump']): void {
+    const p = this.state.players.get(sid);
+    const track = this.moves.get(sid);
+    if (!p || !track) return;
+    if (!isFiniteNumber(m.yaw)) return this.ctx.error(sid, 'bad_request', 'Bad jump', C2S.jump);
+    const seq = isFiniteNumber(m.seq) ? m.seq : track.seq + 1;
+    if (seq <= track.seq) return; // stale / reordered
+    track.seq = seq;
+    const stay = () => this.sendTo(sid, S2C.correction, p.level ? { x: p.x, z: p.z, y: p.y, seq, reason: 'jump', level: p.level } : { x: p.x, z: p.z, y: p.y, seq, reason: 'jump' });
+    const limiter = this.svc.moderation?.rateLimiter;
+    const wait = limiter ? limiter.take(sid, 'jump') : 0;
+    if (wait > 0) {
+      this.sendTo(sid, S2C.rateLimited, { action: C2S.jump, retryInMs: wait });
+      this.svc.moderation.noteRateLimited(this.ctx, sid, C2S.jump);
+      return stay();
+    }
+    const now = Date.now();
+    if (!(this.jumpEnabled ?? true) || p.seat || (track.airUntil ?? 0) > now || (track.climbUntil ?? 0) > now) return stay();
+    const level = p.level ?? 0;
+    const up = !!this.upstairs?.enabled;
+    const index = this.svc.building?.index ?? EMPTY_INDEX;
+    const stairs = up ? this.upstairs.stairs : [];
+    const from = { x: p.x, z: p.z };
+    if (onFlight(stairs, from, level)) return stay();
+    // The move budget refills as for walking; the hop spends it (no speed gain from jumping).
+    const dt = Math.min(1, Math.max(0, (now - track.lastAt) / 1000));
+    track.lastAt = now;
+    track.budget = Math.min(MOVE_BUDGET_CAP, track.budget + CONFIG.movement.runSpeed * CONFIG.movement.speedTolerance * dt);
+    const perched = track.perch ? index.get(track.perch) : undefined;
+    const perchedOn = perched && level === 0 && overTop(perched, from) ? perched : null;
+    const yaw = wrapAngle(m.yaw);
+    const plan = planJump({ index, from, level, yaw, perchedOn, maxDist: track.budget, world: this.collision ?? defaultCollisionWorld(), upper: up ? { worlds: cachedLevelWorlds(index, stairs), stairs } : null });
+    track.budget = Math.max(0, track.budget - plan.dist);
+    p.x = plan.at.x;
+    p.z = plan.at.z;
+    p.y = plan.kind === 'top' ? plan.toY : up ? (levelSurfaceAt(index, plan.at, plan.level, stairs) ?? groundHeight(plan.at.x, plan.at.z)) : groundHeight(plan.at.x, plan.at.z);
+    if (p.level !== plan.level) p.level = plan.level;
+    p.rot = yaw;
+    p.anim = 'jump';
+    p.animSeq = (p.animSeq + 1) % 65536;
+    track.perch = plan.kind === 'top' && plan.piece ? plan.piece.id : undefined;
+    track.airUntil = now + Math.max(0, plan.durationMs - CONFIG.jump.airGraceMs);
+    track.free = plan.at;
+    const loc = locationAt(plan.at)?.id ?? '';
+    if (p.location !== loc) p.location = loc;
+    this.dirtyPos.add(sid);
+    // The jump pose ends with the arc (unless a move or an emote replaced it).
+    const timers = this.animTimers;
+    timers?.get(sid)?.clear();
+    timers?.delete(sid);
+    const handle = this.ctx.setTimeout(() => {
+      timers?.delete(sid);
+      const cur = this.state.players.get(sid);
+      if (cur && cur.anim === 'jump') cur.anim = 'idle';
+    }, plan.durationMs);
+    timers?.set(sid, handle);
+    const predicted = isFiniteNumber(m.x) && isFiniteNumber(m.z) ? { x: m.x, z: m.z } : null;
+    if (!predicted || dist(predicted, plan.at) > 0.05) {
+      this.sendTo(sid, S2C.correction, p.level ? { x: p.x, z: p.z, y: p.y, seq, reason: 'jump', level: p.level } : { x: p.x, z: p.z, y: p.y, seq, reason: 'jump' });
+    }
+  }
+
+  /**
+   * Brief JP: a move while in the air (not applied: the hop decided where you land) or while standing
+   * on a top (`perchMove`: stay on it, or step down beside it). Budget and corrections as for walking.
+   */
+  private handlePerchedMove(sid: string, m: C2SPayloads['move'], p: PlayerState, track: MoveTrack, seq: number): void {
+    const now = Date.now();
+    if ((track.airUntil ?? 0) > now) return;
+    const index = this.svc.building?.index;
+    const world = this.collision ?? defaultCollisionWorld();
+    const r = CONFIG.movement.playerRadius;
+    const piece = track.perch ? index?.get(track.perch) : undefined;
+    const from = { x: p.x, z: p.z };
+    if (!piece || (p.level ?? 0) !== 0 || !overTop(piece, from)) {
+      // The top is gone (removals put you down already): down on the nearest walkable ground.
+      track.perch = undefined;
+      const to = isWalkable(from, r, world) ? from : (findNearestWalkable(from, r, 4, world) ?? from);
+      this.ctx.teleport(sid, to.x, to.z);
+      return;
+    }
+    const dt = Math.min(1, Math.max(0, (now - track.lastAt) / 1000));
+    track.lastAt = now;
+    track.budget = Math.min(MOVE_BUDGET_CAP, track.budget + CONFIG.movement.runSpeed * CONFIG.movement.speedTolerance * dt);
+    const claimed = { x: m.x, z: m.z };
+    let target = claimed;
+    const wanted = dist(from, claimed);
+    let reason: 'speed' | 'collision' = 'collision';
+    if (wanted > track.budget) {
+      const k = track.budget / wanted;
+      target = { x: from.x + (claimed.x - from.x) * k, z: from.z + (claimed.z - from.z) * k };
+      reason = 'speed';
+    }
+    const moved = perchMove(piece, from, target, world, r);
+    track.budget = Math.max(0, track.budget - dist(from, moved.at));
+    p.x = moved.at.x;
+    p.z = moved.at.z;
+    if (moved.perched) {
+      p.y = standTopOf(piece) ?? groundHeight(moved.at.x, moved.at.z);
+    } else {
+      track.perch = undefined;
+      const up = this.upstairs?.enabled ? this.svc.building?.index : undefined;
+      p.y = up ? (levelSurfaceAt(up, moved.at, 0, this.upstairs.stairs) ?? groundHeight(moved.at.x, moved.at.z)) : groundHeight(moved.at.x, moved.at.z);
+    }
+    track.free = moved.at;
+    p.rot = wrapAngle(m.rot);
+    const anim = isLocomotionAnim(m.anim) ? m.anim : 'idle';
+    if (!((p.anim === 'dance' || p.anim === 'wave') && anim === 'idle')) p.anim = anim;
+    const loc = locationAt(moved.at)?.id ?? '';
+    if (p.location !== loc) p.location = loc;
+    this.dirtyPos.add(sid);
+    if (dist(moved.at, claimed) > CONFIG.movement.correctionThreshold || (m.level !== undefined && m.level !== 0)) {
+      this.sendTo(sid, S2C.correction, { x: p.x, z: p.z, y: p.y, seq, reason });
     }
   }
 
@@ -728,6 +874,12 @@ export class WorldRoom extends Room<{ state: WorldState }> {
         p.y = lv && index ? (levelSurfaceAt(index, { x, z }, lv, room.upstairs.stairs) ?? groundHeight(x, z)) : groundHeight(x, z);
         if (p.level !== lv) p.level = lv;
         const t = room.moves.get(sid);
+        if (t) {
+          // Brief JP: a teleport ends any jump and any perch (the player stands where it put them).
+          t.perch = undefined;
+          t.airUntil = 0;
+          if (reason === 'climb') t.climbUntil = Date.now() + LADDER_CLIMB_MS;
+        }
         room.sendTo(sid, S2C.correction, lv ? { x, z, y: p.y, seq: t?.seq ?? 0, reason, level: lv } : { x, z, y: p.y, seq: t?.seq ?? 0, reason });
       },
     };

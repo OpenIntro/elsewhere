@@ -48,6 +48,9 @@ export const SFX_NAMES = [
   'page',
   'ballot',
   'net',
+  // Brief JP: a hop (take-off whoosh) and its soft landing.
+  'jump',
+  'land',
 ] as const;
 export type SfxName = (typeof SFX_NAMES)[number];
 
@@ -261,6 +264,23 @@ const RECIPES: Record<Exclude<SfxName, 'footstep' | ActivitySfx>, Recipe> = {
     noise(v, g.noise('pink'), { t, attack: 0.002, decay: 0.09, peak: 0.6, filter: 'lowpass', freq: 700 });
     partial(v, { freq: 110, t, attack: 0.002, decay: 0.1, peak: 0.3 });
     noise(v, g.noise('white'), { t: t + 0.11, decay: 0.03, peak: 0.12, filter: 'bandpass', freq: 2200, q: 2 });
+  },
+  jump: (g, pos, o) => {
+    const v = voice(g, pos, o, { category: 'jump', priority: 1, duration: 0.45, gain: 0.22, wet: 0.08, spatial: { ref: 3, max: 16 } });
+    if (!v) return;
+    const t = v.t0;
+    // A scuff of the feet, then a short rising whoosh of air.
+    noise(v, g.noise('pink'), { t, attack: 0.002, decay: 0.06, peak: 0.45, filter: 'bandpass', freq: 900, q: 0.8 });
+    noise(v, g.noise('white'), { t: t + 0.03, attack: 0.06, decay: 0.22, peak: 0.3, filter: 'bandpass', freq: 700, toFreq: 1800, q: 1.2 });
+  },
+  land: (g, pos, o) => {
+    const v = voice(g, pos, o, { category: 'jump', priority: 1, duration: 0.4, gain: 0.3, wet: 0.08, spatial: { ref: 3, max: 16 } });
+    if (!v) return;
+    const t = v.t0;
+    // A soft thud: low body plus a little cloth.
+    partial(v, { freq: rand(85, 100), toFreq: 60, glideTime: 0.12, t, attack: 0.003, decay: 0.16, peak: 0.55 });
+    noise(v, g.noise('pink'), { t, attack: 0.002, decay: 0.09, peak: 0.5, filter: 'lowpass', freq: 600 });
+    noise(v, g.noise('pink'), { t: t + 0.02, attack: 0.02, decay: 0.12, peak: 0.18, filter: 'bandpass', freq: 1500, q: 0.7 });
   },
   sit: (g, pos, o) => {
     const v = voice(g, pos, o, { category: 'sit', priority: 1, duration: 0.6, gain: 0.26, wet: 0.1, spatial: { ref: 3, max: 16 } });

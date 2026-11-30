@@ -119,6 +119,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_CLEAR_DAILY` | `20` | Clears one profile may make per real day: a bush or small rock uses 1, a tree 3. |
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
+| `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -207,6 +208,7 @@ The server is a single process on a single port.
 | `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building") |
 | `node scripts/interior-screenshots.mjs [devUrl]` | every interior day/night on desktop and phone + exteriors at night + the four camera rotations → `docs/screenshots/interiors/` (dev client; uses `?inside=`) |
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
+| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 7 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; no uncaught page errors. `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
@@ -216,6 +218,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:glaze` | the Workshop's glaze colours: own production server (port `GLAZE_PORT`, default 2696, fresh temp data dir; `WORKSHOP_STAGE_CONTRIBUTIONS=2,2,2`, `WORKSHOP_STAGE_DISTINCT=2,2,2`, `WORKSHOP_DAILY_CONTRIBUTIONS=1000`, `WORKSHOP_MIN_PROFILE_AGE_MINUTES=0`); B's 4x4 walls are staged with B's own token on a staging server (`BUILD_RANGE=400`, where a forged locked wall is refused), then the real server runs 3 named checks — desktop A (anvil) and Pixel 7 touch B (kiln) play all seven projects through (the four swatches greyed with "stage 1 of 3" before, unlocked on both palettes after), B puts a sea-green house roof on its walls by tap + Place and A has it sea-green, still unlocked (and still sea-green) after a server restart, zero console errors. Logic: `shared/test/glaze.test.ts`, `server/test/glaze.test.ts`. `GLAZE_SHOTS=<dir>` also stages two more houses (sage + honey, oxblood + sea-green) and shoots each by day and after dusk; `GLAZE_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:stairs` | stairs you can build and climb: own production server (port `STAIRS_PORT`, default 2697, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 6 x 8 m two-storey house is staged with A's own token; 5 named checks — A places the Stairs through the build UI and B sees the flight, A walks up with the keyboard (server level 1, server y the floor top; B draws A there within 0.1 m with a name tag) and walks down by tapping a ground spot outside (the route goes down the flight), B walks up with the joystick (A's cutaway outside untouched; B's hides the roof and keeps the upper floor), A removes the stairs with B upstairs (B on the ground at the stairs' foot, on a walkable spot, with "You were helped down — the stairs changed", walks away; A's removal succeeds), a restart with A upstairs resumes A on level 1 at the same spot, zero console errors. Logic: `shared/test/stairsRule.test.ts`, `shared/test/stairsRoute.test.ts`, `server/test/stairs.test.ts`, `client/test/stairsClient.test.ts`. With `BUILD_UPSTAIRS=0` in the environment it runs one check instead: stairs in the staged house are refused with "Stairs are switched off", the clients know the switch (`welcome.upstairs`), everyone stays on the ground. Screenshots with `STAIRS_SHOTS=docs/screenshots/stairs`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:ladder` | the Loft ladder: own production server (port `LADDER_PORT`, default 2699, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 4 x 4 m room (upper floor with one tile left out, a house roof) is staged with A's own token; 4 named checks — A places the Loft ladder through the build UI and B sees it, B taps the ladder and climbs (server level 1 at the top spot; A draws B at the upper floor's height within 0.1 m and never below the lower floor during the climb), B climbs down by tapping it (level 0 at its foot), B climbs up again and A removes the ladder (B helped down to its foot with the notice, on a walkable spot; zero console errors). Logic: `shared/test/ladderRule.test.ts`, `shared/test/ladderLinks.test.ts`, `server/test/ladder.test.ts`, `client/test/ladderClient.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the ladder is refused with "Ladders are switched off" and everyone stays on the ground. Screenshots with `LADDER_SHOTS=docs/screenshots/ladder` |
+| `npm run build && npm run e2e:jump` | jumping: own production server (port `JUMP_PORT`, default 2700, fresh temp data dir, `BUILD_RANGE=400`, `PLAYER_JUMP` at its default), desktop A + Pixel 7 touch B; a table, a built bench and a wall are staged with A's own token, and A's crate is placed in front of wherever A stands; 5 named checks — A presses Space on open ground (a server hop along the facing; B draws A's arc with the jump pose, up from the ground and back), A presses Space facing the crate ~1 m away and lands on it (server y the crate's top, B draws A there) and walks off its edge (back on walkable ground), B double-taps the table (the first tap walks, the second jumps; B on the table) and a single tap afterwards still walks and a tap on the bench still sits, A presses Space facing the wall 0.5 m away and stays on its side, zero console errors. Logic: `shared/test/jump.test.ts`, `shared/test/jumpFixture.test.ts`, `server/test/jump.test.ts`, `client/test/jumpInput.test.ts`. With `PLAYER_JUMP=0` it runs one check: nobody hops on Space or a double-tap. Screenshots with `JUMP_SHOTS=docs/screenshots/jump` |
 | `npm run build && npm run e2e:upstairs` | living upstairs: own production server (port `UPSTAIRS_PORT`, default 2698, fresh temp data dir, `BUILD_RANGE=400`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; a three-storey 6 x 8 m house (flights 0 → 1 and 1 → 2, an open roof floor, a chair on storey 1) is staged with A's own token; 5 named checks — A walks up both flights with the keyboard (server level 2; B draws A at storey 2's height; A's cutaway keeps the floor A stands on), A taps a ground spot from storey 2 and arrives via both flights (server level 0, within 0.6 m), B taps a storey-1 spot from the ground and arrives (server level 1), A sits on the storey-1 chair (B draws A seated within 0.1 m) and stands up on storey 1, zero console errors. Logic: `shared/test/upstairsSeats.test.ts`, `server/test/upstairsSeats.test.ts`, `client/test/levelRoutes.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the flights are refused and everyone stays on the ground. Screenshots with `UPSTAIRS_SHOTS=docs/screenshots/stairs` |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
@@ -266,6 +269,7 @@ phone and camera).
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
 | `e2e:built-interiors` | `BINT_PORT` | 2641 |
 | `e2e:phone` | `PHONE_PORT` | 2642 |
+| `e2e:blank` | `BLANK_PORT` | 2702 |
 | `e2e:doors` | `DOORS_PORT` | 2643 |
 | `e2e:camera` | `CAMERA_PORT` | 2644 |
 | `e2e:homes` | `HOMES_PORT` | 2671 |
@@ -400,6 +404,18 @@ switched-off check, 1/1, instead of five; every other suite as above). `e2e:stai
 the stairs on and three with them off; `e2e:combined` with a data dir written by the cycle 05 server
 10/10.
 
+### If the screen goes blank on a phone
+
+The page should never go blank any more: a render error anywhere shows an error screen with the
+short error text, "Try again" and "Reload the page"; the 3D views are guarded on their own (a WebGL
+context that cannot be created, a lost context that does not come back, a shader that fails to
+compile). The avatar maker then shows a flat preview in your colours with "Try 3D again", and you can
+still continue into the world. Uncaught errors while the game keeps running show as a small line at
+the bottom of the screen. Nothing is sent anywhere: **read the error line off the phone and send it
+to us**, with the phone model and browser. On phones the world's 3D view now starts only after
+onboarding (one WebGL context at a time). `npm run e2e:blank` checks all of this on phone emulation;
+it cannot reproduce a real phone's GPU or driver.
+
 ## Controls
 
 | Input | Action |
@@ -408,7 +424,9 @@ the stairs on and three with them off; `e2e:combined` with a data dir written by
 | Click / tap the ground | walk there (pathfinding) |
 | Click / tap an object or player | walk to it and use it / open the player card |
 | E | interact with the highlighted object |
-| Space | contextual: interact, stand up, or wave |
+| Space | jump (a short hop forward; onto a crate, chest, barrel, table, desk, counter or dresser in front of you); while seated, stand up. Not while building |
+| G | wave |
+| Double-tap the ground (touch) | jump toward the tapped point (onto a table, crate… there if it is within reach). The first tap still walks at once; a tap on a person, a thing or a seat is never part of a double-tap; not in build mode |
 | Enter | open chat |
 | Esc | close panel, cancel path, recenter camera |
 | [ / ] (or Q / R) | turn the view 90 degrees left / right (eased). [ / ] work everywhere; in build mode R turns the piece instead, so use [ / ] or Q there. The ↺ ↻ buttons at the right edge do the same (always shown; on a computer only these two, on a touch screen with zoom) |
@@ -791,6 +809,29 @@ someone is never refused; whoever upstairs is left without a way down is helped 
 foot or a flight's, even the one just removed). `BUILD_UPSTAIRS=0`: placing and climbing are refused
 ("Ladders are switched off"); existing ladders stay drawn.
 
+### Jump
+
+Press **Space** (desktop) or **double-tap** the world (phone: two taps, the second within 0.3 s and
+40 px of the first) and your character crouches and hops forward in an arc, up to 1.6 m, landing with
+a soft thud. Everyone sees the arc. A hop can land you **on top of** something someone built on the
+ground storey, if its top is at most 1.0 m above where you take off: a **crate** (0.72 m), **chest**
+(0.58 m), **barrel** (0.9 m), **table** (0.78 m), **dining table** (0.76 m), **desk** (0.76 m),
+**kitchen counter** (0.92 m), **shop counter** (1.0 m) or **dresser** (0.95 m) — the first one in front
+of you, and not where a lamp, a plant or the record player stands on it. Walls, half walls, fences,
+gates and pillars are never stood on (they are boundaries), nor seats, planters, roofs, stairs or
+ladders. On a top you can turn, emote, interact and move about on it; walking off its edge (or hopping
+again) puts you back on the ground beside it. Walking from one top straight onto the next waits for a
+later stage: hop across instead.
+
+The server decides every jump (`C2S.jump` carries only your facing): a hop never passes through
+anything a walk would not (walls, fences, gates, a house's walls, town buildings, the shore), it uses
+up the same move budget as walking (no speed gain), and it is refused while seated, climbing, on a
+flight of stairs or still in the air (2 jumps at once, then 1.5 a second). Upstairs a jump is a hop
+along the floor (floor edges and openings stop it like a walk); nobody stands on furniture upstairs
+yet. Removing a piece someone is standing on is never refused — they are put down on the ground
+beside it — and nothing solid can be built onto someone standing on a top. A game saved while on a top
+resumes on the ground nearby; Unstuck always works. `PLAYER_JUMP=0` switches jumping off.
+
 ## Cove Meadow (new land)
 
 Cycle 05 adds real land to build on: **Cove Meadow**, a gently rolling, empty headland on the
@@ -827,7 +868,7 @@ trees, lamps or other nature of its own.
   Screenshots: `docs/screenshots/meadow/`.
 - **The entrance is solid (cycle 07):** the two gateposts and five lantern posts along the Meadow
   Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
-  unchanged, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
+  unchanged; the gateposts are 1.9 m apart, wide enough for click-to-move to route through the gate, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
 ## Rendering cost (measured)
 
