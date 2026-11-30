@@ -44,6 +44,7 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.lettersReceive]: 'social',
   [C2S.homeHelper]: 'homeHelper',
   [C2S.jump]: 'jump',
+  [C2S.menuOrder]: 'activity', // Brief MN: the server's activity bucket
 };
 
 interface Bucket {

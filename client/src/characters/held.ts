@@ -68,6 +68,9 @@ export const HELD_BUILDERS: Record<string, ItemBuilder> = {
     cup(b, col, c('#d8b98a'), 0.048, 0.08);
     b.add(sphere('lo'), 0, T(0, 0.1, 0, 0, 0, 0, 0.032, 0.018, 0.032), c('#f4efe6'), { shade: 0.1 });
   },
+  // --- Brief MN: an order from a player's menu (the existing cup and parcel shapes) ---
+  order_cup: (b, col) => cup(b, col, c('#8a5a3a'), 0.05, 0.075),
+  order_parcel: (b) => HELD_BUILDERS.parcel!(b, c('#c49a6c')),
   // --- General Store curiosities ---
   postcard(b, col) {
     b.add(roundedBox(0.16, 0.11, 0.008, 0.004), 0, T(0, 0.06, 0), col, { shade: 0.1 });

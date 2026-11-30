@@ -12,6 +12,7 @@ import { CONFIG, PIECES, ROOF_OVERHANG, ROOF_PITCH_SLOPE, WALL_HALF, parseRoofPa
 import { gableEnds, roof } from '../world/arch/kit.js';
 import { stairsMesh } from './stairsMesh.js';
 import { ladderMesh } from './ladderMesh.js';
+import { menuAframeMesh, menuBoardMesh } from './menuMesh.js';
 import { GeoBuilder, T, box, cone, cyl, gableWall, rbox, sphere as sphereHi, type AddOpts, type ColorLike } from '../world/geom.js';
 
 type C = Readonly<Record<string, string>>;
@@ -1400,6 +1401,12 @@ export function buildRound2(B: GeoBuilder, kind: PieceKind, c: C, variant: strin
       return true;
     case 'ladder':
       ladderMesh(B, c); // Brief LD (client/src/build/ladderMesh.ts)
+      return true;
+    case 'menu_board':
+      menuBoardMesh(B, c); // Brief MN (client/src/build/menuMesh.ts)
+      return true;
+    case 'menu_aframe':
+      menuAframeMesh(B, c); // Brief MN
       return true;
     default:
       return false;

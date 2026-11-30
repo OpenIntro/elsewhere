@@ -261,6 +261,10 @@ export const DRINK_ITEMS: ReadonlySet<string> = new Set(DRINKS.map((d) => d.item
 export function isDrinkItem(item: string): boolean {
   return DRINK_ITEMS.has(item);
 }
+/** Brief MN: things held like a café drink (sipped / used up, then gone): the drinks and menu orders. */
+export function isTreatItem(item: string): boolean {
+  return DRINK_ITEMS.has(item) || item === 'order_cup' || item === 'order_parcel';
+}
 
 const SPECIALS: readonly { name: string; text: string }[] = [
   { name: 'Honey & lavender latte', text: 'from the garden beds' },

@@ -45,6 +45,7 @@ const GazettePanel = lazy(() => import('./panels/GazettePanel.js').then((m) => (
 const MapPanel = lazy(() => import('./panels/MapPanel.js').then((m) => ({ default: m.MapPanel })));
 const CustomizePanel = lazy(() => import('./panels/CustomizePanel.js').then((m) => ({ default: m.CustomizePanel })));
 const ActivityPanel = lazy(() => import('../activities/Panels.js').then((m) => ({ default: m.ActivityPanel })));
+const MenuPanel = lazy(() => import('./panels/MenuPanel.js').then((m) => ({ default: m.MenuPanel }))); // Brief MN
 
 function PanelLoading() {
   return (
@@ -535,6 +536,8 @@ function renderPanel(panel: Panel, close: () => void) {
       return <PlayerCard key={`r-${panel.sessionId}`} sessionId={panel.sessionId} startWithReport onClose={close} />;
     case 'activity':
       return <ActivityPanel key={panel.station} station={panel.station} {...(panel.message ? { message: panel.message } : {})} onClose={close} />;
+    case 'menu':
+      return <MenuPanel key={panel.pieceId} pieceId={panel.pieceId} onClose={close} />;
   }
 }
 

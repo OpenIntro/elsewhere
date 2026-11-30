@@ -47,6 +47,8 @@ import {
   type PlacementResult,
   type RoofSpan,
   type Vec2,
+  isMenuKind,
+  menuReportDetails,
 } from '@elsewhere/shared';
 import { net, registerDebugSection } from '../net/index.js';
 import { cancelPath, groundFromScreen } from '../player/index.js';
@@ -689,7 +691,8 @@ export function undo(): boolean {
 export function reportPiece(id: string): void {
   const p = pieces.index.get(id);
   if (!p) return;
-  const details = `Built piece ${p.id} (${PIECES[p.kind].name}) at ${p.x},${p.z}${p.text ? `, sign text: "${p.text}"` : ''}`;
+  // Brief MN: a menu's evidence is its decoded menu (not its JSON).
+  const details = isMenuKind(p.kind) ? menuReportDetails(p) : `Built piece ${p.id} (${PIECES[p.kind].name}) at ${p.x},${p.z}${p.text ? `, sign text: "${p.text}"` : ''}`;
   if (net.send(C2S.report, { target: '', profileId: p.ownerId, reason: 'inappropriate_content', details })) {
     toasts.push({ level: 'info', text: `Thanks — ${p.ownerName || 'the builder'} has been reported to the moderators.`, ttlMs: 5000 });
   }

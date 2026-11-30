@@ -25,7 +25,10 @@ export type ItemId =
   | 'seed_packet'
   | 'spinning_top'
   | 'pressed_leaf'
-  | 'candle_stub';
+  | 'candle_stub'
+  // Brief MN: an order from a player's menu board (held only; never part of the collection).
+  | 'order_cup'
+  | 'order_parcel';
 
 export interface ItemDef {
   id: ItemId;
@@ -57,6 +60,8 @@ export const ITEMS: Readonly<Record<ItemId, ItemDef>> = {
   spinning_top: { id: 'spinning_top', name: 'Spinning Top', description: 'Painted wood. Spins longer than you would think.', shape: 'trinket', color: '#b0563d' },
   pressed_leaf: { id: 'pressed_leaf', name: 'Pressed Leaf', description: 'An oak leaf pressed flat between pages, years ago.', shape: 'card', color: '#c9a23f' },
   candle_stub: { id: 'candle_stub', name: 'Candle Stub', description: 'Half a beeswax candle. Smells of honey.', shape: 'trinket', color: '#f1d27a' },
+  order_cup: { id: 'order_cup', name: 'Cup', description: 'Something from a menu, in a cup. On the house.', shape: 'cup', color: '#e9dcc4' },
+  order_parcel: { id: 'order_parcel', name: 'Parcel', description: 'Something from a menu, wrapped in paper. On the house.', shape: 'trinket', color: '#d9b98a' },
 };
 
 export type DiscoveryId =

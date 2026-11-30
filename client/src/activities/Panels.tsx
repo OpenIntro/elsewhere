@@ -26,6 +26,7 @@ import {
   getKeeper,
   getStation,
   isDrinkItem,
+  isTreatItem,
   keeperLine,
   parseActivityData,
   specialForDay,
@@ -41,6 +42,7 @@ import { useUiStore } from '../state/uiStore.js';
 import { Icon, ItemGlyph } from '../ui/icons.js';
 import { homeBookActions, useHomeBookStore, useHomesStore } from '../build/homes.js';
 import { LetterDeskPanel, LetterboxPanel, PigeonholePanel } from '../ui/panels/LettersPanel.js';
+import { useMenuStore } from '../net/menu.js'; // Brief MN: an order in hand (also loads the menu handlers with the HUD)
 import { Empty, Sheet } from '../ui/primitives.js';
 import { boardEntries, insideCount, leftTime, pollData, projectData, relTime, useActivity, visibleEntries, worldNow } from './model.js';
 import './activities.css';
@@ -744,11 +746,26 @@ export function ActivityPanel({ station, message, onClose }: { station: string; 
   }
 }
 
-/** A small HUD chip while you hold a café drink: sip it (also touch-friendly). */
+/** A small HUD chip while you hold a café drink — or (Brief MN) an order from a menu: sip / enjoy it (also touch-friendly). */
 export function DrinkChip() {
   const held = useGameStore((s) => (s.sessionId ? (s.players[s.sessionId]?.held ?? '') : ''));
   const panel = useUiStore((s) => s.panel);
-  if (!held || !isDrinkItem(held) || panel?.kind === 'activity') return null;
+  const order = useMenuStore((s) => s.inHand);
+  if (!held || !isTreatItem(held) || panel?.kind === 'activity') return null;
+  if (!isDrinkItem(held)) {
+    // The label is the orderer's own (from their order's answer); nobody else ever sees it.
+    const what = order && order.item === held ? order.label.toLowerCase() : ITEMS[held].name.toLowerCase();
+    const verb = held === 'order_cup' ? 'Sip' : 'Enjoy';
+    return (
+      <button type="button" className="pill pill--action drink-chip" onClick={() => actions.activity({ station: 'drink', action: 'sip' })} aria-label={`${verb} your ${what}`} data-testid="drink-sip" data-order={held}>
+        <ItemGlyph item={ITEMS[held]} size={20} />{' '}
+        <span className="pill__label">
+          {verb}
+          <span className="drink-chip__item"> your {what}</span>
+        </span>
+      </button>
+    );
+  }
   return (
     <button type="button" className="pill pill--action drink-chip" onClick={() => actions.activity({ station: 'drink', action: 'sip' })} aria-label={`Sip your ${ITEMS[held].name.toLowerCase()}`} data-testid="drink-sip">
       <ItemGlyph item={ITEMS[held]} size={20} />{' '}

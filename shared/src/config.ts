@@ -328,6 +328,35 @@ export const CONFIG = {
       /** Height differences up to this are treated as flat (the old rule's answer stands). */
       flatEpsilon: 0.03,
     },
+    /**
+     * Brief MN: menu boards (shared/src/building/menu.ts). Orders are free — there is no money in
+     * Elsewhere; a price is display text only.
+     */
+    menu: {
+      /** Longest title (characters, after sanitizing). */
+      titleMax: 24,
+      /** Longest item name. */
+      itemMax: 24,
+      /** Longest price (free display text: "2", "3 shells", "free"). */
+      priceMax: 8,
+      minLines: 1,
+      maxLines: 8,
+      /** Longest menu text a client may send (its compact JSON, before the server re-encodes it). */
+      textMax: 1200,
+      /** To order you stand within this far of the board (metres), in its room, on its storey. */
+      orderRadius: 6,
+      /** One order per profile this often. */
+      orderCooldownMs: 20_000,
+      /** Orders one profile may take from one menu per world-day. */
+      perOrdererDaily: 10,
+      /** Orders one menu may serve per world-day. */
+      perMenuDaily: 300,
+      /** The builder's "n orders from your menu" note, at most this often per menu. */
+      noteIntervalMs: 60_000,
+      /** An order in hand: uses (like a café drink's sips) and how long it lasts. */
+      uses: 3,
+      durationMs: 240_000,
+    },
   },
 
   /** Help build my home, stage 1 (shared/src/helpers.ts, server/src/homes/helpers.ts). */
