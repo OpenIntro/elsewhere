@@ -827,7 +827,7 @@ trees, lamps or other nature of its own.
   Screenshots: `docs/screenshots/meadow/`.
 - **The entrance is solid (cycle 07):** the two gateposts and five lantern posts along the Meadow
   Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
-  unchanged, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
+  unchanged; the gateposts are 1.9 m apart, wide enough for click-to-move to route through the gate, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
 ## Rendering cost (measured)
 

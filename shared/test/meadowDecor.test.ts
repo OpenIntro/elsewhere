@@ -126,7 +126,11 @@ describe('M2 AC1: nothing moves', () => {
         n++;
         const b = buildableAt(p);
         expect(b.code, `${c.id} at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe('protected');
-        expect([TRAIL.name, SIGN.name]).toContain(b.label);
+        // MF rework (cycle 07, gateposts 1.9 m apart): the north gatepost's outer edge reaches ground that
+        // buildableAt reports under House 3's mailbox margin first. It is still protected ground inside the
+        // trail band (checked just below); that label is accepted for the north gatepost only.
+        const labels = c.id === 'col_meadow_gatepost_n' ? [TRAIL.name, SIGN.name, 'The Post House mailbox'] : [TRAIL.name, SIGN.name];
+        expect(labels).toContain(b.label);
         const inBand = distanceToPolyline(p, TRAIL.points) < TRAIL.width / 2 + 0.5;
         const inSign = Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z) < 1.6;
         expect(inBand || inSign).toBe(true);
@@ -149,6 +153,20 @@ describe('M2 AC1: nothing moves', () => {
     console.log(`[meadow2] buildable: ${oldOk + newOk} points (cycle 05: 31402); new land ${newOk} (2801, ≈ ${newOk * 0.25} m², 100 % of cycle 05); old land ${oldOk} (28601)`);
     expect(newOk).toBe(2801);
     expect(oldOk).toBe(28601);
+  });
+
+  it('MF rework: buildableAt around the moved gate (0.1 m grid, 6 x 6 m) equals the pre-MF base (e0c34b6)', () => {
+    // Measured on e0c34b6 (posts not solid, at their cycle 06 spots): 3,721 points, 141 'ok', sha 5f3886c93e547ae1.
+    // Verdicts for whole pieces touching the posts, with and without their colliders: the test below.
+    const out: string[] = [];
+    for (let i = -30; i <= 30; i++)
+      for (let j = -30; j <= 30; j++) {
+        const b = buildableAt({ x: -44.47 + i * 0.1, z: 20.81 + j * 0.1 });
+        out.push(`${b.code}:${b.label ?? ''}`);
+      }
+    expect(out.length).toBe(3721);
+    expect(out.filter((s) => s.startsWith('ok')).length).toBe(141);
+    expect(sha(out.join('\n'))).toBe('5f3886c93e547ae1');
   });
 
   it('no placement verdict changes: every ground footprint on the build grid touching a new collider is refused the same with and without it', () => {

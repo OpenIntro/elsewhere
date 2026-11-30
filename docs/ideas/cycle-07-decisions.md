@@ -206,6 +206,16 @@ unchanged fails. Sanity cap: no run may be longer than 150 rows.
 There is no numeric tolerance: a 2e-14 budget residue is a real difference and is recorded as a
 knock-on. Clauses 1, 2 and 4 stand. Rows #800–807 now pass as the tail of the run that starts at #782.
 
+### Ruling 3 (orchestrator, MF rework)
+
+QA found the gate closed to click-to-move (1.1 m between the gateposts; the NavGrid needs a cell centre
+0.5 m clear of each). The rework moves the gateposts 1.9 m apart and thins them to 0.18 m across the
+trail, so they stay on already-protected ground. Moving a collider is not an addition, so clause 1 cannot
+hold against MF's recording (`colliderCount` 431). Ruling: **a moved collider is re-recorded from the last
+recording made before the collider existed** — here the e0c34b6 fixture files — with the script
+unchanged. Clauses 1, 2, 3' and 4 then apply as written (they held: shared 10 direct ≤ 0.434 m, room 5
+direct ≤ 0.386 m, unseated unchanged).
+
 ### Regressions QA must watch
 
 `e2e:meadow`, `e2e:meadow2`, `e2e:terrain`, `e2e-player` (movement, reconnect), `server-integration`

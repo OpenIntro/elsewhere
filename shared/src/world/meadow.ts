@@ -170,15 +170,22 @@ export interface MeadowDecor {
  *
  * NOT in decor.ts on purpose: decor joins DECOR_OBSTACLES, which nature generation uses, so every later
  * tree / rock / bush id would shift. Nothing here protects ground or feeds nature generation. Every post
- * stands inside ground the cycle 05 trail band (half width 0.7 + 0.5 m) already protects: 0.75 / 0.86 m
- * off the trail's centreline, its collider + the 0.05 m placement margin ≤ 1.0 m out
- * (shared/test/meadowDecor.test.ts). Literal positions: meadow.ts cannot import paths.ts (import cycle).
+ * stands inside ground the cycle 05 trail band (half width 0.7 + 0.5 m) already protects: lanterns 0.86 m
+ * off the trail's centreline, gateposts 1.04 m, each collider + the 0.05 m placement margin < 1.2 m out
+ * (shared/test/meadowDecor.test.ts).
+ *
+ * The gate (MF rework, cycle 07): the gateposts stand 1.9 m apart (inner faces), centred on the trail at
+ * (-44.47, 20.81), each 0.18 m across the trail x 0.4 m along it. 1.9 m is the smallest gap at which the
+ * client's NavGrid (0.5 m cells, 0.4 m radius + 0.1 m margin) has two adjacent walkable cell centres side
+ * by side through the gate (client/test/meadowGate.test.ts); at the cycle 06 gap (1.1 m) it had none, and
+ * click-to-move went round House 4. The posts are thin so that even 1.9 m apart they stay on ground
+ * buildableAt already refuses: no placement verdict changes. Literal positions: meadow.ts cannot import paths.ts (import cycle).
  *
  * Collision: solid (MEADOW_DECOR_SOLID, on since cycle 07). The posts stand at the trail's edge, off its walking line.
  */
 export const MEADOW_DECOR: readonly MeadowDecor[] = [
-  { id: 'meadow_gatepost_n', kind: 'gatepost', position: { x: -44.44, z: 20.06 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.2, halfDepth: 0.2 }, height: 1.05 },
-  { id: 'meadow_gatepost_s', kind: 'gatepost', position: { x: -44.5, z: 21.56 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.2, halfDepth: 0.2 }, height: 1.05 },
+  { id: 'meadow_gatepost_n', kind: 'gatepost', position: { x: -44.43, z: 19.77 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.09, halfDepth: 0.2 }, height: 1.05 },
+  { id: 'meadow_gatepost_s', kind: 'gatepost', position: { x: -44.51, z: 21.85 }, yaw: -1.609, shape: { type: 'box', halfWidth: 0.09, halfDepth: 0.2 }, height: 1.05 },
   { id: 'meadow_lantern_1', kind: 'lantern', position: { x: -47.19, z: 19.79 }, yaw: -1.652, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
   { id: 'meadow_lantern_2', kind: 'lantern', position: { x: -50.42, z: 21.25 }, yaw: -1.652, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
   { id: 'meadow_lantern_3', kind: 'lantern', position: { x: -53.51, z: 19.58 }, yaw: -1.498, shape: { type: 'circle', radius: 0.12 }, height: 1.75 },
