@@ -411,7 +411,7 @@ try {
       // The last steps by a tap on storey 1 (tap-to-move stops right at the spot).
       // (Beside the chair, not behind it from the camera: the chair's pick stands where it is drawn on
       // storey 1, so a floor spot it hides on screen is the chair, not the floor.)
-      await tapWalk(a, [BY_CHAIR, at(5.5, 6.5), at(5.9, 6.5), at(5.2, 6.4)], 1, 0.3, 60_000);
+      await tapWalk(a, [BY_CHAIR, at(4.2, 7.0), at(5.0, 6.2), at(3.9, 7.3)], 1, 0.3, 60_000);
       const id = `bp:${chairId}`;
       const seated = (s) => s.players.find((p) => p.id === s.sessionId)?.seat?.startsWith(id);
       let sa = null;
