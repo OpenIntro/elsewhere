@@ -21,7 +21,7 @@
  * The ··· menu also holds the buildable-land overlay toggle (BuildableOverlay.tsx's BuildOverlayToggle).
  */
 import { useEffect, useRef, useState } from 'react';
-import { ACTIVITY_KEYS, CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, natureItem, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
+import { ACTIVITY_KEYS, CONFIG, PALETTE_ORDER, PIECE_CATEGORIES, PIECES, homeLabel, menuReportText, natureItem, parseMenu, refusalText, validateClear, type PieceKind } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useGameStore } from '../state/gameStore.js';
 import { useIsTouch, useMediaQuery } from '../ui/hooks.js';
@@ -57,6 +57,7 @@ import './build.css';
 import { BuildOverlayToggle } from './BuildableOverlay.js';
 import { helperNameOf } from '../ui/panels/HomeHelpers.js';
 import { projectData, useActivity } from '../activities/model.js';
+import { MenuEditor, menuDraft, menuText } from './MenuEditor.js';
 
 /**
  * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
@@ -390,9 +391,21 @@ function Variants({ kind }: { kind: PieceKind }) {
   );
 }
 
+/** Brief MN: a menu piece writes its menu where a sign's words go (the text is the menu's JSON). */
+function PlaceMenu() {
+  const text = useBuildStore((s) => s.signText);
+  return <MenuEditor value={text} onChange={setSignText} />;
+}
+
 function SignInput() {
   const text = useBuildStore((s) => s.signText);
   const kind = useBuildStore((s) => s.kind);
+  const menu = PIECES[kind].textFormat === 'menu';
+  // A menu's JSON never becomes a sign's words when you switch from a menu to a sign.
+  useEffect(() => {
+    if (!menu && text.startsWith('{') && parseMenu(text)) setSignText('');
+  }, [menu, text]);
+  if (menu) return <PlaceMenu />;
   const max = PIECES[kind].textMax ?? CONFIG.building.signMaxLength;
   const facade = !!PIECES[kind].mount;
   return (
@@ -472,6 +485,20 @@ function SelectionCardBody({ p, mine, hosted = false, draft, setDraft, editing }
   const def = PIECES[p.kind];
   const variant = def.variants.find((v) => v.id === p.variant)?.name;
   const max = def.textMax ?? CONFIG.building.signMaxLength;
+  if (editing === p.id && def.textFormat === 'menu') {
+    // Brief MN: Edit words on a menu is the menu editor (the draft starts from the stored menu).
+    return (
+      <div className="build-card build-card--edit" data-testid="build-edit" style={{ flexWrap: 'wrap' }}>
+        <MenuEditor value={draft || menuText(menuDraft(p.text))} onChange={setDraft} />
+        <button type="button" className="btn btn--primary btn--sm" onClick={() => editText(p.id, draft || (p.text ?? ''))} disabled={!draft.trim()} data-testid="build-edit-save">
+          Save
+        </button>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => useBuildStore.getState().set({ editing: null })}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
   if (editing === p.id) {
     return (
       <div className="build-card build-card--edit" data-testid="build-edit">
@@ -497,7 +524,7 @@ function SelectionCardBody({ p, mine, hosted = false, draft, setDraft, editing }
           {variant ? <span className="build-card__sub"> · {variant}</span> : null}
         </span>
         <span className="build-card__by" data-testid="build-by">{builtByText(p, mine, hosted)}</span>
-        {p.text ? <span className="build-card__quote">“{p.text}”</span> : null}
+        {p.text ? <span className="build-card__quote">“{def.textFormat === 'menu' ? menuReportText(p.text) : p.text}”</span> : null}
       </div>
       {mine ? <HomeControls pieceId={p.id} /> : null}
       {mine && def.text ? (
@@ -857,7 +884,7 @@ function NamePrompt() {
       let best: { name: string; by: string; home?: string } | null = null;
       let bd = 6;
       for (const p of pieces.index.query({ minX: lp.x - 7, maxX: lp.x + 7, minZ: lp.z - 7, maxZ: lp.z + 7 })) {
-        if (!p.text || !PIECES[p.kind].mount) continue;
+        if (!p.text || !PIECES[p.kind].mount || PIECES[p.kind].textFormat) continue; // (a menu board is not a name)
         const d = Math.hypot(p.x - lp.x, p.z - lp.z);
         if (d < bd) {
           bd = d;

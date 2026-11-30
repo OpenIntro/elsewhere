@@ -20,7 +20,9 @@ export type Panel =
   | { kind: 'inventory' }
   | { kind: 'home' }
   // Building activities (client/src/activities): a station or keeper interactable id.
-  | { kind: 'activity'; station: string; message?: string };
+  | { kind: 'activity'; station: string; message?: string }
+  // Brief MN: a menu board's read panel (client/src/ui/panels/MenuPanel.tsx).
+  | { kind: 'menu'; pieceId: string };
 
 export interface InteractionPrompt {
   interactableId: string;

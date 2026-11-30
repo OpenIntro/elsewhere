@@ -54,6 +54,7 @@ import {
   interiorAnchor,
   interiorAt,
   isDrinkItem,
+  isTreatItem,
   isOpenAt,
   keeperForInterior,
   pollForDay,
@@ -122,8 +123,14 @@ export interface ActivityService extends RoomHooks {
   /** Admin tools. */
   listNotes(boardId: string | undefined, limit: number): Promise<StoredNote[]>;
   adminRemoveNote(id: string): Promise<boolean>;
-  /** Brief GZ: where finishing a project with `unlocks` goes (the building service's setUnlocked). */
+  /** Brief GZ: where finishing a project with `unlocks` goes (the building service's setUnlocked). Brief MN: it also hands menu orders here (`linkTreats`). */
   linkBuilding(building: UnlockSink | null): void;
+  /**
+   * Brief MN: hand a menu order over through the café drink machinery: `held`, a few uses (the "sip"
+   * action) and an expiry, the cup sound / object in hand for players nearby (no text). The building
+   * service validated the order. False when the hands are full (something other than a drink or order).
+   */
+  serveTreat(ctx: RoomContext, sessionId: string, item: 'order_cup' | 'order_parcel', label: string): boolean;
   /** Tests / diagnostics. */
   readonly repo: ActivityRepository;
 }
@@ -131,6 +138,8 @@ export interface ActivityService extends RoomHooks {
 /** Brief GZ: the part of the building service the Workshop's unlocks need. */
 export interface UnlockSink {
   setUnlocked(ids: readonly string[]): void;
+  /** Brief MN: where menu orders are handed over (the building service). */
+  linkTreats?(treats: { serveTreat: ActivityService['serveTreat'] } | null): void;
 }
 
 const PROJECT_KEY = 'activities:project';
@@ -155,6 +164,8 @@ interface Drink {
   sips: number;
   until: number;
   lastSip: number;
+  /** Brief MN: what the orderer is told when an order runs out (private to them). */
+  doneText?: string;
 }
 interface RoomScope {
   ctx: RoomContext;
@@ -446,7 +457,7 @@ export function createActivities(deps: ActivityDeps): ActivityService {
     d.sips -= 1;
     oneShot(ctx, sid, 1200);
     event(ctx, { kind: 'sip', station: 'drink', by: sid, x: p.x, z: p.z, data: { left: d.sips } }, 10);
-    if (d.sips <= 0) finishDrink(ctx, sid, 'That was the last sip.');
+    if (d.sips <= 0) finishDrink(ctx, sid, d.doneText ?? 'That was the last sip.');
     else result(ctx, sid, 'drink', 'sip', true, undefined, undefined, { left: d.sips });
   }
 
@@ -754,7 +765,7 @@ export function createActivities(deps: ActivityDeps): ActivityService {
     for (const [sid, d] of [...sc.drinks]) {
       const p = ctx.getPlayer(sid);
       if (!p || p.held !== d.item) sc.drinks.delete(sid);
-      else if (t >= d.until) finishDrink(ctx, sid, 'Your cup is empty.');
+      else if (t >= d.until) finishDrink(ctx, sid, d.doneText ?? 'Your cup is empty.');
     }
     syncDaily(ctx);
   }
@@ -800,6 +811,18 @@ export function createActivities(deps: ActivityDeps): ActivityService {
 
     linkBuilding(b) {
       unlockSink = b;
+      b?.linkTreats?.(service);
+    },
+
+    serveTreat(ctx, sid, item, label) {
+      const p = ctx.getPlayer(sid);
+      if (!p || (item !== 'order_cup' && item !== 'order_parcel')) return false;
+      if (p.held && !isTreatItem(p.held)) return false;
+      p.held = item;
+      const name = label.toLowerCase();
+      S(ctx).drinks.set(sid, { item, sips: CONFIG.building.menu.uses, until: now() + CONFIG.building.menu.durationMs, lastSip: 0, doneText: `That was the last of your ${name}.` });
+      event(ctx, { kind: 'cup', station: 'menu', by: sid, x: p.x, z: p.z, data: { item } });
+      return true;
     },
 
     async interact(ctx, sid, target) {
@@ -950,7 +973,7 @@ export function createActivities(deps: ActivityDeps): ActivityService {
       sc.lastPianoAnim.delete(sid);
       for (const key of [ACTIVITY_KEYS.stage, ACTIVITY_KEYS.lectern]) if (ctx.state.activities.get(key)?.holder === sid) put(ctx, key, { holder: '', active: false });
       const p = ctx.getPlayer(sid);
-      if (p && isDrinkItem(p.held)) p.held = '';
+      if (p && isTreatItem(p.held)) p.held = ''; // Brief MN: drinks and menu orders
     },
 
     async onRoomDispose(ctx) {

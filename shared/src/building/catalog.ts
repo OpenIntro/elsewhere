@@ -65,6 +65,11 @@ export const PIECE_KINDS = [
   'record_player',
   // Brief ST (cycle 06): a flight of stairs climbing one storey (shared/src/building/stairs.ts).
   'stairs',
+  // Brief MN (cycle 07): menu boards (a chalkboard on a wall, a standing A-frame) — shared/src/building/menu.ts.
+  // New kinds, after every kind before them; they stand before 'ladder' only because the LD suite pins the
+  // ladder as the last kind (shared/test/ladderRule.test.ts). Saved pieces store the kind's name, not its index.
+  'menu_board',
+  'menu_aframe',
   // Brief LD (cycle 07): a loft ladder up through a gap in your upper floor (shared/src/building/stairs.ts).
   'ladder',
 ] as const;
@@ -138,6 +143,11 @@ export interface PieceDef {
   light?: boolean;
   /** Longest text (characters) for text pieces (default CONFIG.building.signMaxLength). */
   textMax?: number;
+  /**
+   * Brief MN: the text is not free words but a structured format the server parses, checks and
+   * re-encodes ('menu': shared/src/building/menu.ts). Absent = plain sign words.
+   */
+  textFormat?: 'menu';
   /** Wall-mounted (see MountSpec). */
   mount?: MountSpec;
   /** Can stand on top of a `surface` piece (table lamp, small plant). */
@@ -226,6 +236,12 @@ const BOARD: readonly PieceVariant[] = [
   { id: 'green', name: 'Garden green', colors: { main: '#5f7a66', trim: '#3f5246', accent: '#e9e0c6', ink: '#f3ead2' } },
   { id: 'navy', name: 'Harbour blue', colors: { main: '#55627e', trim: '#39425a', accent: '#e2d6bb', ink: '#f1e8d2' } },
   { id: 'red', name: 'Madder', colors: { main: '#9a5448', trim: '#6f3a34', accent: '#ecd9b8', ink: '#f6ead0' } },
+];
+/** Brief MN: chalkboards (main = frame, trim = frame shadow, accent = chalk, board = the slate). */
+const CHALKBOARD: readonly PieceVariant[] = [
+  { id: 'oak', name: 'Oak frame', colors: { main: '#b48a63', trim: '#7d5a43', accent: '#f1ead8', board: '#2f3a34' } },
+  { id: 'walnut', name: 'Walnut frame', colors: { main: '#7d5a43', trim: '#5c4233', accent: '#f1ead8', board: '#2b302e' } },
+  { id: 'green', name: 'Painted green', colors: { main: '#5f7a66', trim: '#3f5246', accent: '#f3ecd6', board: '#2d3631' } },
 ];
 const FABRIC: readonly PieceVariant[] = [
   { id: 'sage', name: 'Sage', colors: { main: '#8d9c7e', trim: '#7d5a43', accent: '#e6dcc6' } },
@@ -373,6 +389,10 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
     variants: WOOD,
     hint: 'Up through a gap in your floor above. Fits a small room.',
   }),
+  // Brief MN: one menu format on two pieces (shared/src/building/menu.ts). The text is the menu's compact JSON,
+  // parsed, checked and re-encoded by the server; inside a room of your own it takes orders (free: no money).
+  menu_board: def({ kind: 'menu_board', name: 'Menu board', category: 'sign', w: 0.9, d: 0.06, h: 1.0, layer: 'mount', solid: false, structural: false, snap: 1, text: true, textFormat: 'menu', textMax: CONFIG.building.menu.textMax, mount: { y0: 1.1, y1: 2.1, depth: 0.06 }, variants: CHALKBOARD, hint: 'A chalkboard menu for your wall: items and prices.' }),
+  menu_aframe: def({ kind: 'menu_aframe', name: 'A-frame menu', category: 'sign', w: 0.7, d: 0.6, h: 1.1, layer: 'solid', solid: true, structural: false, snap: 0.5, text: true, textFormat: 'menu', textMax: CONFIG.building.menu.textMax, variants: CHALKBOARD, hint: 'A standing chalkboard menu.' }),
 };
 
 export const PIECE_CATEGORIES: readonly { id: PieceCategory; name: string }[] = [

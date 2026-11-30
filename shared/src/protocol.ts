@@ -244,6 +244,8 @@ export const C2S = {
   homeHelper: 'home_helper',
   /** Brief JP: jump along `yaw` (the server computes the hop and its landing; see shared/src/jump.ts). */
   jump: 'jump',
+  /** Brief MN: order one line of a menu board (free: there is no money in Elsewhere). */
+  menuOrder: 'menu_order',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -421,6 +423,7 @@ export interface C2SPayloads {
   [C2S.lettersReceive]: LettersReceivePayload;
   [C2S.homeHelper]: HomeHelperPayload;
   [C2S.jump]: JumpPayload;
+  [C2S.menuOrder]: MenuOrderPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -487,6 +490,10 @@ export const S2C = {
   homeHelperResult: 'home_helper_result',
   /** Building (Brief GZ): the styles the town has unlocked at the Workshop changed (every room instance of the world). */
   buildUnlocked: 'build_unlocked',
+  /** Brief MN: the outcome of the requester's C2S.menuOrder (the orderer only). */
+  menuResult: 'menu_result',
+  /** Brief MN: today's order counts of one menu (its builder's own sessions only), with the once-a-minute note. */
+  menuTally: 'menu_tally',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -601,7 +608,9 @@ export type InteractUi =
   | { panel: 'mailbox'; mailboxId: string; canSend: boolean }
   | { panel: 'discovery'; discoveryId: DiscoveryId; name: string; text: string; firstTime: boolean }
   /** A building activity / keeper panel (station or keeper interactable id). `message` = what just happened, if anything. */
-  | { panel: 'activity'; station: string; message?: string };
+  | { panel: 'activity'; station: string; message?: string }
+  /** Brief MN: a menu board's read panel (`rev`: the menu as the server holds it now). */
+  | { panel: 'menu'; pieceId: string; rev: string };
 
 /** One-shot effects everyone nearby should see/hear (bell ring, door creak, splash). */
 export interface ObjectEvent {
@@ -772,6 +781,8 @@ export interface BuildResultPayload {
   /** Short human-readable reason (shown next to the ghost). */
   message?: string;
   pieceId?: string;
+  /** Brief MN: a refused menu names the field ("title", "line 3 item", "lines"). */
+  field?: string;
 }
 
 export interface ActivityResultPayload {
@@ -838,6 +849,59 @@ export interface S2CPayloads {
   [S2C.homeHelpers]: HomeHelpersPayload;
   [S2C.homeHelperResult]: HomeHelperResultPayload;
   [S2C.buildUnlocked]: BuildUnlockedPayload;
+  [S2C.menuResult]: MenuResultPayload;
+  [S2C.menuTally]: MenuTallyPayload;
+}
+
+// ---------------------------------------------------------------------------
+// Brief MN: menu boards and orders (shared/src/building/menu.ts; server/src/building)
+// ---------------------------------------------------------------------------
+
+/** Order one line of a menu. The server takes the item from its own stored menu; the client never sends a name or price. */
+export interface MenuOrderPayload {
+  /** The menu piece. */
+  pieceId: string;
+  /** Index of the line in the menu (as the server parsed it). */
+  line: number;
+  /** `menuRev` of the menu text the client read: a changed menu refuses the order. */
+  rev: string;
+}
+export type MenuResultCode =
+  | 'gone'
+  | 'changed'
+  | 'bad_line'
+  | 'not_shop'
+  | 'outside'
+  | 'storey'
+  | 'too_far'
+  | 'refused'
+  | 'hands_full'
+  | 'cooldown'
+  | 'orderer_cap'
+  | 'menu_cap'
+  | 'rate_limited'
+  | 'internal';
+/** The orderer's own answer. On success `item` / `label` say what is now in hand (private to the orderer). */
+export interface MenuResultPayload {
+  pieceId: string;
+  line: number;
+  ok: boolean;
+  code?: MenuResultCode;
+  /** What to show ("You take a Fig cake from Ivy's menu." / "Step inside the shop to order."). */
+  text: string;
+  item?: 'order_cup' | 'order_parcel';
+  label?: string;
+}
+/** Today's (world-day) accepted orders of one menu, per line of its current menu, to its builder only. No names. */
+export interface MenuTallyPayload {
+  pieceId: string;
+  day: number;
+  /** Orders per line of the menu as it stands (index = line). */
+  counts: number[];
+  /** Every order today, including lines since edited away. */
+  total: number;
+  /** At most once a minute per menu: "2 orders from your menu" (counts only). */
+  note?: { orders: number; text: string };
 }
 
 // ---------------------------------------------------------------------------

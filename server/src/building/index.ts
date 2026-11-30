@@ -98,7 +98,25 @@ import {
   stairsEnabled,
   isWalkable,
   overTop,
+  C2S,
+  MENU_TEXT,
+  encodeMenu,
+  inMenuRoom,
+  isMenuKind,
+  isTreatItem,
+  menuPosition,
+  menuRev,
+  menuRoomOf,
+  parseMenu,
+  pieceMenuInteractable,
+  validateMenu,
+  type Menu,
+  type MenuOrderPayload,
+  type MenuResultCode,
+  type MenuResultPayload,
+  type MenuTallyPayload,
 } from '@elsewhere/shared';
+import { matchMaker } from '@colyseus/core';
 import type { MemoryService } from '../memory/index.js';
 import type { ModerationService } from '../moderation/index.js';
 import { RateLimiter } from '../moderation/rateLimit.js';
@@ -217,6 +235,48 @@ export interface BuildingService extends RoomHooks {
   regrow(force?: boolean): Promise<string[]>;
   /** Admin: restore cleared plants (by id, or every one a profile cleared). Returns restored ids. */
   adminRestoreNature(opts: { ids?: readonly string[]; profileId?: string }): Promise<string[]>;
+  /**
+   * Brief MN: order one line of a menu (C2S.menuOrder). The server takes the item from its own stored
+   * menu, checks the shop rule, blocks, hands, the cooldown, the daily caps and the activity rate limit,
+   * then hands the item through the café drink machinery (`TreatServer.serveTreat`). Free: nothing is paid.
+   */
+  orderFromMenu(ctx: RoomContext, sessionId: string, payload: MenuOrderPayload): Promise<void>;
+  /** Brief MN: where orders are handed over (the activities service; `activities.linkBuilding` sets it). */
+  linkTreats(treats: TreatServer | null): void;
+  /** Brief MN: today's tally of a menu (tests, the builder's panel). Null when the piece is not a menu. */
+  menuTally(pieceId: string, day: number): Promise<MenuTallyPayload | null>;
+}
+
+/** Brief MN: the part of the activities service that hands an order over (held item, uses, expiry). */
+export interface TreatServer {
+  serveTreat(ctx: RoomContext, sessionId: string, item: 'order_cup' | 'order_parcel', label: string): boolean;
+}
+
+/** Brief MN: world kv of one menu's orders on one world-day (counts only; `by` stays on the server). */
+interface MenuTallyRow {
+  /** Orders per item name. */
+  lines: Record<string, number>;
+  /** Orders per orderer profile (the per-orderer daily cap). */
+  by: Record<string, number>;
+  total: number;
+}
+const MENU_TALLY_INDEX = 'menu:tally:index';
+const menuTallyKey = (pieceId: string, day: number) => `menu:tally:${pieceId}:${day}`;
+type MenuClean = { ok: true; text: string } | { ok: false; reason: BuildRefusal; field: string; message: string };
+
+/**
+ * Brief MN: a menu as the client sent it → the server's own re-encoding: parsed (structure only), every
+ * field sanitized like sign words, the caps checked (a refusal names the field), every field filtered.
+ */
+export function cleanMenu(raw: unknown): MenuClean {
+  if (typeof raw !== 'string' || !raw.trim()) return { ok: false, reason: 'text_required', field: 'menu', message: 'Write your menu first' };
+  if (raw.length > CONFIG.building.menu.textMax) return { ok: false, reason: 'text_too_long', field: 'menu', message: 'That menu is too long' };
+  const parsed = parseMenu(raw);
+  if (!parsed) return { ok: false, reason: 'text_required', field: 'menu', message: 'That menu could not be read' };
+  const clean: Menu = { title: sanitizeText(parsed.title), lines: parsed.lines.map((l) => ({ item: sanitizeText(l.item), price: sanitizeText(l.price), serving: l.serving })) };
+  const v = validateMenu(clean);
+  if (!v.ok) return v;
+  return { ok: true, text: encodeMenu({ title: filterText(clean.title), lines: clean.lines.map((l) => ({ item: filterText(l.item), price: filterText(l.price), serving: l.serving })) }) };
 }
 
 export function toView(p: PieceRecord): PieceView {
@@ -256,6 +316,16 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   const rooms = new Set<RoomContext>();
   /** Brief LD: when each session last climbed a ladder (one climb per climb's length). */
   const lastClimb = new Map<string, number>();
+  // Brief MN: menu orders — who hands them over, per-profile cooldowns, today's tallies (world kv, cached),
+  // the live tally keys (for removal / day-roll cleanup) and the builders' once-a-minute notes.
+  let treats: TreatServer | null = null;
+  const orderCooldown = new Map<string, number>();
+  const tallies = new Map<string, Promise<MenuTallyRow>>();
+  let tallyKeys = new Set<string>();
+  let tallyDay = -1;
+  const menuNotes = new Map<string, { pending: number; last: number; ownerId: string }>();
+  /** Room contexts whose Colyseus room already routes C2S.menuOrder here. */
+  const routed = new WeakSet<RoomContext>();
   let placedTotal = 0;
   const vstats = { count: 0, total: 0, max: 0 };
   const loop = monitorEventLoopDelay({ resolution: 10 });
@@ -300,7 +370,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   registerInteractableResolver((id) => {
     const pid = pieceIdOfInteract(id);
     const p = pid ? index.get(pid) : undefined;
-    return p ? (pieceSeatInteractable(p, index) ?? undefined) : undefined;
+    return p ? (pieceSeatInteractable(p, index) ?? pieceMenuInteractable(p) ?? undefined) : undefined; // Brief MN: menus are read by tapping them
   });
   /** Sessions seated on a piece, in every room of the world. */
   const seatedOn = (pieceId: string): { ctx: RoomContext; sid: string; seat: number }[] => {
@@ -435,7 +505,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       }
     }
     // A name on a finished building (walls + doorway + roof): the island learns its name, once per sign.
-    if (PIECES[p.kind].mount && PIECES[p.kind].text && p.text) {
+    if (PIECES[p.kind].mount && PIECES[p.kind].text && !PIECES[p.kind].textFormat && p.text) {
       const wall = index.get(directSupportId(p) ?? '');
       if (wall) {
         const s = structureAround({ ...wall, level: wall.level + 1 });
@@ -517,8 +587,193 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
     return { id, ok: true };
   }
 
+  // --- Brief MN: menus ---------------------------------------------------------------
+
+  /** A refused menu write: the build result names the field. */
+  const menuFail = (ctx: RoomContext, sid: string, reqId: number, action: BuildResultPayload['action'], r: Exclude<MenuClean, { ok: true }>) =>
+    ctx.send(sid, S2C.buildResult, { reqId, action, ok: false, reason: r.reason, message: r.message, field: r.field });
+
+  /** Today's tally row of a menu (loaded once from the world kv, then kept). */
+  const tallyRow = (key: string): Promise<MenuTallyRow> => {
+    let row = tallies.get(key);
+    if (!row) {
+      row = ws.getKv<MenuTallyRow>(key).then((r) => (r && typeof r === 'object' && r.lines && r.by ? { lines: { ...r.lines }, by: { ...r.by }, total: Number(r.total) || 0 } : { lines: {}, by: {}, total: 0 }));
+      tallies.set(key, row);
+    }
+    return row;
+  };
+  const saveTallyIndex = () => ws.setKv(MENU_TALLY_INDEX, [...tallyKeys]).catch((err) => console.error('[building] menu tally index save failed', err));
+  /** Forget tally keys (a removed menu's, or older world-days'): the kv rows are emptied. */
+  async function dropTallyKeys(match: (pieceId: string, day: number) => boolean): Promise<void> {
+    const gone: string[] = [];
+    for (const key of tallyKeys) {
+      const m = /^menu:tally:(.+):(-?\d+)$/.exec(key);
+      if (!m || match(m[1]!, Number(m[2]))) gone.push(key);
+    }
+    if (!gone.length) return;
+    for (const key of gone) {
+      tallyKeys.delete(key);
+      tallies.delete(key);
+    }
+    await Promise.all(gone.map((key) => ws.setKv(key, null)));
+    await saveTallyIndex();
+  }
+  /** Removed menus take their tallies and pending notes with them. */
+  async function dropMenuTallies(removed: readonly PieceRecord[]): Promise<void> {
+    const ids = new Set(removed.filter((q) => isMenuKind(q.kind)).map((q) => q.id));
+    if (!ids.size) return;
+    for (const id of ids) menuNotes.delete(id);
+    await dropTallyKeys((pieceId) => ids.has(pieceId)).catch((err) => console.error('[building] menu tally cleanup failed', err));
+  }
+  function tallyPayload(piece: PieceRecord, day: number, row: MenuTallyRow): MenuTallyPayload {
+    const menu = parseMenu(piece.text ?? '');
+    return { pieceId: piece.id, day, counts: (menu?.lines ?? []).map((l) => row.lines[l.item] ?? 0), total: row.total };
+  }
+  /** To the builder's own sessions only (every room of the world). */
+  function sendToOwner(ownerId: string, payload: MenuTallyPayload): void {
+    for (const c of rooms) {
+      const s = c.sessionForProfile(ownerId);
+      if (s) c.send(s, S2C.menuTally, payload);
+    }
+  }
+  const ownerOnline = (ownerId: string) => [...rooms].some((c) => !!c.sessionForProfile(ownerId));
+  const noteText = (n: number) => `${n === 1 ? 'One order' : `${n} orders`} from your menu`;
+  /** The once-a-minute note: what is pending goes now if a minute has passed (else it waits for the tick). */
+  function takeNote(pieceId: string, t: number): MenuTallyPayload['note'] | undefined {
+    const n = menuNotes.get(pieceId);
+    if (!n || n.pending <= 0 || t - n.last < CONFIG.building.menu.noteIntervalMs) return undefined;
+    const note = { orders: n.pending, text: noteText(n.pending) };
+    n.pending = 0;
+    n.last = t;
+    return note;
+  }
+  /** Pending notes whose minute has passed go out from the tick (builders online only; else they lapse). */
+  function flushMenuNotes(day: number): void {
+    const t = now();
+    for (const [pieceId, n] of menuNotes) {
+      if (n.pending <= 0 || t - n.last < CONFIG.building.menu.noteIntervalMs) continue;
+      const piece = index.get(pieceId);
+      if (!piece || !ownerOnline(n.ownerId)) {
+        n.pending = 0;
+        continue;
+      }
+      const note = takeNote(pieceId, t);
+      if (!note) continue;
+      void tallyRow(menuTallyKey(pieceId, day))
+        .then((row) => sendToOwner(n.ownerId, { ...tallyPayload(piece, day, row), note }))
+        .catch((err) => console.error('[building] menu note failed', err));
+    }
+  }
+  const article = (s: string) => (/^[aeiou]/i.test(s) ? 'an' : 'a');
+
+  /**
+   * C2S.menuOrder reaches the building service from its own room hook (WorldRoom's message routing is
+   * not edited): the first join in a room registers the handler on that room, with WorldRoom's own
+   * guards (a joined player, a plain-object payload, errors logged). The rate limit is the service's.
+   */
+  function routeMenuOrders(ctx: RoomContext): void {
+    if (routed.has(ctx)) return;
+    const room = matchMaker.getLocalRoomById(ctx.roomId);
+    if (!room) return;
+    routed.add(ctx);
+    room.onMessage(C2S.menuOrder, (client: { sessionId: string }, raw: unknown) => {
+      const sid = client.sessionId;
+      if (!ctx.getPlayer(sid)) return;
+      const payload = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as MenuOrderPayload;
+      service.orderFromMenu(ctx, sid, payload).catch((err: unknown) => {
+        console.error('[building] menu_order handler failed', err);
+        ctx.error(sid, 'internal', 'Something went wrong', C2S.menuOrder);
+      });
+    });
+  }
+
   const service: BuildingService = {
     index,
+
+    linkTreats(t) {
+      treats = t;
+    },
+
+    async menuTally(pieceId, day) {
+      const piece = index.get(pieceId);
+      if (!piece || !isMenuKind(piece.kind)) return null;
+      return tallyPayload(piece, day, await tallyRow(menuTallyKey(pieceId, day)));
+    },
+
+    async orderFromMenu(ctx, sid, m) {
+      const p = ctx.getPlayer(sid);
+      const profile = ctx.getProfile(sid);
+      if (!p || !profile) return;
+      const pieceId = typeof m?.pieceId === 'string' ? m.pieceId.slice(0, 80) : '';
+      const line = typeof m?.line === 'number' && Number.isInteger(m.line) ? m.line : -1;
+      const answer = (payload: Omit<MenuResultPayload, 'pieceId' | 'line'>) => ctx.send(sid, S2C.menuResult, { pieceId, line, ...payload });
+      const refuse = (code: MenuResultCode, text: string) => answer({ ok: false, code, text });
+      // The activity rate limit (per session, as WorldRoom's routing does for C2S.activity).
+      const wait = moderation.rateLimiter.take(sid, 'activity');
+      if (wait > 0) {
+        ctx.send(sid, S2C.rateLimited, { action: C2S.menuOrder, retryInMs: wait });
+        moderation.noteRateLimited(ctx, sid, C2S.menuOrder);
+        return refuse('rate_limited', MENU_TEXT.rateLimited);
+      }
+      // Everything about the menu and where you stand, from the server's own pieces and positions.
+      const look = (): { refusal: [MenuResultCode, string] } | { piece: PieceRecord; text: string; menu: Menu } => {
+        const piece = pieceId ? index.get(pieceId) : undefined;
+        const menu = piece && isMenuKind(piece.kind) && piece.text ? parseMenu(piece.text) : null;
+        if (!piece || !menu) return { refusal: ['gone', MENU_TEXT.gone] };
+        if (typeof m?.rev !== 'string' || m.rev !== menuRev(piece.text!)) return { refusal: ['changed', MENU_TEXT.changed] };
+        if (line < 0 || line >= menu.lines.length) return { refusal: ['bad_line', MENU_TEXT.badLine] };
+        const room = menuRoomOf(index, piece);
+        if (!room) return { refusal: ['not_shop', MENU_TEXT.notShop] };
+        if ((p.level ?? 0) !== piece.level) return { refusal: ['storey', MENU_TEXT.storey] };
+        if (!inMenuRoom(room, p)) return { refusal: ['outside', MENU_TEXT.outside] };
+        const at = menuPosition(piece);
+        if (Math.hypot(p.x - at.x, p.z - at.z) > CONFIG.building.menu.orderRadius) return { refusal: ['too_far', MENU_TEXT.tooFar] };
+        return { piece, text: piece.text!, menu };
+      };
+      const first = look();
+      if ('refusal' in first) return refuse(...first.refusal);
+      const builderId = first.piece.ownerId;
+      if (builderId !== profile.id) {
+        let blocked = moderation.isBlockedBetween(profile.id, builderId);
+        if (!blocked) blocked = (await persistence.relations.list(builderId)).blocked.includes(profile.id) || (await persistence.relations.list(profile.id)).blocked.includes(builderId);
+        if (blocked) return refuse('refused', MENU_TEXT.refused);
+      }
+      const day = ctx.worldTime().day;
+      const key = menuTallyKey(first.piece.id, day);
+      const row = await tallyRow(key);
+      // The awaits are over: look again (the menu may have changed or gone, the player moved), then commit at once.
+      const again = look();
+      if ('refusal' in again) return refuse(...again.refusal);
+      if (again.text !== first.text) return refuse('changed', MENU_TEXT.changed);
+      const cur = ctx.getPlayer(sid);
+      if (!cur) return;
+      if (cur.held && !isTreatItem(cur.held)) return refuse('hands_full', MENU_TEXT.handsFull);
+      const t = now();
+      if (t - (orderCooldown.get(profile.id) ?? -Infinity) < CONFIG.building.menu.orderCooldownMs) return refuse('cooldown', MENU_TEXT.cooldown);
+      if ((row.by[profile.id] ?? 0) >= CONFIG.building.menu.perOrdererDaily) return refuse('orderer_cap', MENU_TEXT.ordererCap);
+      if (row.total >= CONFIG.building.menu.perMenuDaily) return refuse('menu_cap', MENU_TEXT.menuCap);
+      const l = again.menu.lines[line]!;
+      const item = l.serving === 'cup' ? 'order_cup' : 'order_parcel';
+      if (!treats || !treats.serveTreat(ctx, sid, item, l.item)) return refuse('internal', MENU_TEXT.internal);
+      orderCooldown.set(profile.id, t);
+      row.lines[l.item] = (row.lines[l.item] ?? 0) + 1;
+      row.by[profile.id] = (row.by[profile.id] ?? 0) + 1;
+      row.total++;
+      if (!tallyKeys.has(key)) {
+        tallyKeys.add(key);
+        void saveTallyIndex();
+      }
+      void ws.setKv(key, row).catch((err) => console.error('[building] menu tally save failed', err));
+      profile.stats.orders = (profile.stats.orders ?? 0) + 1;
+      const from = builderId === profile.id ? 'your' : `${again.piece.ownerName || 'someone'}’s`;
+      answer({ ok: true, text: `You take ${article(l.item)} ${l.item} from ${from} menu.`, item, label: l.item });
+      // The builder: today's counts now, and the note at most once a minute (counts only, no names).
+      const n = menuNotes.get(again.piece.id) ?? { pending: 0, last: -Infinity, ownerId: builderId };
+      n.pending++;
+      menuNotes.set(again.piece.id, n);
+      const note = takeNote(again.piece.id, t);
+      sendToOwner(builderId, note ? { ...tallyPayload(again.piece, day, row), note } : tallyPayload(again.piece, day, row));
+    },
 
     setHelping(fn) {
       helpingOf = fn;
@@ -541,6 +796,10 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const project = await ws.getKv<{ completed?: unknown }>('activities:project');
       const completed = Array.isArray(project?.completed) ? project.completed.filter((id): id is string => typeof id === 'string') : [];
       unlockedIds = new Set(unlocksFrom(completed));
+      // Brief MN: the menu tally rows written so far (cleaned up on removal and on the world-day roll).
+      const keys = await ws.getKv<unknown>(MENU_TALLY_INDEX);
+      tallyKeys = new Set(Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : []);
+      tallies.clear();
     },
 
     setUnlocked(ids) {
@@ -566,6 +825,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       lastClimb.delete(sid);
     },
     onPlayerJoin(ctx, sid) {
+      routeMenuOrders(ctx); // Brief MN
       service.sendSnapshot(ctx, sid);
     },
 
@@ -632,7 +892,13 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
 
       // Sign text: sanitized, length-checked, profanity-masked; muted players can't write.
       let text: string | undefined;
-      if (isPieceKind(m.kind) && PIECES[m.kind].text) {
+      if (isPieceKind(m.kind) && PIECES[m.kind].textFormat === 'menu') {
+        // Brief MN: a menu is parsed, checked field by field and stored as the server's own re-encoding.
+        const menu = cleanMenu(m.text);
+        if (!menu.ok) return menuFail(ctx, sid, reqId, 'place', menu);
+        if (moderation.chatMutedFor(profile.id) > 0) return fail('muted');
+        text = menu.text;
+      } else if (isPieceKind(m.kind) && PIECES[m.kind].text) {
         const clean = sanitizeText(m.text);
         if (!clean) return fail('text_required');
         const max = PIECES[m.kind].textMax ?? CONFIG.building.signMaxLength;
@@ -713,6 +979,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       notifyCascade(profile.displayName, profile.id, p, gone);
       service.relocateStranded(gone);
       service.dropPerched(gone);
+      await dropMenuTallies(gone); // Brief MN
     },
 
     dropPerched(removed = []) {
@@ -826,12 +1093,21 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (p.ownerId !== profile.id) return fail('not_owner');
       if (!PIECES[p.kind].text) return fail('not_text');
       if (await isBuildBanned(profile.id)) return fail('banned');
-      const clean = sanitizeText(m.text);
-      if (!clean) return fail('text_required');
-      const max = PIECES[p.kind].textMax ?? CONFIG.building.signMaxLength;
-      if ([...clean].length > max) return fail('text_too_long', String(max));
-      if (moderation.chatMutedFor(profile.id) > 0) return fail('muted');
-      const text = filterText(clean);
+      let text: string;
+      if (PIECES[p.kind].textFormat === 'menu') {
+        // Brief MN: the same checks as placing a menu.
+        const menu = cleanMenu(m.text);
+        if (!menu.ok) return menuFail(ctx, sid, reqId, 'edit', menu);
+        if (moderation.chatMutedFor(profile.id) > 0) return fail('muted');
+        text = menu.text;
+      } else {
+        const clean = sanitizeText(m.text);
+        if (!clean) return fail('text_required');
+        const max = PIECES[p.kind].textMax ?? CONFIG.building.signMaxLength;
+        if ([...clean].length > max) return fail('text_too_long', String(max));
+        if (moderation.chatMutedFor(profile.id) > 0) return fail('muted');
+        text = filterText(clean);
+      }
       const before = p.text;
       p.text = text;
       snapCache = null;
@@ -854,6 +1130,19 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const pid = pieceIdOfInteract(target.id);
       const piece = pid ? index.get(pid) : undefined;
       if (piece?.kind === 'ladder') return climb(ctx, sid, piece, target.id);
+      if (piece && isMenuKind(piece.kind)) {
+        // Brief MN: read a menu (its panel). Orders are their own message (orderFromMenu).
+        const pl = ctx.getPlayer(sid);
+        if (!pl || !piece.text || !pieceMenuInteractable(piece)) return { id: target.id, ok: false, error: 'not_found' };
+        if ((pl.level ?? 0) !== piece.level) return { id: target.id, ok: false, error: 'too_far' };
+        if (ctx.getProfile(sid)?.id === piece.ownerId) {
+          const day = ctx.worldTime().day;
+          void tallyRow(menuTallyKey(piece.id, day))
+            .then((row) => ctx.send(sid, S2C.menuTally, tallyPayload(piece, day, row)))
+            .catch((err) => console.error('[building] menu tally failed', err));
+        }
+        return { id: target.id, ok: true, ui: { panel: 'menu', pieceId: piece.id, rev: menuRev(piece.text) } };
+      }
       const it = piece ? pieceSeatInteractable(piece, index) : null;
       const p = ctx.getPlayer(sid);
       if (!it || !p || !piece) return { id: target.id, ok: false, error: 'not_found' };
@@ -919,9 +1208,16 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       return ids;
     },
 
-    tick() {
+    tick(ctx) {
       // Regrowth check twice a minute (the first room's tick drives it).
       const t = now();
+      // Brief MN (from every room's tick; cheap): tallies of older world-days go, pending builder notes go out.
+      const day = ctx ? ctx.worldTime().day : tallyDay;
+      if (day !== tallyDay) {
+        if (tallyDay !== -1 || tallyKeys.size) void dropTallyKeys((_id, d) => d < day).catch((err) => console.error('[building] menu tally prune failed', err));
+        tallyDay = day;
+      }
+      if (menuNotes.size) flushMenuNotes(day);
       if (t - lastRegrowCheck < 30_000) return;
       lastRegrowCheck = t;
       void service.regrow().catch((err) => console.error('[building] regrow failed', err));
@@ -939,6 +1235,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       changed({ removed: gone });
       service.relocateStranded(gone);
       service.dropPerched(gone);
+      await dropMenuTallies(gone); // Brief MN
       return all;
     },
 

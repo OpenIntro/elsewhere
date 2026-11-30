@@ -218,6 +218,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:stairs` | stairs you can build and climb: own production server (port `STAIRS_PORT`, default 2697, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 6 x 8 m two-storey house is staged with A's own token; 5 named checks — A places the Stairs through the build UI and B sees the flight, A walks up with the keyboard (server level 1, server y the floor top; B draws A there within 0.1 m with a name tag) and walks down by tapping a ground spot outside (the route goes down the flight), B walks up with the joystick (A's cutaway outside untouched; B's hides the roof and keeps the upper floor), A removes the stairs with B upstairs (B on the ground at the stairs' foot, on a walkable spot, with "You were helped down — the stairs changed", walks away; A's removal succeeds), a restart with A upstairs resumes A on level 1 at the same spot, zero console errors. Logic: `shared/test/stairsRule.test.ts`, `shared/test/stairsRoute.test.ts`, `server/test/stairs.test.ts`, `client/test/stairsClient.test.ts`. With `BUILD_UPSTAIRS=0` in the environment it runs one check instead: stairs in the staged house are refused with "Stairs are switched off", the clients know the switch (`welcome.upstairs`), everyone stays on the ground. Screenshots with `STAIRS_SHOTS=docs/screenshots/stairs`; `CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:ladder` | the Loft ladder: own production server (port `LADDER_PORT`, default 2699, fresh temp data dir, `BUILD_RANGE=400`, `DAY_LENGTH_MINUTES=3`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; A's 4 x 4 m room (upper floor with one tile left out, a house roof) is staged with A's own token; 4 named checks — A places the Loft ladder through the build UI and B sees it, B taps the ladder and climbs (server level 1 at the top spot; A draws B at the upper floor's height within 0.1 m and never below the lower floor during the climb), B climbs down by tapping it (level 0 at its foot), B climbs up again and A removes the ladder (B helped down to its foot with the notice, on a walkable spot; zero console errors). Logic: `shared/test/ladderRule.test.ts`, `shared/test/ladderLinks.test.ts`, `server/test/ladder.test.ts`, `client/test/ladderClient.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the ladder is refused with "Ladders are switched off" and everyone stays on the ground. Screenshots with `LADDER_SHOTS=docs/screenshots/ladder` |
 | `npm run build && npm run e2e:jump` | jumping: own production server (port `JUMP_PORT`, default 2700, fresh temp data dir, `BUILD_RANGE=400`, `PLAYER_JUMP` at its default), desktop A + Pixel 7 touch B; a table, a built bench and a wall are staged with A's own token, and A's crate is placed in front of wherever A stands; 5 named checks — A presses Space on open ground (a server hop along the facing; B draws A's arc with the jump pose, up from the ground and back), A presses Space facing the crate ~1 m away and lands on it (server y the crate's top, B draws A there) and walks off its edge (back on walkable ground), B double-taps the table (the first tap walks, the second jumps; B on the table) and a single tap afterwards still walks and a tap on the bench still sits, A presses Space facing the wall 0.5 m away and stays on its side, zero console errors. Logic: `shared/test/jump.test.ts`, `shared/test/jumpFixture.test.ts`, `server/test/jump.test.ts`, `client/test/jumpInput.test.ts`. With `PLAYER_JUMP=0` it runs one check: nobody hops on Space or a double-tap. Screenshots with `JUMP_SHOTS=docs/screenshots/jump` |
+| `npm run build && npm run e2e:menu` | menu boards and orders: own production server (port `MENU_PORT`, default 2701, fresh temp data dir, `BUILD_RANGE=400`, an `ADMIN_TOKEN` to read the reports), desktop A (the shop's builder) + Pixel 7 touch B (the customer); A's 4 x 4 m room (walls and a doorway, no roof) is staged with A's own token; 5 named checks — A places a menu board on an inside wall through the real build UI (the menu editor: a title and 3 lines, one cup, two parcels, one without a price) and B sees the chalk board, B (touch) outside the doorway taps the board and reads the panel with its footer and an order is refused with "Step inside the shop to order.", B walks in and orders (B's server `held` is the `order_*` item, B's chip names it, A sees B holding it, A's panel tally reads ×1 and A got the note, no item text in A's chat or bubbles), A edits the menu with Edit words and B's order from the old panel is refused with "The menu just changed" and succeeds after reopening (and the 20 s cooldown), B reports the menu (the server's report holds the decoded menu) with zero console errors. Logic: `shared/test/menu.test.ts`, `server/test/menu.test.ts`, `server/test/menuOrder.test.ts`. Screenshots with `MENU_SHOTS=docs/screenshots/menu` (then `DAY_LENGTH_MINUTES=4`, an A-frame staged on open land, night shots after the checks) |
 | `npm run build && npm run e2e:upstairs` | living upstairs: own production server (port `UPSTAIRS_PORT`, default 2698, fresh temp data dir, `BUILD_RANGE=400`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; a three-storey 6 x 8 m house (flights 0 → 1 and 1 → 2, an open roof floor, a chair on storey 1) is staged with A's own token; 5 named checks — A walks up both flights with the keyboard (server level 2; B draws A at storey 2's height; A's cutaway keeps the floor A stands on), A taps a ground spot from storey 2 and arrives via both flights (server level 0, within 0.6 m), B taps a storey-1 spot from the ground and arrives (server level 1), A sits on the storey-1 chair (B draws A seated within 0.1 m) and stands up on storey 1, zero console errors. Logic: `shared/test/upstairsSeats.test.ts`, `server/test/upstairsSeats.test.ts`, `client/test/levelRoutes.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the flights are refused and everyone stays on the ground. Screenshots with `UPSTAIRS_SHOTS=docs/screenshots/stairs` |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
@@ -263,6 +264,7 @@ phone and camera).
 | `e2e:glaze` | `GLAZE_PORT` | 2696 |
 | `e2e:stairs` | `STAIRS_PORT` | 2697 |
 | `e2e:ladder` | `LADDER_PORT` | 2699 |
+| `e2e:menu` | `MENU_PORT` | 2701 |
 | `e2e:roomdrag` | `ROOMDRAG_PORT` | 2693 |
 | `e2e:meadow2` | `MEADOW2_PORT` | 2694 |
 | `e2e:combined` | `COMB_PORT` | 2636 (+1 for the legacy-data check) |
@@ -818,6 +820,39 @@ yet. Removing a piece someone is standing on is never refused — they are put d
 beside it — and nothing solid can be built onto someone standing on a top. A game saved while on a top
 resumes on the ground nearby; Unstuck always works. `PLAYER_JUMP=0` switches jumping off.
 
+### Menu boards and orders
+
+Under **Signs** there are two menu pieces that share one menu: a **Menu board** (a chalkboard in a
+painted frame that hangs on a wall face like a picture, on any storey) and an **A-frame menu** (a small
+standing chalkboard for open land or a floor). Instead of words you write a menu in the menu editor: an
+optional **title** (up to 24 characters) and **1 to 8 lines**, each an **item** (up to 24 characters), an
+optional **price** (up to 8 characters of free text: "2", "3 shells", "free") and how it is served — a
+**parcel** (the default) or a **cup**. **Edit words** opens the same editor for your own menu. Menus keep
+every rule of signs: the words go through the text filter, nobody writes while muted, banned or
+build-banned, the build rate limit holds, only the builder edits, anyone can report a menu (the report
+carries the menu as plain words) and admins can remove it.
+
+**Ordering.** Tap a menu to read it. A menu takes orders when it is **in the shop**: inside a room
+built of its builder's own pieces (walls around it, roofed or not — the room rule homes use; a board
+counts on the room side of its wall, and a helper's board on the owner's wall counts in the owner's
+room). To order you stand inside that room, on the board's storey, within 6 m of it, and tap **Order**
+on a line. You are handed the item at once — "You take a Fig cake from Ivy's menu." — and hold it like a
+café drink: others nearby see a cup or a little parcel in your hand and hear it, never its name; your chip
+says "Enjoy your fig cake" (or "Sip your …" for a cup), and it is used up after three goes or a few
+minutes. The builder need not be there: there are no opening hours for player shops. One order every 20
+seconds, at most 10 from one menu per person per world-day, at most 300 per menu per world-day. A menu
+outside any room is for reading only ("Put this menu inside your shop to take orders."). If the menu
+changed while you were reading it, the order is refused ("The menu just changed — have another look.").
+Someone in a block relation with the builder gets "This menu isn't taking your order."
+
+**Orders are free; prices are for show. There is no money in Elsewhere** — no balance, cost or
+payment anywhere; an order changes nothing about you but what you hold and your own order count.
+
+**For the shop's builder.** Your own menu's panel shows today's (world-day) tally per line — "Fig cake
+×3" — counted from real orders only, starting at 0 each world-day, and while you are online a quiet note
+at most once a minute per menu: "2 orders from your menu" (counts only, never who). Nothing about orders
+goes to anyone else, to the Gazette or to World Memory.
+
 ## Cove Meadow (new land)
 
 Cycle 05 adds real land to build on: **Cove Meadow**, a gently rolling, empty headland on the
@@ -1196,6 +1231,9 @@ These were not checked, or were checked only in a limited way:
 - **The online count is per room instance**: with more than 50 players there are several
   instances and each shows its own count.
 - **Rain and snow weather are placeholders** (typed, not rendered).
+- **Menu boards (Brief MN):** no currency exists; charging prices would need one (owner decision, D4).
+  Orders are free and prices are display text only. The orderer's item name is shown only to the orderer
+  (and counted in the builder's tally); others see only the cup or parcel in hand.
 - **Gazette, mail, profiles and moderation are not partitioned per world instance**: all room
   instances share one Gazette, one set of mailboxes and one profile/sanction store.
 - **Load:** `scripts/load-clients.mts` was run once on the development machine (4 cores) against a

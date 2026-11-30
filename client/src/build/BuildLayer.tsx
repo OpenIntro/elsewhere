@@ -52,7 +52,8 @@ import { shadowBoxReachesView, shadowReachesView } from './shadowCull.js';
 import { CUT_OFFSET, GHOST_BAD, GHOST_BAD_EMISSIVE, GHOST_OK, GHOST_OK_EMISSIVE, ghostMaterial, lampGlassMaterial, pieceDepthMaterial, pieceGlassMaterial, pieceMaterial } from './materials.js';
 import { SIGN_FACE, templateFor, templateTriangles, type Bucket } from './meshes.js';
 import { CLOCK_FACE, GLOW_AT, TEXT_FACES } from './meshes2.js';
-import { natureItem, rotateOffset, worldTimeAt } from '@elsewhere/shared';
+import { MENU_FACES } from './menuMesh.js';
+import { natureItem, parseMenu, rotateOffset, worldTimeAt } from '@elsewhere/shared';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { pickPieceHit, pickTargets, rayPieces, type PickTarget } from './picking.js';
 import { pieces, useBuildStore, variantFor } from './store.js';
@@ -426,6 +427,80 @@ function nameTexture(text: string, bg: string, ink: string, aspect: number, font
 }
 
 /**
+ * Brief MN: chalk lettering for a menu: the title, then each line's item on the left and its price on the
+ * right with a dotted leader, a small cup by cup lines. `aspect` = width / height of the face.
+ */
+function menuTexture(text: string, board: string, chalk: string, aspect: number): CanvasTexture {
+  const W = 512;
+  const Hh = Math.round(W / aspect);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = Hh;
+  const g = c.getContext('2d')!;
+  g.fillStyle = board;
+  g.fillRect(0, 0, W, Hh);
+  // Chalk dust: a soft smudge.
+  const grd = g.createRadialGradient(W / 2, Hh / 2, 20, W / 2, Hh / 2, W * 0.8);
+  grd.addColorStop(0, 'rgba(255,255,255,0.07)');
+  grd.addColorStop(1, 'rgba(0,0,0,0.12)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, W, Hh);
+  const m = parseMenu(text);
+  g.fillStyle = chalk;
+  g.strokeStyle = chalk;
+  g.textBaseline = 'middle';
+  if (m) {
+    const pad = 34;
+    let y = 40;
+    if (m.title) {
+      g.textAlign = 'center';
+      let size = 46;
+      g.font = `600 ${size}px Fraunces, Georgia, serif`;
+      while (size > 26 && g.measureText(m.title).width > W - pad * 2) g.font = `600 ${(size -= 2)}px Fraunces, Georgia, serif`;
+      g.fillText(m.title, W / 2, y + 6, W - pad * 2);
+      g.globalAlpha = 0.6;
+      g.fillRect(W / 2 - 70, y + 36, 140, 2);
+      g.globalAlpha = 1;
+      y += 70;
+    }
+    const n = m.lines.length;
+    const step = Math.min(64, (Hh - y - 24) / Math.max(1, n));
+    const size = Math.max(20, Math.min(34, Math.round(step * 0.56)));
+    for (let i = 0; i < n; i++) {
+      const l = m.lines[i]!;
+      const ly = y + step * (i + 0.5);
+      g.font = `500 ${size}px Fraunces, Georgia, serif`;
+      g.textAlign = 'right';
+      const priceW = l.price ? g.measureText(l.price).width : 0;
+      if (l.price) g.fillText(l.price, W - pad, ly, 150);
+      g.textAlign = 'left';
+      let x = pad;
+      if (l.serving === 'cup') {
+        // A little chalk cup.
+        g.lineWidth = 3;
+        g.strokeRect(x, ly - size * 0.25, size * 0.42, size * 0.48);
+        g.beginPath();
+        g.arc(x + size * 0.5, ly, size * 0.13, -Math.PI / 2, Math.PI / 2);
+        g.stroke();
+        x += size * 0.75;
+      }
+      const maxItem = W - pad - x - (l.price ? Math.min(priceW, 150) + 18 : 0);
+      g.fillText(l.item, x, ly, maxItem);
+      const itemW = Math.min(g.measureText(l.item).width, maxItem);
+      if (l.price) {
+        g.globalAlpha = 0.45;
+        for (let dx = x + itemW + 10; dx < W - pad - Math.min(priceW, 150) - 10; dx += 12) g.fillRect(dx, ly + size * 0.28, 3, 3);
+        g.globalAlpha = 1;
+      }
+    }
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+/**
  * `aCut` value of a piece at cut amount `c` (0 = whole → no cut): the clip
  * height sweeps from just over the piece's top down to its stub (walls:
  * CUT_STUB above the base; wall mounts: below their base, i.e. gone).
@@ -638,17 +713,40 @@ export function BuildLayer() {
 
   function syncSigns(): void {
     const want = new Map<string, PieceRecord>();
-    for (const p of pieces.index.all()) if (p.text && (p.kind === 'sign' || TEXT_FACES[p.kind])) want.set(p.id, p);
+    for (const p of pieces.index.all()) if (p.text && (p.kind === 'sign' || TEXT_FACES[p.kind] || MENU_FACES[p.kind])) want.set(p.id, p);
     for (const [id, s] of signs.current) {
       const p = want.get(id);
       if (p && p.text === s.text) continue;
       root.current?.remove(s.holder);
       s.mat.map?.dispose();
       s.mat.dispose();
+      if (s.holder.name.startsWith('menu:')) for (const ch of s.holder.children) (ch as Mesh).geometry.dispose(); // Brief MN: its own planes
       signs.current.delete(id);
     }
     for (const [id, p] of want) {
       if (signs.current.has(id)) continue;
+      const menuFaces = MENU_FACES[p.kind];
+      if (menuFaces) {
+        // Brief MN: the chalk menu on the board's face (both faces of an A-frame).
+        const colors = PIECES[p.kind].variants.find((v) => v.id === p.variant)?.colors ?? PIECES[p.kind].variants[0]!.colors;
+        const f0 = menuFaces[0]!;
+        const tex = menuTexture(p.text!, colors.board ?? '#2f3a34', colors.accent ?? '#f1ead8', f0.width / f0.height);
+        const mat = new MeshStandardMaterial({ map: tex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2 });
+        const holder = new Group();
+        holder.position.set(p.x, p.y, p.z);
+        holder.rotation.y = (p.rot % 4) * (Math.PI / 2);
+        for (const f of menuFaces) {
+          const mesh = new Mesh(new PlaneGeometry(f.width, f.height), mat);
+          mesh.position.set(f.x, f.y, f.z);
+          mesh.rotation.set(f.rx, f.ry, 0);
+          holder.add(mesh);
+        }
+        holder.name = `menu:${id}`;
+        holder.visible = !cutaway.current.hidden.has(id);
+        root.current?.add(holder);
+        signs.current.set(id, { holder, mat, text: p.text! });
+        continue;
+      }
       const face = TEXT_FACES[p.kind];
       const colors = PIECES[p.kind].variants.find((v) => v.id === p.variant)?.colors ?? PIECES[p.kind].variants[0]!.colors;
       // Dark ink reads on the light (accent) ground; light ink on the painted (main) colour.
