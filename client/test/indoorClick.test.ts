@@ -286,3 +286,34 @@ describe('another storey (a two-storey house with a stairwell; the Loft ladder)'
     expect(clickableIndoors({ id: 'bp:x', kind: 'ladder' } as unknown as Interactable)).toBe(false);
   });
 });
+
+describe('a ray that grazes furniture and goes on out of the room', () => {
+  // A 4 x 4 room (x, z in 0..4, floor at 0, walls 2.6 high); a 0.8 m block of furniture 1 m high at
+  // (3, 2); the camera looking along +x and down. Leaving the room: through an opening (built rooms:
+  // any gap that is not a solid wall) or through a wall slab at x 3.9..4.24.
+  const box = (p: Vec2, y: number) => p.x >= 2.6 && p.x <= 3.4 && p.z >= 1.6 && p.z <= 2.4 && y <= 1;
+  const room = (wallAtExit: boolean) => ({
+    contains: (p: Vec2) => p.x >= 0 && p.x <= 4 && p.z >= 0 && p.z <= 4,
+    floorY: 0,
+    top: 2.6,
+    wallReach: 0,
+    solidAt: (p: Vec2, y: number) => (box(p, y) ? ('thing' as const) : wallAtExit && p.x >= 3.9 && p.x <= 4.24 && y <= 2.6 ? ('wall' as const) : null),
+    opening: () => true,
+  });
+  const walkable = (p: Vec2) => p.x > 0.5 && p.x < 3.5 && p.z > 0.5 && p.z < 3.5 && !box(p, 0);
+  const d = { x: Math.cos(ELEVATION), y: -Math.sin(ELEVATION), z: 0 };
+  // Just under the block's far top edge (x 3.39, y 0.99), on down to the ground beyond x 4.
+  const through = { x: 3.39, y: 0.99, z: 2 };
+  const o = { x: through.x - d.x * 10, y: through.y - d.y * 10, z: through.z };
+  const tEnd = o.y / -d.y;
+
+  it('out through an opening: the old walk (no "stay" on an open floor tap upstairs)', () => {
+    expect(o.x + d.x * tEnd).toBeGreaterThan(4);
+    expect(resolveIndoorClick(o, d, tEnd, room(false), [], walkable)).toBeNull();
+  });
+  it('out through a wall: stays inside (walks to the last free spot before the furniture)', () => {
+    const r = resolveIndoorClick(o, d, tEnd, room(true), [], walkable);
+    expect(r?.kind).toBe('walk');
+    if (r?.kind === 'walk') expect(r.at.x).toBeLessThan(2.6);
+  });
+});

@@ -119,6 +119,7 @@ export function PlayerSystems() {
     registerDebugQuery('worldToScreen', (x: number, z: number, y?: number) => worldToScreen(x, y ?? groundHeight(x, z), z, { x: 0, y: 0 }));
     registerDebugQuery('groundFromScreen', (x: number, y: number) => groundFromScreen(x, y, { x: 0, z: 0 }));
     registerDebugQuery('storeyFromScreen', (x: number, y: number) => storeyFromScreen(x, y)); // Brief ST
+    registerDebugQuery('indoorClick', (x: number, y: number) => indoorClick(x, y, storeyFromScreen(x, y))); // what a tap there does from inside a room
     registerDebugQuery('isWalkable', (x: number, z: number) => isWalkable({ x, z }));
     registerDebugQuery('interactable', (id: string) => INTERACTABLES.find((i) => i.id === id) ?? null);
     // On-screen height of the local character (px) vs the canvas height — used to tune default framing.

@@ -91,6 +91,9 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
   let wall = false;
   /** Where the bare ray (through furniture) ends: on this room's floor, or out through a wall / the door. */
   let out = false;
+  let viaOpening = false;
+  /** The bare ray went through a built wall (it is solid in the room's own solids). */
+  let throughWall = false;
   let end: Vec2 | null = null;
   const t0 = Math.max(0, (o.y - room.top) / -d.y);
   for (let t = t0; t <= tEnd + STEP; t += STEP) {
@@ -102,29 +105,30 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
       if (!inRoom) continue;
       entered = true;
     }
+    const s = room.solidAt(p, y);
+    if (s === 'wall') throughWall = true;
     if (!inRoom) {
       out = true;
-      if (room.opening(p, y)) {
+      if (room.opening(p, y) && !throughWall) {
         if (!hit) return null; // out through the door: the ground outside, as before
+        viaOpening = true;
       } else if (!hit) {
         hit = p;
         wall = true;
       }
       break;
     }
-    if (!hit) {
-      const s = room.solidAt(p, y);
-      if (s) {
-        hit = p;
-        wall = s === 'wall';
-      }
+    if (!hit && s) {
+      hit = p;
+      wall = s === 'wall';
     }
     if (!hit && walkable(p)) lastFree = p;
     end = p;
   }
   if (!entered) return null;
-  // The old walk is right when the bare ray ends on a walkable spot of this room's floor. One by a wall /
-  // behind furniture (whose nearest walkable cell can be the far side of the wall) or outside is not.
+  // The old walk is right when the bare ray ends on a walkable spot of this room's floor, or leaves it
+  // through an opening (not through a wall). One by a wall / behind furniture (whose nearest walkable
+  // cell can be the far side of the wall) or out through a wall is not.
   const floorOk = !out && !!end && walkable(end);
   if (!hit) return floorOk || crossStorey ? null : lastFree ? { kind: 'walk', at: lastFree } : null;
   let best: Interactable | null = null;
@@ -138,7 +142,7 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
     }
   }
   if (best) return { kind: 'interact', id: best.id };
-  if (floorOk) return null;
+  if (floorOk || viaOpening) return null;
   return lastFree ? { kind: 'walk', at: lastFree } : { kind: 'stay' };
 }
 
