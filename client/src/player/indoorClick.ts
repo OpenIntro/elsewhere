@@ -10,18 +10,22 @@
  * walk-and-interact, server reach checks unchanged). Otherwise a click whose bare
  * ray ends on a reachable spot of the room's own floor walks there as before,
  * and any other walks to the last reachable spot inside the room along the ray.
- * A click that leaves through the doorway is left as it was.
+ * A click that leaves through the doorway is left as it was. A thing hung on a built wall (a menu
+ * board) is clicked by its own board: the ray meeting it uses it.
  */
 import { Raycaster, Vector2 } from 'three';
 import {
   CONFIG,
   INTERACTABLES,
   PIECES,
+  WALL_HALF,
   WALL_KINDS,
   enclosureAt,
   interiorAt,
   isSeatInteractable,
   isWalkable,
+  mountCentre,
+  pieceIdOfInteract,
   rotateOffset,
   yawOfRot,
   zoneContains,
@@ -35,9 +39,11 @@ import {
   type Vec2,
 } from '@elsewhere/shared';
 import { CUT_STUB, cameraFacingWalls, storeyProbeY } from '../build/builtCutaway.js';
+import { levelStandHeight } from '../build/stairsState.js';
 import { pieces } from '../build/store.js';
 import { runtime } from '../state/runtime.js';
 import { extraInteractables } from './extraInteractables.js';
+import { interactableLevel } from './interaction.js';
 import { navGrid, storeyGrid } from './navigation.js';
 import type { NavGrid } from './pathfinding.js';
 import { view3d } from './picking.js';
@@ -56,6 +62,8 @@ export interface IndoorRoom {
   wallReach: number;
   /** Leaving the room here goes out through an opening (its door), not into a wall. */
   opening(p: Vec2, y: number): boolean;
+  /** An interactable whose own body is here (a board hung on a built wall): the ray meeting it uses it. */
+  usedAt?(p: Vec2, y: number): string | null;
 }
 
 export type IndoorClick = { kind: 'interact'; id: string } | { kind: 'walk'; at: Vec2 } | { kind: 'stay' } | null;
@@ -104,6 +112,11 @@ export function resolveIndoorClick(o: V3, d: V3, tEnd: number, room: IndoorRoom,
     if (!entered) {
       if (!inRoom) continue;
       entered = true;
+    }
+    // A wall-mounted thing met before anything else is what was clicked (checked before the wall it hangs on).
+    if (!hit) {
+      const own = room.usedAt?.(p, y);
+      if (own) return { kind: 'interact', id: own };
     }
     const s = room.solidAt(p, y);
     if (s === 'wall') throughWall = true;
@@ -183,14 +196,33 @@ export function townRoom(room: Interior): IndoorRoom {
 
 const inParts = (parts: readonly Rect[], p: Vec2) => parts.some((r) => p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ);
 
+/** How far in front of a wall-mounted board its clickable body reaches (the ray samples every 4 cm). */
+const MOUNT_PAD = 0.06;
+
 /**
  * A built room as a room: the enclosure's parts, its storey's solid pieces (walls the cutaway cuts
- * count up to their stub), leaving it anywhere but through a solid being an opening (a doorway). No
- * interactable hangs on a built wall (the letterbox and the book stand on the floor): a wall hit is
- * never a thing clicked.
+ * count up to their stub), leaving it anywhere but through a solid being an opening (a doorway). A
+ * bare wall hit is never a thing clicked (`wallReach` 0: the letterbox and the book stand on the floor,
+ * not on a wall); a thing hung on a wall (cycle 07 QA, D2: a menu board, any `mount` piece among
+ * `things`) is clicked by its own board (`usedAt`), unless the cutaway has cut its wall away.
  */
-export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosure, floorY: number, yaw: number, player: Vec2): IndoorRoom {
+export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosure, floorY: number, yaw: number, player: Vec2, things: readonly Interactable[] = []): IndoorRoom {
   const cut = new Set(cameraFacingWalls(e, yaw, index as unknown as PieceIndex<PieceLike>, player));
+  const mounts: { id: string; x: number; z: number; hw: number; hd: number; yaw: number; y0: number; y1: number }[] = [];
+  for (const it of things) {
+    const q = index.get(pieceIdOfInteract(it.id) ?? '');
+    const m = q ? PIECES[q.kind].mount : undefined;
+    if (!q || !m || q.level !== e.storey) continue;
+    // Its wall: the structural piece it hangs on (stored at the wall's centre). Cut away, the board goes with it.
+    const wall = index.query({ minX: q.x, maxX: q.x, minZ: q.z, maxZ: q.z }, 0.01).find((w) => w.level === q.level && PIECES[w.kind].structural && Math.abs(w.x - q.x) < 1e-6 && Math.abs(w.z - q.z) < 1e-6);
+    if (wall && cut.has(wall.id)) continue;
+    const qy = yawOfRot(q.rot);
+    const c = mountCentre(q.kind, q.x, q.z, q.rot);
+    // From the wall's centre line out to a little in front of the board's face.
+    const hd = (WALL_HALF + m.depth + MOUNT_PAD) / 2;
+    const off = hd - (WALL_HALF + m.depth / 2);
+    mounts.push({ id: it.id, x: c.x + Math.sin(qy) * off, z: c.z + Math.cos(qy) * off, hw: PIECES[q.kind].w / 2, hd, yaw: qy, y0: q.y + m.y0, y1: q.y + m.y1 });
+  }
   const boxes: { x: number; z: number; hw: number; hd: number; yaw: number; y0: number; y1: number; wall: boolean }[] = [];
   let top = floorY;
   for (const q of index.query({ minX: e.rect.minX - 0.5, maxX: e.rect.maxX + 0.5, minZ: e.rect.minZ - 0.5, maxZ: e.rect.maxZ + 0.5 })) {
@@ -219,6 +251,14 @@ export function builtRoom<P extends PieceLike>(index: PieceIndex<P>, e: Enclosur
       return null;
     },
     opening: () => true,
+    usedAt(p, y) {
+      for (const b of mounts) {
+        if (y < b.y0 || y > b.y1) continue;
+        const l = zoneLocal({ center: { x: b.x, z: b.z }, halfWidth: b.hw, halfDepth: b.hd, yaw: b.yaw }, p);
+        if (Math.abs(l.x) <= b.hw && Math.abs(l.z) <= b.hd) return b.id;
+      }
+      return null;
+    },
   };
 }
 
@@ -262,9 +302,14 @@ export class DeferredIndoorUse {
 const ray = new Raycaster();
 const ndc = new Vector2();
 
-/** The local player's room and what can be used in it (null outdoors). */
-function currentRoom(): { room: IndoorRoom; candidates: readonly Interactable[] } | null {
-  const lp = runtime.localPlayer;
+/**
+ * The room a player at `lp` is in and what can be used in it (null outdoors). Its floor is the storey's
+ * floor under the player (cycle 07 QA, D4: not the player's own height — perched on a table, a tap on the
+ * floor in front of it is measured from the floor, not from the tabletop). What can be used: the walk-in's
+ * things, or in a built room the extra interactables on the player's storey (a home's letterbox and guest
+ * book on the ground floor, menu boards; built seats are not clicked by body).
+ */
+export function roomOf(lp: Vec2 & { y: number; level?: number }, yaw: number): { room: IndoorRoom; candidates: readonly Interactable[] } | null {
   const level = lp.level ?? 0;
   const me = { x: lp.x, z: lp.z };
   const town = level === 0 ? interiorAt(me) : null;
@@ -272,8 +317,8 @@ function currentRoom(): { room: IndoorRoom; candidates: readonly Interactable[] 
   if (!pieces.index.size) return null;
   const e = enclosureAt(pieces.index, { x: lp.x, z: lp.z, y: storeyProbeY(pieces.index, lp, level) });
   if (!e || e.storey !== level || !inParts(e.parts, me)) return null;
-  // A home's letterbox and guest book stand on the ground floor (built seats are not clicked by body).
-  return { room: builtRoom(pieces.index, e, lp.y, runtime.view.yaw, me), candidates: level === 0 ? extraInteractables(lp.x, lp.z, 30) : [] };
+  const candidates = extraInteractables(lp.x, lp.z, 30).filter((it) => interactableLevel(it.id) === level);
+  return { room: builtRoom(pieces.index, e, levelStandHeight(lp.x, lp.z, level), yaw, me, candidates), candidates };
 }
 
 /**
@@ -285,7 +330,7 @@ export function indoorClick(clientX: number, clientY: number, ground: (Vec2 & { 
   const el = view3d.canvas;
   const lp = runtime.localPlayer;
   if (!cam || !el || !lp.ready) return null;
-  const here = currentRoom();
+  const here = roomOf(lp, runtime.view.yaw);
   if (!here) return null;
   const r = el.getBoundingClientRect();
   ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);

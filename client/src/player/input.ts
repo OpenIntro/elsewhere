@@ -319,6 +319,31 @@ export class DoubleTapDetector {
   }
 }
 
+/**
+ * Cycle 07 QA, D3: a touch tap that used something at once (a menu board, a shelf, a book) followed
+ * within the double-tap window and slop by another is one impatient double-tap on that thing, not a
+ * world tap of its own: the second tap is dropped. Without this, the panel the first tap opened (a
+ * phone sheet re-frames the camera) left the second tap on whatever the screen now showed there, the
+ * ground outside a shop included. Not for a deferred indoor use (`DeferredIndoorUse`): that one's
+ * second tap is the jump, as before.
+ */
+export class UsedTapGuard {
+  private last: WorldTap | null = null;
+  /** A touch tap that used something at once. */
+  used(t: WorldTap): void {
+    this.last = t;
+  }
+  /** True when `t` is the second tap of a double-tap on what the last tap used (the pair is used up). */
+  repeats(t: WorldTap): boolean {
+    const l = this.last;
+    this.last = null;
+    return !!l && t.downAt - l.upAt <= DOUBLE_TAP_MS && t.downAt >= l.downAt && Math.hypot(t.x - l.x, t.y - l.y) <= DOUBLE_TAP_PX;
+  }
+  reset(): void {
+    this.last = null;
+  }
+}
+
 export type WorldTapRoute = 'build' | 'player' | 'interactable' | 'jump' | 'walk';
 
 /**

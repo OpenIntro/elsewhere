@@ -1232,18 +1232,19 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
-- **Cycle 07 (QA notes):** open defects, for the builders. (1) A tap inside a house that stands on a
-  foundation walks to the wrong spot of its floor, about 1 m nearer the camera, and a tap on its far floor can
-  walk you out of the door and round the outside (`pickStorey` only looks at floors from storey 1 up, so a
-  ground-storey floor above the slope is treated as the ground under it; `indoorClick` then trusts that
-  spot): `e2e:helpers2` fails at its first walk-in and `e2e:ladder` fails in about one run in four. (2) A wall
-  menu board is picked only near the floor in front of it (0.7 m up, like every interactable), not on the
-  chalkboard itself; a click on the board's face walks you to the wall below it (built rooms give wall hits
-  no reach), so on a computer the menu opens only by E or by clicking under the board. (3) On a phone, a
-  double-tap on a menu board opens the menu with the first tap, the sheet re-frames the camera and the second
-  tap lands on the ground outside, walking you out of the shop (also with `PLAYER_JUMP=0`). (4) Perched on a
-  table indoors, a tap on the floor just in front of it does nothing (`stay`); a tap a little further walks
-  off. Not run: `e2e-player`, `e2e-ui`, real phones, WebKit, real Postgres.
+- **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
+  ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
+  of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the
+  room; (2) a wall menu board (any thing hung on a built wall) is clicked or tapped on the chalkboard itself
+  (a pick anchor at the board's centre, and the indoor ray meeting the board uses it); (3) on a phone, the
+  second tap of a double-tap on something a tap just used is dropped, so a double-tap on a menu board opens the
+  menu and leaves you in the shop; (4) perched on a table indoors, a tap on the floor just in front of it
+  walks down to it (the room is measured from its floor, not the tabletop). Checked by
+  `client/test/indoorClick.test.ts`, `e2e:helpers2`, `e2e:ladder`, `e2e:menu` check 5 and `e2e:jump` check 5.
+  In `e2e:menu` check 5 all 9 board face points are the board on a computer; on the phone 7 of 9 (two points of the
+  top row are not on the canvas in that view, so cannot be tapped). The browser walk helper
+  (`scripts/lib/browser.mjs` `hopToward`) and `e2e:upstairs`'s ground-storey taps now aim at the floor's top,
+  not the ground under it (they relied on the old behaviour). Not run: `e2e-player`, `e2e-ui`, real phones, WebKit, real Postgres.
 - **Cycle 06 (QA notes):** Cove Meadow's gateposts and lanterns do not collide (`MEADOW_DECOR_SOLID` is
   off: switching it on also changes the stairs' recorded ground-movement fixture, so it waits for a
   decision; backlog). Stairs stage 2a only: one flight per tap-to-move route, no sitting upstairs, no

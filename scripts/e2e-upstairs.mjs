@@ -206,10 +206,16 @@ async function climbByKeys(page, entry, bottom, level, upstairs) {
   await keyboardWalk(page, upstairs, { reach: 0.6, timeout: 60_000 });
 }
 
+/** Is (x, z) `c` over piece `q`'s footprint? */
+const inFootprint = (q, c) => {
+  const r = footprintOf(q);
+  return c.x >= r.minX && c.x <= r.maxX && c.z >= r.minZ && c.z <= r.maxZ;
+};
+
 /**
- * A tap (touch) or click on the canvas at a world point on `level` (its floor's top; the ground's
- * height for 0), aimed beside anything pickable, then waits for the walk it starts to end within
- * `near` of the point. `p` may be a list of candidate points: the first one on the canvas, with nothing
+ * A tap (touch) or click on the canvas at a world point on `level` (its floor's top; on level 0 a
+ * ground-floor tile's top there, else the ground's height), aimed beside anything pickable, then waits
+ * for the walk it starts to end within `near` of the point. `p` may be a list of candidate points: the first one on the canvas, with nothing
  * pickable under it and the client's own storey picking (`storeyFromScreen`) giving that point on
  * `level`, is tapped. Returns { tap, at, path, end } (the planned path as it started, the last snapshot).
  */
@@ -227,7 +233,10 @@ async function tapWalk(page, cand, level, near = 0.6, timeout = 90_000) {
   const s0 = await snap(page);
   tried.push(`[try ${attempt + 1}: at (${s0.local.x.toFixed(2)}, ${s0.local.z.toFixed(2)}) level ${s0.stairs.level}, cutaway ${s0.builtCutaway?.active ? `storey ${s0.builtCutaway.storey}` : 'off'}]`);
   for (const c of Array.isArray(cand) ? cand : [cand]) {
-    const q = await query(page, 'worldToScreen', c.x, c.z, ...(y === undefined ? [] : [y]));
+    // On the ground storey, a floor tile's top where there is one (the client picks it: cycle 07 QA D1), else the ground.
+    const g0 = level ? null : (s0.build?.pieces ?? []).find((q) => q.kind === 'floor' && q.level === 0 && inFootprint(q, c));
+    const cy = g0 ? g0.y + PIECES.floor.h : y;
+    const q = await query(page, 'worldToScreen', c.x, c.z, ...(cy === undefined ? [] : [cy]));
     if (!q || !(await onCanvas(page, q.x, q.y))) {
       tried.push(`(${c.x}, ${c.z}) off the canvas`);
       continue;

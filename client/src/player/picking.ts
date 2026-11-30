@@ -8,7 +8,7 @@
  * The active camera + canvas are registered by PlayerSystems.
  */
 import { Raycaster, Vector2, Vector3, type Camera } from 'three';
-import { CONFIG, INTERACTABLES, PIECES, PIECE_INTERACT_PREFIX, pieceIdOfInteract, footprintOf, groundHeight, pieceTop, standTopOf, type Interactable, type PieceIndex, type PieceLike, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, INTERACTABLES, PIECES, PIECE_INTERACT_PREFIX, pieceIdOfInteract, footprintOf, groundHeight, mountCentre, pieceTop, standTopOf, type Interactable, type PieceIndex, type PieceLike, type Vec2 } from '@elsewhere/shared';
 import { cutawayView } from '../build/builtCutaway.js';
 import { pieces } from '../build/store.js';
 import { useGameStore } from '../state/gameStore.js';
@@ -57,10 +57,13 @@ export function groundFromScreen(clientX: number, clientY: number, out: Vec2 = {
 
 /**
  * Brief ST: the walkable spot under a screen point on the storey it hits. The camera ray is tested
- * against the tops of the built floors (levels 1 and up, the analytic equivalent of raycasting the
+ * against the tops of the built floors (every storey, the analytic equivalent of raycasting the
  * floor instances) and the ground; the nearest visible hit wins. A floor counts when the cutaway
  * does not hide it, it is no higher than one storey above you, and (above your storey) nothing
- * built covers it. Without upper floors this is `groundFromScreen` at level 0.
+ * built covers it. Ground-storey floors count too (cycle 07 QA, D1): in a house on a stone
+ * foundation the boards stand well above the slope, and the ground under them is not the spot the
+ * tap shows (it can lie under the far wall or outside it). Without built floors this is
+ * `groundFromScreen` at level 0.
  */
 export function storeyFromScreen(clientX: number, clientY: number): (Vec2 & { level: number }) | null {
   const g = groundFromScreen(clientX, clientY);
@@ -107,7 +110,7 @@ export function pickStorey<P extends PieceLike>(o: { x: number; y: number; z: nu
   const top = Math.min(CONFIG.building.maxLevel, myLevel + 1);
   const heights = new Map<string, { level: number; h: number }>();
   for (const q of index.query({ minX: near.x - 30, maxX: near.x + 30, minZ: near.z - 30, maxZ: near.z + 30 })) {
-    if (q.kind !== 'floor' || q.level < 1 || q.level > top) continue;
+    if (q.kind !== 'floor' || q.level > top) continue;
     const h = pieceTop(q);
     heights.set(`${q.level}:${h}`, { level: q.level, h });
   }
@@ -138,6 +141,20 @@ export function worldToScreen(x: number, y: number, z: number, out: { x: number;
   return out;
 }
 
+/**
+ * Cycle 07 QA, D2: where a thing hung on a built wall (a menu board) is drawn — the middle of its board
+ * on the wall face — as a second pick anchor next to the usual one in front of it. Null for anything
+ * else, or when the cutaway has taken the board away with its wall.
+ */
+export function mountedAnchor(it: Interactable): { x: number; y: number; z: number } | null {
+  if (!it.id.startsWith(PIECE_INTERACT_PREFIX)) return null;
+  const q = pieces.index.get(pieceIdOfInteract(it.id) ?? '');
+  const m = q ? PIECES[q.kind].mount : undefined;
+  if (!q || !m || cutawayView.hidden.has(q.id)) return null;
+  const c = mountCentre(q.kind, q.x, q.z, q.rot);
+  return { x: c.x, y: q.y + (m.y0 + m.y1) / 2, z: c.z };
+}
+
 export type Pick = { kind: 'interactable'; target: Interactable; px: number } | { kind: 'player'; sessionId: string; at: Vec2; px: number } | null;
 
 const scr = { x: 0, y: 0 };
@@ -153,11 +170,21 @@ export function pickAt(clientX: number, clientY: number, pointerType: string): P
     if (interactableLevel(it.id) !== (lp.level ?? 0)) continue; // Brief ST: only things on your own level (LD: a ladder is on two)
     if (it.kind !== 'door' && isHiddenIndoors(it.position.x, it.position.z)) continue; // under a closed roof
     const y = interactableAnchorY(it) + 0.7;
-    if (!worldToScreen(it.position.x, y, it.position.z, scr)) continue;
-    const d = Math.hypot(scr.x - clientX, scr.y - clientY);
-    if (d < bestD) {
-      bestD = d;
-      best = { kind: 'interactable', target: it, px: d };
+    if (worldToScreen(it.position.x, y, it.position.z, scr)) {
+      const d = Math.hypot(scr.x - clientX, scr.y - clientY);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'interactable', target: it, px: d };
+      }
+    }
+    // A board on a wall is also picked on the board itself (its face centre).
+    const m = mountedAnchor(it);
+    if (m && worldToScreen(m.x, m.y, m.z, scr)) {
+      const d = Math.hypot(scr.x - clientX, scr.y - clientY);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'interactable', target: it, px: d };
+      }
     }
   }
   // Keepers (world characters): clicking one targets its talk spot across the counter.

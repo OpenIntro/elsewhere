@@ -13,14 +13,16 @@
  *    through its doorway is still the ground outside.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { CONFIG, FURNITURE, PieceIndex, doorSpots, enclosureAt, homeDoorInteractable, type PieceKind, type PieceLike, INTERACTABLES, INTERIORS, getInteractable, getInterior, groundHeight, interiorAnchor, interiorAt, rotateOffset, sameSpace, zoneLocal, type Interactable, type Interior, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, FURNITURE, PIECES, PieceIndex, clearableNature, doorSpots, enclosureAt, encodeMenu, footprintOf, homeDoorInteractable, mountCentre, pieceMenuInteractable, pieceTop, standTopOf, validatePlacement, type PieceKind, type PieceLike, INTERACTABLES, INTERIORS, getInteractable, getInterior, groundHeight, interiorAnchor, interiorAt, rotateOffset, sameSpace, zoneLocal, type Interactable, type Interior, type Vec2 } from '@elsewhere/shared';
 import { NavGrid, findPath } from '../src/player/pathfinding.js';
 import { approachPoint } from '../src/player/navigation.js';
 import { BASE_YAW, ELEVATION } from '../src/player/camera.js';
-import { DOUBLE_TAP_MS } from '../src/player/input.js';
+import { DOUBLE_TAP_MS, UsedTapGuard } from '../src/player/input.js';
+import { mountedAnchor, pickStorey } from '../src/player/picking.js';
+import { pieces } from '../src/build/store.js';
 import { ladderPiece, loftRoom } from '../../shared/test/ladderFixture.js';
 import { BASE, H as STOREY, SITE, indexOf, stairsHouse } from '../../shared/test/stairsFixture.js';
-import { DeferredIndoorUse, builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
+import { DeferredIndoorUse, builtRoom, clickableIndoors, reachableOn, resolveIndoorClick, roomOf, townRoom, type IndoorClick, type V3 } from '../src/player/indoorClick.js';
 
 const YAWS = [0, 1, 2, 3].map((k) => BASE_YAW + (k * Math.PI) / 2);
 const grids = new Map<string, NavGrid>();
@@ -358,5 +360,251 @@ describe('a ray that grazes furniture and goes on out of the room', () => {
     const r = resolveIndoorClick(o, d, tEnd, room(true), [], walkable);
     expect(r?.kind).toBe('walk');
     if (r?.kind === 'walk') expect(r.at.x).toBeLessThan(2.6);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Cycle 07 QA defects D1, D2, D4 (and the D3 guard): a hut on a stone foundation on the sloped site of
+// the helper tests (wall lines x −54..−50, z 2..6; doorway on the west half of the south side, window
+// on the east half; four floor tiles), placed through `validatePlacement` so every piece stands at its
+// real foundation level.
+// ---------------------------------------------------------------------------------------------------
+const SLOPE_X0 = -54;
+const SLOPE_Z0 = 2;
+const slopeCtx = (index: PieceIndex<PieceLike>) => ({ index, builderId: 'ash', builderPos: null, players: [], cleared: new Set(clearableNature().keys()) });
+let slopeSeq = 0;
+function slopePut(index: PieceIndex<PieceLike>, kind: PieceKind, x: number, z: number, rot = 0): PieceLike {
+  const res = validatePlacement({ kind, variant: PIECES[kind].variants[0]!.id, x, z, rot, level: 0 }, slopeCtx(index));
+  if (!res.ok) throw new Error(`${kind}@${x},${z}: ${res.reason}`);
+  const p: PieceLike = { id: `s${++slopeSeq}-${kind}`, kind: res.kind, x: res.x, z: res.z, rot: res.rot, level: res.level, y: res.y, ownerId: 'ash' };
+  index.add(p);
+  return p;
+}
+function slopeHut(): { list: PieceLike[]; floorTop: number; north: PieceLike } {
+  const index = new PieceIndex<PieceLike>();
+  const x0 = SLOPE_X0;
+  const z0 = SLOPE_Z0;
+  const walls = [
+    slopePut(index, 'wall', x0 + 1, z0, 0),
+    slopePut(index, 'wall', x0 + 3, z0, 0),
+    slopePut(index, 'wall', x0, z0 + 1, 1),
+    slopePut(index, 'wall', x0, z0 + 3, 1),
+    slopePut(index, 'wall', x0 + 4, z0 + 1, 1),
+    slopePut(index, 'wall', x0 + 4, z0 + 3, 1),
+    slopePut(index, 'doorway', x0 + 1, z0 + 4, 0),
+    slopePut(index, 'wall_window', x0 + 3, z0 + 4, 0),
+  ];
+  const floors = ([[1, 1], [3, 1], [1, 3], [3, 3]] as const).map(([dx, dz]) => slopePut(index, 'floor', x0 + dx, z0 + dz));
+  return { list: [...index.all()], floorTop: pieceTop(floors[0]!), north: walls[0]! };
+}
+const SLOPE_HUT = slopeHut();
+const inSlopeHut = (p: Vec2) => p.x > SLOPE_X0 + 0.12 && p.x < SLOPE_X0 + 3.88 && p.z > SLOPE_Z0 + 0.12 && p.z < SLOPE_Z0 + 3.88;
+const slopeWalkable = (p: Vec2) => p.x > SLOPE_X0 + 0.45 && p.x < SLOPE_X0 + 3.55 && p.z > SLOPE_Z0 + 0.45 && p.z < SLOPE_Z0 + 3.55;
+
+describe('cycle 07 QA D1: a tap on the floor of a house on a stone foundation', () => {
+  const index = new PieceIndex<PieceLike>();
+  for (const p of SLOPE_HUT.list) index.add(p);
+  const F = SLOPE_HUT.floorTop;
+  const me = { x: SLOPE_X0 + 2, z: SLOPE_Z0 + 2.2 };
+  const e = enclosureAt(index, { ...me, y: SLOPE_HUT.north.y + 0.05 })!;
+  // The floor spots: QA's probe (−52.5, 3) and a grid over the room's floor, the far corners included.
+  const spots: Vec2[] = [{ x: -52.5, z: 3 }];
+  for (const x of [-53.4, -52.6, -51.8, -51, -50.6]) for (const z of [2.6, 3.4, 4.2, 5, 5.4]) spots.push({ x, z });
+
+  it('the house really stands on a foundation: its boards are well above the ground under them', () => {
+    expect(e).not.toBeNull();
+    const below = Math.min(...spots.map((s) => groundHeight(s.x, s.z)));
+    expect(F - below).toBeGreaterThan(0.4);
+  });
+
+  it('the storey pick finds the tapped floor point (the ground under the boards did not), from every camera turn', () => {
+    let off = 0;
+    for (const yaw of YAWS) {
+      for (const s of spots) {
+        const { o, d } = rayThrough({ x: s.x, y: F, z: s.z }, yaw);
+        const g = groundHit(o, d).p;
+        if (Math.hypot(g.x - s.x, g.z - s.z) > 0.3) off++;
+        const pick = pickStorey(o, d, index, 0, g, new Set(), me);
+        const label = `yaw ${yaw.toFixed(2)} (${s.x}, ${s.z})`;
+        expect(pick?.level, label).toBe(0);
+        expect(Math.hypot(pick!.x - s.x, pick!.z - s.z), `${label}: picked (${pick!.x.toFixed(2)}, ${pick!.z.toFixed(2)})`).toBeLessThan(1e-3);
+      }
+    }
+    // Before the fix the ground point stood in for the floor: most taps landed elsewhere.
+    expect(off).toBeGreaterThan(spots.length);
+  });
+
+  it('a tap on the far floor (and every floor spot) stays in the room: the walk ends on the tapped spot', () => {
+    for (const yaw of YAWS) {
+      for (const s of spots) {
+        const { o, d } = rayThrough({ x: s.x, y: F, z: s.z }, yaw);
+        const pick = pickStorey(o, d, index, 0, groundHit(o, d).p, new Set(), me)!;
+        const tEnd = Math.hypot(pick.x - o.x, pick.z - o.z) / Math.hypot(d.x, d.z);
+        const r = resolveIndoorClick(o, d, tEnd, builtRoom(index, e, F, yaw, me), [], slopeWalkable);
+        const dest = r === null ? pick : r.kind === 'walk' ? r.at : null;
+        const label = `yaw ${yaw.toFixed(2)} (${s.x}, ${s.z}): ${JSON.stringify(r)}`;
+        expect(dest, label).not.toBeNull();
+        expect(inSlopeHut(dest!), `${label} → (${dest!.x.toFixed(2)}, ${dest!.z.toFixed(2)})`).toBe(true);
+        if (slopeWalkable(s)) expect(Math.hypot(dest!.x - s.x, dest!.z - s.z), label).toBeLessThan(0.1);
+      }
+    }
+  });
+});
+
+describe('cycle 07 QA D2: a menu board on a built wall is clicked by its board', () => {
+  const north = SLOPE_HUT.north; // the wall at (−53, 2), its inner face towards +z
+  const board: PieceLike & { text: string } = { id: 'mb', kind: 'menu_board', x: north.x, z: north.z, rot: 0, level: 0, y: north.y, ownerId: 'ash', text: encodeMenu({ title: 'Fig', lines: [{ item: 'Fig cake', price: '2', serving: 'parcel' }] }) };
+  const index = new PieceIndex<PieceLike>();
+  for (const p of [...SLOPE_HUT.list, board]) index.add(p);
+  const menu = pieceMenuInteractable(board)!;
+  const me = { x: SLOPE_X0 + 2, z: SLOPE_Z0 + 2.5 };
+  const e = enclosureAt(index, { ...me, y: north.y + 0.05 })!;
+  const F = SLOPE_HUT.floorTop;
+  const m = PIECES.menu_board.mount!;
+  const c = mountCentre('menu_board', board.x, board.z, board.rot);
+  /** Camera turns that look at the board's face (its wall not cut away). */
+  const facing = YAWS.filter((y) => Math.cos(y) > 0);
+
+  it('every point of its face (3 x 3), from each turn that sees it, uses the board', () => {
+    expect(menu).not.toBeNull();
+    expect(facing.length).toBeGreaterThan(0);
+    for (const yaw of facing) {
+      const room = builtRoom(index, e, F, yaw, me, [menu]);
+      for (const fy of [m.y0 + 0.1, (m.y0 + m.y1) / 2, m.y1 - 0.1]) {
+        for (const fx of [-0.35, 0, 0.35]) {
+          const p = { x: c.x + fx, y: board.y + fy, z: c.z + m.depth / 2 };
+          const { o, d } = rayThrough(p, yaw);
+          expect(resolveIndoorClick(o, d, groundHit(o, d).t, room, [menu], slopeWalkable), `yaw ${yaw.toFixed(2)} (${fx}, ${fy})`).toEqual({ kind: 'interact', id: menu.id });
+        }
+      }
+    }
+  });
+  it('without the board among the things to use, the same click is the bare wall: it stays in the room', () => {
+    for (const yaw of facing) {
+      const room = builtRoom(index, e, F, yaw, me, []);
+      const { o, d } = rayThrough({ x: c.x, y: board.y + (m.y0 + m.y1) / 2, z: c.z + m.depth / 2 }, yaw);
+      const r = resolveIndoorClick(o, d, groundHit(o, d).t, room, [], slopeWalkable);
+      expect(r?.kind === 'walk' ? inSlopeHut(r.at) : r?.kind === 'stay', JSON.stringify(r)).toBe(true);
+    }
+  });
+  it('a board on a wall the cutaway cuts (the camera behind it) is not clicked through the stub', () => {
+    for (const yaw of YAWS.filter((y) => Math.cos(y) < 0)) {
+      const room = builtRoom(index, e, F, yaw, me, [menu]);
+      expect(room.usedAt!({ x: c.x, z: c.z }, board.y + (m.y0 + m.y1) / 2), `yaw ${yaw.toFixed(2)}`).toBeNull();
+    }
+  });
+  it('the board is also picked on its face: its second pick anchor is the board centre, half way up its band', () => {
+    for (const p of [...SLOPE_HUT.list, board]) pieces.index.add(p);
+    try {
+      expect(mountedAnchor(menu)).toEqual({ x: c.x, y: board.y + (m.y0 + m.y1) / 2, z: c.z });
+      expect(mountedAnchor({ ...menu, id: 'bp:missing' })).toBeNull();
+    } finally {
+      for (const p of [...SLOPE_HUT.list, board]) pieces.index.remove(p.id);
+    }
+  });
+});
+
+describe('cycle 07 QA D3: a phone double-tap on something a tap used', () => {
+  const tap = (x: number, y: number, downAt: number, upAt = downAt + 60) => ({ x, y, downAt, upAt });
+  it('the second tap (within the double-tap window and slop) is dropped, once', () => {
+    const g = new UsedTapGuard();
+    g.used(tap(100, 100, 0));
+    expect(g.repeats(tap(102, 101, 120))).toBe(true);
+    // The pair is used up: a third tap is a tap of its own.
+    expect(g.repeats(tap(102, 101, 240))).toBe(false);
+  });
+  it('a later tap, a tap elsewhere, or a tap after nothing was used is a tap of its own', () => {
+    const g = new UsedTapGuard();
+    expect(g.repeats(tap(100, 100, 0))).toBe(false);
+    g.used(tap(100, 100, 0));
+    expect(g.repeats(tap(100, 100, 60 + DOUBLE_TAP_MS + 50))).toBe(false);
+    g.used(tap(100, 100, 0));
+    expect(g.repeats(tap(160, 100, 120))).toBe(false);
+    g.used(tap(100, 100, 0));
+    g.reset();
+    expect(g.repeats(tap(100, 100, 120))).toBe(false);
+  });
+});
+
+describe('cycle 07 QA D4: perched on a table indoors, a tap on the floor just in front of it', () => {
+  // e2e:jump check 5's yard room (x −20..−16, z −1..3, no floor tiles, doorway at (−19, 3)) and its table
+  // at (−17, 0.5) under the north wall; B stood on the table and tapped the floor at (−17, 1.7).
+  const R = { x0: -20, z0: -1, x1: -16, z1: 3 };
+  const y0 = groundHeight(-18, 1);
+  const raw: [PieceKind, number, number, number][] = [
+    ['wall', R.x0 + 1, R.z0, 0],
+    ['wall', R.x0 + 3, R.z0, 0],
+    ['wall', R.x0, R.z0 + 1, 1],
+    ['wall', R.x0, R.z0 + 3, 1],
+    ['wall', R.x1, R.z0 + 1, 1],
+    ['wall', R.x1, R.z0 + 3, 1],
+    ['doorway', R.x0 + 1, R.z1, 0],
+    ['wall_window', R.x0 + 3, R.z1, 0],
+    ['table', R.x0 + 3, R.z0 + 1.5, 0],
+  ];
+  const all: PieceLike[] = raw.map(([kind, x, z, rot], i) => ({ id: `yard${i}`, kind, x, z, rot, level: 0, y: y0, ownerId: 'ivy' }));
+  const table = all.at(-1)!;
+  const top = standTopOf(table)!;
+  const fp = footprintOf(table);
+  const nearTable = (p: Vec2, m: number) => p.x > fp.minX - m && p.x < fp.maxX + m && p.z > fp.minZ - m && p.z < fp.maxZ + m;
+  const walkable = (p: Vec2) => p.x > R.x0 + 0.45 && p.x < R.x1 - 0.45 && p.z > R.z0 + 0.45 && p.z < R.z1 - 0.45 && !nearTable(p, 0.3);
+  const index = new PieceIndex<PieceLike>();
+  for (const p of all) index.add(p);
+  const perched = { x: table.x, z: table.z, y: top, level: 0 };
+  type Here = { room: ReturnType<typeof builtRoom>; candidates: readonly Interactable[] };
+  /** Where a tap on floor spot `s` sends the player perched on the table, in the room `room` gives. */
+  const tapFloor = (s: Vec2, yaw: number, room: (yaw: number) => Here) => {
+    const { o, d } = rayThrough({ x: s.x, y: groundHeight(s.x, s.z), z: s.z }, yaw);
+    const pick = pickStorey(o, d, index, 0, groundHit(o, d).p, new Set(), perched)!;
+    const tEnd = Math.hypot(pick.x - o.x, pick.z - o.z) / Math.hypot(d.x, d.z);
+    const here = room(yaw);
+    const r = resolveIndoorClick(o, d, tEnd, here.room, here.candidates, walkable);
+    return { r, dest: r === null ? pick : r.kind === 'walk' ? r.at : null };
+  };
+  /** The room as it was measured before the fix: from the player's own height (the tabletop). */
+  const oldRoom = (yaw: number): Here => ({ room: builtRoom(index, enclosureAt(index, { x: table.x, z: table.z, y: y0 + 0.05 })!, top, yaw, perched), candidates: [] });
+  const nowRoom = (yaw: number): Here => roomOf(perched, yaw)!;
+
+  it('the room is measured from its floor, not from the tabletop', () => {
+    for (const p of all) pieces.index.add(p);
+    try {
+      expect(top - groundHeight(table.x, table.z)).toBeGreaterThan(0.5);
+      for (const yaw of YAWS) expect(roomOf(perched, yaw)!.room.floorY).toBeCloseTo(groundHeight(table.x, table.z), 6);
+    } finally {
+      for (const p of all) pieces.index.remove(p.id);
+    }
+  });
+
+  it('a tap on the floor beside the table (each side the camera sees) walks down to that spot', () => {
+    for (const p of all) pieces.index.add(p);
+    try {
+      let checked = 0;
+      let oldWrong = 0;
+      for (const yaw of YAWS) {
+        const toCam = { x: Math.sin(yaw), z: Math.cos(yaw) };
+        for (const m of [0.35, 0.75]) {
+          for (const s of [{ x: table.x, z: fp.maxZ + m }, { x: table.x, z: fp.minZ - m }, { x: fp.minX - m, z: table.z }, { x: fp.maxX + m, z: table.z }, { x: fp.minX - m, z: fp.maxZ + m }]) {
+            // Floor the camera sees past the table: on its camera side, in the room.
+            if (!walkable(s) || (s.x - table.x) * toCam.x + (s.z - table.z) * toCam.z <= 0) continue;
+            const now = tapFloor(s, yaw, nowRoom);
+            const label = `yaw ${yaw.toFixed(2)} spot (${s.x.toFixed(2)}, ${s.z.toFixed(2)}): ${JSON.stringify(now.r)}`;
+            expect(now.dest, label).not.toBeNull();
+            expect(Math.hypot(now.dest!.x - s.x, now.dest!.z - s.z), label).toBeLessThan(0.1);
+            const old = tapFloor(s, yaw, oldRoom);
+            if (!old.dest || Math.hypot(old.dest.x - s.x, old.dest.z - s.z) > 0.1) oldWrong++;
+            checked++;
+          }
+        }
+      }
+      expect(checked).toBeGreaterThan(4);
+      // Measured from the tabletop, some of these did nothing or walked elsewhere (the reported fault).
+      expect(oldWrong).toBeGreaterThan(0);
+      // QA's tap: (−17, 1.7) at the default camera turn — nothing before, that floor spot now.
+      expect(tapFloor({ x: -17, z: 1.7 }, BASE_YAW, oldRoom).r).toEqual({ kind: 'stay' });
+      const now = tapFloor({ x: -17, z: 1.7 }, BASE_YAW, nowRoom).dest!;
+      expect(Math.hypot(now.x + 17, now.z - 1.7)).toBeLessThan(0.1);
+    } finally {
+      for (const p of all) pieces.index.remove(p.id);
+    }
   });
 });

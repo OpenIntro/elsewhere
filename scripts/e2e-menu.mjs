@@ -21,8 +21,10 @@
  *     changed"; after reopening (and the cooldown) B orders again and it succeeds
  *  5. (cycle 07 QA) Inside the shop, the board by click (A, desktop) and by tap (B, phone, double-tap
  *     to jump on): at its pick spot the menu panel opens, nobody jumps or walks out, and A orders from the
- *     click-opened panel; on the board's drawn face (away from the pick spot) a click / tap never takes
- *     the player outside (each face point's resolution is logged; the face centre is clicked and tapped)
+ *     click-opened panel; a phone double-tap on the board opens the menu and its second tap is dropped
+ *     (no walk, no jump, still inside: cycle 07 QA D3); on the board's drawn face (a 3 x 3 grid) a click /
+ *     tap is the board at the centre and at 6 or more of the 9 points, never takes the player outside, and
+ *     the face centre clicked (A) and tapped (B) for real opens the menu (cycle 07 QA D2)
  *  6. B reports the menu (the server records the decoded menu); zero console / page errors on both pages
  *
  * Orders are free: prices are display text and nothing anywhere is paid (server/test/menuOrder.test.ts).
@@ -377,21 +379,25 @@ try {
       return !!s.jump?.jumping || !!s.jump?.perch || me?.anim === 'jump';
     };
     /** One click / tap (or a touch double-tap) at the board's pick spot: the menu opens, nobody jumps or leaves the shop. */
-    const atPickSpot = async (label, page, sid, double, { strict = true } = {}) => {
+    const atPickSpot = async (label, page, sid, double) => {
       await cameraSettledSafe(page);
       const sp = await pickSpot(page);
       assert(sp, `${label}: no screen point picks the board`);
       const before = (await snap(page)).local;
-      const taps0 = (await snap(page)).taps?.length ?? 0;
+      // World taps (walk / jump, `snap().taps`) logged from here on (by page time: the log keeps the last 8).
+      const tapsFrom = await page.evaluate(() => performance.now());
       let second = null;
       await tapOrClick(page, sp.x, sp.y);
       if (double) {
-        // A second tap right after (a double-tap on the board, as an impatient player might).
+        // A second tap right after (a double-tap on the board, as an impatient player might): nothing is
+        // queried between the two taps, so they stay within the 300 ms double-tap window.
+        const firstAt = Date.now();
         await sleep(60);
-        second = { pick: await query(page, 'pick', sp.x + 2, sp.y + 1, 'touch'), panel: (await snap(page)).ui?.panel ?? null };
         await page.touchscreen.tap(sp.x + 2, sp.y + 1);
+        second = { gapMs: Date.now() - firstAt };
         await sleep(120);
         const s2 = await snap(page);
+        second.panel = s2.ui?.panel ?? null;
         second.path = s2.motion?.path?.goal ?? null;
         second.after = { pick: await query(page, 'pick', sp.x + 2, sp.y + 1, 'touch'), ground: await query(page, 'groundFromScreen', sp.x + 2, sp.y + 1), indoorClick: await query(page, 'indoorClick', sp.x + 2, sp.y + 1), playerMenu: s2.ui?.playerMenu ?? null, players: s2.players.map((p) => [p.id === sidA ? 'A' : p.id === sidB ? 'B' : p.id, +p.x.toFixed(2), +p.z.toFixed(2)]), camera: s2.camera?.focus ?? null };
       }
@@ -400,16 +406,12 @@ try {
       const route = (await snap(page)).motion?.path ?? null;
       await sleep(1500);
       const s = await snap(page);
-      const taps = (s.taps ?? []).slice(taps0).map((t) => `${t.route}:${t.ok}`);
+      const taps = (s.taps ?? []).filter((t) => t.at >= Math.floor(tapsFrom)).map((t) => `${t.route}:${t.ok}`);
       const how = `${page.__touch ? (double ? 'double-tap' : 'tap') : 'click'} at (${Math.round(sp.x)}, ${Math.round(sp.y)})`;
-      const left = inHut(s.local) ? null : `${label} left the shop after a ${how}:`;
-      if (left && !strict) {
-        out.push(`OBSERVED (cycle 07 QA defect, not asserted): ${left} (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}); second tap ${JSON.stringify(second)}`);
-        log(out.at(-1));
-        return;
-      }
       assert(inHut(s.local), `${label} left the shop after a ${how}: (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) from (${before.x.toFixed(2)}, ${before.z.toFixed(2)}); taps after the first ${JSON.stringify(taps)}; walk ${JSON.stringify(route)?.slice(0, 300)}; board read spot ${JSON.stringify(it.position)}; second tap ${JSON.stringify(second)}`);
       assert(!(await jumped(page, sid)), `${label} jumped after a ${how}`);
+      // A double-tap's second tap is part of the use (cycle 07 QA D3: UsedTapGuard): never a walk or a jump.
+      if (double) assert(taps.length === 0, `${label}: the second tap of a ${how} was a world tap: ${JSON.stringify(taps)}; second tap ${JSON.stringify(second)}`);
       out.push(`${label} ${how} opened the menu (taps ${JSON.stringify(taps)}), still inside`);
     };
     await atPickSpot('A', a, sidA, false);
@@ -422,9 +424,9 @@ try {
     await closePanel(b);
     await walkInB();
     // A double-tap on the board (phone): the first tap opens the menu at once and the phone's sheet
-    // re-frames the camera, so the second tap can land on the ground outside and walk B out of the
-    // shop. Reported as a defect in cycle 07 QA; observed and logged here, not asserted.
-    await atPickSpot('B', b, sidB, true, { strict: false });
+    // re-frames the camera, so the second tap used to land on the ground outside and walk B out of the
+    // shop (cycle 07 QA D3). Now the second tap is dropped: the menu is open and B is still inside.
+    await atPickSpot('B', b, sidB, true);
     await closePanel(b);
     await walkInB();
     // The board's drawn face: a 3 x 3 grid of points on it (0.9 x 1.0 m, 1.1-2.1 m up the wall's inner side).
@@ -434,6 +436,10 @@ try {
       await cameraSettledSafe(page);
       const kind = page.__touch ? 'touch' : 'mouse';
       const face = [];
+      // Cycle 07 QA D2: a click / tap on the board's face is the board (its face pick anchor, or the indoor
+      // ray meeting the board): the centre always, and at least 6 of the 9 points.
+      const onBoard = [];
+      let centreOnBoard = false;
       for (const fy of [1.2, 1.6, 2.0]) {
         for (const fx of [-0.35, 0, 0.35]) {
           const p = await query(page, 'worldToScreen', BOARD.x + fx, BOARD.z + 0.16, wall.y + fy);
@@ -446,18 +452,25 @@ try {
           const g = pick || res ? null : await query(page, 'storeyFromScreen', p.x, p.y);
           const what = pick ? `pick:${pick.id === it.id ? 'board' : pick.id}` : res ? (res.kind === 'walk' ? `walk(${res.at.x.toFixed(1)},${res.at.z.toFixed(1)})` : res.kind === 'interact' ? `interact:${res.id === it.id ? 'board' : res.id}` : res.kind) : g ? `ground(${g.x.toFixed(1)},${g.z.toFixed(1)})` : 'none';
           face.push(`(${fx},${fy})→${what}`);
+          if (pick?.id === it.id || (res?.kind === 'interact' && res.id === it.id)) {
+            onBoard.push(`(${fx},${fy})`);
+            if (fx === 0 && fy === 1.6) centreOnBoard = true;
+          }
           if (res?.kind === 'walk') assert(inHut(res.at), `${label}: a ${kind} on the board face at (${fx}, ${fy}) walks outside to ${JSON.stringify(res.at)}`);
           if (g) assert(inHut(g), `${label}: a ${kind} on the board face at (${fx}, ${fy}) falls through to the ground outside ${JSON.stringify(g)}`);
         }
       }
-      // Click / tap the face centre for real: the player stays inside.
+      assert(centreOnBoard, `${label}: a ${kind} on the board's face centre is not the board: ${face.join(' ')}`);
+      assert(onBoard.length >= 6, `${label}: only ${onBoard.length} of 9 board face points are the board: ${face.join(' ')}`);
+      // Click / tap the face centre for real: the menu opens and the player stays inside.
       const c = await query(page, 'worldToScreen', BOARD.x, BOARD.z + 0.16, wall.y + 1.6);
       await tapOrClick(page, c.x, c.y);
       await sleep(2500);
       const s = await snap(page);
       const opened = !!(await page.$('[data-testid=panel-menu]'));
       assert(inHut(s.local), `${label}: a ${kind} on the board's face centre took the player out to (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
-      out.push(`${label} face [${face.join(' ')}]; centre ${kind}: ${opened ? 'menu opened' : 'no menu'}, still inside at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
+      assert(opened, `${label}: a ${kind} on the board's face centre did not open the menu (face ${face.join(' ')})`);
+      out.push(`${label} face [${face.join(' ')}] (${onBoard.length}/9 the board); centre ${kind}: menu opened, still inside at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
       log(`${label} face: ${face.join(' ')}; centre ${kind} opened the menu: ${opened}`);
       await closePanel(page);
     }

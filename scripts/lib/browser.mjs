@@ -92,7 +92,18 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     // The camera eases after the player for a moment after each hop: aim once it has stopped.
     await cameraSettled(page);
     const me = await query(page, 'worldToScreen', s.local.x, s.local.z);
-    const tp = await query(page, 'worldToScreen', target.x, target.z);
+    let tp = await query(page, 'worldToScreen', target.x, target.z);
+    // A built floor above the ground (a house on a stone foundation) is where a tap there walks (the client
+    // picks the floor's top, cycle 07 QA D1), not the ground under it: aim at the target drawn on that floor.
+    const st = await query(page, 'storeyFromScreen', tp.x, tp.y);
+    if (st && !st.level && Math.hypot(st.x - target.x, st.z - target.z) > 0.05) {
+      const s0 = await query(page, 'worldToScreen', st.x, st.z, 0);
+      const s1 = await query(page, 'worldToScreen', st.x, st.z, 10);
+      const h = s0 && s1 && Math.abs(s1.y - s0.y) > 1e-6 ? (10 * (tp.y - s0.y)) / (s1.y - s0.y) : null;
+      const on = h === null ? null : await query(page, 'worldToScreen', target.x, target.z, h);
+      const back = on ? await query(page, 'storeyFromScreen', on.x, on.y) : null;
+      if (back && !back.level && Math.hypot(back.x - target.x, back.z - target.z) < 0.15) tp = on;
+    }
     let x = tp.x;
     let y = tp.y;
     const m = 0.18;
@@ -106,13 +117,24 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     if (!(await onCanvas(page, x, y))) y -= 40;
     // A tap on a person or a thing would open / use it instead of walking: tap beside it, like a player would.
     const kind = page.__touch ? 'touch' : 'mouse';
-    for (const [dx, dy] of [[0, 0], [0, 24], [24, 0], [-24, 0], [0, -24], [0, 40], [40, 0], [-40, 0], [0, -40]]) {
-      const g = await query(page, 'groundFromScreen', x + dx, y + dy);
+    // Where a tap walks on the ground storey is a ground-storey floor's top where the ray meets one (cycle 07
+    // QA D1: a house on a stone foundation), else the ground: of the spots beside it that walk, the one whose
+    // walk ends nearest the target (the target's own spot when nothing is there).
+    let nudge = null;
+    // (16 px steps too: on a phone 24 px is most of a metre, and aimed at the floor's top the target sits
+    // nearer a thing's pick anchor than its ground projection did.)
+    for (const [dx, dy] of [[0, 0], [0, 16], [16, 0], [-16, 0], [0, -16], [0, 24], [24, 0], [-24, 0], [0, -24], [0, 40], [40, 0], [-40, 0], [0, -40]]) {
+      const sg = await query(page, 'storeyFromScreen', x + dx, y + dy);
+      const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', x + dx, y + dy);
       if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && (await onCanvas(page, x + dx, y + dy))) {
-        x += dx;
-        y += dy;
-        break;
+        const d = Math.hypot(g.x - target.x, g.z - target.z);
+        if (!nudge || d < nudge.d - 1e-6) nudge = { dx, dy, d };
+        if (dx === 0 && dy === 0) break;
       }
+    }
+    if (nudge) {
+      x += nudge.dx;
+      y += nudge.dy;
     }
     // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
     // in the room (cycle 07 indoor clicks: player/indoorClick.ts), so it never leads out towards a target

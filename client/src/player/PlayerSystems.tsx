@@ -13,7 +13,7 @@ import { registerDebugQuery, registerDebugSection, sampleBuffer, sampleRemote } 
 import { runtime, type PoseSnapshot, type RemoteRuntime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
 import { ELEVATION, ZOOM_MAX, ZOOM_MIN, cameraControls, cameraRuntime, useCameraStore } from './camera.js';
-import { DOUBLE_TAP_MS, DoubleTapDetector, installInput, installPointer, routeWorldTap } from './input.js';
+import { DOUBLE_TAP_MS, DoubleTapDetector, UsedTapGuard, installInput, installPointer, routeWorldTap } from './input.js';
 import { jumpEnabled, noteTap, requestJump, tapLog } from './jumpState.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
 import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
@@ -56,13 +56,22 @@ export function PlayerSystems() {
     // Brief JP: a touch double-tap on the world jumps toward it (the first tap still walks at once).
     const doubleTap = new DoubleTapDetector();
     const indoorUse = new DeferredIndoorUse();
+    // Cycle 07 QA, D3: the second tap of a double-tap on something a tap just used is dropped.
+    const usedTap = new UsedTapGuard();
     const offPointer = installPointer(el, {
       tap(x, y, type, timing) {
         const now = performance.now();
         indoorUse.cancel(); // a newer tap (the jump's second one included) replaces a waiting indoor use
         const worldTap = { x, y, downAt: timing?.downAt ?? now, upAt: timing?.upAt ?? now };
         // Build mode owns taps/clicks on the world (aim / place / select).
-        if (buildPointer.tap(x, y, type)) return void routeWorldTap({ building: true, pick: null, pointerType: type, jump: false }, worldTap, doubleTap);
+        if (buildPointer.tap(x, y, type)) {
+          usedTap.reset();
+          return void routeWorldTap({ building: true, pick: null, pointerType: type, jump: false }, worldTap, doubleTap);
+        }
+        if (type === 'touch' && usedTap.repeats(worldTap)) {
+          doubleTap.reset();
+          return;
+        }
         const ui = useUiStore.getState();
         if (ui.playerMenu) ui.closePlayerMenu();
         if (useCameraStore.getState().free) cameraControls.recenter();
@@ -84,6 +93,7 @@ export function PlayerSystems() {
         }
         if (pick?.kind === 'interactable') {
           interactWith(pick.target.id);
+          if (type === 'touch') usedTap.used(worldTap);
           return;
         }
         // Brief ST: the spot on the storey the tap hits (a storey above or below walks via the stairs).
@@ -94,7 +104,10 @@ export function PlayerSystems() {
           const id = inside.id;
           // A touch tap may be the first of a jump double-tap: the use waits out the window (see DeferredIndoorUse).
           if (type === 'touch' && jumpEnabled()) indoorUse.schedule(() => interactWith(id), DOUBLE_TAP_MS);
-          else interactWith(id);
+          else {
+            interactWith(id);
+            if (type === 'touch') usedTap.used(worldTap);
+          }
           noteTap('walk', true);
           return;
         }

@@ -23,7 +23,8 @@
  *  4. A, facing a built wall 0.5 m away, presses Space: the server keeps A on its side of the wall
  *  5. Indoors (cycle 07 QA): in A's walled 4 x 4 m room with a menu board on its north wall and a table
  *     under it, B (phone) double-taps the table top: B lands on it and the menu does not open (the
- *     first tap's indoor use of the board waits out the double-tap window and the jump cancels it); a
+ *     first tap's indoor use of the board waits out the double-tap window and the jump cancels it); on
+ *     the table, one tap on the floor just in front of it walks B down to that spot (cycle 07 QA D4); a
  *     single tap on the table afterwards does what `indoorClick` says (the board's menu opens after the
  *     wait) and never takes B out of the room; A walks in and presses Space facing a crate there and
  *     lands on it
@@ -536,7 +537,12 @@ try {
         const q = await snap(b);
         offTries.push({ ...how, tap: q.taps.at(-1), path: q.motion?.path?.goal ?? null });
         await waitSnap(b, (x) => !x.jump.perch, 'B off the table', 6_000).catch(() => null);
+        offTries.at(-1).off = !(await snap(b)).jump.perch;
       }
+      // Cycle 07 QA D4: the first tap, on the floor just in front of the table (ROOM_B), walks B down to that spot.
+      const firstOff = offTries[0];
+      const firstGoalOk = !!firstOff && (!firstOff.path || Math.hypot(firstOff.path.x - ROOM_B.x, firstOff.path.z - ROOM_B.z) < 0.6);
+      const d4 = firstOff?.off && firstOff.indoorClick?.kind !== 'stay' && firstGoalOk ? null : firstOff;
       let stuckOnTop = null;
       if ((await snap(b)).jump.perch) {
         stuckOnTop = offTries;
@@ -582,6 +588,7 @@ try {
       }, 'B draws A on the room crate', 15_000);
       await shot(a, 'jump-indoor-crate-desktop');
       assert(!stuckOnTop, `indoors, a tap on the room's floor does not walk B off the table: ${JSON.stringify(stuckOnTop)}`);
+      assert(!d4, `indoors, on the table, a tap on the floor just in front of it (${ROOM_B.x}, ${ROOM_B.z}) did not walk B down to it: ${JSON.stringify(d4)}`);
       return `${tries.length} double-tap(s) ${JSON.stringify(tries)}; B on the table y ${up.y.toFixed(2)} (top ${rtTop.toFixed(2)}), no menu; off the table by ${offTries.length} floor tap(s) ${JSON.stringify(offTries.map((t) => [t.indoorClick?.kind ?? null, t.tap?.route, t.tap?.ok, t.path]))}; single tap on the table body resolved ${JSON.stringify(single)}: menu open after 200 ms ${early}, after 2 s ${late}, B still in the room at (${afterSingle.x.toFixed(2)}, ${afterSingle.z.toFixed(2)}); A on crate ${crateId} at (${c.x}, ${c.z}) y ${onCrate.y.toFixed(2)}`;
     });
 
