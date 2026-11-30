@@ -7,16 +7,15 @@ persistent disk, websockets and HTTPS. These steps use [Fly.io](https://fly.io),
 all three and builds straight from the `Dockerfile` in this repository. The file `fly.toml` in
 the repository root already holds the settings.
 
-> **Not yet proven.** These steps were written from the repository's deployment notes. Nobody has
-> run them against Fly.io yet, and step 6 is the first real build of the Docker image. If a step
-> fails, keep the error text: it is what is needed to fix it.
+> These steps have been run once against Fly.io, on Windows. If a step fails, keep the error text:
+> it is what is needed to fix it.
 
 ## Before you start
 
 | | |
 |---|---|
 | **Cost** | Fly.io is a paid service and asks for a payment card. One small always-on machine with a 1 GB disk costs a few dollars a month. |
-| **Which code** | Deploy a commit that has been verified. At the time of writing that is `ea6baa8` (cycle 6 plus `fly.toml`). Newer verified commits are named in the project's updates. |
+| **Which code** | Deploy a commit that has been verified. At the time of writing that is `d328f71` (cycle 7). Newer verified commits are named in the project's updates. |
 | **One machine only** | The server cannot be spread over several machines. Always run exactly one. |
 | **You need** | A computer with `git` and a terminal. Docker is **not** needed on your computer: Fly builds the image. |
 
@@ -27,7 +26,7 @@ the repository root already holds the settings.
 ```sh
 git clone https://github.com/OpenIntro/elsewhere.git
 cd elsewhere
-git checkout ea6baa8
+git checkout d328f71
 ```
 
 ### 2. Install the Fly command-line tool and sign in
