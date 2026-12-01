@@ -232,11 +232,16 @@ function Palette({ onPick }: { onPick?: () => void }) {
                 selectKind(k);
                 onPick?.();
               }}
-              title={off ? 'Needs snow on the ground' : PIECES[k].hint} data-testid={`build-piece-${k}`} data-disabled={off ? 'yes' : undefined}
-              style={off ? { opacity: 0.55, filter: 'grayscale(0.6)' } : undefined}>
+              title={off ? 'Needs snow on the ground' : PIECES[k].hint} data-testid={`build-piece-${k}`} data-disabled={off ? 'yes' : undefined}>
               <span className="build-tile__img">{thumbs[k] ? <img src={thumbs[k]} alt="" draggable={false} /> : <span className="build-tile__ph" />}</span>
               <span className="build-tile__name">{PIECES[k].name}</span>
-              {off ? <span className="build-tile__hint" data-testid={`build-piece-hint-${k}`} style={{ display: 'block', fontSize: '0.72em', lineHeight: 1.15, opacity: 0.9 }}>Needs snow on the ground</span> : null}
+              {/* Brief BL: the reason as a small badge over the picture (the tile keeps its height), in full for screen readers and as the tooltip. */}
+              {off ? (
+                <>
+                  <span className="build-tile__badge" aria-hidden="true">Needs snow</span>
+                  <span className="visually-hidden" data-testid={`build-piece-hint-${k}`}>Needs snow on the ground</span>
+                </>
+              ) : null}
             </button>
           );
         })}
