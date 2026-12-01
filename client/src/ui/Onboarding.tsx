@@ -32,8 +32,11 @@ export const TAGLINE = 'Somewhere between a game and a place.';
 
 
 function Intro({ showChoices, children, onSkip }: { showChoices: boolean; children: React.ReactNode; onSkip(): void }) {
+  // Skip on `click`, not `pointerdown`: the choices replace the title under the finger, and a tap's
+  // trailing click would otherwise land on whichever choice button appeared there. The Skip button
+  // needs no handler of its own, its click bubbles up to here.
   return (
-    <div className={`intro ${showChoices ? 'intro--choices' : ''}`} onPointerDown={showChoices ? undefined : onSkip} data-testid="intro">
+    <div className={`intro ${showChoices ? 'intro--choices' : ''}`} onClick={showChoices ? undefined : onSkip} data-testid="intro">
       <div className="intro__title">
         <Wordmark animate />
         <div className="intro__rule" aria-hidden="true" />
@@ -43,7 +46,7 @@ function Intro({ showChoices, children, onSkip }: { showChoices: boolean; childr
         {showChoices ? children : null}
       </div>
       {!showChoices ? (
-        <button type="button" className="intro__skip" onClick={onSkip} data-testid="intro-skip">
+        <button type="button" className="intro__skip" data-testid="intro-skip">
           Skip
         </button>
       ) : null}
@@ -257,7 +260,11 @@ export function Onboarding({ onEnter, onDone }: OnboardingProps) {
     if (step !== 'intro') return;
     const t = setTimeout(() => setStep('auth'), reduced ? 300 : 2600);
     const skip = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') setStep('auth');
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Escape') return;
+      // The first choice takes focus as soon as it appears; without this the rest of the same
+      // key press (Enter's keypress) would activate it.
+      e.preventDefault();
+      setStep('auth');
     };
     window.addEventListener('keydown', skip);
     return () => {

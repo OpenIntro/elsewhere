@@ -296,6 +296,58 @@ let A = null;
 let B = null;
 const state = {};
 try {
+  // --- Intro skip must not leak the tap into the choices -----------------------
+  await check('0a. phone: tapping the intro mid-sequence shows the auth choices and opens no form', async () => {
+    // Every spot a choice button will occupy, plus the Skip button and the title: tap each on a
+    // fresh page while the title sequence is still running.
+    const probe = await ctxB.newPage();
+    watch(probe, `B(${PHONE}) intro`);
+    try {
+      await probe.goto(BASE);
+      await probe.waitForSelector('[data-testid=intro-skip]', { timeout: T });
+      await probe.keyboard.press('Escape'); // keyboard skip
+      await probe.waitForSelector('[data-testid=auth-choice]', { timeout: 2000 });
+      const spots = await probe.evaluate(() =>
+        ['enter-guest', 'choose-register', 'choose-login'].map((id) => {
+          const r = document.querySelector(`[data-testid=${id}]`).getBoundingClientRect();
+          return { id, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }),
+      );
+      const settled = async (how) => {
+        await probe.waitForSelector('[data-testid=auth-choice]', { timeout: 2000 });
+        await sleep(500); // any leaked click has been dispatched by now
+        const step = await probe.getAttribute('[data-testid=onboarding]', 'data-step');
+        const forms = await probe.locator('[data-testid=login-form], [data-testid=register-form], [data-testid=customize]').count();
+        assert(step === 'auth' && forms === 0, `${how}: ended on step "${step}" with ${forms} form(s) open`);
+      };
+      const fresh = async () => {
+        await probe.reload();
+        await probe.waitForSelector('[data-testid=intro-skip]', { timeout: T });
+        await sleep(300); // mid-sequence (it auto-advances at 2.6 s)
+        assert(await probe.$('[data-testid=intro-skip]'), 'the intro already advanced by itself');
+      };
+      for (const s of spots) {
+        await fresh();
+        await probe.touchscreen.tap(s.x, s.y);
+        await settled(`tap where ${s.id} appears`);
+      }
+      await fresh();
+      await probe.locator('[data-testid=intro-skip]').tap();
+      await settled('tap on Skip');
+      for (const key of ['Enter', ' ']) {
+        await fresh();
+        await probe.keyboard.press(key);
+        await settled(`key "${key}"`);
+      }
+      // The choices still work after a skip.
+      await probe.locator('[data-testid=choose-login]').tap();
+      await probe.waitForSelector('[data-testid=login-form]', { timeout: 2000 });
+      return `taps at ${spots.map((s) => s.id).join(', ')} and Skip, keys Escape/Enter/Space: choices shown, no form`;
+    } finally {
+      await probe.close();
+    }
+  });
+
   // --- Onboarding (both) ------------------------------------------------------
   await check('0. onboarding through the real UI on desktop and phone', async () => {
     A = await onboard(a, 'desktop', NAME_A);
