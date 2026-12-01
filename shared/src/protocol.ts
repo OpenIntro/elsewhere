@@ -788,7 +788,7 @@ export interface BuildPlacedPayload {
 export interface BuildRemovedPayload {
   ids: string[];
   /** Who removed them: the owner, or a moderator (admin tools). */
-  by: 'owner' | 'admin';
+  by: 'owner' | 'admin' | 'melt'; // 'melt': Brief BL: a snowman melted
 }
 export interface BuildResultPayload {
   reqId: number;

@@ -86,6 +86,7 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief WS: deterministic weather seeded by the persisted world id (or WEATHER_SEED); created before the links below (BL's seasonal gate reads it); its hooks run last.
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
+  building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
   current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather] };
   return current;
 }

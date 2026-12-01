@@ -60,6 +60,7 @@ import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
+import { BuiltBulbs, NO_SHADOW_KINDS } from './BuiltBulbs.js';
 import { stairsDrawScale } from './stairsState.js';
 import { ladderDrawScale } from './ladderClimb.js';
 
@@ -100,7 +101,7 @@ const shadowCullOn = (): boolean => !(import.meta.env.DEV && typeof window !== '
  * build group casts only if its shadow can fall inside that camera's view (shadowCull.ts). Only the solid
  * bucket ever casts; receiving shadows and the fade/cut-aware depth material are untouched.
  */
-function cullShadowCasters(groups: Iterable<{ meshes: Map<Bucket, InstancedMesh> }>, camera: Camera): void {
+function cullShadowCasters(groups: Iterable<{ kind: PieceKind; meshes: Map<Bucket, InstancedMesh> }>, camera: Camera): void {
   _cullVp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   _cullFrustum.setFromProjectionMatrix(_cullVp);
   let casting = 0;
@@ -109,6 +110,10 @@ function cullShadowCasters(groups: Iterable<{ meshes: Map<Bucket, InstancedMesh>
   for (const g of groups) {
     const mesh = g.meshes.get('solid');
     if (!mesh) continue;
+    if (NO_SHADOW_KINDS.has(g.kind)) {
+      mesh.castShadow = false; // Brief BL: the cycle-08w pieces never cast
+      continue;
+    }
     if (!on || mesh.count === 0 || !mesh.boundingSphere) {
       mesh.castShadow = true;
       continue;
@@ -634,7 +639,7 @@ export function BuildLayer() {
       }
       const mesh = new InstancedMesh(cloned, MAT[bucket], capacity);
       mesh.count = 0;
-      mesh.castShadow = bucket === 'solid';
+      mesh.castShadow = bucket === 'solid' && !NO_SHADOW_KINDS.has(sample.kind); // Brief BL: the cycle-08w pieces cast none (phone rule)
       if (bucket === 'solid') mesh.customDepthMaterial = pieceDepthMaterial;
       mesh.receiveShadow = bucket !== 'glow';
       mesh.name = `build:${key}:${bucket}`;
@@ -1123,6 +1128,7 @@ export function BuildLayer() {
       <primitive object={natureRing} />
       <BuildableOverlay />
       <DragGhosts />
+      <BuiltBulbs cutaway={cutaway} />
       {lights.map((l, i) => (
         <primitive key={i} object={l} />
       ))}

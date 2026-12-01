@@ -20,7 +20,7 @@ const theirs = (pieces: PieceRecord[], pick: (p: PieceRecord) => boolean) => pie
 
 describe('LD ladder catalog', () => {
   it('appended to the catalog: a 1 x 0.4 m wooden structure piece, levels 0..maxLevel-1, solid; helpers never build it', () => {
-    expect(PIECE_KINDS.at(-1)).toBe('ladder');
+    expect(PIECE_KINDS.indexOf('ladder')).toBe(56); // the last of the 57 cycle-07 kinds; cycle 08w appends after it (prefix pin: seasonalPieces.test.ts)
     expect(PIECES.ladder).toMatchObject({ category: 'structure', w: 1, d: 0.4, solid: true, minLevel: 0, maxLevel: 2 });
     expect(PIECES.ladder.variants.map((v) => v.id)).toEqual(PIECES.chair.variants.map((v) => v.id)); // the wood palette
     expect(HELPER_GROUND_STRUCTURE.has('ladder')).toBe(true);

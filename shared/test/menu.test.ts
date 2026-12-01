@@ -174,9 +174,10 @@ describe('menuRoomOf (in the shop)', () => {
 });
 
 describe('catalog', () => {
-  it('two menu kinds added after every earlier kind (the ladder stays last); existing sign kinds unchanged', () => {
-    expect(PIECE_KINDS.slice(-3)).toEqual(['menu_board', 'menu_aframe', 'ladder']);
-    expect(PIECE_KINDS.indexOf('stairs')).toBe(PIECE_KINDS.length - 4);
+  it('two menu kinds added after every earlier kind (the ladder stays the last cycle-07 kind); existing sign kinds unchanged', () => {
+    // Cycle 08w (Brief BL, R21): the five new kinds are appended after the ladder; the 57 cycle-07 kinds keep their indices.
+    expect(PIECE_KINDS.slice(54, 57)).toEqual(['menu_board', 'menu_aframe', 'ladder']);
+    expect(PIECE_KINDS.indexOf('stairs')).toBe(53);
     expect(PIECES.menu_board).toMatchObject({ layer: 'mount', text: true, textFormat: 'menu', category: 'sign' });
     expect(PIECES.menu_aframe).toMatchObject({ layer: 'solid', solid: true, text: true, textFormat: 'menu', category: 'sign' });
     for (const k of ['sign', 'name_board', 'name_hanging', 'name_plaque'] as const) {

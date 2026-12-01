@@ -48,8 +48,9 @@
     "e2e:blank": "node scripts/e2e-blank.mjs",
     "e2e:menu": "node scripts/e2e-menu.mjs",
     "e2e:weather": "node scripts/e2e-weather.mjs",
-    "e2e:winterlights": "node scripts/e2e-winterlights.mjs",
     "e2e:snow": "node scripts/e2e-snow.mjs",
+    "e2e:winterlights": "node scripts/e2e-winterlights.mjs",
+    "e2e:festive-build": "node scripts/e2e-festive-build.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

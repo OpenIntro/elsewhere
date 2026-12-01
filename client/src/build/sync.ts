@@ -37,6 +37,14 @@ import { markDirty, pieces, useBuildStore } from './store.js';
 import { clientStairs, setUpstairsEnabled, upstairsEnabled } from './stairsState.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
 import { installHomeHelpers } from '../ui/panels/HomeHelpers.js';
+import { currentTier } from '../game/gfxTier.js';
+
+/**
+ * Brief BL: snowmen that just melted (S2C.buildRemoved by 'melt'), for a 0.6 s shrink-and-fade on tier
+ * `high` (BuiltBulbs.tsx takes them from here). The pieces themselves leave the index and the collider
+ * layer at once, as any removal; elsewhere they simply vanish.
+ */
+export const meltFx: { piece: PieceRecord; at: number }[] = [];
 
 /** The world changed: re-check the ghost where it is (it may now be blocked, or stackable). */
 let reaimTimer: ReturnType<typeof setTimeout> | null = null;
@@ -210,9 +218,11 @@ export function installBuildSync(): () => void {
     net.on(S2C.buildRemoved, ({ ids, by }) => {
       const me = useGameStore.getState().profile?.profileId;
       let mine = 0;
+      const fx = by === 'melt' && currentTier() === 'high';
       for (const id of ids) {
         const p = removePiece(id);
         if (!p) continue;
+        if (fx && p.kind === 'snowman' && meltFx.length < 64) meltFx.push({ piece: p, at: performance.now() });
         if (p.ownerId === me) mine++;
         refreshNav(p);
         markDirty(p.kind);
