@@ -47,6 +47,7 @@
     "e2e:jump": "node scripts/e2e-jump.mjs",
     "e2e:blank": "node scripts/e2e-blank.mjs",
     "e2e:menu": "node scripts/e2e-menu.mjs",
+    "e2e:weather": "node scripts/e2e-weather.mjs",
     "e2e:winterlights": "node scripts/e2e-winterlights.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"

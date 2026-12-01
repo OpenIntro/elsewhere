@@ -1,0 +1,367 @@
+/**
+ * Cycle 08w (Brief WS): the weather service (server/src/weather), its env switches (server/src/env.ts
+ * weatherEnvFrom) and the admin override route (server/src/http/admin.ts). Fake room contexts in the
+ * server/test/helpers.ts style (a manual clock, every send recorded); the admin route over real HTTP.
+ */
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CONFIG, S2C, festiveAt, seasonAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
+import { weatherEnvFrom } from '../src/env.js';
+import { parseWeatherAdminBody } from '../src/http/admin.js';
+import type { RoomContext } from '../src/rooms/RoomContext.js';
+import { NO_OVERRIDE, createWeather, weatherChangeKey, type WeatherOptions, type WeatherService } from '../src/weather/index.js';
+import { FakeClock } from './helpers.js';
+
+const W = CONFIG.weather;
+const SLOT = W.slotMinutes * 60_000;
+/** A Wednesday in December 2026, mid-slot. */
+const DEC = Date.UTC(2026, 11, 9, 14, 7, 0);
+
+interface Sent {
+  to: string;
+  type: S2CType;
+  payload: unknown;
+}
+
+/** A minimal fake room: sessions, a recorded outbox, a welcome on join (as WorldRoom sends it) and the service hooks. */
+function fakeRoom(svc: WeatherService, clock: FakeClock, roomId: string) {
+  const sessions = new Set<string>();
+  const sent: Sent[] = [];
+  const ctx = {
+    roomId,
+    now: clock.now,
+    sessionIds: () => [...sessions],
+    send: (to: string, type: S2CType, payload: unknown) => void sent.push({ to, type, payload }),
+    broadcast: (type: S2CType, payload: unknown) => {
+      for (const s of sessions) sent.push({ to: s, type, payload });
+    },
+  } as unknown as RoomContext;
+  svc.onRoomCreate?.(ctx);
+  let n = 0;
+  return {
+    ctx,
+    sent,
+    async join(): Promise<string> {
+      const sid = `${roomId}-s${++n}`;
+      sessions.add(sid);
+      ctx.send(sid, S2C.welcome, {} as never);
+      await svc.onPlayerJoin?.(ctx, sid);
+      return sid;
+    },
+    tick(): void {
+      svc.tick?.(ctx, 50);
+    },
+    /** Only this session's messages (types, in order). */
+    types: (sid: string) => sent.filter((s) => s.to === sid).map((s) => s.type),
+    /** This session's weather payloads (new helper: filters `weather` only). */
+    weather: (sid: string) => sent.filter((s) => s.to === sid && s.type === S2C.weather).map((s) => s.payload as WeatherPayload),
+  };
+}
+
+function service(clock: FakeClock, patch: Partial<WeatherOptions> = {}, override: Partial<WeatherOverride> = {}): WeatherService {
+  return createWeather({ enabled: true, seed: 'test-seed', slotMs: SLOT, particlesOnPhones: true, override: { ...NO_OVERRIDE, ...override }, now: clock.now, log: () => undefined, ...patch });
+}
+
+function clockAt(t: number): FakeClock {
+  const c = new FakeClock();
+  c.t = t;
+  return c;
+}
+
+/** The model payload a fresh service computes (same rules as the server, from the shared functions). */
+function modelFor(t: number, seed = 'test-seed') {
+  const p = { seed, slotMs: SLOT, slotsPerFront: W.slotsPerFront, rain: W.rainEnabled };
+  const w = weatherAt(t, p);
+  const q = W.cover.quantum;
+  return { season: seasonAt(t), festive: festiveAt(t), kind: w.kind, intensity: Math.round(w.intensity * 100) / 100, snowCover: Number((Math.round(snowCoverAt(t, p) / q) * q).toFixed(4)), nextChangeAt: w.slotEnd, since: w.slotStart };
+}
+
+describe('weather service: delivery', () => {
+  it('a join gets exactly one weather message, right after its welcome', async () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const room = fakeRoom(svc, clock, 'r1');
+    const a = await room.join();
+    expect(room.types(a)).toEqual([S2C.welcome, S2C.weather]);
+    for (let i = 0; i < 20; i++) room.tick();
+    expect(room.weather(a)).toHaveLength(1);
+    expect(room.weather(a)[0]).toEqual(svc.current());
+  });
+
+  it('ticks broadcast only when the change key changes', async () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock, {}, { weather: { kind: 'snow', intensity: 0.5 }, cover: 0.4 });
+    const room = fakeRoom(svc, clock, 'r1');
+    const a = await room.join();
+    // Same slot, re-evaluated several times: nothing new.
+    for (let i = 0; i < 5; i++) {
+      clock.advance(W.evalMs);
+      room.tick();
+    }
+    expect(room.weather(a)).toHaveLength(1);
+    // An override changes the key: exactly one broadcast, with a fade from the old state.
+    svc.setAdminOverride({ weather: { kind: 'snow', intensity: 0.9 } });
+    room.tick();
+    room.tick();
+    const got = room.weather(a);
+    expect(got).toHaveLength(2);
+    expect(got[1]).toMatchObject({ kind: 'snow', intensity: 0.9, from: { kind: 'snow', intensity: 0.5 }, since: clock.t, forced: true });
+    // A cover change below the quantum is not sent; at the quantum it is.
+    svc.setAdminOverride({ cover: 0.4 + W.cover.quantum / 4 });
+    room.tick();
+    expect(room.weather(a)).toHaveLength(2);
+    svc.setAdminOverride({ cover: 0.4 + W.cover.quantum });
+    room.tick();
+    expect(room.weather(a)).toHaveLength(3);
+    // since/from change only with kind or intensity.
+    expect(room.weather(a)[2]!.since).toBe(got[1]!.since);
+  });
+
+  it('the cache: one evaluation per evalMs, process-wide', () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const p1 = svc.current();
+    clock.advance(W.evalMs - 1);
+    expect(svc.current()).toBe(p1);
+  });
+
+  it('two rooms get equal payloads; a late joiner equals the earlier ones', async () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const r1 = fakeRoom(svc, clock, 'r1');
+    const r2 = fakeRoom(svc, clock, 'r2');
+    const a = await r1.join();
+    clock.advance(3_000);
+    const b = await r2.join();
+    clock.advance(W.evalMs * 2);
+    r1.tick();
+    r2.tick();
+    const late = await r2.join();
+    const last = (xs: WeatherPayload[]) => xs[xs.length - 1];
+    expect(last(r1.weather(a))).toEqual(last(r2.weather(b)));
+    expect(last(r2.weather(late))).toEqual(last(r1.weather(a)));
+    // Across many slots the rooms keep agreeing.
+    for (let i = 0; i < 300; i++) {
+      clock.advance(W.evalMs * 7);
+      r1.tick();
+      r2.tick();
+      expect(last(r1.weather(a))).toEqual(last(r2.weather(b)));
+    }
+  });
+
+  it('the model payload matches the shared functions and is the same after a restart', () => {
+    for (let i = 0; i < 40; i++) {
+      const t = DEC + i * 5_432_100;
+      const clock = clockAt(t);
+      const one = service(clock).current();
+      const two = service(clock).current(); // a restart at the same moment
+      expect(two).toEqual(one);
+      const m = modelFor(t);
+      expect(one).toEqual({ ...m, from: { kind: m.kind, intensity: m.intensity }, rampMs: W.rampMs, forced: false, particlesOnPhones: true });
+    }
+  });
+
+  it('never sends rain while it is disabled', () => {
+    for (let i = 0; i < 400; i++) {
+      const clock = clockAt(Date.UTC(2027, 3, 1) + i * SLOT * W.slotsPerFront);
+      expect(service(clock, {}, { season: 'spring' }).current().kind).not.toBe('rain');
+    }
+    // Forcing rain is impossible at every entry point while rain is not built.
+    expect(weatherEnvFrom({ WEATHER_FORCE: 'rain' }, () => undefined).override.weather).toBeNull();
+    expect(() => parseWeatherAdminBody({ weather: 'rain:0.5' })).toThrow();
+    // Even a hand-made override (a caller bypassing the parser) is turned into overcast.
+    const svc = service(clockAt(DEC), {}, { weather: { kind: 'rain', intensity: 0.4 } });
+    expect(svc.current()).toMatchObject({ kind: 'overcast', intensity: 0.4 });
+  });
+
+  it('gate() follows the payload', () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock, {}, { cover: 0.3, festive: false });
+    expect(svc.gate()).toEqual({ festive: false, snowOnGround: true, snowGone: false });
+    svc.setAdminOverride({ cover: 0, festive: true });
+    expect(svc.gate()).toEqual({ festive: true, snowOnGround: false, snowGone: true });
+  });
+});
+
+describe('weather service: switches and precedence', () => {
+  const quiet = () => undefined;
+
+  it('defaults: everything from the model and the date', () => {
+    const e = weatherEnvFrom({}, quiet);
+    expect(e).toEqual({ enabled: true, seed: undefined, slotMs: SLOT, particlesOnPhones: true, override: NO_OVERRIDE });
+  });
+
+  it('parses every switch', () => {
+    const e = weatherEnvFrom(
+      { WEATHER_ENABLED: '0', WEATHER_FORCE: 'snow:0.6', WEATHER_FORCE_COVER: '0.7', SEASON_FORCE: 'summer', FESTIVE_FORCE: 'on', WEATHER_SEED: 'e2e', WEATHER_SLOT_MINUTES: '1', WEATHER_PHONE_PARTICLES: 'false' },
+      quiet,
+    );
+    expect(e).toEqual({ enabled: false, seed: 'e2e', slotMs: 60_000, particlesOnPhones: false, override: { weather: { kind: 'snow', intensity: 0.6 }, cover: 0.7, season: 'summer', festive: true } });
+    expect(weatherEnvFrom({ WEATHER_ENABLED: 'false', FESTIVE_FORCE: 'off', WEATHER_FORCE_COVER: '3' }, quiet)).toMatchObject({ enabled: false, override: { festive: false, cover: 1 } });
+    expect(weatherEnvFrom({ WEATHER_ENABLED: 'on', WEATHER_FORCE: 'clear' }, quiet)).toMatchObject({ enabled: true, override: { weather: { kind: 'clear', intensity: 0 } } });
+  });
+
+  it('bad values warn and are ignored', () => {
+    const warnings: string[] = [];
+    const e = weatherEnvFrom(
+      { WEATHER_ENABLED: 'maybe', WEATHER_FORCE: 'hail', WEATHER_FORCE_COVER: 'lots', SEASON_FORCE: 'monsoon', FESTIVE_FORCE: 'sometimes', WEATHER_SLOT_MINUTES: '0', WEATHER_PHONE_PARTICLES: '2' },
+      (m) => warnings.push(m),
+    );
+    expect(e).toEqual({ enabled: true, seed: undefined, slotMs: SLOT, particlesOnPhones: true, override: NO_OVERRIDE });
+    expect(warnings).toHaveLength(7);
+    const rain: string[] = [];
+    weatherEnvFrom({ WEATHER_FORCE: 'rain:0.5' }, (m) => rain.push(m));
+    expect(rain[0]).toMatch(/rain is not built/);
+  });
+
+  it('WEATHER_ENABLED=0: clear and no cover, season and festive unchanged; an explicit force still wins', () => {
+    const clock = clockAt(DEC);
+    const off = service(clock, { enabled: false }).current();
+    expect(off).toMatchObject({ kind: 'clear', intensity: 0, snowCover: 0, season: 'winter', festive: true, forced: false });
+    const forcedOff = service(clock, { enabled: false }, { weather: { kind: 'snow', intensity: 0.6 }, cover: 0.5 }).current();
+    expect(forcedOff).toMatchObject({ kind: 'snow', intensity: 0.6, snowCover: 0.5, forced: true });
+  });
+
+  it('SEASON_FORCE drives the season and the model; FESTIVE_FORCE the period; WEATHER_PHONE_PARTICLES is passed on', () => {
+    const clock = clockAt(DEC);
+    const summer = service(clock, {}, { season: 'summer' });
+    expect(summer.current().season).toBe('summer');
+    for (let i = 0; i < 200; i++) {
+      clock.t = DEC + i * SLOT * W.slotsPerFront;
+      expect(service(clock, {}, { season: 'summer' }).current()).toMatchObject({ season: 'summer', snowCover: 0 });
+      expect(service(clock, {}, { season: 'summer' }).current().kind).not.toBe('snow');
+    }
+    clock.t = DEC;
+    expect(service(clock, {}, { festive: false }).current().festive).toBe(false);
+    expect(service(clockAt(Date.UTC(2027, 6, 1)), {}, { festive: true }).current().festive).toBe(true);
+    expect(service(clock, { particlesOnPhones: false }).current().particlesOnPhones).toBe(false);
+  });
+
+  it('WEATHER_SEED and WEATHER_SLOT_MINUTES change the model', () => {
+    let differs = 0;
+    for (let i = 0; i < 100; i++) {
+      const clock = clockAt(DEC + i * SLOT * W.slotsPerFront);
+      const a = service(clock, { seed: 'a' }).current();
+      const b = service(clock, { seed: 'b' }).current();
+      if (a.kind !== b.kind || a.intensity !== b.intensity) differs++;
+    }
+    expect(differs).toBeGreaterThan(20);
+    const p = service(clockAt(DEC), { slotMs: 60_000 }).current();
+    expect(p.nextChangeAt - p.since).toBe(60_000);
+  });
+
+  it('precedence: admin > env force > model; reset restores the env forces', () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock, {}, { weather: { kind: 'overcast', intensity: 0.5 }, cover: 0.2, season: 'autumn', festive: false });
+    expect(svc.current()).toMatchObject({ kind: 'overcast', intensity: 0.5, snowCover: 0.2, season: 'autumn', festive: false, forced: true });
+    svc.setAdminOverride({ weather: { kind: 'snow', intensity: 0.8 }, cover: 0.6, festive: true });
+    expect(svc.current()).toMatchObject({ kind: 'snow', intensity: 0.8, snowCover: 0.6, season: 'autumn', festive: true, forced: true });
+    // null clears one admin field (back to env), {} clears none.
+    svc.setAdminOverride({ cover: null });
+    expect(svc.current().snowCover).toBe(0.2);
+    svc.setAdminOverride({});
+    expect(svc.current()).toMatchObject({ kind: 'snow', festive: true });
+    expect(svc.adminState().admin).toEqual({ weather: { kind: 'snow', intensity: 0.8 }, cover: null, season: null, festive: true });
+    svc.setAdminOverride({ reset: true });
+    expect(svc.current()).toMatchObject({ kind: 'overcast', intensity: 0.5, snowCover: 0.2, festive: false });
+    expect(svc.adminState()).toMatchObject({ admin: NO_OVERRIDE, env: { cover: 0.2, season: 'autumn' } });
+    // Without env forces, reset goes back to the model (forced false).
+    const plain = service(clock);
+    plain.setAdminOverride({ weather: { kind: 'snow', intensity: 1 } });
+    plain.setAdminOverride({ reset: true });
+    expect(plain.current()).toMatchObject({ kind: modelFor(DEC).kind, forced: false });
+  });
+
+  it('change key covers the listed fields', () => {
+    const base = service(clockAt(DEC)).current();
+    const k = weatherChangeKey(base);
+    expect(weatherChangeKey({ ...base, since: base.since + 1, from: { kind: 'snow', intensity: 1 } })).toBe(k);
+    for (const patch of [{ season: 'spring' }, { festive: !base.festive }, { kind: base.kind === 'snow' ? 'clear' : 'snow' }, { intensity: base.intensity + 0.01 }, { snowCover: base.snowCover + W.cover.quantum }, { forced: !base.forced }, { particlesOnPhones: !base.particlesOnPhones }] as Partial<WeatherPayload>[]) {
+      expect(weatherChangeKey({ ...base, ...patch }), JSON.stringify(patch)).not.toBe(k);
+    }
+  });
+});
+
+describe('admin body parsing', () => {
+  it('validates each field', () => {
+    expect(parseWeatherAdminBody({ weather: 'snow:0.8', cover: 0.6, festive: true })).toEqual({ weather: { kind: 'snow', intensity: 0.8 }, cover: 0.6, festive: true });
+    expect(parseWeatherAdminBody({ weather: null, cover: null, season: null, festive: null })).toEqual({ weather: null, cover: null, season: null, festive: null });
+    expect(parseWeatherAdminBody({ cover: 7, season: 'winter' })).toEqual({ cover: 1, season: 'winter' });
+    expect(parseWeatherAdminBody({})).toEqual({});
+    expect(parseWeatherAdminBody({ reset: true })).toEqual({ reset: true });
+    for (const bad of [{ weather: 'hail' }, { weather: 3 }, { cover: '0.5' }, { cover: Number.NaN }, { season: 'monsoon' }, { festive: 'yes' }, [], null, 'snow']) {
+      expect(() => parseWeatherAdminBody(bad), JSON.stringify(bad)).toThrow();
+    }
+  });
+});
+
+describe('admin route (HTTP)', { timeout: 60_000 }, () => {
+  const saved = process.env.ADMIN_TOKEN;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.ADMIN_TOKEN;
+    else process.env.ADMIN_TOKEN = saved;
+    vi.resetModules();
+  });
+
+  async function serve() {
+    const express = (await import('express')).default;
+    const { createApiRouter } = await import('../src/http/api.js');
+    const app = express();
+    app.use(createApiRouter());
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://localhost:${(srv.address() as AddressInfo).port}`;
+    const call = async (method: string, body?: unknown, token?: string) => {
+      const res = await fetch(`${base}/api/admin/weather`, {
+        method,
+        headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> };
+    };
+    return { call, close: () => new Promise((r) => srv.close(r)) };
+  }
+
+  it('404 when ADMIN_TOKEN is not configured', async () => {
+    delete process.env.ADMIN_TOKEN;
+    vi.resetModules();
+    const s = await serve();
+    try {
+      expect((await s.call('GET')).status).toBe(404);
+      expect((await s.call('POST', { weather: 'snow' }, 'anything-at-all-123')).status).toBe(404);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('401 with a wrong token; 200 sets and clears (memory-only)', async () => {
+    const ADMIN = 'weather-admin-token-0123456789';
+    process.env.ADMIN_TOKEN = ADMIN;
+    vi.resetModules();
+    const { initServices } = await import('../src/services.js');
+    const { createPersistence } = await import('../src/persistence/index.js');
+    const svc = await initServices({ persistence: createPersistence({ dataDir: 'memory://' }) });
+    const s = await serve();
+    try {
+      expect((await s.call('GET')).status).toBe(401);
+      expect((await s.call('GET', undefined, 'wrong-token-wrong-token')).status).toBe(401);
+      expect((await s.call('POST', { weather: 'snow' }, 'wrong-token-wrong-token')).status).toBe(401);
+      const got = await s.call('GET', undefined, ADMIN);
+      expect(got.status).toBe(200);
+      expect(got.body.admin).toEqual(NO_OVERRIDE);
+      const set = await s.call('POST', { weather: 'snow:0.8', cover: 0.6, festive: true }, ADMIN);
+      expect(set.status).toBe(200);
+      expect(set.body.payload).toMatchObject({ kind: 'snow', intensity: 0.8, snowCover: 0.6, festive: true, forced: true });
+      expect(svc.weather.current()).toMatchObject({ kind: 'snow', snowCover: 0.6 });
+      expect((await s.call('POST', { weather: 'rain' }, ADMIN)).status).toBe(400);
+      expect((await s.call('POST', { cover: null }, ADMIN)).body.admin).toMatchObject({ cover: null, festive: true });
+      const reset = await s.call('POST', { reset: true }, ADMIN);
+      expect(reset.status).toBe(200);
+      expect(reset.body.admin).toEqual(NO_OVERRIDE);
+    } finally {
+      await s.close();
+      svc.gazette.stop();
+      await svc.persistence.close();
+    }
+  });
+});

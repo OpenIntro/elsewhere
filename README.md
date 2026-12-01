@@ -120,6 +120,14 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
+| `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
+| `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
+| `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
+| `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
+| `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
+| `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -952,34 +960,6 @@ trees, lamps or other nature of its own.
   Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
   unchanged; the gateposts are 1.9 m apart, wide enough for click-to-move to route through the gate, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
-### Winter lights (cycle 08w)
-
-From **1 December 00:00 to 7 January 00:00 UTC** (the server decides: `festive` in its weather message,
-`FESTIVE_FORCE=on|off` or the weather admin override instead of the date) the Town Square is dressed for
-winter, the same for everyone:
-- a **holiday fir about 7 m tall** (6 m tree on a low wooden deck over the fountain basin) with a spiral
-  garland of coloured bulbs, parcels under it and a gold star on top;
-- warm-white strands of bulbs between the five streetlights, and five strands (warm, red, green, gold)
-  from just under the star to the streetlights, all at least 2.8 m above the ground;
-- a ring of bulbs on the fountain's rim, a wreath with a red bow on each streetlight, and the flower cart
-  as a holiday cart (two small firs, wrapped parcels).
-
-The bulbs glow from dusk to morning with the town's clock (nobody can switch them off; the streetlight
-toggles do not touch them) and show as small coloured glass by day; the tree is visible by day. Nothing
-is solid or clickable: the tree, its deck and its star stand inside the fountain basin (already not
-walkable), the strands hang above heads, and taps go to the fountain, the benches and the ground as
-before. **The fountain still works:** "Touch the water" opens the same panel and counts as before; while
-the tree stands the fountain hides its water curtains and jets and stage 3's floating crown (they would
-run through the tree); the basin, the pool, the rim and the stone tiers stay. Outside the period nothing is
-drawn and nothing costs anything.
-
-Cost: one bulb layer and one merged mesh (+ glow halos on High), no new shader program, no light, no
-shadow caster; on Phone / Safe nothing appears until 2 s after the first frame, with every other bulb
-(Phone) or about a third (Safe). Budget per tier and measurements: `docs/ideas/cycle-08w-decisions.md`
-(Brief WL). The tree's shape lives in `client/src/world/festiveTree.ts`, shared with the buildable holiday
-tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:winterlights` (port
-`WINTERLIGHTS_PORT` 2705). Screenshots: `docs/screenshots/winterlights/`. Dev builds: `?festive=1|0`.
-
 ## Rendering cost (measured)
 
 Draw calls / triangles from `window.__ELSEWHERE_WORLD__.info()` (dev client, 1440x900, headless
@@ -1225,6 +1205,90 @@ would reveal people you cannot see).
   own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
   always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
 
+## Weather and seasons
+
+Cycle 08w. **The server decides, every client hears.** The world has one season, from the server's UTC
+date (northern meteorological seasons: Dec–Feb winter, Mar–May spring, Jun–Aug summer, Sep–Nov autumn),
+a winter-lights period (1 December 00:00 to 7 January 00:00 UTC) and weather: `clear`, `overcast` or
+`snow`, with an intensity 0..1, plus how much snow lies on the ground (0..1, visual only). Everyone in every
+room sees the same thing at the same moment, a late joiner gets it with its join, and a restart changes
+nothing: there is no real-world weather service and nothing is stored.
+
+- **Deterministic.** Weather comes in real-time slots of 30 minutes; a front of 3 slots (90 minutes) keeps
+  one kind, drawn from a hash of the seed (the persisted world id, or `WEATHER_SEED`) and the front's
+  number with the season's table (winter: 36 % clear, 24 % overcast, 40 % snow); each slot draws its own
+  intensity, skewed light. Snow on the ground is replayed over the last 48 hours from those slots: about
+  2 hours of moderate snow covers the ground, and it melts over about 16 hours in winter (fast in other
+  seasons). All numbers are in `CONFIG.weather` (`shared/src/config.ts`).
+- **Delivered**, not synced as state: the server re-evaluates every 10 s (once per process) and sends
+  `S2C.weather` to each joining session right after its welcome and to a room when what clients see
+  changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
+- **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
+  the ground, are a building rule; see Player building.)
+- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
+  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+
+**Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
+`SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
+value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
+period, weather, cover, the env overrides). Precedence, per field: the admin override beats an env force,
+which beats the model and the date; `WEATHER_ENABLED=0` turns the model off (clear, no cover) but never
+beats an explicit force.
+
+**Admin override** (needs `ADMIN_TOKEN`, like every admin route; memory-only: gone at restart; applies to
+every room at once):
+
+```bash
+# What is in force now (payload, env forces, admin override)
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<host>/api/admin/weather
+# Snow for a screenshot: fields absent = unchanged, null = clear that field
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"weather":"snow:0.8","cover":0.6,"festive":true}' https://<host>/api/admin/weather
+# Back to the env forces / the model
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"reset":true}' https://<host>/api/admin/weather
+```
+
+Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+`festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
+what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
+
+**Tests.** Every browser suite's server runs with `WEATHER_ENABLED=0 FESTIVE_FORCE=off` (`scripts/lib/server.mjs`),
+so the suites stay deterministic in December, unless the suite sets either itself or the run has
+`E2E_WEATHER=on` (then the harness's own `WEATHER_*` / `FESTIVE_FORCE` reach every server). `perf:baseline` pins
+the same, so the committed reference stays comparable; `--festive on`, `--weather snow:1`, `--cover 0.6`
+and `--tier high|phone|safe` measure a view under those conditions into `e2e-results/perf-<label>.json`
+without comparing. `npm run e2e:weather` (`WEATHER_PORT` 2703) checks delivery, the admin override, a late
+joiner, restart equality and `WEATHER_ENABLED=0` with a desktop and a Pixel 7 client.
+
+### Winter lights (cycle 08w)
+
+From **1 December 00:00 to 7 January 00:00 UTC** (the server decides: `festive` in its weather message,
+`FESTIVE_FORCE=on|off` or the weather admin override instead of the date) the Town Square is dressed for
+winter, the same for everyone:
+- a **holiday fir about 7 m tall** (6 m tree on a low wooden deck over the fountain basin) with a spiral
+  garland of coloured bulbs, parcels under it and a gold star on top;
+- warm-white strands of bulbs between the five streetlights, and five strands (warm, red, green, gold)
+  from just under the star to the streetlights, all at least 2.8 m above the ground;
+- a ring of bulbs on the fountain's rim, a wreath with a red bow on each streetlight, and the flower cart
+  as a holiday cart (two small firs, wrapped parcels).
+
+The bulbs glow from dusk to morning with the town's clock (nobody can switch them off; the streetlight
+toggles do not touch them) and show as small coloured glass by day; the tree is visible by day. Nothing
+is solid or clickable: the tree, its deck and its star stand inside the fountain basin (already not
+walkable), the strands hang above heads, and taps go to the fountain, the benches and the ground as
+before. **The fountain still works:** "Touch the water" opens the same panel and counts as before; while
+the tree stands the fountain hides its water curtains and jets and stage 3's floating crown (they would
+run through the tree); the basin, the pool, the rim and the stone tiers stay. Outside the period nothing is
+drawn and nothing costs anything.
+
+Cost: one bulb layer and one merged mesh (+ glow halos on High), no new shader program, no light, no
+shadow caster; on Phone / Safe nothing appears until 2 s after the first frame, with every other bulb
+(Phone) or about a third (Safe). Budget per tier and measurements: `docs/ideas/cycle-08w-decisions.md`
+(Brief WL). The tree's shape lives in `client/src/world/festiveTree.ts`, shared with the buildable holiday
+tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:winterlights` (port
+`WINTERLIGHTS_PORT` 2705). Screenshots: `docs/screenshots/winterlights/`. Dev builds: `?festive=1|0`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
@@ -1281,7 +1345,8 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 - Shops and trading between players (the General Store's till).
 - A gentle currency earned by being around (economy). Until then the store's curiosities and the
   café's drinks are free ("on the house, for now").
-- Weather beyond clear/haze/fog (rain and snow are typed but not rendered).
+- Rain: the weather model has it (spring, summer and autumn fronts), but it is switched off
+  (`CONFIG.weather.rainEnabled: false`: a rain front is sent as overcast) and no client draws it yet.
 - More world characters: the four keepers are the only ones; they stay in their buildings and do
   not hold conversations.
 
