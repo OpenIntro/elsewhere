@@ -177,7 +177,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     },
     onPlayerJoin(ctx, sessionId) {
       // Server-time sync answers (C2S.timeSync) ride on this hook: registered once per live room.
-      routeTimeSync(ctx);
+      routeTimeSync(ctx, current);
       // A room whose key is stale gets the broadcast now (the joiner included); otherwise only the joiner.
       if (!syncRoom(ctx)) ctx.send(sessionId, S2C.weather, current());
     },
