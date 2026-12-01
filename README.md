@@ -1274,12 +1274,15 @@ winter, the same for everyone:
   as a holiday cart (two small firs, wrapped parcels).
 
 The bulbs glow from dusk to morning with the town's clock (nobody can switch them off; the streetlight
-toggles do not touch them) and show as small coloured glass by day; the tree is visible by day. Nothing
+toggles do not touch them) and show as small coloured glass by day; the tree is visible by day, and at
+night its needles brighten with the lights (a vertex-colour lift, strongest next to the bulbs) so it reads
+as a lit tree rather than a dark shape. Nothing
 is solid or clickable: the tree, its deck and its star stand inside the fountain basin (already not
 walkable), the strands hang above heads, and taps go to the fountain, the benches and the ground as
 before. **The fountain still works:** "Touch the water" opens the same panel and counts as before; while
 the tree stands the fountain hides its water curtains and jets and stage 3's floating crown (they would
-run through the tree); the basin, the pool, the rim and the stone tiers stay. Outside the period nothing is
+run through the tree) and dims its stage-2/3 light (it sits inside the tree); the basin, the pool, the
+rim and the stone tiers stay. Outside the period nothing is
 drawn and nothing costs anything.
 
 Cost: one bulb layer and one merged mesh (+ glow halos on High), no new shader program, no light, no

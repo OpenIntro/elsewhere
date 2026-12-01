@@ -25,7 +25,7 @@
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Color, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, type Object3D } from 'three';
+import { Color, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, type BufferAttribute, type Object3D } from 'three';
 import { useCurrentTier, type GfxTier } from '../game/gfxTier.js';
 import { registerDebugSection } from '../net/index.js';
 import { useFestive } from '../net/weather.js';
@@ -33,7 +33,7 @@ import { makeBillboards } from './billboard.js';
 import { env } from './env.js';
 import { T } from './geom.js';
 import { bulbMaterial, solidMaterial } from './materials.js';
-import { BULB_TRIANGLES, buildWinterLightsGeometry, fountainDressing, triangleCount, winterLightsLayout, type WinterLightsLayout } from './winterLightsLayout.js';
+import { BULB_TRIANGLES, buildWinterLightsGeometry, fountainDressing, treeGlowLift, triangleCount, winterLightsLayout, type WinterLightsLayout } from './winterLightsLayout.js';
 
 /** Phone / safe: nothing new in the world's first frames. */
 export const WL_MOUNT_DELAY_MS = 2000;
@@ -42,7 +42,12 @@ const LOW_TIER_UPDATE_MS = 100;
 
 const noRaycast = (o: Object3D) => {
   o.raycast = () => undefined;
+  // Count the calls this mesh issues (snapshot().winterLights.renderedCalls; e2e budget checks).
+  o.onAfterRender = () => {
+    callsThisFrame++;
+  };
 };
+let callsThisFrame = 0;
 
 /** What snapshot().winterLights reports (written by the mounted layer). */
 const report = {
@@ -56,6 +61,8 @@ const report = {
   level: 0,
   brightness: 0,
   mountedAt: 0,
+  /** Draw calls the decorations' meshes actually issued in the last rendered frame (all passes). */
+  renderedCalls: 0,
   firstFrameAt: 0,
   tree: null as null | { x: number; z: number; baseY: number; height: number },
 };
@@ -95,11 +102,13 @@ function Decorations({ tier }: { tier: GfxTier }) {
     }
     const base = layout.bulbs.map((b) => new Color(b.color));
     const triangles = triangleCount(geo) + layout.bulbs.length * BULB_TRIANGLES + layout.halos.length * 2;
-    return { layout, geo, solid, bulbGeo, bulbs, halos, base, triangles };
+    const glow = treeGlowLift(geo, layout);
+    return { layout, geo, solid, bulbGeo, bulbs, halos, base, triangles, glow };
   }, [tier]);
 
   const lv = useRef(env.lightsOn ? 1 : 0);
   const last = useRef({ at: -Infinity, level: -1 });
+  const glowLast = useRef({ at: -Infinity, level: -1 });
 
   useEffect(() => {
     fountainDressing.treeUp = true;
@@ -115,7 +124,8 @@ function Decorations({ tier }: { tier: GfxTier }) {
     });
     return () => {
       fountainDressing.treeUp = false;
-      Object.assign(report, { mounted: false, bulbs: 0, halos: 0, drawCalls: 0, triangles: 0, tree: null });
+      Object.assign(report, { mounted: false, bulbs: 0, halos: 0, drawCalls: 0, triangles: 0, tree: null, renderedCalls: 0 });
+      callsThisFrame = 0;
       // Own geometry and the halos' own material go; the shared bulb / solid materials stay.
       built.geo.dispose();
       built.bulbGeo.dispose();
@@ -133,9 +143,32 @@ function Decorations({ tier }: { tier: GfxTier }) {
     const level = lv.current;
     const bright = 0.12 + 0.88 * level;
     report.level = level;
+    // useFrame runs before the frame's render: what the meshes issued since is the last frame's count.
+    report.renderedCalls = callsThisFrame;
+    callsThisFrame = 0;
     report.brightness = bright;
     const high = tier === 'high';
     const now = performance.now();
+    // The tree's needles: lifted with the lights (every tier; at most 10 Hz, only when the level moved > 0.02).
+    const gs = glowLast.current;
+    if (now - gs.at >= LOW_TIER_UPDATE_MS && Math.abs(level - gs.level) > 0.02) {
+      gs.at = now;
+      gs.level = level;
+      const { index, base: c0, lift } = built.glow;
+      const col = built.geo.attributes.color as BufferAttribute;
+      const arr = col.array as Float32Array;
+      for (let k = 0; k < index.length; k++) {
+        // Warm light from the bulbs: red lifted a little more, blue a little less.
+        const L = level * lift[k]!;
+        const o = index[k]! * 3;
+        arr[o] = c0[k * 3]! * (1 + L * 1.2);
+        arr[o + 1] = c0[k * 3 + 1]! * (1 + L);
+        arr[o + 2] = c0[k * 3 + 2]! * (1 + L * 0.65);
+      }
+      col.clearUpdateRanges();
+      col.addUpdateRange(built.glow.start * 3, (built.glow.end - built.glow.start) * 3);
+      col.needsUpdate = true;
+    }
     if (!high) {
       const l = last.current;
       if (now - l.at < LOW_TIER_UPDATE_MS || Math.abs(level - l.level) <= 0.02) return;

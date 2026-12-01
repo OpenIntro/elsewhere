@@ -16,6 +16,8 @@ import {
   buildWinterLightsGeometry,
   strandAt,
   triangleCount,
+  treeGlowLift,
+  TREE_GLOW,
   winterLightsLayout,
   type WlTier,
 } from '../src/world/winterLightsLayout.js';
@@ -156,6 +158,25 @@ describe('Brief WL: winter lights layout', () => {
       expect(total, t).toBeLessThanOrEqual(WL_CAPS[t].triangles);
     }
     console.log('[winterLights] triangles', JSON.stringify(out));
+  });
+
+  it("the tree's night glow lifts only its needles (not the cords, deck or parcels), most near the bulbs", () => {
+    for (const t of TIERS) {
+      const L = winterLightsLayout(t);
+      const geo = buildWinterLightsGeometry(L);
+      const g = treeGlowLift(geo, L);
+      const col = geo.attributes.color!;
+      expect(g.index.length, t).toBeGreaterThan(100);
+      for (let k = 0; k < g.index.length; k++) {
+        const i = g.index[k]!;
+        expect(col.getY(i)).toBeGreaterThan(col.getX(i)); // green needles only
+        expect(g.lift[k]).toBeGreaterThanOrEqual(TREE_GLOW.all - 1e-6);
+        expect(g.lift[k]).toBeLessThanOrEqual(TREE_GLOW.all + TREE_GLOW.nearBulb + 1e-6);
+      }
+      expect(Math.max(...g.lift)).toBeGreaterThan(TREE_GLOW.all + TREE_GLOW.nearBulb * 0.5);
+      expect(g.start).toBe(g.index[0]);
+      expect(g.end).toBe(g.index[g.index.length - 1]! + 1);
+    }
   });
 
   it('every bulb is within the Town Square radius + 1 m', () => {

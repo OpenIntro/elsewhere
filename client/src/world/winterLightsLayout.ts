@@ -15,7 +15,7 @@
  * every part below that sits inside an existing collider's footprint (the fountain basin r 3.0, a
  * streetlight post r 0.22, the cart's 1.05 × 0.75 box), checked by client/test/winterLights.test.ts.
  */
-import { BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three';
 import { DECOR, FOUNTAIN, INTERACTABLES, groundHeight, terrainHeight, type Vec2 } from '@elsewhere/shared';
 import { addFestiveTree, festiveStarRays, festiveTreeBulbs, festiveTreeMaxRadius, festiveTreeRadiusAt, festiveTreeShape, FESTIVE_TREE, type FestiveTreeDetail } from './festiveTree.js';
 import { box, cyl, GeoBuilder, rbox, T, torus } from './geom.js';
@@ -375,4 +375,45 @@ export function buildWinterLightsGeometry(layout: WinterLightsLayout): BufferGeo
 /** Triangles of a geometry (indexed or not). */
 export function triangleCount(g: BufferGeometry): number {
   return Math.round((g.index ? g.index.count : g.attributes.position!.count) / 3);
+}
+
+/**
+ * The tree's night glow (owner review: unlit, the tree read as a black silhouette with dots). No new
+ * program or light: while the lights are on, the needles' vertex colours are lifted (the clay material
+ * multiplies its weak night lighting by them), most near the garland bulbs, so the tree reads as lit from
+ * within. `treeGlowLift` maps the tree's needle vertices (indices into the merged geometry) to their lift
+ * at full level: colour = base × (1 + level × lift). Pure; applied by WinterLights.tsx at most 10 Hz.
+ */
+export const TREE_GLOW = { all: 1.4, nearBulb: 4.5, radius: 0.55 } as const;
+export function treeGlowLift(geo: BufferGeometry, layout: WinterLightsLayout): { index: Uint32Array; base: Float32Array; lift: Float32Array; start: number; end: number } {
+  const pos = geo.attributes.position as BufferAttribute;
+  const col = geo.attributes.color as BufferAttribute;
+  const t = layout.tree;
+  const shape = festiveTreeShape(t.height, t.detail);
+  const reach = festiveTreeMaxRadius(shape) + 0.05;
+  const y0 = t.baseY + shape.foliageY0 * 0.85;
+  const y1 = t.baseY + shape.apex + 0.05;
+  const bulbs = layout.bulbs.filter((b) => b.group === 'tree' || b.group === 'star');
+  const idx: number[] = [];
+  const lift: number[] = [];
+  const r2 = TREE_GLOW.radius * TREE_GLOW.radius;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (y < y0 || y > y1 || Math.hypot(x - t.x, z - t.z) > reach) continue;
+    // Only the needles (green): not the canopy cords that meet the tree near its top.
+    if (col.getY(i) < col.getX(i) * 1.2) continue;
+    let near = 0;
+    for (const b of bulbs) {
+      const d2 = (b.x - x) ** 2 + (b.y - y) ** 2 + (b.z - z) ** 2;
+      if (d2 < r2 * 4) near = Math.max(near, Math.exp(-d2 / r2));
+    }
+    idx.push(i);
+    lift.push(TREE_GLOW.all + TREE_GLOW.nearBulb * near);
+  }
+  const index = Uint32Array.from(idx);
+  const base = new Float32Array(index.length * 3);
+  index.forEach((v, k) => base.set([col.getX(v), col.getY(v), col.getZ(v)], k * 3));
+  return { index, base, lift: Float32Array.from(lift), start: idx.length ? idx[0]! : 0, end: idx.length ? idx[idx.length - 1]! + 1 : 0 };
 }

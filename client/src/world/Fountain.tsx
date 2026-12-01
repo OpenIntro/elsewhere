@@ -321,7 +321,8 @@ export function Fountain({ density }: { density: number }) {
     if (sp.instanceColor) sp.instanceColor.needsUpdate = true;
     if (light.current) {
       const want = stage >= 3 ? 1 : stage >= 2 ? 0.45 : 0;
-      light.current.intensity = want * (6 + 10 * env.night) * (0.9 + 0.1 * Math.sin(t * 2.1));
+      // While the holiday tree stands, this light is inside it: dimmed, or it washes the tree out at night.
+      light.current.intensity = want * (6 + 10 * env.night) * (0.9 + 0.1 * Math.sin(t * 2.1)) * (tree ? 0.25 : 1);
     }
   });
 

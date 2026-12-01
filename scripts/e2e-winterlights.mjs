@@ -16,9 +16,10 @@
  *     programs P0, admin back on → mounted, programs = P0); by day level < 0.2, at night level > 0.8
  *  2. phone: not mounted in the first 2 s after the world's first frame; then mounted, bulbs ≤ 160,
  *     2 draw calls of its own, tier phone
- *  3. admin {festive:false}: unmounted on both within 15 s; the frame's calls drop back by no more than the
- *     budget (A ≤ 3, B ≤ 2); a tap on the plaza under a strand walks to the tapped spot (the festive-off
- *     reference for check 4)
+ *  3. admin {festive:false}: unmounted on both within 15 s; the decorations' own calls (counted per mesh)
+ *     were within the budget (A ≤ 3, B ≤ 2) and are 0 after; the frame's calls are back at the festive-off
+ *     value (the rest of the frame with the lights, within what it moved by itself while sampling); a tap
+ *     on the plaza under a strand walks to the tapped spot (the festive-off reference for check 4)
  *  4. with the lights on again (A1: the tree stands in the fountain): a tap / touch on the fountain still
  *     opens its interaction (its pick anchor, now inside the tree, still picks the fountain; the inspect
  *     panel opens; the touch reaches the server) on A and B; the same plaza tap under a strand walks to the
@@ -109,16 +110,27 @@ async function admin(body) {
   return r.json();
 }
 const wl = async (page) => (await snap(page))?.winterLights ?? null;
-/** Median whole-frame draw calls over n samples (the renderer's own count, snapshot().buildRender.frame). */
-async function frameCalls(page, n = 9) {
-  const xs = [];
+/**
+ * Whole-frame draw calls over n samples (the renderer's own count, snapshot().buildRender.frame): the
+ * median, the median of (frame − the decorations' own calls, counted per mesh by onAfterRender) and the
+ * spread (max − min) of that rest, i.e. how much the rest of the frame moved on its own (people and
+ * keepers walking in and out of view) while sampling.
+ */
+async function frameCalls(page, n = 15) {
+  const all = [];
+  const rest = [];
+  const own = [];
   for (let i = 0; i < n; i++) {
     const s = await snap(page);
-    if (s?.buildRender?.frame) xs.push(s.buildRender.frame.calls);
+    if (s?.buildRender?.frame) {
+      all.push(s.buildRender.frame.calls);
+      own.push(s.winterLights?.renderedCalls ?? 0);
+      rest.push(s.buildRender.frame.calls - (s.winterLights?.renderedCalls ?? 0));
+    }
     await sleep(160);
   }
-  xs.sort((p, q) => p - q);
-  return xs[xs.length >> 1];
+  const med = (xs) => [...xs].sort((p, q) => p - q)[xs.length >> 1];
+  return { calls: med(all), rest: med(rest), own: Math.max(...own), spread: Math.max(...rest) - Math.min(...rest) };
 }
 const programs = async (page) => (await snap(page))?.buildRender?.programs ?? null;
 
@@ -273,7 +285,7 @@ try {
   });
 
   let offWalk = null;
-  await check('3. admin {festive:false}: unmounted on both within 15 s; frame calls back down by ≤ the budget; the festive-off plaza walk', async () => {
+  await check('3. admin {festive:false}: unmounted on both within 15 s; own calls within budget then 0, frame calls back at the festive-off value; the festive-off plaza walk', async () => {
     needsAdmin('festive off through the admin override');
     const onA = await frameCalls(a);
     const onB = await frameCalls(b);
@@ -285,12 +297,35 @@ try {
     await sleep(1500);
     const offA = await frameCalls(a);
     const offB = await frameCalls(b);
-    assert(onA - offA <= 3 && onB - offB <= 2, `calls on → off: A ${onA} → ${offA}, B ${onB} → ${offB}`);
+    // Bracket the festive-off sample with a second festive-on one: the rest of the frame drifts by itself over
+    // these seconds (keepers and people walking in and out of view and of the shadow box), so festive off must
+    // lie within the two festive-on rests, give or take what moved within a window.
+    await admin({ festive: null });
+    await waitSnap(a, (q) => q.winterLights.mounted, 'A mounted again (bracket)', 15_000);
+    await waitSnap(b, (q) => q.winterLights.mounted, 'B mounted again (bracket)', 15_000);
+    await sleep(1500);
+    const on2A = await frameCalls(a);
+    const on2B = await frameCalls(b);
+    await admin({ festive: false });
+    await waitSnap(a, (q) => !q.winterLights.mounted, 'A unmounted again', 15_000);
+    await waitSnap(b, (q) => !q.winterLights.mounted, 'B unmounted again', 15_000);
+    // The decorations' own calls are within the budget (A ≤ 3, B ≤ 2) and gone after; the rest of the frame is
+    // back at its festive-off value (+1: the fountain's water flows, hidden while the tree stands, come back).
+    assert(onA.own <= 3 && on2A.own <= 3 && onB.own <= 2 && on2B.own <= 2, `own calls with the lights: A ${onA.own}/${on2A.own}, B ${onB.own}/${on2B.own}`);
+    assert(offA.own === 0 && offB.own === 0, `own calls after unmount: A ${offA.own}, B ${offB.own}`);
+    const bracket = {};
+    for (const [l, on, off, on2] of [['A', onA, offA, on2A], ['B', onB, offB, on2B]]) {
+      const tol = Math.max(on.spread, off.spread, on2.spread) + 1;
+      const lo = Math.min(on.rest, on2.rest) - tol;
+      const hi = Math.max(on.rest, on2.rest) + tol;
+      bracket[l] = `${on.calls}/${on2.calls} (own ${on.own}) → ${off.calls}, rest ${on.rest}/${on2.rest} ±${tol}`;
+      assert(off.calls >= lo && off.calls <= hi, `${l}: festive off ${off.calls} outside the festive-on rests ${on.rest} / ${on2.rest} ± ${tol} (frame ${on.calls} / ${on2.calls}, own ${on.own} / ${on2.own})`);
+    }
     await shot(a, 'square-festive-off-desktop');
     offWalk = await plazaTap(a, cA);
     assert(offWalk.corrections === 0, `${offWalk.corrections} corrections on the festive-off walk`);
     assert(Math.hypot(offWalk.x - PLAZA.target.x, offWalk.z - PLAZA.target.z) < 0.5, `walk ended at (${offWalk.x.toFixed(2)}, ${offWalk.z.toFixed(2)}), tapped (${PLAZA.target.x.toFixed(2)}, ${PLAZA.target.z.toFixed(2)})`);
-    return `unmounted on both in ${(ms / 1000).toFixed(1)} s; frame calls A ${onA} → ${offA}, B ${onB} → ${offB}; festive-off plaza walk ended (${offWalk.x.toFixed(2)}, ${offWalk.z.toFixed(2)})`;
+    return `unmounted on both in ${(ms / 1000).toFixed(1)} s; frame calls on/on → off: A ${bracket.A}; B ${bracket.B}; festive-off plaza walk ended (${offWalk.x.toFixed(2)}, ${offWalk.z.toFixed(2)})`;
   });
 
   await check('4. lights on, tree up: a tap / touch on the fountain opens its interaction on A and B; a plaza tap under a strand walks to the same spot (±0.3 m) as with festive off', async () => {
