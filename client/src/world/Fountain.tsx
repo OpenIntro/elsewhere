@@ -33,6 +33,7 @@ import { cyl, GeoBuilder, ico, lathe, rbox, sphere, T, torus } from './geom.js';
 import { env, uniforms } from './env.js';
 import { glazedMaterial, solidMaterial, staticPlantMaterial } from './materials.js';
 import { FOUNTAIN_MAX_STAGE, fountainStage } from './objectState.js';
+import { fountainDressing } from './winterLightsLayout.js';
 
 const G = terrainHeight(FOUNTAIN.position.x, FOUNTAIN.position.z);
 const WATER_Y = 0.62;
@@ -229,6 +230,8 @@ function beamMaterial(): ShaderMaterial {
 export function Fountain({ density }: { density: number }) {
   const root = useRef<Group>(null);
   const stageGroups = useRef<Group[]>([]);
+  /** Cycle 08w (WL, A1): each stage's water curtains / jets, hidden while the holiday tree stands in the basin. */
+  const flowGroups = useRef<Group[]>([]);
   const magicGroup = useRef<Group>(null);
   const orb = useRef<Mesh>(null);
   const ribbons = useRef<Group>(null);
@@ -279,8 +282,10 @@ export function Fountain({ density }: { density: number }) {
       g.visible = i === stage;
       if (i === stage) g.scale.setScalar(c.swell);
     });
+    const tree = fountainDressing.treeUp;
+    for (const g of flowGroups.current) if (g) g.visible = !tree;
     const t = env.time;
-    if (magicGroup.current) magicGroup.current.visible = stage >= FOUNTAIN_MAX_STAGE;
+    if (magicGroup.current) magicGroup.current.visible = stage >= FOUNTAIN_MAX_STAGE && !tree;
     if (stage >= FOUNTAIN_MAX_STAGE) {
       if (orb.current) {
         orb.current.position.y = 3.55 + Math.sin(t * 1.3) * 0.12;
@@ -330,9 +335,11 @@ export function Fountain({ density }: { density: number }) {
           <mesh position={[0, WATER_Y, 0]} rotation-x={-Math.PI / 2} material={built.pool} renderOrder={3}>
             <circleGeometry args={[2.56, 40]} />
           </mesh>
-          {s.flows.map((g, k) => (
-            <mesh key={k} geometry={g} material={built.flow} renderOrder={4} />
-          ))}
+          <group ref={(g) => void (g && (flowGroups.current[i] = g))}>
+            {s.flows.map((g, k) => (
+              <mesh key={k} geometry={g} material={built.flow} renderOrder={4} />
+            ))}
+          </group>
         </group>
       ))}
       <group ref={magicGroup} visible={false}>
