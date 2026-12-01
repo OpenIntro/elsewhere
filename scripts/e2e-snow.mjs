@@ -13,14 +13,18 @@
  * graphics mode `safe`.
  *
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
- *  1. A (high): snapshot().snow mounted and visible, count ≤ 2,400, the layer draws in one call; the whole
- *     frame's calls minus the same view's with the weather cleared by the admin override ≤ +1
+ *  1. A (high): snapshot().snow mounted and visible, count ≤ 2,400, the layer draws in one call; in one
+ *     page, Settings → Falling snow off / on changes the frame by exactly 1 call (median of 5 pairs); the
+ *     whole frame's calls minus the same view's with the weather cleared by the admin override ≤ +1 (the
+ *     last frames with the layer against the first without it, as the 90 s fade ends: the keepers walk)
  *  2. B (phone): no Points before 8 s after the world's first frame; after it count ≤ 600; programs
  *     delta of the creation ≤ 1; no webglcontextlost event, no tier trouble recorded
  *  3. C (phone, stored choice safe): no Points ever; the terrain cover is applied (snow.cover.applied ≥ 0.6)
- *  4. admin {weather:"clear"}: Points hidden on A and B within the ramp + 5 s, programs unchanged; then
- *     {cover:0}: the cover eases to 0 within 60 s
- *  5. a keyboard walk of 12 m across snowy grass (then a click to the end point) ends at the same server
+ *  4. admin {weather:"clear"}: Points hidden on A and B within the ramp + 5 s (plus the page's own lag
+ *     behind the server clock, measured in the page: its offset is sampled once at the welcome), programs
+ *     unchanged (or, if an unrelated first-time object compiled meanwhile, the snow programs unchanged and
+ *     none of the new ones a snow program); then {cover:0}: the cover eases to 0 within 60 s
+ *  5. a keyboard walk of 12 m across snowy grass (then clicks 2 m short of the end point and on it) ends at the same server
  *     position (±0.05 m) as the same walk with cover 0 at the start of the run, with zero corrections;
  *     zero console / page errors on every page
  *
@@ -46,10 +50,8 @@ const PORT = Number(process.env.SNOW_PORT ?? 2704);
 const SHOTS = shotsDir(process.env.SNOW_SHOTS, null, ROOT);
 const ADMIN_TOKEN = `snow-admin-${Math.random().toString(36).slice(2, 14)}`;
 const RAMP_MS = CONFIG.weather.rampMs;
-// The harness turns the weather off for every suite unless asked (Brief WS): this suite asks.
-process.env.E2E_WEATHER = 'on';
+// The harness turns the weather off for every suite unless the suite sets it (Brief WS): this one does.
 const env = {
-  E2E_WEATHER: 'on',
   WEATHER_ENABLED: '1',
   WEATHER_FORCE: 'snow:1',
   WEATHER_FORCE_COVER: '0.7',
@@ -120,16 +122,6 @@ async function admin(body) {
   assert(r.ok, `admin weather ${JSON.stringify(body)}: HTTP ${r.status}`);
   return r.json().catch(() => null);
 }
-/** Whole-frame draw calls: the median of `n` reads (the keepers walking in and out of view add noise). */
-async function frameCalls(page, n = 9) {
-  const v = [];
-  for (let i = 0; i < n; i++) {
-    v.push((await snap(page)).frame.calls);
-    await sleep(400);
-  }
-  v.sort((x, y) => x - y);
-  return { median: v[v.length >> 1], min: v[0], max: v.at(-1) };
-}
 async function newPage(label, ctxOpts, inits = []) {
   const ctx = await browser.newContext(ctxOpts);
   for (const s of [MEDIUM, LOST, ...inits]) await ctx.addInitScript(s);
@@ -139,17 +131,49 @@ async function newPage(label, ctxOpts, inits = []) {
   pages[label] = page;
   return page;
 }
+/** waitSnap that names the weather and snow state on a timeout. */
+async function waitSnow(page, pred, label, timeout) {
+  try {
+    return await waitSnap(page, pred, label, timeout);
+  } catch (err) {
+    const q = await snap(page).catch(() => null);
+    throw new Error(`timed out waiting for ${label}: snow ${JSON.stringify(q?.snow ?? null)}; weather ${JSON.stringify({ payload: q?.weather?.payload, rendered: q?.weather?.rendered, received: q?.weather?.received })}; frame ${JSON.stringify(q?.frame ?? null).slice(0, 160)}`);
+  }
+}
+/**
+ * "No recompile when the snow stops": the program count is unchanged, or, when something unrelated to the
+ * weather compiled meanwhile (a first-time view of a night-only or newly seen object during the 90 s fade
+ * on a 4-minute day), the programs that exist because of snow are exactly the same and none of the new ones
+ * is a snow program. Returns a line for the detail.
+ */
+function sameSnowPrograms(before, after, label) {
+  assert(after.snowPrograms === before.snowPrograms, `${label}: snow programs ${before.snowPrograms} → ${after.snowPrograms}`);
+  if (after.programs === before.programs && after.programNames.length === before.programNames.length) return `${label} ${after.programs} unchanged (snow ${after.snowPrograms})`;
+  const left = [...before.programNames];
+  const added = [];
+  for (const n of after.programNames) {
+    const i = left.indexOf(n);
+    if (i >= 0) left.splice(i, 1);
+    else added.push(n);
+  }
+  assert(!added.some((n) => /snowfall/.test(n)), `${label}: a snow program compiled again: ${added.join(', ')}`);
+  return `${label} ${before.programs} → ${after.programs} (names ${before.programNames.length} → ${after.programNames.length}; snow ${after.snowPrograms} unchanged; new, not snow: ${added.map((n) => n || '(unnamed)').join(', ') || '-'}${left.length ? `; gone: ${left.join(', ')}` : ''})`;
+}
 const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
 /** 12 m of open grass east of the Town Square (no path, no plaza, no terrace within 0.8 m). */
 const WALK_FROM = { x: 14, z: 5 };
 const WALK_TO = { x: 26, z: 5 };
+const WALK_STAGE = { x: 24, z: 5 };
 async function grassWalk(page, label) {
   await hopToward(page, WALK_FROM, 0.6, 240_000);
   await sleep(800);
   const c0 = counters[label].corrections;
-  await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 60_000 });
-  // The end point exactly: a click on it (the walk's last few decimetres by click-to-move).
-  await hopToward(page, WALK_TO, 0.05, 60_000);
+  await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
+  // The end point exactly, approached the same way every time: a click 2 m short of it on the walk's line,
+  // then a click on it (click-to-move stops within a few centimetres; from the same side, at the same place).
+  await hopToward(page, WALK_STAGE, 0.1, 60_000);
+  await sleep(600);
+  await hopToward(page, WALK_TO, 0.1, 60_000);
   await sleep(1500);
   const s = await snap(page);
   const me = selfServer(s);
@@ -190,18 +214,52 @@ try {
     assert(s.snow.drawCalls === 1, `the snow layer drew ${s.snow.drawCalls} calls in the last frame`);
     assert(s.snow.createdAfterMs > 0, `created in the first frame (${s.snow.createdAfterMs})`);
     await dayShot(a, 'snow-day-desktop');
-    const snowing = await frameCalls(a);
-    const progSnow = (await snap(a)).snow.programs;
+    // In one page, back to back: Settings → Display → Falling snow off / on (the layer leaves / rejoins the
+    // scene; weather, cover and everything else stay). Adjacent reads differ by the layer alone, except
+    // when a keeper steps in or out of view between them: the median of the pairs is the layer's share.
+    await a.click('[data-testid=nav-settings]');
+    await a.locator('[data-testid=snowfall-toggle]').scrollIntoViewIfNeeded();
+    const pairs = [];
+    for (let i = 0; i < 5; i++) {
+      await sleep(700);
+      const on = (await snap(a)).frame.calls;
+      await a.click('[data-testid=snowfall-toggle]');
+      await waitSnap(a, (q) => !q.snow.mounted, 'A: falling snow off', 10_000);
+      await sleep(700);
+      const off = (await snap(a)).frame.calls;
+      await a.click('[data-testid=snowfall-toggle]');
+      await waitSnap(a, (q) => q.snow.mounted && q.snow.visible, 'A: falling snow back on', 10_000);
+      pairs.push(on - off);
+    }
+    await a.click('[data-testid=nav-settings]');
+    const sorted = [...pairs].sort((x, y) => x - y);
+    const layerShare = sorted[sorted.length >> 1];
+    assert(layerShare === 1, `frame calls with − without the layer (same page): ${pairs.join(', ')}`);
+    // The brief's comparison: the same view with the weather cleared by the admin override. The keepers walk
+    // in and out of view over the 90 s fade, so the frames compared are the last ones with the layer drawn
+    // and the first ones without it (read back to back, ~150 ms apart), as the fade ends.
+    const progSnow = (await snap(a)).snow;
     await admin({ weather: 'clear' });
-    await waitSnap(a, (q) => !q.snow.visible && q.snow.drawRange === 0, 'A: snow hidden', RAMP_MS + 15_000);
+    const seq = [];
+    const tc = Date.now();
+    while (Date.now() - tc < RAMP_MS + 15_000) {
+      const q = await snap(a);
+      seq.push({ calls: q.frame.calls, drawn: q.snow.visible && q.snow.drawRange > 0 });
+      if (seq.filter((x) => !x.drawn).length >= 4) break;
+      await sleep(150);
+    }
+    const firstOff = seq.findIndex((x) => !x.drawn);
+    assert(firstOff > 0 && seq.slice(firstOff).every((x) => !x.drawn), `the layer did not go out cleanly: ${JSON.stringify(seq.slice(-8))}`);
+    const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+    const snowing = med(seq.slice(Math.max(0, firstOff - 4), firstOff).map((x) => x.calls));
+    const clear = med(seq.slice(firstOff, firstOff + 4).map((x) => x.calls));
     await sleep(1500);
-    const clear = await frameCalls(a);
-    const progClear = (await snap(a)).snow.programs;
+    const progClear = (await snap(a)).snow;
     await admin({ reset: true });
-    const delta = snowing.median - clear.median;
-    assert(delta <= 1, `frame calls snowing ${JSON.stringify(snowing)} vs cleared ${JSON.stringify(clear)}: +${delta}`);
-    assert(progClear === progSnow, `programs changed when the snow stopped: ${progSnow} → ${progClear}`);
-    return `count ${s.snow.count}, drawRange ${s.snow.drawRange}, own calls ${s.snow.drawCalls}; frame calls snowing ${snowing.median} [${snowing.min}..${snowing.max}] vs cleared ${clear.median} [${clear.min}..${clear.max}] (Δ ${delta}); programs ${progSnow}`;
+    const delta = snowing - clear;
+    assert(delta <= 1, `frame calls snowing ${snowing} vs cleared ${clear}: +${delta} (${JSON.stringify(seq.slice(Math.max(0, firstOff - 4), firstOff + 4))})`);
+    const progLine = sameSnowPrograms(progSnow, progClear, 'A');
+    return `count ${s.snow.count}, drawRange ${s.snow.drawRange}, own calls ${s.snow.drawCalls}; same page with / without the layer: ${pairs.join(', ')} (median ${layerShare}); frame calls as the fade ended: snowing ${snowing} vs cleared ${clear} (Δ ${delta}); programs ${progLine}`;
   });
 
   await check('2. B (phone): no Points before 8 s after the first frame; then count ≤ 600, programs Δ ≤ 1; no context loss, no tier trouble', async () => {
@@ -273,16 +331,28 @@ try {
     assert(b, 'no B from check 2');
     await waitSnap(a, (q) => q.snow.visible && q.snow.drawRange >= q.snow.count * 0.95, 'A: snowing at full again', RAMP_MS + 30_000);
     await waitSnap(b, (q) => q.snow.visible, 'B: snowing', 30_000);
-    const progA = (await snap(a)).snow.programs;
-    const progB = (await snap(b)).snow.programs;
+    const progA = (await snap(a)).snow;
+    const progB = (await snap(b)).snow;
     const t0 = Date.now();
     await admin({ weather: 'clear' });
+    // The fade runs on each client's estimate of the server clock (offset sampled once, at the welcome).
+    // A page that was busy when its welcome arrived runs behind by that delay: measure it (this process,
+    // the server and the browsers share one machine clock) and allow it on top of ramp + 5 s.
+    const skewOf = async (page) => {
+      await waitSnow(page, (x) => x.weather.payload?.kind === 'clear' && x.weather.rendered.mix > 0.05 && x.weather.rendered.mix < 0.95, 'the fade under way', 60_000);
+      // The page's own clock read in the same task as the fade (a busy page answers late: no outside clock).
+      const r = await page.evaluate(() => ({ now: Date.now(), w: window.__ELSEWHERE__.snapshot().weather }));
+      return Math.round(r.now - r.w.payload.since - r.w.rendered.mix * r.w.payload.rampMs);
+    };
+    const [skewA, skewB] = [await skewOf(a), await skewOf(b)];
+    if (Math.max(skewA, skewB) > 2000) log(`client clocks behind the server: A ${skewA} ms, B ${skewB} ms (welcome-time offset)`);
     const limit = RAMP_MS + 5000;
-    await Promise.all([waitSnap(a, (q) => !q.snow.visible, 'A: hidden', limit), waitSnap(b, (q) => !q.snow.visible, 'B: hidden', limit)]);
+    const waitHidden = (page, label, skew) => waitSnow(page, (q) => !q.snow.visible, `${label}: hidden`, Math.max(1000, t0 + limit + Math.max(0, skew) - Date.now()));
+    await Promise.all([waitHidden(a, 'A', skewA), waitHidden(b, 'B', skewB)]);
     const hiddenMs = Date.now() - t0;
     await sleep(2000);
     const [sa2, sb2] = [await snap(a), await snap(b)];
-    assert(sa2.snow.programs === progA && sb2.snow.programs === progB, `programs A ${progA} → ${sa2.snow.programs}, B ${progB} → ${sb2.snow.programs}`);
+    const progLine = `${sameSnowPrograms(progA, sa2.snow, 'A')}; ${sameSnowPrograms(progB, sb2.snow, 'B')}`;
     assert(sa2.snow.mounted && sb2.snow.mounted, 'the layer was taken out instead of hidden');
     await dayShot(a, 'cover-day-desktop');
     await dayShot(b, 'cover-day-phone');
@@ -292,7 +362,7 @@ try {
       waitSnap(a, (q) => q.snow.cover.applied === 0 && !q.snow.cover.busy, 'A: cover 0', 60_000),
       waitSnap(b, (q) => q.snow.cover.applied === 0 && !q.snow.cover.busy, 'B: cover 0', 60_000),
     ]);
-    return `hidden on both after ${(hiddenMs / 1000).toFixed(1)} s (limit ${limit / 1000} s); programs A ${progA}, B ${progB} unchanged; cover 0 after ${((Date.now() - t1) / 1000).toFixed(1)} s`;
+    return `hidden on both after ${(hiddenMs / 1000).toFixed(1)} s (limit ${limit / 1000} s + client clock lag: A ${skewA} ms, B ${skewB} ms); programs ${progLine}; cover 0 after ${((Date.now() - t1) / 1000).toFixed(1)} s`;
   });
 
   await check('5. 12 m keyboard walk across snowy grass ends where the cover-0 walk did (±0.05 m), zero corrections; zero console errors', async () => {

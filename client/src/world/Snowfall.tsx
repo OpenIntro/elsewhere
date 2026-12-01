@@ -225,6 +225,9 @@ export function Snowfall() {
         night: Math.round(env.night * 100) / 100,
         enabled: useSettingsStore.getState().snowfall,
         programs: gl.info.programs?.length ?? 0,
+        // Programs that exist because of snow: the snowfall layer's, and (high) the patched materials' tops.
+        snowPrograms: (gl.info.programs ?? []).filter((p) => /snowfall/.test(p.name ?? '') || String((p as { cacheKey?: string }).cacheKey ?? '').includes('|snow')).length,
+        programNames: (gl.info.programs ?? []).map((p) => p.name ?? ''),
         cover: coverSnapshot(),
       };
     });

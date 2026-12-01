@@ -32,7 +32,8 @@ import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { launchBrowser } from './lib/gfx.mjs';
 import { tempDir } from './lib/tempdir.mjs';
-import { interiorAt } from '@elsewhere/shared';
+import { CONFIG, interiorAt, isWalkable } from '@elsewhere/shared';
+import { route } from './lib/browser.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -151,11 +152,38 @@ async function waitCount(page, n, timeout = T) {
  * Real input: click/tap the interactable in the 3D view (the player walks there and uses it).
  * If it is off-screen or hidden, click/tap the ground toward it first.
  */
+/** A walkable ground point at or near `p` (an interactable's own spot is often its collider). */
+function walkableNear(p) {
+  const r = CONFIG.movement.playerRadius + 0.06;
+  if (isWalkable(p, r)) return p;
+  for (let d = 0.5; d <= 5; d += 0.5) {
+    for (let a = 0; a < 16; a++) {
+      const q = { x: p.x + d * Math.cos((a * Math.PI) / 8), z: p.z + d * Math.sin((a * Math.PI) / 8) };
+      if (isWalkable(q, r)) return q;
+    }
+  }
+  return p;
+}
+
+/** Points every ~1 m along a waypoint list starting at `from`. */
+function densify(from, waypoints) {
+  const out = [];
+  let a = from;
+  for (const b of waypoints) {
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z)));
+    for (let k = 1; k <= n; k++) out.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+    a = b;
+  }
+  return out;
+}
+
 async function goInteract(page, id, done, tries = 40) {
   const it = await query(page, 'interactable', id);
   assert(it, `no interactable ${id}`);
   const vp = page.viewportSize();
   const pickType = isTouch(page) ? 'touch' : 'mouse';
+  /** A* route over the shared collision from where the walk starts (computed once, followed by taps). */
+  let plan = null;
   for (let i = 0; i < tries; i++) {
     await closeOverlays(page);
     const ground = await query(page, 'worldToScreen', it.position.x, it.position.z);
@@ -179,21 +207,46 @@ async function goInteract(page, id, done, tries = 40) {
     const step = Math.min(len, Math.min(vp.width, vp.height) * 0.3);
     // A ground point toward the target: must be on the canvas, walkable, and not on another
     // interactable or player (tapping a lamp on the way would use the lamp instead of walking).
+    const free = async (tx, ty) => {
+      if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) return false;
+      const g = await query(page, 'groundFromScreen', tx, ty);
+      if (!g || !(await query(page, 'isWalkable', g.x, g.z))) return false;
+      // Not a building's floor under its closed roof (the bare ground ray reaches it through the roof):
+      // that walks in through the door, and from inside, taps on its far walls stay inside.
+      const room = interiorAt(g)?.id;
+      return !(room && room !== interiorAt(s.local)?.id && room !== interiorAt(it.position)?.id);
+    };
     let tap = null;
+    // First, follow a route: tap the farthest on-screen free point along an A* path to the target, as a
+    // player taps visible ground past an obstacle. A greedy point toward the target alone can ping-pong:
+    // on a phone the straight line from some spawn slots to The Unknown ends at the Town Hall's front,
+    // and the fan below then picked side points left and right of its door in turn for all 60 tries,
+    // the player walking to every tap (QA of 0deacf8: check 6, 1 of 3 runs). The fan stays the fallback.
+    if (!interiorAt(s.local) && !interiorAt(it.position)) {
+      plan ??= densify({ x: s.local.x, z: s.local.z }, route({ x: s.local.x, z: s.local.z }, walkableNear(it.position)));
+      let near = 0;
+      for (let k = 1; k < plan.length; k++) if (Math.hypot(plan[k].x - s.local.x, plan[k].z - s.local.z) < Math.hypot(plan[near].x - s.local.x, plan[near].z - s.local.z)) near = k;
+      const ahead = plan.slice(near + 1).filter((p) => Math.hypot(p.x - s.local.x, p.z - s.local.z) > 1.5);
+      const scr = await page.evaluate((pts) => pts.map((p) => window.__ELSEWHERE__.query('worldToScreen', p.x, p.z)), ahead);
+      let tried = 0;
+      for (let k = ahead.length - 1; k >= 0 && tried < 8; k--) {
+        const p = scr[k];
+        if (!p || p.x < 50 || p.x > vp.width - 50 || p.y < 130 || p.y > vp.height - 170) continue;
+        tried++;
+        if (await free(p.x, p.y)) {
+          tap = { tx: p.x, ty: p.y };
+          break;
+        }
+      }
+    }
     const base = Math.atan2(dy, dx);
-    search: for (const k of [1, 0.7, 1.3, 0.5]) {
+    search: for (const k of tap ? [] : [1, 0.7, 1.3, 0.5]) {
       // Wider angles last: a town building straight ahead (the Town Hall between the square and the
       // runes) leaves no ground in the narrow cone; walk round it (cycle 07 QA: check 6, 3 of 6 runs alone).
       for (const da of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.75, -1.75]) {
         const tx = Math.max(50, Math.min(vp.width - 50, me.x + Math.cos(base + da) * step * k));
         const ty = Math.max(130, Math.min(vp.height - 170, me.y + Math.sin(base + da) * step * k));
-        if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) continue;
-        const g = await query(page, 'groundFromScreen', tx, ty);
-        if (!g || !(await query(page, 'isWalkable', g.x, g.z))) continue;
-        // Not a building's floor under its closed roof (the bare ground ray reaches it through the roof):
-        // that walks in through the door, and from inside, taps on its far walls stay inside.
-        const room = interiorAt(g)?.id;
-        if (room && room !== interiorAt(s.local)?.id && room !== interiorAt(it.position)?.id) continue;
+        if (!(await free(tx, ty))) continue;
         tap = { tx, ty };
         break search;
       }

@@ -120,6 +120,14 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
+| `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
+| `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
+| `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
+| `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
+| `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
+| `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -953,38 +961,6 @@ trees, lamps or other nature of its own.
   Trail stop you like any other post. They stand at the trail's edge, so walking the trail is
   unchanged; the gateposts are 1.9 m apart, wide enough for click-to-move to route through the gate, and the server corrects anyone who walks into one (`server/test/meadowPosts.test.ts`).
 
-### Snow
-
-(Cycle 08w, Brief SN; part of "Weather and seasons": the server decides when it snows, every client only
-draws it. Client only: `client/src/world/{Snowfall.tsx,snowCover.ts}`, `env.ts`, `materials.ts`, `Terrain.tsx`.)
-
-- **Falling snow:** soft flakes drift down around wherever you are looking while the server's weather is
-  `snow`, fading in and out over the server's ramp (90 s). One draw call (a `Points` layer with its own
-  small shader: the only new program), at most 2,400 flakes on tier High, 600 on Phone, none on Safe.
-  It is never created in the world's first frame; on a phone not before 8 s after it, not while the
-  graphics-mode memory holds a GPU fault from this session, and not when the server says
-  `WEATHER_PHONE_PARTICLES=0`. Once made it stays (hidden when it stops), so snow starting or stopping
-  never compiles anything. Settings → Display → **Falling snow** turns it off; Reduce motion halves it.
-- **Snow on the ground:** after a while the ground turns white, grass and open ground first, the plaza and
-  paths only lightly (trodden), steep slopes not at all. Done on the CPU by blending the terrain's vertex
-  colours (in 1/32 steps, at most every 2 s, ≤ 3 ms of work per frame, one buffer upload per step): no
-  shader, program or draw call is added on any tier. On tier High only, roofs, tree tops, benches and
-  players' builds also gather snow on their upper faces (one uniform and a few shader lines, chosen once
-  at load; on Phone and Safe every shader is byte-identical to before).
-- **Sky:** pale fog, the sun a third dimmer, a little more sky light while it snows; `overcast` dims like
-  a light haze. CPU only.
-- **Visual only:** walking, jumping, building and where you can go do not change (e2e:snow check 5).
-- Dev client only: `?weather=snow&weatherIntensity=0.6&snowCover=0.7` previews without a server payload
-  (the `?weather=` override wins over the server's weather).
-- Measured (headless SwiftShader, dev client, Town Square, `?weather=snow&weatherIntensity=1&snowCover=0.6`
-  vs `?weather=clear&snowCover=0`, separate page loads so the keepers add noise): High +1 program, the
-  layer's own 1 draw call, 2,400 flakes (frame calls +3 by day / +2 at night between the two loads, the
-  layer's share 1); Phone +1 program, 1 call, 600 flakes, created 8.3-8.5 s after the first frame (frame
-  calls +1); Safe +0 calls, +0 programs, no flakes (85 = 85 calls). Ground recolour: 41,607 vertices
-  (18,626 on Safe), one pass 6-9 ms of CPU spread over frames. No real phone has been measured.
-- Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
-  `docs/screenshots/weather/`.
-
 ## Rendering cost (measured)
 
 Draw calls / triangles from `window.__ELSEWHERE_WORLD__.info()` (dev client, 1440x900, headless
@@ -1230,6 +1206,95 @@ would reveal people you cannot see).
   own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
   always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
 
+## Weather and seasons
+
+Cycle 08w. **The server decides, every client hears.** The world has one season, from the server's UTC
+date (northern meteorological seasons: Dec–Feb winter, Mar–May spring, Jun–Aug summer, Sep–Nov autumn),
+a winter-lights period (1 December 00:00 to 7 January 00:00 UTC) and weather: `clear`, `overcast` or
+`snow`, with an intensity 0..1, plus how much snow lies on the ground (0..1, visual only). Everyone in every
+room sees the same thing at the same moment, a late joiner gets it with its join, and a restart changes
+nothing: there is no real-world weather service and nothing is stored.
+
+- **Deterministic.** Weather comes in real-time slots of 30 minutes; a front of 3 slots (90 minutes) keeps
+  one kind, drawn from a hash of the seed (the persisted world id, or `WEATHER_SEED`) and the front's
+  number with the season's table (winter: 36 % clear, 24 % overcast, 40 % snow); each slot draws its own
+  intensity, skewed light. Snow on the ground is replayed over the last 48 hours from those slots: about
+  2 hours of moderate snow covers the ground, and it melts over about 16 hours in winter (fast in other
+  seasons). All numbers are in `CONFIG.weather` (`shared/src/config.ts`).
+- **Delivered**, not synced as state: the server re-evaluates every 10 s (once per process) and sends
+  `S2C.weather` to each joining session right after its welcome and to a room when what clients see
+  changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
+- **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
+  the ground, are a building rule; see Player building.)
+- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
+  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+
+**Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
+`SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
+value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
+period, weather, cover, the env overrides). Precedence, per field: the admin override beats an env force,
+which beats the model and the date; `WEATHER_ENABLED=0` turns the model off (clear, no cover) but never
+beats an explicit force.
+
+**Admin override** (needs `ADMIN_TOKEN`, like every admin route; memory-only: gone at restart; applies to
+every room at once):
+
+```bash
+# What is in force now (payload, env forces, admin override)
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<host>/api/admin/weather
+# Snow for a screenshot: fields absent = unchanged, null = clear that field
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"weather":"snow:0.8","cover":0.6,"festive":true}' https://<host>/api/admin/weather
+# Back to the env forces / the model
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"reset":true}' https://<host>/api/admin/weather
+```
+
+Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+`festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
+what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
+
+**Tests.** Every browser suite's server runs with `WEATHER_ENABLED=0 FESTIVE_FORCE=off` (`scripts/lib/server.mjs`),
+so the suites stay deterministic in December, unless the suite sets either itself or the run has
+`E2E_WEATHER=on` (then the harness's own `WEATHER_*` / `FESTIVE_FORCE` reach every server). `perf:baseline` pins
+the same, so the committed reference stays comparable; `--festive on`, `--weather snow:1`, `--cover 0.6`
+and `--tier high|phone|safe` measure a view under those conditions into `e2e-results/perf-<label>.json`
+without comparing. `npm run e2e:weather` (`WEATHER_PORT` 2703) checks delivery, the admin override, a late
+joiner, restart equality and `WEATHER_ENABLED=0` with a desktop and a Pixel 7 client.
+
+### Snow
+
+(Cycle 08w, Brief SN: the server decides when it snows, every client only draws it. Client only: `client/src/world/{Snowfall.tsx,snowCover.ts}`, `env.ts`, `materials.ts`, `Terrain.tsx`.)
+
+- **Falling snow:** soft flakes drift down around wherever you are looking while the server's weather is
+  `snow`, fading in and out over the server's ramp (90 s). One draw call (a `Points` layer with its own
+  small shader: the only new program), at most 2,400 flakes on tier High, 600 on Phone, none on Safe.
+  It is never created in the world's first frame; on a phone not before 8 s after it, not while the
+  graphics-mode memory holds a GPU fault from this session, and not when the server says
+  `WEATHER_PHONE_PARTICLES=0`. Once made it stays (hidden when it stops), so snow starting or stopping
+  never compiles anything. Settings → Display → **Falling snow** turns it off; Reduce motion halves it.
+- **Snow on the ground:** after a while the ground turns white, grass and open ground first, the plaza and
+  paths only lightly (trodden), steep slopes not at all. Done on the CPU by blending the terrain's vertex
+  colours (in 1/32 steps, at most every 2 s, ≤ 3 ms of work per frame, one buffer upload per step): no
+  shader, program or draw call is added on any tier. On tier High only, roofs, tree tops, benches and
+  players' builds also gather snow on their upper faces (one uniform and a few shader lines, only while the page
+  started at High and stayed there: after a step-down the new graphics context gets the plain shaders; on
+  Phone and Safe every shader is byte-identical to before).
+- **Sky:** pale fog, the sun a third dimmer, a little more sky light while it snows; `overcast` dims like
+  a light haze. CPU only.
+- **Visual only:** walking, jumping, building and where you can go do not change (e2e:snow check 5).
+- Dev client only: `?weather=snow&weatherIntensity=0.6&snowCover=0.7` previews without a server payload
+  (the `?weather=` override wins over the server's weather).
+- Measured (headless SwiftShader only; no real phone): `perf:baseline --views town_square --weather snow:1
+  --cover 0.6 --tier <t>` against the same run without the weather flags (2,000-piece mix, noon):
+  High 687 → 688 frame calls, 53 → 54 programs; Phone 686 → 687 calls, 52 → 53 programs; Safe 400 → 400
+  calls, 41 → 41 programs (triangle differences within ±0.2 %, the keepers' noise; points add none). In one
+  page, Falling snow off / on changes the frame by exactly 1 call (`e2e:snow` check 1). Phone flakes appear
+  8.0 s after the first frame; 600 at most (2,400 on High, none on Safe). Ground recolour: 41,607 vertices
+  (18,626 on Safe), one pass 0.1-9 ms of CPU spread over frames, one upload per 1/32 step.
+- Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
+  `docs/screenshots/weather/`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
@@ -1286,7 +1351,8 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 - Shops and trading between players (the General Store's till).
 - A gentle currency earned by being around (economy). Until then the store's curiosities and the
   café's drinks are free ("on the house, for now").
-- Weather beyond clear/haze/fog (rain and snow are typed but not rendered).
+- Rain: the weather model has it (spring, summer and autumn fronts), but it is switched off
+  (`CONFIG.weather.rainEnabled: false`: a rain front is sent as overcast) and no client draws it yet.
 - More world characters: the four keepers are the only ones; they stay in their buildings and do
   not hold conversations.
 

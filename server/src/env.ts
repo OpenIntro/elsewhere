@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG, DEFAULT_PORT } from '@elsewhere/shared';
+import { CONFIG, DEFAULT_PORT, SEASONS, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,6 +31,73 @@ function numList(name: string, fallback: readonly number[]): readonly number[] {
 function str(name: string): string | undefined {
   const v = process.env[name];
   return v === undefined || v === '' ? undefined : v;
+}
+
+/** Cycle 08w (Brief WS): the weather switches, parsed (pure; unit tested). Parse failures warn and are ignored. */
+export interface WeatherEnv {
+  /** WEATHER_ENABLED (default on): off = always clear, snow cover 0 (explicit forces still apply). */
+  enabled: boolean;
+  /** WEATHER_SEED (default: the persisted world id, filled in by services.ts). */
+  seed: string | undefined;
+  /** WEATHER_SLOT_MINUTES (default CONFIG.weather.slotMinutes; at least 1). */
+  slotMs: number;
+  /** WEATHER_PHONE_PARTICLES (default on). */
+  particlesOnPhones: boolean;
+  /** WEATHER_FORCE, WEATHER_FORCE_COVER, SEASON_FORCE, FESTIVE_FORCE. */
+  override: WeatherOverride;
+}
+
+export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): WeatherEnv {
+  const get = (k: string) => {
+    const v = e[k]?.trim();
+    return v === undefined || v === '' ? undefined : v;
+  };
+  const onOff = (k: string, fallback: boolean): boolean => {
+    const v = get(k)?.toLowerCase();
+    if (v === undefined) return fallback;
+    if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false;
+    if (v === '1' || v === 'true' || v === 'on' || v === 'yes') return true;
+    warn(`[weather] ${k}=${e[k]} is not on/off; using ${fallback ? 'on' : 'off'}`);
+    return fallback;
+  };
+  const override: WeatherOverride = { weather: null, cover: null, season: null, festive: null };
+  const force = get('WEATHER_FORCE');
+  if (force !== undefined) {
+    override.weather = parseWeatherForce(force, CONFIG.weather.rainEnabled);
+    if (!override.weather) warn(`[weather] WEATHER_FORCE=${force} ignored (${force.toLowerCase().startsWith('rain') ? 'rain is not built yet' : 'expected clear, overcast or snow, optionally with :0..1'})`);
+  }
+  const cover = get('WEATHER_FORCE_COVER');
+  if (cover !== undefined) {
+    const n = Number(cover);
+    if (Number.isFinite(n)) override.cover = Math.min(1, Math.max(0, n));
+    else warn(`[weather] WEATHER_FORCE_COVER=${cover} ignored (expected 0..1)`);
+  }
+  const season = get('SEASON_FORCE')?.toLowerCase();
+  if (season !== undefined) {
+    if ((SEASONS as readonly string[]).includes(season)) override.season = season as Season;
+    else warn(`[weather] SEASON_FORCE=${e.SEASON_FORCE} ignored (expected ${SEASONS.join(', ')})`);
+  }
+  const festive = get('FESTIVE_FORCE');
+  if (festive !== undefined) {
+    const v = festive.toLowerCase();
+    if (v === 'on' || v === '1' || v === 'true') override.festive = true;
+    else if (v === 'off' || v === '0' || v === 'false') override.festive = false;
+    else warn(`[weather] FESTIVE_FORCE=${festive} ignored (expected on or off)`);
+  }
+  let slotMinutes: number = CONFIG.weather.slotMinutes;
+  const slot = get('WEATHER_SLOT_MINUTES');
+  if (slot !== undefined) {
+    const n = Number(slot);
+    if (Number.isFinite(n) && n >= 1) slotMinutes = n;
+    else warn(`[weather] WEATHER_SLOT_MINUTES=${slot} ignored (expected a number of minutes, at least 1)`);
+  }
+  return {
+    enabled: onOff('WEATHER_ENABLED', true),
+    seed: get('WEATHER_SEED'),
+    slotMs: slotMinutes * 60_000,
+    particlesOnPhones: onOff('WEATHER_PHONE_PARTICLES', true),
+    override,
+  };
 }
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -104,6 +171,8 @@ export const ENV = {
   playerJump: process.env.PLAYER_JUMP !== '0' && process.env.PLAYER_JUMP !== 'false',
   /** Brief GZ: only profiles at least this many minutes old count as distinct Workshop contributors (0 = all count). */
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
+  /** Cycle 08w (Brief WS): seasons and weather switches (see weatherEnvFrom and .env.example). */
+  weather: weatherEnvFrom(process.env),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

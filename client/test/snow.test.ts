@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
 import { pieceGlassMaterial, pieceMaterial } from '../src/build/materials.js';
+import { currentTier, useGfxTier } from '../src/game/gfxTier.js';
 import { applyWeather, env, uniforms, weatherLook } from '../src/world/env.js';
 import * as W from '../src/world/materials.js';
 import { PHONE_DELAY_MS, SNOW_CAPS, snowGate, snowMayShow, snowParticleCount, type SnowGateInput } from '../src/world/Snowfall.js';
@@ -294,5 +295,28 @@ describe('hard constraint 2: phone / safe shaders byte-identical to the base com
     uniforms.uSnowCover.value = 0;
     expect(after.map(hash)).toEqual(before.map(hash));
     expect(after.map((s) => s.key)).toEqual(before.map((s) => s.key));
+  });
+});
+
+describe('deviation fix: a session stepped down from high gets the base shaders on its new context', () => {
+  it('high at load → tops; a fault steps the next mount down to phone → base sources and keys, and they stay off', () => {
+    const store = useGfxTier.getState();
+    store.setChoice('auto');
+    expect(useGfxTier.getState().mount().tier).toBe('high'); // node: not a phone
+    const live = () => Object.entries(materials()).map(([n, m]) => [n, W.programSource(m)] as const);
+    for (const [n, src] of live()) if (!n.startsWith('window') && n !== 'pieceGlassMaterial') expect(src.uniforms, n).toContain('uSnowCover');
+    // A world fault at high: "Try again" remounts (a new WebGL context, programs compiled afresh) at phone.
+    useGfxTier.getState().dispatch({ type: 'fault', tier: 'high', kind: 'context-lost', at: Date.now() });
+    expect(useGfxTier.getState().mount().tier).toBe('phone');
+    expect(currentTier()).toBe('phone');
+    for (const [n, src] of live()) {
+      expect(hash(src), n).toBe(BASE_HASHES[n]);
+      if (BASE_KEYS[n]) expect(src.key, n).toBe(BASE_KEYS[n]);
+    }
+    // Back to high in the same page (a mode picked in Settings): the tops stay off until the next load.
+    useGfxTier.getState().setChoice('high');
+    expect(useGfxTier.getState().mount().tier).toBe('high');
+    for (const [n, src] of live()) expect(hash(src), n).toBe(BASE_HASHES[n]);
+    useGfxTier.getState().setChoice('auto');
   });
 });

@@ -56,12 +56,22 @@ export const CUT_FRAG = /* glsl */ `if (vCutFade > 0.002) {
 
 /**
  * Cycle 08w (Brief SN): snow on up-facing faces (roofs, tree tops, benches, players' builds), `high` tier
- * only. The tier is read ONCE, here at module evaluation: on `phone` / `safe` every patched program's
- * source is byte-identical to before (client/test/snow.test.ts), and snow starting or stopping only moves
- * the `uSnowCover` uniform, so it never recompiles anything. (A step-down after a fault keeps this page's
- * choice until the next load.) Not on glass / custom-fragment materials (`extraFrag`).
+ * only, and only while this page STARTED at `high` and has stayed there: the tier at module evaluation is
+ * read once, and the first time a (re)mount runs below `high` (a step-down after a fault, or a mode picked
+ * in Settings) the tops are off for the rest of the page. A tier change always mounts a new WebGL context
+ * (GameCanvas: "Try again" / a new epoch), whose programs are compiled afresh, so a stepped-down session
+ * gets the base shaders. On `phone` / `safe` every patched program's source is byte-identical to before
+ * (client/test/snow.test.ts), and snow starting or stopping only moves the `uSnowCover` uniform, so it
+ * never recompiles anything. Not on glass / custom-fragment materials (`extraFrag`).
  */
-let snowTops: boolean = currentTier() === 'high';
+let stayedHigh: boolean = currentTier() === 'high';
+/** Tests: force the tops on / off (null = the page's own rule). */
+let forcedTops: boolean | null = null;
+function snowTopsNow(): boolean {
+  if (forcedTops !== null) return forcedTops;
+  if (stayedHigh && currentTier() !== 'high') stayedHigh = false;
+  return stayedHigh;
+}
 const SNOW_VERT_HEADER = 'varying float vSnowY;';
 const SNOW_VERT = `{ vec3 sn = objectNormal;
 #ifdef USE_INSTANCING
@@ -72,7 +82,7 @@ const SNOW_FRAG_HEADER = 'uniform float uSnowCover; varying float vSnowY;';
 const SNOW_FRAG = `diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90), clamp(uSnowCover * smoothstep(0.55, 0.9, vSnowY) * (0.7 + 0.5 * wNoise(vWPos.xz * 2.3)), 0.0, 0.9));`;
 
 export function patch(mat: MeshStandardMaterial, opts: PatchOpts): MeshStandardMaterial {
-  const snow = (): boolean => snowTops && !opts.extraFrag;
+  const snow = (): boolean => !opts.extraFrag && snowTopsNow();
   const key = JSON.stringify(opts);
   mat.customProgramCacheKey = () => (snow() ? `${key}|snow` : key);
   mat.onBeforeCompile = (shader: Shader) => {
@@ -296,17 +306,17 @@ export function disposeAll(list: Material[]): void {
 }
 
 /**
- * Test helper (pure apart from a temporary tier): the program source a material's onBeforeCompile
- * produces from three's standard shader, as built on `tier`, and its program cache key.
+ * Test helper: the program source a material's onBeforeCompile produces from three's standard shader and
+ * its program cache key, as built on `tier` (omitted: as this page would build it now).
  */
-export function programSource(mat: Material, tier: GfxTier): { vertexShader: string; fragmentShader: string; uniforms: string[]; key: string } {
-  const prev = snowTops;
-  snowTops = tier === 'high';
+export function programSource(mat: Material, tier?: GfxTier): { vertexShader: string; fragmentShader: string; uniforms: string[]; key: string } {
+  const prev = forcedTops;
+  if (tier) forcedTops = tier === 'high';
   try {
     const shader = { vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader, uniforms: {} as Record<string, unknown> };
     (mat.onBeforeCompile as unknown as (s: unknown, r: unknown) => void).call(mat, shader, null);
     return { vertexShader: shader.vertexShader, fragmentShader: shader.fragmentShader, uniforms: Object.keys(shader.uniforms), key: mat.customProgramCacheKey() };
   } finally {
-    snowTops = prev;
+    forcedTops = prev;
   }
 }
