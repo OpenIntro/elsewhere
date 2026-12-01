@@ -932,3 +932,15 @@ Nothing in this cycle costs money, needs an external service or removes anything
 ## Orchestrator rulings
 
 - **R21 confirmed.** The five new kinds are appended after `ladder`; the two kind-order pins are replaced by the stronger rule that the first 57 kinds keep their exact order. Reason: the game is live and kind indices go over the wire.
+
+## Owner amendments and orchestrator rulings made during the build
+
+**A1 (owner): Town Square tree.** "A large Christmas tree with lights and a star on top in the town square would be nice." Added to Brief WL: a holiday fir about 7 m tall stands over the fountain basin for the festive period, with a garland of bulbs and a star. The fountain stays usable; its water curtain, jets and stage-3 crown are hidden and its stage-2/3 light dimmed to 25% while the tree stands. Same per-tier caps as the rest of WL.
+
+**BL (owner): buildable holiday tree.** "It would be nice to be able to build a Christmas tree as well." and "Christmas trees should only be buildable during the holiday period." Added to Brief BL: a holiday tree piece sharing the Town Square tree's shape (`client/src/world/festiveTree.ts`). The server refuses holiday tree and wreath placements outside the festive period (`holiday_only`); string lights and the lantern are placeable all year; a snowman needs snow on the ground (`needs_snow`) and melts when the cover goes. Placed holiday pieces stay after the period until their owner removes them (open owner question: remove them automatically?).
+
+**Rulings.**
+- `e2e:build`'s test server sets `FESTIVE_FORCE=on` and `SEASON_FORCE=winter`; its checks are unchanged.
+- BL's "at most +1 draw call" covers the bulb layer only; new piece kinds get their own build groups as every kind does. Triangle budgets per tier stand as written.
+- The five new piece kinds never cast shadows.
+- Server-time sync (`time_sync`) was added after SN found that a page busy at join ran its clock up to 10 s behind; see ARCHITECTURE "Server-time sync".
