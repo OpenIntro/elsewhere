@@ -134,12 +134,28 @@ export async function ensurePortFree(port, label = 'e2e') {
 }
 
 /**
+ * Cycle 08w (Brief WS): every suite's server runs with the weather off and the winter-lights period off
+ * (WEATHER_ENABLED=0, FESTIVE_FORCE=off), so existing suites stay deterministic in December, unless the
+ * caller's `env` sets that variable itself or the run has E2E_WEATHER=on (then the harness's own environment,
+ * e.g. WEATHER_FORCE=snow:0.8 FESTIVE_FORCE=on, reaches every server unchanged).
+ * @param {Record<string,string>} env the caller's env
+ * @param {Record<string,string|undefined>} [outer] this process's environment
+ */
+export function weatherDefaults(env, outer = process.env) {
+  const out = { ...env };
+  if (outer.E2E_WEATHER === 'on') return out;
+  if (!('WEATHER_ENABLED' in out)) out.WEATHER_ENABLED = '0';
+  if (!('FESTIVE_FORCE' in out)) out.FESTIVE_FORCE = 'off';
+  return out;
+}
+
+/**
  * @param {{ port: number, env?: Record<string,string>, dataDir?: string, label?: string,
  *           verbose?: boolean, logPrefix?: string, healthTimeout?: number, tmpPrefix?: string }} opts
  */
 export function createServer(opts) {
   const { port, label = 'e2e', verbose = false, healthTimeout = 30_000 } = opts;
-  const env = { ...(opts.env ?? {}) };
+  const env = weatherDefaults(opts.env ?? {});
   const dataDir = opts.dataDir ?? env.DATA_DIR ?? tempDir(opts.tmpPrefix ?? 'elsewhere-e2e-');
   const secret = env.SESSION_SECRET ?? randomBytes(32).toString('hex');
   const prefix = opts.logPrefix ?? '[server] ';

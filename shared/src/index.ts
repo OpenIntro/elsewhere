@@ -19,3 +19,4 @@ export * from './levels.js';
 export * from './jump.js';
 // Brief MN: menu boards (a building submodule that reads buildEnclosure.ts, so exported here, not from ./building.js).
 export * from './building/menu.js';
+export * from './weather.js';

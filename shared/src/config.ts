@@ -366,6 +366,52 @@ export const CONFIG = {
     /** An invitation nobody answers runs out after this long. */
     inviteTtlMs: 24 * 3_600_000,
   },
+
+  /** Cycle 08w (Brief WS): seasons and weather (shared/src/weather.ts). Visual only; never touches movement. */
+  weather: {
+    /** Real minutes per weather slot (env WEATHER_SLOT_MINUTES). */
+    slotMinutes: 30,
+    /** Slots per front (the kind holds for a whole front: 90 min by default). */
+    slotsPerFront: 3,
+    /** Clients fade between two states over this long (from the server's `since`). */
+    rampMs: 90_000,
+    /** The server re-evaluates this often (per process, not per room). */
+    evalMs: 10_000,
+    /** Rain is modelled but not built this cycle: drawn kinds `rain` become `overcast`. */
+    rainEnabled: false,
+    /** Chance of each kind per front, by season (each row sums to 1). */
+    seasons: {
+      winter: { clear: 0.36, overcast: 0.24, snow: 0.4, rain: 0 },
+      spring: { clear: 0.45, overcast: 0.25, snow: 0, rain: 0.3 },
+      summer: { clear: 0.8, overcast: 0.12, snow: 0, rain: 0.08 },
+      autumn: { clear: 0.45, overcast: 0.35, snow: 0, rain: 0.2 },
+    },
+    /** Intensity range per kind (drawn per slot, skewed towards the low end: min + (max − min) × u²). */
+    intensity: {
+      clear: { min: 0, max: 0 },
+      overcast: { min: 0.3, max: 0.8 },
+      snow: { min: 0.25, max: 1 },
+      rain: { min: 0.25, max: 1 },
+    },
+    /** Snow lying on the ground (visual only). */
+    cover: {
+      lookbackHours: 48,
+      /** Cover gained per hour of snow at intensity 1 (≈ 2 h of moderate snow covers the ground). */
+      buildPerHour: 0.5,
+      /** Cover lost per hour without snow: slow in winter (≈ 16 h from full), fast in other seasons. */
+      meltPerHourWinter: 0.06,
+      meltPerHourOther: 0.6,
+      /** The server re-sends when the cover moved by at least this much. */
+      quantum: 0.02,
+    },
+    /** A snowman may be placed from this cover… */
+    snowmanMinCover: 0.25,
+    /** …and every snowman melts when the cover falls below this (hysteresis against place-then-melt). */
+    meltBelowCover: 0.08,
+    /** Snowmen one profile may have at once / in one world (they also count towards the piece caps). */
+    snowmenPerProfile: 3,
+    snowmenPerWorld: 60,
+  },
 } as const;
 
 export type Config = typeof CONFIG;

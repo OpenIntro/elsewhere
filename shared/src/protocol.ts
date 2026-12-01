@@ -17,6 +17,7 @@ import type { HomeRefusal } from './homes.js';
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
+import type { Season, WeatherKind, WeatherSample } from './weather.js';
 
 export const ROOM_NAME = 'world';
 
@@ -494,6 +495,9 @@ export const S2C = {
   menuResult: 'menu_result',
   /** Brief MN: today's order counts of one menu (its builder's own sessions only), with the once-a-minute note. */
   menuTally: 'menu_tally',
+  /** Cycle 08w (Brief WS): the world's season, winter-lights period, weather and snow cover. To each
+   *  joining session right after its welcome, and to the room whenever it changes. Clients only render it. */
+  weather: 'weather',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -851,6 +855,35 @@ export interface S2CPayloads {
   [S2C.buildUnlocked]: BuildUnlockedPayload;
   [S2C.menuResult]: MenuResultPayload;
   [S2C.menuTally]: MenuTallyPayload;
+  [S2C.weather]: WeatherPayload;
+}
+
+// ---------------------------------------------------------------------------
+// Cycle 08w (Brief WS): seasons and weather (shared/src/weather.ts; server/src/weather)
+// ---------------------------------------------------------------------------
+
+export interface WeatherPayload {
+  /** The server's season (one world season by the server's UTC date, or SEASON_FORCE). */
+  season: Season;
+  /** The winter-lights period (1 Dec – 6 Jan UTC, or FESTIVE_FORCE / admin override). */
+  festive: boolean;
+  /** What is falling now (after the ramp). `rain` is never sent this cycle. */
+  kind: WeatherKind;
+  /** 0..1 strength of `kind`. */
+  intensity: number;
+  /** What it was before this change; clients fade from it. Equal to {kind, intensity} on the first send. */
+  from: WeatherSample;
+  /** Server unix ms when the current state began, and the fade length (CONFIG.weather.rampMs). */
+  since: number;
+  rampMs: number;
+  /** 0..1 snow lying on the ground (visual only; changes slowly). */
+  snowCover: number;
+  /** Server unix ms of the next slot boundary (information only; the server still decides). */
+  nextChangeAt: number;
+  /** An operator override (env or admin) is in force. */
+  forced: boolean;
+  /** WEATHER_PHONE_PARTICLES (default true): phone/safe clients may draw falling snow. */
+  particlesOnPhones: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -992,6 +1025,9 @@ export const API = {
   adminNote: '/api/admin/notes/:id',
   /** Admin GET ?profile= — one profile's letters (inbox), read-only. */
   adminLetters: '/api/admin/letters',
+  /** Cycle 08w: GET the weather state and override; POST {weather?, cover?, season?, festive?} sets a
+   *  memory-only override (null clears one field, {} clears none, {"reset":true} clears all). */
+  adminWeather: '/api/admin/weather',
 } as const;
 
 /** GET API.relations */
