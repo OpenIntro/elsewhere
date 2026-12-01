@@ -39,6 +39,7 @@ import { Cutaway } from './Cutaway.js';
 import { cutaway } from './cutawayRuntime.js';
 import { Fountain } from './Fountain.js';
 import { Lamps } from './Lamps.js';
+import { WinterLights } from './WinterLights.js';
 import { Life } from './Life.js';
 import { Lighting } from './Lighting.js';
 import { Mechanisms } from './Mechanisms.js';
@@ -252,6 +253,7 @@ export function World(_props: WorldProps) {
       <Mechanisms />
       <Nature shadows={shadows} density={Q.density} />
       <Lamps maxLights={Q.pointLights} density={Q.density} />
+      <WinterLights />
       <Fountain density={Q.density} />
       <Unknown density={Q.density} />
       <Pickups density={Q.density} />

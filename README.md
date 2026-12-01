@@ -1277,6 +1277,37 @@ and `--tier high|phone|safe` measure a view under those conditions into `e2e-res
 without comparing. `npm run e2e:weather` (`WEATHER_PORT` 2703) checks delivery, the admin override, a late
 joiner, restart equality and `WEATHER_ENABLED=0` with a desktop and a Pixel 7 client.
 
+### Winter lights (cycle 08w)
+
+From **1 December 00:00 to 7 January 00:00 UTC** (the server decides: `festive` in its weather message,
+`FESTIVE_FORCE=on|off` or the weather admin override instead of the date) the Town Square is dressed for
+winter, the same for everyone:
+- a **holiday fir about 7 m tall** (6 m tree on a low wooden deck over the fountain basin) with a spiral
+  garland of coloured bulbs, parcels under it and a gold star on top;
+- warm-white strands of bulbs between the five streetlights, and five strands (warm, red, green, gold)
+  from just under the star to the streetlights, all at least 2.8 m above the ground;
+- a ring of bulbs on the fountain's rim, a wreath with a red bow on each streetlight, and the flower cart
+  as a holiday cart (two small firs, wrapped parcels).
+
+The bulbs glow from dusk to morning with the town's clock (nobody can switch them off; the streetlight
+toggles do not touch them) and show as small coloured glass by day; the tree is visible by day, and at
+night its needles brighten with the lights (a vertex-colour lift, strongest next to the bulbs) so it reads
+as a lit tree rather than a dark shape. Nothing
+is solid or clickable: the tree, its deck and its star stand inside the fountain basin (already not
+walkable), the strands hang above heads, and taps go to the fountain, the benches and the ground as
+before. **The fountain still works:** "Touch the water" opens the same panel and counts as before; while
+the tree stands the fountain hides its water curtains and jets and stage 3's floating crown (they would
+run through the tree) and dims its stage-2/3 light (it sits inside the tree); the basin, the pool, the
+rim and the stone tiers stay. Outside the period nothing is
+drawn and nothing costs anything.
+
+Cost: one bulb layer and one merged mesh (+ glow halos on High), no new shader program, no light, no
+shadow caster; on Phone / Safe nothing appears until 2 s after the first frame, with every other bulb
+(Phone) or about a third (Safe). Budget per tier and measurements: `docs/ideas/cycle-08w-decisions.md`
+(Brief WL). The tree's shape lives in `client/src/world/festiveTree.ts`, shared with the buildable holiday
+tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:winterlights` (port
+`WINTERLIGHTS_PORT` 2705). Screenshots: `docs/screenshots/winterlights/`. Dev builds: `?festive=1|0`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
