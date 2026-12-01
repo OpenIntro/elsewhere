@@ -18,7 +18,9 @@ import {
   useWeatherKind,
   useWeatherStore,
   weatherNow,
+  weatherLabel,
   weatherSelectors,
+  useWeatherLabel,
 } from '../src/net/weather.js';
 
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -180,5 +182,26 @@ describe('selectors', () => {
     expect(read()).toEqual({ season: 'winter', festive: true, kind: 'snow', snow: true });
     useWeatherStore.getState().set(payload({ snowCover: CONFIG.weather.snowmanMinCover - 0.01 }));
     expect(read().snow).toBe(false);
+  });
+});
+
+describe('HUD weather label', () => {
+  it('names the server weather; Clear before a payload and when the server sends clear (weather off)', () => {
+    expect(weatherLabel('clear', 0)).toBe('Clear');
+    expect(weatherLabel('overcast', 0.5)).toBe('Overcast');
+    expect(weatherLabel('snow', 0.25)).toBe('Light snow');
+    expect(weatherLabel('snow', 0.6)).toBe('Snow');
+    expect(weatherLabel('snow', 1)).toBe('Heavy snow');
+    let label = '';
+    function Probe(): null {
+      label = useWeatherLabel();
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    expect(label).toBe('Clear');
+    // The hook reads the store through the same function (the SSR probe only sees the initial state).
+    useWeatherStore.getState().set(payload({ kind: 'snow', intensity: 0.8 }));
+    const p = useWeatherStore.getState().payload!;
+    expect(weatherLabel(p.kind, p.intensity)).toBe('Heavy snow');
   });
 });

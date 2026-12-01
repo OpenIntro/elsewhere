@@ -9,6 +9,7 @@ import { LOCATIONS, OPENING_HOURS, getInteractable, worldTimeAt } from '@elsewhe
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
 import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible } from '../player/index.js';
+import { useWeatherKind, useWeatherLabel } from '../net/weather.js';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useUiStore, type Panel } from '../state/uiStore.js';
 import { useChatUnread } from './Chat.js';
@@ -65,6 +66,9 @@ function WorldClock() {
   const style = useUiPrefs((s) => s.clockStyle);
   const wt = worldTimeAt(serverNow(), { epochMs: clock.epochMs, dayLengthMs: clock.dayLengthMs });
   const night = wt.phase === 'night' || wt.phase === 'dusk';
+  // Brief WS: the server's weather (S2C.weather); "Clear" before it arrives and while weather is off.
+  const kind = useWeatherKind();
+  const weather = useWeatherLabel();
   return (
     <div className="pill pill--clock" data-testid="hud-clock" data-phase={wt.phase}>
       <span className="pill__item" title={phaseLabel(wt.phase)}>
@@ -73,9 +77,9 @@ function WorldClock() {
         <span className="pill__label hide-sm">{phaseLabel(wt.phase)}</span>
       </span>
       <span className="pill__sep hide-xs" aria-hidden="true" />
-      <span className="pill__item hide-xs" title="Weather: clear. The island has no weather yet." data-testid="hud-weather">
-        <Icon name={night ? 'moon' : 'sun'} size={16} className="pill__dim" />
-        <span className="pill__label">Clear</span>
+      <span className="pill__item hide-xs" title={`Weather: ${weather.toLowerCase()}.`} data-testid="hud-weather" data-weather={kind}>
+        <Icon name={kind === 'clear' ? (night ? 'moon' : 'sun') : 'cloud'} size={16} className="pill__dim" />
+        <span className="pill__label">{weather}</span>
       </span>
     </div>
   );

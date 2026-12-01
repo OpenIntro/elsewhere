@@ -157,6 +157,27 @@ export function clientSeasonalGate(): SeasonalGate | undefined {
   return p ? seasonalGate(p.snowCover, p.festive) : undefined;
 }
 
+/**
+ * The HUD's weather words (Hud.tsx `hud-weather`) for what the server says is falling now. Before the first
+ * payload, and with the weather switched off on the server (WEATHER_ENABLED=0 sends `clear`): "Clear".
+ */
+export function weatherLabel(kind: WeatherKind, intensity: number): string {
+  switch (kind) {
+    case 'snow':
+      return intensity < 0.4 ? 'Light snow' : intensity >= 0.75 ? 'Heavy snow' : 'Snow';
+    case 'overcast':
+      return 'Overcast';
+    case 'rain':
+      return 'Rain';
+    default:
+      return 'Clear';
+  }
+}
+/** React: the HUD's weather words (re-renders only when they change). */
+export function useWeatherLabel(): string {
+  return useWeatherStore((s) => weatherLabel(s.payload?.kind ?? 'clear', s.payload?.intensity ?? 0));
+}
+
 net.on(S2C.weather, (p) => {
   received++;
   useWeatherStore.getState().set(p);
