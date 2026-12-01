@@ -452,6 +452,9 @@ export class NetClient {
       store().setConnection('connected');
       useGameStore.setState({ reconnectAttempt: 0 });
       this.emitLifecycle('resumed');
+      // Same session after an automatic reconnection: room broadcasts of the drop window (the weather among
+      // them) are lost. Re-sample the clock and ask for the current weather at once (the server resends it).
+      this.send(C2S.timeSync, { t: Date.now(), resync: true });
     });
     // Kick / ban: the server sends a `kicked` notice, then closes with 4003. Never auto-reconnect after that.
     let kickedText: string | null = null;

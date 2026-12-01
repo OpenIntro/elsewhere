@@ -389,4 +389,53 @@ describe('server-time sync (C2S.timeSync → S2C.timeSync)', () => {
     expect(sent).toHaveLength(2);
     expect(parseTimeSync({ t: 0, extra: 1 })).toEqual({ t: 0 });
   });
+
+  it('resync after an automatic reconnect: the session that missed a change gets the current payload', async () => {
+    const { createTimeSyncHandler, parseTimeSync, WEATHER_RESYNC_MIN_INTERVAL_MS } = await import('../src/weather/timeSync.js');
+    expect(parseTimeSync({ t: 1, resync: true })).toEqual({ t: 1, resync: true });
+    expect(parseTimeSync({ t: 1, resync: 'yes' })).toEqual({ t: 1 });
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const room = fakeRoom(svc, clock, 'r1');
+    const a = await room.join();
+    const b = await room.join();
+    // B's socket drops: Colyseus keeps the seat (still a player) but the room's broadcasts do not reach it.
+    const dropped = new Set([b]);
+    const realBroadcast = room.ctx.broadcast.bind(room.ctx);
+    (room.ctx as { broadcast: RoomContext['broadcast'] }).broadcast = ((type: S2CType, payload: unknown) => {
+      for (const sid of room.ctx.sessionIds()) if (!dropped.has(sid)) room.sent.push({ to: sid, type, payload });
+    }) as RoomContext['broadcast'];
+    svc.setAdminOverride({ weather: { kind: 'overcast', intensity: 0.5 }, cover: 0.3 });
+    room.tick();
+    const latest = (sid: string) => room.weather(sid).at(-1)!;
+    expect(latest(a)).toMatchObject({ kind: 'overcast', intensity: 0.5, snowCover: 0.3 });
+    expect(latest(b)).not.toMatchObject({ kind: 'overcast', snowCover: 0.3 });
+    // The drop window ends; the room's key is already current, so ticks send nothing more.
+    dropped.clear();
+    (room.ctx as { broadcast: RoomContext['broadcast'] }).broadcast = realBroadcast;
+    room.tick();
+    expect(latest(b)).not.toMatchObject({ kind: 'overcast' });
+    // The client's resync request (sent on 'resumed') brings B level with A.
+    const ctx = { ...room.ctx, getPlayer: (id: string) => (room.ctx.sessionIds().includes(id) ? {} : undefined), send: room.ctx.send } as unknown as RoomContext;
+    const handle = createTimeSyncHandler(ctx, clock.now, () => svc.current());
+    expect(handle(b, { t: clock.t, resync: true })).toBe(true);
+    expect(latest(b)).toEqual(latest(a));
+    const types = room.types(b).slice(-2);
+    expect(types).toEqual([S2C.weather, S2C.timeSync]);
+    // Rate limit: one resend per second per session (the time answer has its own 500 ms limit).
+    const n = room.weather(b).length;
+    clock.advance(WEATHER_RESYNC_MIN_INTERVAL_MS - 1);
+    handle(b, { t: clock.t, resync: true });
+    expect(room.weather(b)).toHaveLength(n);
+    clock.advance(1);
+    handle(b, { t: clock.t, resync: true });
+    expect(room.weather(b)).toHaveLength(n + 1);
+    // A plain time-sync request never resends the weather; nor does a handler without a weather source.
+    clock.advance(5_000);
+    handle(b, { t: clock.t });
+    expect(room.weather(b)).toHaveLength(n + 1);
+    clock.advance(5_000);
+    createTimeSyncHandler(ctx, clock.now)(b, { t: clock.t, resync: true });
+    expect(room.weather(b)).toHaveLength(n + 1);
+  });
 });

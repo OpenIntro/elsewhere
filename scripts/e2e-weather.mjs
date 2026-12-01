@@ -23,11 +23,16 @@
  *     equal to this process's model computation for that time (a fresh server: no fade, since = slot start)
  *  5. Restart with WEATHER_ENABLED=0: kind clear, snow cover 0 on A and B, A's HUD reads "Clear"; zero console / page errors
  *     throughout (connection errors during the two planned outages excepted, as e2e-player does)
+ *  6. Two more pages (desktop D, Pixel 7 E) load through a TCP proxy ($WEATHER_PROXY_PORT, default port + 10);
+ *     the proxy is cut (both "reconnecting", seats kept), the admin sets {weather:"overcast:0.5", cover:0.3},
+ *     the proxy comes back: both reconnect into the SAME session (autoReconnects +1, rejoins unchanged) and hold
+ *     the server's current payload within 5 s (the client's time-sync `resync` on 'resumed'); no console errors
  *
- * Env: WEATHER_PORT, WEATHER_DATA_DIR, WEATHER_CLIENT_DIST (serve another client build), WEATHER_VERBOSE=1,
+ * Env: WEATHER_PORT, WEATHER_PROXY_PORT, WEATHER_DATA_DIR, WEATHER_CLIENT_DIST (serve another client build), WEATHER_VERBOSE=1,
  * E2E_RESULT.
  */
 import { createRequire } from 'node:module';
+import net from 'node:net';
 import path from 'node:path';
 import { CONFIG, festiveAt, seasonAt, snowCoverAt, weatherAt } from '@elsewhere/shared';
 import { assert, sleep, snap, waitSnap } from './lib/browser.mjs';
@@ -39,6 +44,8 @@ import { tempDir } from './lib/tempdir.mjs';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
 const PORT = Number(process.env.WEATHER_PORT ?? 2703);
+/** Check 6: a TCP proxy in front of the server, cut to drop the proxied pages' sockets. */
+const PROXY_PORT = Number(process.env.WEATHER_PROXY_PORT ?? PORT + 10);
 const ADMIN_TOKEN = `weather-admin-${Math.random().toString(36).slice(2, 14)}`;
 const SEED = 'e2e';
 const SLOT_MS = 60_000;
@@ -169,6 +176,48 @@ async function hudWeather(page, want) {
   throw new Error(`HUD weather reads "${got}", expected "${want}"`);
 }
 
+/** A TCP proxy localhost:from → localhost:to. cut(): destroy every socket and refuse new ones; restore(). */
+function tcpProxy(from, to) {
+  const socks = new Set();
+  let cut = false;
+  const srv = net.createServer((c) => {
+    if (cut) return void c.destroy();
+    const u = net.connect(to, '127.0.0.1');
+    socks.add(c);
+    socks.add(u);
+    c.pipe(u);
+    u.pipe(c);
+    const end = () => {
+      c.destroy();
+      u.destroy();
+      socks.delete(c);
+      socks.delete(u);
+    };
+    c.on('error', end).on('close', end);
+    u.on('error', end).on('close', end);
+  });
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(from, '127.0.0.1', () =>
+      resolve({
+        cut() {
+          cut = true;
+          for (const s of socks) s.destroy();
+          socks.clear();
+        },
+        restore() {
+          cut = false;
+        },
+        close: () =>
+          new Promise((r) => {
+            for (const s of socks) s.destroy();
+            srv.close(() => r());
+          }),
+      }),
+    );
+  });
+}
+
 const ready = (s) => s?.connection === 'connected' && s.local?.ready && s.weather?.payload;
 let a;
 let b;
@@ -281,6 +330,62 @@ try {
     assert(pageErrors.length === 0, `console / page errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     const hud = await hudWeather(a, 'Clear');
     return `${brief(p)}; A's HUD reads "${hud}"; 0 console errors`;
+  });
+
+  await check('6. a change made while the socket is down reaches a desktop and a Pixel 7 page within 5 s of their automatic reconnect (same session)', async () => {
+    const proxy = await tcpProxy(PROXY_PORT, PORT);
+    const pages = [];
+    try {
+      const ctxD = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const ctxE = await browser.newContext({ ...devices['Pixel 7'] });
+      for (const ctx of [ctxD, ctxE]) await ctx.addInitScript(LOW_GFX);
+      for (const [label, ctx] of [['D(desktop, proxied)', ctxD], ['E(phone, proxied)', ctxE]]) {
+        const page = await ctx.newPage();
+        watch(page, label);
+        await page.goto(`http://localhost:${PROXY_PORT}/?autojoin=1`);
+        pages.push({ label: label[0], page });
+      }
+      const before = [];
+      for (const { label, page } of pages) before.push((await waitSnap(page, ready, `${label} ready`, 90_000)).net ?? {});
+      const sids = await Promise.all(pages.map(async ({ page }) => (await snap(page)).sessionId));
+      const old = (await weatherOf(pages[0].page)).payload;
+      // Drop every proxied socket and refuse new ones: both pages show "reconnecting"; the server keeps their seats.
+      outage = true;
+      proxy.cut();
+      for (const { label, page } of pages) await waitSnap(page, (s) => s?.connection === 'reconnecting', `${label} reconnecting`, 15_000);
+      // Changed while they are away: the room's broadcast does not reach them.
+      const set = await admin({ weather: 'overcast:0.5', cover: 0.3 });
+      assert(set.payload.kind === 'overcast' && set.payload.snowCover === 0.3, `admin: ${JSON.stringify(set.payload)}`);
+      await sleep(2500);
+      proxy.restore();
+      // Both pages at once: each must hold the server's current payload within 5 s of its own reconnect.
+      const lines = await Promise.all(
+        pages.map(async ({ label, page }, i) => {
+          const back = await waitSnap(page, (s) => s?.connection === 'connected', `${label} reconnected`, 30_000);
+          const tBack = Date.now();
+          assert(back.sessionId === sids[i], `${label} joined a new session (${sids[i]} → ${back.sessionId}): not the same-session path`);
+          let held = null;
+          let now = null;
+          while (Date.now() - tBack <= 5_000) {
+            [held, now] = [(await weatherOf(page))?.payload ?? null, (await admin()).payload];
+            if (JSON.stringify(held) === JSON.stringify(now)) break;
+            await sleep(200);
+          }
+          assert(JSON.stringify(held) === JSON.stringify(now), `${label} 5 s after reconnecting holds ${brief(held)}, server ${brief(now)}`);
+          const s = await snap(page);
+          assert((s.net?.autoReconnects ?? 0) === (before[i].autoReconnects ?? 0) + 1 && (s.net?.rejoins ?? 0) === (before[i].rejoins ?? 0), `${label} net stats ${JSON.stringify(s.net)} (before ${JSON.stringify(before[i])})`);
+          return `${label}: ${brief(held)} ${((Date.now() - tBack) / 1000).toFixed(1)} s after reconnecting (autoReconnects ${s.net?.autoReconnects}, rejoins ${s.net?.rejoins})`;
+        }),
+      );
+      await sleep(1000);
+      outage = false;
+      assert(pageErrors.length === 0, `console / page errors: ${pageErrors.slice(0, 5).join(' | ')}`);
+      return `before the drop ${brief(old)}; ${lines.join('; ')}`;
+    } finally {
+      outage = false;
+      for (const { page } of pages) await page.close().catch(() => undefined);
+      await proxy.close();
+    }
   });
 } catch (err) {
   record('script', false, String(err?.stack ?? err));

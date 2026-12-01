@@ -433,6 +433,11 @@ export interface C2SPayloads {
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
 export interface TimeSyncRequest {
   t: number;
+  /**
+   * After an automatic reconnection into the same session (broadcasts sent while the socket was down are
+   * lost): also resend this session's current S2C.weather. At most one resend per second per session.
+   */
+  resync?: boolean;
 }
 /** Server-time sync answer (to the asker only): the echoed `t` and the server's unix ms when it answered. */
 export interface TimeSyncPayload {
