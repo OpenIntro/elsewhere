@@ -6,3 +6,7 @@ export { installDebugHook, registerDebugSection, registerDebugQuery, type DebugS
 export { ClientRateLimiter } from './rateLimit.js';
 // Brief WS: the weather store subscribes to S2C.weather when this module loads.
 import './weather.js';
+// Server-time sync: read-only `snapshot().clockSync` (target / applied offset, best round trip, samples, snaps).
+import { clockSync } from './clockSync.js';
+import { registerDebugSection as registerClockDebug } from './debug.js';
+registerClockDebug('clockSync', () => clockSync.state(Date.now()));

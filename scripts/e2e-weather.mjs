@@ -14,7 +14,8 @@
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
  *  1. A and B joined: their payloads are equal, and equal the payload computed in this process from the
  *     shared functions (seasonAt, festiveAt, weatherAt, snowCoverAt) for the server's time (±1 slot; the
- *     cover within one quantum: the server samples it within its 10 s evaluation window)
+ *     cover within one quantum: the server samples it within its 10 s evaluation window); after a few
+ *     time-sync answers each page's server clock is within 250 ms of the true one (one machine clock: 0)
  *  2. Admin POST {weather:"snow:0.8", cover:0.6, festive:true} → both clients hold it within 15 s, forced;
  *     A's HUD weather label reads "Heavy snow"
  *  3. A late joiner C gets the forced payload with its first weather message (no wait for a change)
@@ -197,7 +198,18 @@ try {
     assert(diffs.length === 0, `model differs: ${diffs.join('; ')} (payload ${JSON.stringify(p)})`);
     const st = await admin();
     assert(st.payload.forced === false, 'the server reports an override');
-    return `${brief(p)}; next change ${new Date(p.nextChangeAt).toISOString()}`;
+    // Server-time sync: this process, the server and the browsers share one machine clock, so the true offset
+    // is 0; within 25 s of the join each page's clock must be within 250 ms of it (a late welcome is corrected by
+    // the time-sync answers: a snap beyond 2 s, a slew at 0.2 ms per ms below), however late its welcome was read.
+    const clocks = [];
+    for (const [label, page] of [['A', a], ['B', b]]) {
+      const s = await waitSnap(page, (x) => x?.clockSync?.samples >= 3 && x.clockSync.bestRtt !== null && Math.abs(x.clockSync.applied) <= 250, `${label}'s server clock within 250 ms`, 25_000).catch(async (e) => {
+        throw new Error(`${e.message}: ${JSON.stringify((await snap(page))?.clockSync)}`);
+      });
+      const c = s.clockSync;
+      clocks.push(`${label} clock off by ${Math.round(c.applied)} ms (the welcome alone: ${c.welcomeLagMs} ms behind; best round trip ${c.bestRtt} ms; ${c.snaps} snap(s))`);
+    }
+    return `${brief(p)}; next change ${new Date(p.nextChangeAt).toISOString()}; ${clocks.join('; ')}`;
   });
 
   await check('2. admin {weather:"snow:0.8", cover:0.6, festive:true} reaches both clients within 15 s, forced', async () => {
