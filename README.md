@@ -120,6 +120,14 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_REGROW_HOURS` | `24` | A cleared plant grows back after this long, unless something is built within 1.5 m (a tree: 3 m) or someone stands on it. |
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
+| `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
+| `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
+| `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
+| `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
+| `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
+| `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -208,7 +216,7 @@ The server is a single process on a single port.
 | `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building") |
 | `node scripts/interior-screenshots.mjs [devUrl]` | every interior day/night on desktop and phone + exteriors at night + the four camera rotations → `docs/screenshots/interiors/` (dev client; uses `?inside=`) |
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
-| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 7 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; the world starts at graphics mode Phone (pixel ratio ≤ 2, ≤ 2.5 MP, no MSAA, shadow map ≤ 512); a world context lost and not restored shows the graphics diagnostics and "Try again" brings the world back in Safe mode; WebGL refused even in Safe: the error screen says reload / close other tabs; no uncaught page errors (10 checks). `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
+| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 11 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; the world starts at graphics mode Phone (pixel ratio ≤ 2, ≤ 2.5 MP, no MSAA, shadow map ≤ 512); a world context lost and not restored shows the graphics diagnostics and "Try again" brings the world back in Safe mode; WebGL refused even in Safe: the error screen says reload / close other tabs; a remembered step-down shows the one-per-page "simpler graphics" notice, which opens Settings → Display, and picking Auto while Auto is already selected clears the memory and remounts the world at Phone; no uncaught page errors. `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
@@ -445,16 +453,32 @@ Phone / Safe, next to the Low / Medium / High quality setting, which still appli
 | Mode | Who gets it | What it does |
 |---|---|---|
 | High | desktops and tablets (Auto) | exactly what the game always did: the quality setting alone decides |
-| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px) | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's |
-| Safe | after a graphics fault at Phone, or chosen | pixel ratio 1, no shadows, no MSAA, the Low scene (no lamp point lights, low-detail characters), `failIfMajorPerformanceCaveat: false`; avatar previews in the world are flat (one WebGL context on the page) |
+| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px); desktops after a graphics fault at High | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's |
+| Safe | after a graphics fault at Phone (one step lower each time: High → Phone → Safe), or chosen | pixel ratio 1, no shadows, no MSAA, the Low scene (no lamp point lights, low-detail characters), `failIfMajorPerformanceCaveat: false`; avatar previews in the world are flat (one WebGL context on the page) |
 
 **Step-down.** If the world's context is lost and does not come back, cannot be created, or the
 scene fails, the mode drops one step (High → Phone → Safe), is remembered (localStorage), and "Try
-again" starts the 3D view in the lower mode — never sooner than 1.5 s after the loss. A loss or
-shader error the page survives is remembered as pending (a tab killed by it starts lower next time)
-and forgotten after 45 s of healthy rendering, which also keeps the mode that worked for the next
-visit. Picking a mode in Settings clears this memory. If even Safe cannot start, the error screen
-says so plainly: reload the page, and if it still fails close other browser tabs and apps.
+again" starts the 3D view in the lower mode — never sooner than 1.5 s after the loss. If even Safe
+cannot start, the error screen says so plainly: reload the page, and if it still fails close other
+browser tabs and apps.
+
+**The step-down does not last for ever.**
+- *Trouble the page survives* (a lost context that came back, a shader error) lowers only the next
+  visit (so a tab killed by it starts lower) and is forgotten after 45 s of healthy rendering; the
+  visit after that tries the device's own mode again.
+- *A real fault* lowers the mode for 7 days or 5 healthy sessions at the lower mode, whichever comes
+  first. The next visit after that retries one mode higher, once. If the retry renders healthily for
+  45 s the step-down is lifted (one step per retry); if it faults, or its tab never reaches 45 s
+  healthy (closed or crashed), the mode goes back down and the wait doubles: 14, 28, then 56 days at
+  most (10, 20, 40 sessions), so a device that truly cannot run a mode is not made to crash on
+  every visit. Why these numbers: a week is long enough that a phone which crashed with 97 tabs open
+  is not retried during the same busy spell, short enough that a one-off driver hiccup costs little;
+  doubling to eight weeks bounds a hopeless retry to about six a year.
+- While stepped down, a small notice shows once per page under the top bar ("Running in simpler
+  graphics after a problem. Change in Settings.", closes by itself after 20 s, never with the error
+  screen); its Settings button opens Settings → Display.
+- Picking any mode in Settings → Display → Graphics mode, including the one already selected,
+  clears all of this and restarts the 3D view at the mode it now resolves to.
 
 **What the error screen reports.** Under the log lines, in small type for a screenshot: the mode
 and why (auto / chosen / stepped-down), the device pixel ratio → the one used, the canvas size in
@@ -463,7 +487,7 @@ shadow map size and MSAA, shader errors with whether a `webglcontextlost` event 
 first one and whether the context was already lost then (a lost context makes the driver return "no
 info log"), and the `statusMessage` of the context-lost / creation-error events. The same lines are
 kept with the error in the local client error report. Device facts only; nothing is sent anywhere.
-Headless checks: `e2e:blank` checks 7–9 (Chromium SwiftShader only, not a real phone GPU).
+Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a real phone GPU).
 
 ## Controls
 
@@ -503,6 +527,7 @@ Headless checks: `e2e:blank` checks 7–9 (Chromium SwiftShader only, not a real
 | Menu boards | click / tap a menu board or A-frame (or E / the action button beside it) to read it; inside its builder's shop, **Order** on a line hands you the item (free: prices are for show). See [Menu boards and orders](#menu-boards-and-orders) |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
+| Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
 ## Building activities
@@ -1240,6 +1265,126 @@ would reveal people you cannot see).
   own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
   always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
 
+## Weather and seasons
+
+Cycle 08w. **The server decides, every client hears.** The world has one season, from the server's UTC
+date (northern meteorological seasons: Dec–Feb winter, Mar–May spring, Jun–Aug summer, Sep–Nov autumn),
+a winter-lights period (1 December 00:00 to 7 January 00:00 UTC) and weather: `clear`, `overcast` or
+`snow`, with an intensity 0..1, plus how much snow lies on the ground (0..1, visual only). Everyone in every
+room sees the same thing at the same moment, a late joiner gets it with its join, and a restart changes
+nothing: there is no real-world weather service and nothing is stored.
+
+- **Deterministic.** Weather comes in real-time slots of 30 minutes; a front of 3 slots (90 minutes) keeps
+  one kind, drawn from a hash of the seed (the persisted world id, or `WEATHER_SEED`) and the front's
+  number with the season's table (winter: 36 % clear, 24 % overcast, 40 % snow); each slot draws its own
+  intensity, skewed light. Snow on the ground is replayed over the last 48 hours from those slots: about
+  2 hours of moderate snow covers the ground, and it melts over about 16 hours in winter (fast in other
+  seasons). All numbers are in `CONFIG.weather` (`shared/src/config.ts`).
+- **Delivered**, not synced as state: the server re-evaluates every 10 s (once per process) and sends
+  `S2C.weather` to each joining session right after its welcome and to a room when what clients see
+  changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
+- **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
+  the ground, are a building rule; see Player building.)
+- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
+  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+
+**Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
+`SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
+value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
+period, weather, cover, the env overrides). Precedence, per field: the admin override beats an env force,
+which beats the model and the date; `WEATHER_ENABLED=0` turns the model off (clear, no cover) but never
+beats an explicit force.
+
+**Admin override** (needs `ADMIN_TOKEN`, like every admin route; memory-only: gone at restart; applies to
+every room at once):
+
+```bash
+# What is in force now (payload, env forces, admin override)
+curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<host>/api/admin/weather
+# Snow for a screenshot: fields absent = unchanged, null = clear that field
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"weather":"snow:0.8","cover":0.6,"festive":true}' https://<host>/api/admin/weather
+# Back to the env forces / the model
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"reset":true}' https://<host>/api/admin/weather
+```
+
+Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+`festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
+what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
+
+**Tests.** Every browser suite's server runs with `WEATHER_ENABLED=0 FESTIVE_FORCE=off` (`scripts/lib/server.mjs`),
+so the suites stay deterministic in December, unless the suite sets either itself or the run has
+`E2E_WEATHER=on` (then the harness's own `WEATHER_*` / `FESTIVE_FORCE` reach every server). `perf:baseline` pins
+the same, so the committed reference stays comparable; `--festive on`, `--weather snow:1`, `--cover 0.6`
+and `--tier high|phone|safe` measure a view under those conditions into `e2e-results/perf-<label>.json`
+without comparing. `npm run e2e:weather` (`WEATHER_PORT` 2703) checks delivery, the admin override, a late
+joiner, restart equality and `WEATHER_ENABLED=0` with a desktop and a Pixel 7 client.
+
+### Winter lights (cycle 08w)
+
+From **1 December 00:00 to 7 January 00:00 UTC** (the server decides: `festive` in its weather message,
+`FESTIVE_FORCE=on|off` or the weather admin override instead of the date) the Town Square is dressed for
+winter, the same for everyone:
+- a **holiday fir about 7 m tall** (6 m tree on a low wooden deck over the fountain basin) with a spiral
+  garland of coloured bulbs, parcels under it and a gold star on top;
+- warm-white strands of bulbs between the five streetlights, and five strands (warm, red, green, gold)
+  from just under the star to the streetlights, all at least 2.8 m above the ground;
+- a ring of bulbs on the fountain's rim, a wreath with a red bow on each streetlight, and the flower cart
+  as a holiday cart (two small firs, wrapped parcels).
+
+The bulbs glow from dusk to morning with the town's clock (nobody can switch them off; the streetlight
+toggles do not touch them) and show as small coloured glass by day; the tree is visible by day, and at
+night its needles brighten with the lights (a vertex-colour lift, strongest next to the bulbs) so it reads
+as a lit tree rather than a dark shape. Nothing
+is solid or clickable: the tree, its deck and its star stand inside the fountain basin (already not
+walkable), the strands hang above heads, and taps go to the fountain, the benches and the ground as
+before. **The fountain still works:** "Touch the water" opens the same panel and counts as before; while
+the tree stands the fountain hides its water curtains and jets and stage 3's floating crown (they would
+run through the tree) and dims its stage-2/3 light (it sits inside the tree); the basin, the pool, the
+rim and the stone tiers stay. Outside the period nothing is
+drawn and nothing costs anything.
+
+Cost: one bulb layer and one merged mesh (+ glow halos on High), no new shader program, no light, no
+shadow caster; on Phone / Safe nothing appears until 2 s after the first frame, with every other bulb
+(Phone) or about a third (Safe). Budget per tier and measurements: `docs/ideas/cycle-08w-decisions.md`
+(Brief WL). The tree's shape lives in `client/src/world/festiveTree.ts`, shared with the buildable holiday
+tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:winterlights` (port
+`WINTERLIGHTS_PORT` 2705). Screenshots: `docs/screenshots/winterlights/`. Dev builds: `?festive=1|0`.
+
+### Snow
+
+(Cycle 08w, Brief SN: the server decides when it snows, every client only draws it. Client only: `client/src/world/{Snowfall.tsx,snowCover.ts}`, `env.ts`, `materials.ts`, `Terrain.tsx`.)
+
+- **Falling snow:** soft flakes drift down around wherever you are looking while the server's weather is
+  `snow`, fading in and out over the server's ramp (90 s). One draw call (a `Points` layer with its own
+  small shader: the only new program), at most 2,400 flakes on tier High, 600 on Phone, none on Safe.
+  It is never created in the world's first frame; on a phone not before 8 s after it, not while the
+  graphics-mode memory holds a GPU fault from this session, and not when the server says
+  `WEATHER_PHONE_PARTICLES=0`. Once made it stays (hidden when it stops), so snow starting or stopping
+  never compiles anything. Settings → Display → **Falling snow** turns it off; Reduce motion halves it.
+- **Snow on the ground:** after a while the ground turns white, grass and open ground first, the plaza and
+  paths only lightly (trodden), steep slopes not at all. Done on the CPU by blending the terrain's vertex
+  colours (in 1/32 steps, at most every 2 s, ≤ 3 ms of work per frame, one buffer upload per step): no
+  shader, program or draw call is added on any tier. On tier High only, roofs, tree tops, benches and
+  players' builds also gather snow on their upper faces (one uniform and a few shader lines, only while the page
+  started at High and stayed there: after a step-down the new graphics context gets the plain shaders; on
+  Phone and Safe every shader is byte-identical to before).
+- **Sky:** pale fog, the sun a third dimmer, a little more sky light while it snows; `overcast` dims like
+  a light haze. CPU only.
+- **Visual only:** walking, jumping, building and where you can go do not change (e2e:snow check 5).
+- Dev client only: `?weather=snow&weatherIntensity=0.6&snowCover=0.7` previews without a server payload
+  (the `?weather=` override wins over the server's weather).
+- Measured (headless SwiftShader only; no real phone): `perf:baseline --views town_square --weather snow:1
+  --cover 0.6 --tier <t>` against the same run without the weather flags (2,000-piece mix, noon):
+  High 687 → 688 frame calls, 53 → 54 programs; Phone 686 → 687 calls, 52 → 53 programs; Safe 400 → 400
+  calls, 41 → 41 programs (triangle differences within ±0.2 %, the keepers' noise; points add none). In one
+  page, Falling snow off / on changes the frame by exactly 1 call (`e2e:snow` check 1). Phone flakes appear
+  8.0 s after the first frame; 600 at most (2,400 on High, none on Safe). Ground recolour: 41,607 vertices
+  (18,626 on Safe), one pass 0.1-9 ms of CPU spread over frames, one upload per 1/32 step.
+- Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
+  `docs/screenshots/weather/`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
@@ -1296,7 +1441,8 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 - Shops and trading between players (the General Store's till).
 - A gentle currency earned by being around (economy). Until then the store's curiosities and the
   café's drinks are free ("on the house, for now").
-- Weather beyond clear/haze/fog (rain and snow are typed but not rendered).
+- Rain: the weather model has it (spring, summer and autumn fronts), but it is switched off
+  (`CONFIG.weather.rainEnabled: false`: a rain front is sent as overcast) and no client draws it yet.
 - More world characters: the four keepers are the only ones; they stay in their buildings and do
   not hold conversations.
 

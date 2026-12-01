@@ -39,12 +39,14 @@ import { Cutaway } from './Cutaway.js';
 import { cutaway } from './cutawayRuntime.js';
 import { Fountain } from './Fountain.js';
 import { Lamps } from './Lamps.js';
+import { WinterLights } from './WinterLights.js';
 import { Life } from './Life.js';
 import { Lighting } from './Lighting.js';
 import { Mechanisms } from './Mechanisms.js';
 import { Nature } from './Nature.js';
 import { Pickups } from './Pickups.js';
 import { Sky } from './Sky.js';
+import { Snowfall } from './Snowfall.js';
 import { Terrain } from './Terrain.js';
 import { Unknown } from './Unknown.js';
 import { Water } from './Water.js';
@@ -244,6 +246,7 @@ export function World(_props: WorldProps) {
       <DevHook />
       <RendererSetup pixelRatioCap={Q.pixelRatioCap} tier={tier} />
       <Sky vignette={Q.post} />
+      <Snowfall />
       <Lighting shadows={shadows} mapSize={Q.shadowMapSize} />
       <Terrain resolution={Q.terrainResolution} />
       <Water detail={Q.waterDetail} />
@@ -252,6 +255,7 @@ export function World(_props: WorldProps) {
       <Mechanisms />
       <Nature shadows={shadows} density={Q.density} />
       <Lamps maxLights={Q.pointLights} density={Q.density} />
+      <WinterLights />
       <Fountain density={Q.density} />
       <Unknown density={Q.density} />
       <Pickups density={Q.density} />

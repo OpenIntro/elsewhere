@@ -49,7 +49,6 @@ const VERBOSE = !!process.env.FESTIVE_BUILD_VERBOSE;
 const ADMIN_TOKEN = `festive-admin-${Math.random().toString(36).slice(2, 14)}`;
 const env = {
   // The harness keeps weather off and the period off for other suites unless asked (Brief WS): this one asks.
-  E2E_WEATHER: 'on',
   WEATHER_ENABLED: '1',
   FESTIVE_FORCE: 'on',
   WEATHER_FORCE: 'clear',

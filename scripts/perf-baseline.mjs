@@ -41,6 +41,14 @@
  * `--no-compare` measures only (used for docs/perf/baseline-before.json). `--views town_square,town_square`
  * (diagnostics) measures only those views, repeats allowed, without comparing, into
  * e2e-results/perf-views.json unless `--out` is given.
+ *
+ * Cycle 08w (Brief WS): the server always runs with WEATHER_ENABLED=0 and FESTIVE_FORCE=off, so the committed
+ * reference stays comparable in December. Measuring options (server env forces / the stored graphics tier):
+ *   --festive on|off     FESTIVE_FORCE          --weather snow:1   WEATHER_FORCE (the dev `weather=clear` is dropped)
+ *   --cover 0.6          WEATHER_FORCE_COVER    --tier high|phone|safe   localStorage elsewhere.gfxTier.v1 {choice}
+ * With any of them the run only measures (never compares, never writes the reference) and writes
+ * e2e-results/perf-<label>.json (label from the options, e.g. `town_square-festive-snow1-cover0.6-phone`;
+ * `--label x` or `--out` to choose). Every view also records `programs` (`__ELSEWHERE_WORLD__.info()`).
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -68,15 +76,31 @@ const arg = (name, def) => {
 };
 const N = Number(arg('pieces', '2000'));
 const DIAG = !!arg('views', '');
-const COMPARE = !args.includes('--no-compare') && !DIAG;
+// Brief WS: measuring options (see the header). Any of them: measure only, into e2e-results/perf-<label>.json.
+const FESTIVE = arg('festive', '');
+const WEATHER = arg('weather', '');
+const COVER = arg('cover', '');
+const TIER = arg('tier', '');
+if (FESTIVE && !['on', 'off'].includes(FESTIVE)) throw new Error('--festive on|off');
+if (TIER && !['high', 'phone', 'safe'].includes(TIER)) throw new Error('--tier high|phone|safe');
+if (COVER && !(Number(COVER) >= 0 && Number(COVER) <= 1)) throw new Error('--cover 0..1');
+const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER);
+const LABEL =
+  arg('label', '') ||
+  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER]
+    .filter(Boolean)
+    .join('-');
+const COMPARE = !args.includes('--no-compare') && !DIAG && !MEASURE_FLAGS;
 const FORCE_WRITE = args.includes('--write');
 const SERVER_PORT = Number(process.env.PERF_SERVER_PORT ?? 2672);
 const VITE_PORT = Number(process.env.PERF_VITE_PORT ?? 2673);
 const REF_REL = 'docs/perf/baseline.json';
-const OUT = path.resolve(ROOT, arg('out', DIAG ? 'e2e-results/perf-views.json' : process.env.PERF_OUT_DIR ? path.join(process.env.PERF_OUT_DIR, 'baseline.json') : REF_REL));
+const OUT = path.resolve(ROOT, arg('out', MEASURE_FLAGS ? `e2e-results/perf-${LABEL}.json` : DIAG ? 'e2e-results/perf-views.json' : process.env.PERF_OUT_DIR ? path.join(process.env.PERF_OUT_DIR, 'baseline.json') : REF_REL));
+if (MEASURE_FLAGS && OUT === path.resolve(ROOT, REF_REL)) throw new Error('a run with --festive/--weather/--cover/--tier never writes the reference');
 const SEEDERS = 8;
 /** Fixed time, quality and world state (weather, doors, fountain, portal, runes follow the server otherwise). */
-const QUERY = 'autojoin=1&time=0.5&quality=medium&weather=clear&doors=0&fountain=0&portal=0&runes=0';
+// Brief WS: with a server weather force the dev `weather=clear` override would hide it, so it is dropped then.
+const QUERY = `autojoin=1&time=0.5&quality=medium${WEATHER || COVER ? '' : '&weather=clear'}&doors=0&fountain=0&portal=0&runes=0`;
 const ALL_VIEWS = [
   { name: 'default', query: '' },
   { name: 'town_square', query: '&cam=town_square' },
@@ -91,6 +115,8 @@ const VIEWS = arg('views', '')
       .map((n, i, a) => ({ ...ALL_VIEWS.find((v) => v.name === n), name: a.indexOf(n) === i ? n : `${n}#${i}` }))
   : ALL_VIEWS;
 const MEDIUM = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium' }, version: 1 })); } catch {}`;
+/** Brief WS: `--tier`: the stored graphics-tier choice (client/src/game/gfxTier.ts TIER_STORAGE_KEY). */
+const TIER_SCRIPT = TIER ? `try { localStorage.setItem('elsewhere.gfxTier.v1', JSON.stringify({ choice: ${JSON.stringify(TIER)} })); } catch {}` : '';
 const DATA_DIR = tempDir('elsewhere-perf-');
 const log = (...a) => console.log('[perf]', ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -158,6 +184,12 @@ async function startServer() {
       BUILD_MAX_PER_PLAYER: '100000',
       BUILD_CLEAR_DAILY: '100000',
       BUILD_MAX_PER_WORLD: String(N + 1000),
+      // Brief WS: weather off and the winter-lights period off unless a measuring option asks (the reference stays comparable).
+      WEATHER_ENABLED: '0',
+      FESTIVE_FORCE: FESTIVE || 'off',
+      ...(WEATHER ? { WEATHER_FORCE: WEATHER } : { WEATHER_FORCE: '' }),
+      ...(COVER ? { WEATHER_FORCE_COVER: COVER } : { WEATHER_FORCE_COVER: '' }),
+      SEASON_FORCE: '',
     },
   });
   await waitHttp(`http://localhost:${SERVER_PORT}/api/health`, 90_000);
@@ -381,7 +413,8 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
           const p = window.__ELSEWHERE__.query('worldToScreen', x, z, 0);
           return p ? [Math.round(p.x), Math.round(p.y)] : null;
         };
-        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)] };
+        const programs = window.__ELSEWHERE_WORLD__?.info?.().programs ?? null;
+        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)], programs, gfx: s.gfx ?? null };
       }));
     }
     const last = samples.at(-1);
@@ -406,6 +439,9 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
         build: { main: median(samples.map((s) => s.buildRender.passes?.main ?? NaN)), shadow: median(samples.map((s) => s.buildRender.passes?.shadow ?? NaN)) },
       },
       meter: last.frame ?? null,
+      // Brief WS: compiled programs at the end of the view (the phone fault is about these) and the tier state.
+      programs: last.programs,
+      gfx: last.gfx,
     };
   } finally {
     await page.close();
@@ -457,6 +493,7 @@ try {
   const { probes, release } = await alignSpawn(base);
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.addInitScript(MEDIUM);
+  if (TIER_SCRIPT) await ctx.addInitScript(TIER_SCRIPT);
   const views = {};
   for (const v of VIEWS) {
     const t0 = Date.now();
@@ -472,7 +509,7 @@ try {
   const busiest = Object.entries(views).sort((a, b) => b[1].build.visible.pieces - a[1].build.visible.pieces)[0][0];
   const result = {
     measuredAt: new Date().toISOString(),
-    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding },
+    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto' } : {}) },
     note: 'Counts are what is compared; frame times on a software renderer say nothing about real devices.',
     busiest,
     views,

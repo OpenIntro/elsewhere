@@ -11,12 +11,13 @@ import { PIECES, WALL_HALF, footprintOf, type PieceKind } from '@elsewhere/share
 import { BULB_CAPS, BULB_KINDS, BULB_TRIS, FESTIVE_MIX, bulbBrightness, bulbLevel, bulbSpots, layoutBulbs, type BulbPiece } from '../src/build/bulbLayout.js';
 import { templateFor, templateTriangles } from '../src/build/meshes.js';
 import { GLOW_AT } from '../src/build/meshes2.js';
+import { FESTIVE_TREE, festiveStarRays, festiveTreeBulbs } from '../src/world/festiveTree.js';
 
 const NEW_KINDS = ['string_lights', 'wall_lantern', 'wreath', 'holiday_tree', 'snowman'] as const;
 const TOL = 0.035;
 
 describe('bulb spots per kind', () => {
-  it('counts: string lights 10, wreath 8, holiday tree 20 (19 + the star); lantern and snowman none (the lantern is a lamp)', () => {
+  it('counts: string lights 10, wreath 8, holiday tree 20 (14 garland + the star\'s 6); lantern and snowman none (the lantern is a lamp)', () => {
     for (const v of PIECES.string_lights.variants) expect(bulbSpots('string_lights', v.id)).toHaveLength(10);
     for (const v of PIECES.wreath.variants) expect(bulbSpots('wreath', v.id)).toHaveLength(8);
     for (const v of PIECES.holiday_tree.variants) expect(bulbSpots('holiday_tree', v.id)).toHaveLength(20);
@@ -29,8 +30,13 @@ describe('bulb spots per kind', () => {
     expect(new Set(bulbSpots('string_lights', 'icy').map((b) => b.color))).toEqual(new Set(['#bfe2ff']));
     expect(new Set(bulbSpots('string_lights', 'festive').map((b) => b.color))).toEqual(new Set(FESTIVE_MIX));
     const tree = bulbSpots('holiday_tree', 'festive');
-    expect(tree.at(-1)!.color).toBe('#ffc23a');
-    expect(tree.at(-1)!.y).toBeGreaterThan(Math.max(...tree.slice(0, -1).map((b) => b.y)));
+    const star = tree.filter((b) => b.ray);
+    expect(star).toHaveLength(6);
+    for (const b of star) expect(b.color).toBe(FESTIVE_TREE.star);
+    expect(Math.min(...star.map((b) => b.y))).toBeGreaterThan(Math.max(...tree.filter((b) => !b.ray).map((b) => b.y)));
+    // The same garland and star as the Town Square tree's module, on the pot.
+    expect(tree.filter((b) => !b.ray).map((b) => [b.x, b.y, b.z])).toEqual(festiveTreeBulbs(1.2, 14, { detail: 'mini', turns: 2.5 }).map((b) => [b.x, 0.3 + b.y, b.z]));
+    expect(star.map((b) => b.y)).toEqual(festiveStarRays(1.2).map((r) => 0.3 + r.y));
     for (const b of [...bulbSpots('string_lights', 'festive'), ...tree]) expect(b.color).toMatch(/^#[0-9a-f]{6}$/);
   });
   it('local frame: mount bulbs in their mount band on the wall face; tree bulbs inside the 0.8 m footprint and under 1.6 m', () => {
@@ -45,7 +51,8 @@ describe('bulb spots per kind', () => {
       }
     }
     for (const b of bulbSpots('holiday_tree', 'warm')) {
-      expect(Math.hypot(b.x, b.z) + b.size).toBeLessThanOrEqual(PIECES.holiday_tree.w / 2 + 1e-9);
+      // The fir is the Town Square tree's shape: its lowest boughs may reach a few cm past the 0.8 m collider box.
+      expect(Math.hypot(b.x, b.z) + b.size).toBeLessThanOrEqual(PIECES.holiday_tree.w / 2 + 0.05);
       expect(b.y + b.size).toBeLessThanOrEqual(PIECES.holiday_tree.h);
       expect(b.y).toBeGreaterThan(0.3); // above the pot
     }

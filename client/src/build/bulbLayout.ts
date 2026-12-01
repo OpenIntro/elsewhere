@@ -10,7 +10,7 @@
  *    first, at most the tier's cap; pieces hidden or cut by the built-interior cutaway give none.
  */
 import { PIECES, WALL_HALF, type PieceKind } from '@elsewhere/shared';
-import { FESTIVE_TREE, festiveTreeBulbs } from './festiveTreeLocal.js';
+import { FESTIVE_TREE, festiveStarRays, festiveTreeBulbs } from '../world/festiveTree.js';
 
 export type BulbTier = 'high' | 'phone' | 'safe';
 /** Bulbs drawn at most, per graphics tier (nearest to the focus first). */
@@ -31,22 +31,30 @@ export interface BulbSpot {
   size: number;
   /** CSS hex colour when lit. */
   color: string;
+  /**
+   * The holiday tree's star (Brief WL's festiveTree.ts `festiveStarRays`): a stretched, turned bulb — scale of
+   * the unit bulb per axis (instead of `size`), roll in the star's plane and yaw (local frame).
+   */
+  ray?: { sx: number; sy: number; sz: number; roll: number; yaw: number };
 }
 
-/** Festive mixes: warm white, red, green, gold — never blue-white flashing. */
-export const FESTIVE_MIX = FESTIVE_TREE.festive;
-const STAR = '#ffc23a';
+/** Festive mixes: warm white, red, green, gold — never blue-white flashing (the Town Square tree's own). */
+export const FESTIVE_MIX: readonly string[] = FESTIVE_TREE.bulbs;
 
 /** String lights: the cord's ends and sag (local x along the wall). */
 export const STRING_CORD = { x0: -0.95, x1: 0.95, top: 2.55, sag: 0.07, z: WALL_HALF + 0.035, drop: 0.04, bulbs: 10 } as const;
 export const stringCordY = (x: number): number => STRING_CORD.top - STRING_CORD.sag * (1 - (x / STRING_CORD.x1) ** 2);
 /** The wreath's ring on the wall face. */
 export const WREATH_RING = { y: 1.7, z: WALL_HALF + 0.055, r: 0.215, bulbs: 8 } as const;
-/** The holiday tree: a pot this high, the fir above it. */
+/**
+ * The holiday tree: a pot this high, then the Town Square tree's fir (client/src/world/festiveTree.ts, detail
+ * 'mini': the small potted fir) this tall from its base to the tip of its star.
+ */
 export const TREE_POT_H = 0.3;
-export const TREE_FIR_H = PIECES.holiday_tree.h - TREE_POT_H - 0.05;
-/** String bulbs on the tree (the star's glow is one more: 20 in all). */
-export const TREE_BULBS = 19;
+export const TREE_FIR_H = 1.2;
+export const TREE_DETAIL = 'mini' as const;
+/** Garland bulbs on the tree; the star is six more bulb instances (a core and five rays): 20 in all. */
+export const TREE_BULBS = 14;
 
 const accentOf = (kind: PieceKind, variant: string): string => (PIECES[kind].variants.find((v) => v.id === variant) ?? PIECES[kind].variants[0]!).colors.accent ?? '#ffd9a0';
 const isMixed = (variant: string) => variant === 'festive';
@@ -74,7 +82,8 @@ export function bulbSpots(kind: PieceKind, variant: string): readonly BulbSpot[]
       out.push({ x: Math.sin(a) * WREATH_RING.r, y: WREATH_RING.y + Math.cos(a) * WREATH_RING.r, z: WREATH_RING.z + 0.05, size: 0.02, color: variant === 'plaid' ? (i % 2 ? '#ffd9a0' : accent) : col(i) });
     }
   } else if (kind === 'holiday_tree') {
-    out = festiveTreeBulbs(TREE_FIR_H, TREE_POT_H, TREE_BULBS).map((b, i) => ({ x: b.x, y: b.y, z: b.z, size: b.size, color: b.role === 'star' ? STAR : col(i) }));
+    out = festiveTreeBulbs(TREE_FIR_H, TREE_BULBS, { detail: TREE_DETAIL, turns: 2.5 }).map((b, i) => ({ x: b.x, y: TREE_POT_H + b.y, z: b.z, size: 0.022, color: isMixed(variant) ? b.color : col(i) }));
+    for (const r of festiveStarRays(TREE_FIR_H)) out.push({ x: r.x, y: TREE_POT_H + r.y, z: r.z, size: Math.max(r.sx, r.sy, r.sz), color: FESTIVE_TREE.star, ray: { sx: r.sx, sy: r.sy, sz: r.sz, roll: r.roll, yaw: r.yaw } });
   }
   cache.set(key, out);
   return out;
@@ -101,6 +110,8 @@ export interface WorldBulb {
   color: string;
   /** The piece it belongs to. */
   id: string;
+  /** A star ray: per-axis scale, roll and world yaw (see BulbSpot.ray). */
+  ray?: { sx: number; sy: number; sz: number; roll: number; yaw: number };
 }
 
 export interface BulbLayout {
@@ -137,7 +148,9 @@ export function layoutBulbs(all: Iterable<BulbPiece>, focus: { x: number; z: num
     for (const b of spots) {
       if (bulbs.length >= cap) break;
       // Local → world exactly as the build layer's instance matrices (makeRotationY(yaw)).
-      bulbs.push({ x: p.x + b.x * c + b.z * s, y: p.y + b.y, z: p.z - b.x * s + b.z * c, size: b.size, color: b.color, id: p.id });
+      const w: WorldBulb = { x: p.x + b.x * c + b.z * s, y: p.y + b.y, z: p.z - b.x * s + b.z * c, size: b.size, color: b.color, id: p.id };
+      if (b.ray) w.ray = { ...b.ray, yaw: b.ray.yaw + yaw };
+      bulbs.push(w);
     }
     if (bulbs.length >= cap) break;
   }

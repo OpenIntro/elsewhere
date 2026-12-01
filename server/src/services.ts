@@ -17,6 +17,7 @@ import { createMemory, type MemoryService } from './memory/index.js';
 import { createModeration, type ModerationService } from './moderation/index.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
+import { createWeather, type WeatherService } from './weather/index.js';
 
 export interface ServerServices {
   persistence: PersistenceService;
@@ -31,6 +32,8 @@ export interface ServerServices {
   activities: ActivityService;
   homes: HomesService;
   letters: LettersService;
+  /** Cycle 08w (Brief WS): season, winter-lights period, weather and snow cover (S2C.weather). */
+  weather: WeatherService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -80,8 +83,11 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
     minProfileAgeMinutes: ENV.workshopMinProfileAgeMinutes,
     letters,
   });
+  // Brief WS: deterministic weather seeded by the persisted world id (or WEATHER_SEED); created before the links below (BL's seasonal gate reads it); its hooks run last.
+  const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters] };
+  building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather] };
   return current;
 }
 

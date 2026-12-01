@@ -9,6 +9,7 @@ import { LOCATIONS, OPENING_HOURS, getInteractable, worldTimeAt } from '@elsewhe
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
 import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible } from '../player/index.js';
+import { useWeatherKind, useWeatherLabel } from '../net/weather.js';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useUiStore, type Panel } from '../state/uiStore.js';
 import { useChatUnread } from './Chat.js';
@@ -26,6 +27,7 @@ import { Spinner } from './primitives.js';
 import { useLettersStore } from '../net/letters.js';
 import { registerDebugSection } from '../net/index.js';
 import { myHome } from '../build/homes.js';
+import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 
 // "You have a letter" (Brief ML): computed here, on the recipient's own client, from their own lettersWaiting.
@@ -65,6 +67,9 @@ function WorldClock() {
   const style = useUiPrefs((s) => s.clockStyle);
   const wt = worldTimeAt(serverNow(), { epochMs: clock.epochMs, dayLengthMs: clock.dayLengthMs });
   const night = wt.phase === 'night' || wt.phase === 'dusk';
+  // Brief WS: the server's weather (S2C.weather); "Clear" before it arrives and while weather is off.
+  const kind = useWeatherKind();
+  const weather = useWeatherLabel();
   return (
     <div className="pill pill--clock" data-testid="hud-clock" data-phase={wt.phase}>
       <span className="pill__item" title={phaseLabel(wt.phase)}>
@@ -73,9 +78,9 @@ function WorldClock() {
         <span className="pill__label hide-sm">{phaseLabel(wt.phase)}</span>
       </span>
       <span className="pill__sep hide-xs" aria-hidden="true" />
-      <span className="pill__item hide-xs" title="Weather: clear. The island has no weather yet." data-testid="hud-weather">
-        <Icon name={night ? 'moon' : 'sun'} size={16} className="pill__dim" />
-        <span className="pill__label">Clear</span>
+      <span className="pill__item hide-xs" title={`Weather: ${weather.toLowerCase()}.`} data-testid="hud-weather" data-weather={kind}>
+        <Icon name={kind === 'clear' ? (night ? 'moon' : 'sun') : 'cloud'} size={16} className="pill__dim" />
+        <span className="pill__label">{weather}</span>
       </span>
     </div>
   );
@@ -293,6 +298,7 @@ function Toasts() {
     <div className="toasts" aria-live="polite" aria-atomic="false" data-testid="toasts">
       <InviteToast />
       <LetterToast />
+      <GfxNotice />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
@@ -308,6 +314,46 @@ function Toasts() {
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** How long the stepped-down graphics notice stays before it closes by itself (ms). */
+const GFX_NOTICE_MS = 20_000;
+
+/**
+ * Once per page: the world runs in a lower graphics mode after a problem (game/gfxTier.ts). Small,
+ * in the toast stack under the top bar (out of the way on phones), never while the error screen shows;
+ * "Settings" opens Settings → Display.
+ */
+function GfxNotice() {
+  const stepped = useGfxTier((s) => s.current?.reason === 'stepped-down');
+  const done = useGfxTier((s) => s.noticeDone);
+  const failed = useGfxTier((s) => s.worldFailed);
+  const finish = useGfxTier((s) => s.finishNotice);
+  const show = stepped && !done && !failed;
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(finish, GFX_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [show, finish]);
+  if (!show) return null;
+  const open = () => {
+    finish();
+    useUiStore.getState().openPanel({ kind: 'settings' });
+    setTimeout(() => document.getElementById('set-display')?.scrollIntoView({ block: 'start' }), 60);
+  };
+  return (
+    <div className="toast toast--info" role="status" data-testid="gfx-notice">
+      <div className="toast__body">
+        <p className="toast__text">Running in simpler graphics after a problem. Change in Settings.</p>
+      </div>
+      <button type="button" className="btn btn--primary btn--xs toast__action" onClick={open} data-testid="gfx-notice-settings">
+        Settings
+      </button>
+      <button type="button" className="toast__x" aria-label="Dismiss" onClick={finish} data-testid="gfx-notice-dismiss">
+        <Icon name="close" size={14} />
+      </button>
     </div>
   );
 }

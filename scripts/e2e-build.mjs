@@ -77,7 +77,9 @@ async function check(name, fn) {
 // ---------------------------------------------------------------------------
 let server = null;
 const SECRET = randomBytes(32).toString('hex');
-const serverHandle = createServer({ port: PORT, env: { SESSION_SECRET: SECRET }, dataDir: DATA_DIR, label: 'build', verbose: !!process.env.BUILD_VERBOSE });
+// Cycle 08w (orchestrator ruling on Brief BL): check 2 lists the whole catalog, so the seasonal pieces must be
+// in season: the winter-lights period on and winter (the snowman's tile shows, greyed without snow).
+const serverHandle = createServer({ port: PORT, env: { SESSION_SECRET: SECRET, FESTIVE_FORCE: 'on', SEASON_FORCE: 'winter' }, dataDir: DATA_DIR, label: 'build', verbose: !!process.env.BUILD_VERBOSE });
 async function startServer() {
   await serverHandle.start();
   server = serverHandle.proc;

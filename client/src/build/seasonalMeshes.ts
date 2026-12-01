@@ -12,8 +12,8 @@
 import { Color } from 'three';
 import { PIECES, WALL_HALF } from '@elsewhere/shared';
 import { T, box, cone, cyl, sphere, torus, type AddOpts, type ColorLike, type GeoBuilder } from '../world/geom.js';
-import { STRING_CORD, TREE_FIR_H, TREE_POT_H, WREATH_RING, bulbSpots, stringCordY } from './bulbLayout.js';
-import { festiveTreeMesh } from './festiveTreeLocal.js';
+import { STRING_CORD, TREE_DETAIL, TREE_FIR_H, TREE_POT_H, WREATH_RING, bulbSpots, stringCordY } from './bulbLayout.js';
+import { addFestiveTree } from '../world/festiveTree.js';
 
 type C = Readonly<Record<string, string>>;
 const FLAT: AddOpts = { ao: false, jitter: 0.02 };
@@ -75,11 +75,13 @@ export function wreathMesh(B: GeoBuilder, c: C): void {
   B.add('solid', box(0.02, 0.05, 0.03), IRON, T(0, y + r + 0.06, WALL_HALF + 0.015), FLAT); // hook
 }
 
-/** Holiday tree: a pot with soil and a rim, the fir (festiveTreeLocal.ts) with its star; bulbs by BuiltBulbs. */
+/**
+ * Holiday tree: a pot, and on it the Town Square tree's fir (Brief WL, client/src/world/festiveTree.ts, detail
+ * 'mini') so both trees share one shape; its garland and star are bulbs (BuiltBulbs, bulbLayout.ts).
+ */
 export function holidayTreeMesh(B: GeoBuilder, c: C): void {
-  B.add('solid', cyl(0.2, 0.16, TREE_POT_H - 0.03, 8), c.main!, T(0, (TREE_POT_H - 0.03) / 2, 0), SOFT);
-  B.add('solid', cyl(0.215, 0.215, 0.05, 8), shade(c.main!, 0.9), T(0, TREE_POT_H - 0.03, 0), FLAT);
-  festiveTreeMesh(B, TREE_FIR_H, TREE_POT_H, c.trim!);
+  B.add('solid', cyl(0.2, 0.16, TREE_POT_H, 8), c.main!, T(0, TREE_POT_H / 2, 0), SOFT);
+  B.at(T(0, TREE_POT_H, 0), () => addFestiveTree(B, TREE_FIR_H, { detail: TREE_DETAIL }));
 }
 
 /** Snowman: three snowballs, coal eyes and buttons, a carrot nose, a scarf and the look's hat. */

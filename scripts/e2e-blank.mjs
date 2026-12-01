@@ -28,7 +28,11 @@
  *     back at tier `safe` (pixel ratio 1, no shadows, no MSAA), remembered in localStorage
  *  9. WebGL cannot be created at tier `safe` (remembered step-down + every context refused): the error
  *     screen tells the player in plain words to reload / close other tabs, with the diagnostics
- * 10. no uncaught page errors on any page
+ *     (8 also: after the step-down the small "simpler graphics" notice shows; 9: it never shows with the error screen)
+ * 10. a remembered step-down (seeded): the notice shows once, near the top, and opens Settings → Display;
+ *     picking Auto while Auto is already selected clears the memory, remounts the world at tier
+ *     `phone` (drawing), updates the hint, and the notice does not come back
+ * 11. no uncaught page errors on any page
  *
  * Env: BLANK_ONLY=1,3 (run only these checks), BLANK_PORT, BLANK_CLIENT_DIST (serve another client build), BLANK_SHOTS (screenshot dir, default
  * docs/screenshots/blank; 0 = none), BLANK_VERBOSE=1, E2E_RESULT (result file).
@@ -331,6 +335,7 @@ try {
     assert(!s.gfx.shadows && !s.gfx.antialias, 'shadows or MSAA on at tier safe');
     assert(s.connection === 'connected', `connection ${s.connection}`);
     assert(!(await page.$('[data-testid=world-error]')), 'error screen back');
+    await present(page, '[data-testid=gfx-notice]', 'stepped-down graphics notice', 10_000);
     // The world draws: draw calls reach the new (live) context.
     const draws = await page.evaluate(async () => {
       const c = document.querySelector('canvas');
@@ -365,13 +370,65 @@ try {
     assert(/reload the page/i.test(advice ?? '') && /close other (browser )?tabs/i.test(advice ?? ''), `advice "${advice}"`);
     const diag = await page.textContent('[data-testid=world-error] [data-testid=error-diagnostics]');
     assert(/tier safe/.test(diag ?? '') && /no WebGL context/.test(diag ?? ''), `diagnostics "${diag}"`);
+    assert(!(await page.$('[data-testid=gfx-notice]')), 'the stepped-down notice shows with the error screen');
     await shot(page, 'phone-error-screen-safe');
     await assertNeverBlank(page, 'error screen');
     await page.context().close();
     return `advice "${advice}"`;
   });
 
-  await check('10. no uncaught page errors', async () => {
+  await check('10. stepped down: a small notice once per page opens Settings → Display; picking Auto (already selected) clears the memory and remounts at the detected tier', async () => {
+    const page = await phonePage(browser, 'check10');
+    await page.context().addInitScript(() => {
+      try {
+        if (sessionStorage.getItem('seeded')) return;
+        sessionStorage.setItem('seeded', '1');
+        const at = Date.now();
+        localStorage.setItem('elsewhere.gfxTier.v1', JSON.stringify({ choice: 'auto', memory: { cap: 'safe', capUntil: at + 7 * 864e5, backoffMs: 7 * 864e5, healthyAtCap: 0, retry: null, pending: null, good: null, faults: 1, last: { tier: 'phone', kind: 'context-lost', at }, exhausted: false } }));
+      } catch {}
+    });
+    await page.goto(`${BASE}/?autojoin=1`);
+    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'joined at tier safe (remembered)', 120_000);
+    await present(page, '[data-testid=hud]', 'HUD', T);
+    await present(page, '[data-testid=gfx-notice]', 'stepped-down notice', 10_000);
+    const text = await page.textContent('[data-testid=gfx-notice]');
+    assert(/simpler graphics after a problem/i.test(text ?? ''), `notice "${text}"`);
+    const box = await page.locator('[data-testid=gfx-notice]').boundingBox();
+    const vp = page.viewportSize();
+    assert(box && box.y + box.height < vp.height * 0.4, `notice not near the top, out of the way: ${JSON.stringify(box)}`);
+    await shot(page, 'phone-gfx-notice');
+    await tap(page, '[data-testid=gfx-notice-settings]');
+    await present(page, '#set-display', 'Settings → Display', 10_000);
+    assert(!(await page.$('[data-testid=gfx-notice]')), 'notice still shown after opening Settings');
+    const hint0 = await page.textContent('[data-testid=gfx-mode-hint]');
+    assert(/after a graphics problem/i.test(hint0 ?? ''), `hint "${hint0}"`);
+    const auto = page.locator('[role=radiogroup][aria-label="Graphics mode"] [role=radio]', { hasText: 'Auto' });
+    assert((await auto.getAttribute('aria-checked')) === 'true', 'Auto not already selected');
+    await auto.tap();
+    await waitSnap(page, (s) => s.gfx?.tier === 'phone', 'world remounted at tier phone after Auto', 30_000);
+    await waitFor(page, () => /Auto picked Phone/.test(document.querySelector('[data-testid=gfx-mode-hint]')?.textContent ?? ''), null, 'hint updated', 10_000);
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('elsewhere.gfxTier.v1') ?? 'null'));
+    assert(stored?.memory?.cap === null && stored?.memory?.pending === null, `memory not cleared: ${JSON.stringify(stored)}`);
+    const draws = await page.evaluate(async () => {
+      const c = document.querySelector('canvas');
+      const gl = c?.getContext('webgl2') ?? c?.getContext('webgl');
+      if (!gl || gl.isContextLost()) return -1;
+      let n = 0;
+      const o = gl.drawElements.bind(gl);
+      gl.drawElements = (...a) => (n++, o(...a));
+      await new Promise((r) => setTimeout(r, 1500));
+      return n;
+    });
+    assert(draws > 0, `the remounted world does not draw (${draws})`);
+    // Once per page: closing Settings does not bring the notice back.
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await sleep(800);
+    assert(!(await page.$('[data-testid=gfx-notice]')), 'notice back after the pick');
+    await page.context().close();
+    return `notice "${text.trim()}"; Auto on Auto → tier phone, memory cleared, hint "Auto picked Phone…", ${draws} draws`;
+  });
+
+  await check('11. no uncaught page errors', async () => {
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
     return 'none';
   });

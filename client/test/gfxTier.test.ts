@@ -5,7 +5,14 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  CAP_EXPIRY_MS,
   EMPTY_MEMORY,
+  HEALTHY_SESSIONS_TO_RETRY,
+  MAX_CAP_EXPIRY_MS,
+  capExpired,
+  raiseTier,
+  sessionsToRetry,
+  type GfxTier,
   GOOD_SESSION_MS,
   MIN_RECREATE_MS,
   PHONE_MAX_DPR,
@@ -31,6 +38,10 @@ import { _resetRegistry, liveContexts, mountDelay, registerContext, releaseStale
 import { EMPTY_DIAGNOSTICS, diagnosticLines } from '../src/game/gfxDiagnostics.js';
 import { QUALITY } from '../src/world/env.js';
 import { reportClientError, useClientErrors } from '../src/game/clientErrors.js';
+import { safeStorage } from '../src/state/storage.js';
+
+const T0 = Date.UTC(2026, 11, 1);
+const DAY = 24 * 60 * 60 * 1000;
 
 describe('tier selection', () => {
   it('detects phone on phones and high elsewhere', () => {
@@ -41,18 +52,20 @@ describe('tier selection', () => {
     expect(lowerTier('high')).toBe('phone');
     expect(lowerTier('phone')).toBe('safe');
     expect(lowerTier('safe')).toBe('safe');
+    expect(raiseTier('safe')).toBe('phone');
+    expect(raiseTier('phone')).toBe('high');
+    expect(raiseTier('high')).toBeNull();
     expect(minTier('high', 'phone')).toBe('phone');
     expect(minTier('safe', 'high')).toBe('safe');
     expect(minTier('phone', null)).toBe('phone');
   });
   it('auto follows the device; a choice wins; the memory caps both', () => {
-    expect(resolveTier('auto', true, EMPTY_MEMORY)).toEqual({ tier: 'phone', choice: 'auto', reason: 'auto' });
-    expect(resolveTier('auto', false, EMPTY_MEMORY)).toEqual({ tier: 'high', choice: 'auto', reason: 'auto' });
-    expect(resolveTier('high', true, EMPTY_MEMORY)).toEqual({ tier: 'high', choice: 'high', reason: 'chosen' });
-    expect(resolveTier('safe', false, EMPTY_MEMORY).tier).toBe('safe');
-    const capped: TierMemory = { ...EMPTY_MEMORY, cap: 'safe' };
-    expect(resolveTier('auto', true, capped)).toEqual({ tier: 'safe', choice: 'auto', reason: 'stepped-down' });
-    expect(resolveTier('high', false, { ...EMPTY_MEMORY, cap: 'phone' }).reason).toBe('stepped-down');
+    expect(resolveTier('auto', true, EMPTY_MEMORY, T0)).toEqual({ tier: 'phone', choice: 'auto', reason: 'auto', retry: false });
+    expect(resolveTier('auto', false, EMPTY_MEMORY, T0)).toEqual({ tier: 'high', choice: 'auto', reason: 'auto', retry: false });
+    expect(resolveTier('high', true, EMPTY_MEMORY, T0)).toEqual({ tier: 'high', choice: 'high', reason: 'chosen', retry: false });
+    expect(resolveTier('safe', false, EMPTY_MEMORY, T0).tier).toBe('safe');
+    const capped: TierMemory = { ...EMPTY_MEMORY, cap: 'safe', capUntil: T0 + DAY, backoffMs: CAP_EXPIRY_MS };
+    expect(resolveTier('auto', true, capped, T0)).toEqual({ tier: 'safe', choice: 'auto', reason: 'stepped-down', retry: false });
   });
 });
 
@@ -113,80 +126,215 @@ describe('pixel ratio and pixel budget', () => {
 });
 
 describe('step-down state machine', () => {
+  const fault = (m: TierMemory, tier: GfxTier, at = T0, kind: 'context-lost' | 'webgl' = 'context-lost') => tierReducer(m, { type: 'fault', tier, kind, at });
+  const healthy = (m: TierMemory, tier: GfxTier, at = T0) => tierReducer(m, { type: 'healthy', tier, at });
+
   it('a fault steps down one tier at a time and stops at safe (exhausted)', () => {
-    let m = tierReducer(EMPTY_MEMORY, { type: 'fault', tier: 'high', kind: 'context-lost', at: 1 });
+    let m = fault(EMPTY_MEMORY, 'high', 1);
     expect(m.cap).toBe('phone');
-    expect(resolveTier('auto', false, m).tier).toBe('phone');
-    m = tierReducer(m, { type: 'fault', tier: 'phone', kind: 'webgl', at: 2 });
+    expect(m.capUntil).toBe(1 + CAP_EXPIRY_MS);
+    expect(resolveTier('auto', false, m, 2).tier).toBe('phone');
+    m = fault(m, 'phone', 2, 'webgl');
     expect(m.cap).toBe('safe');
     expect(m.exhausted).toBe(false);
-    m = tierReducer(m, { type: 'fault', tier: 'safe', kind: 'webgl', at: 3 });
+    m = fault(m, 'safe', 3, 'webgl');
     expect(m.cap).toBe('safe');
     expect(m.exhausted).toBe(true);
     expect(m.faults).toBe(3);
     expect(m.last).toEqual({ tier: 'safe', kind: 'webgl', at: 3 });
   });
+
   it('the owner sequence (shader error, lost, not back): Try again remounts at safe', () => {
     let m = tierReducer(EMPTY_MEMORY, { type: 'trouble', tier: 'phone', kind: 'shader' });
     m = tierReducer(m, { type: 'trouble', tier: 'phone', kind: 'context-lost' });
-    expect(memoryCap(m)).toBe('safe'); // a page killed now starts at safe next time
-    m = tierReducer(m, { type: 'fault', tier: 'phone', kind: 'context-lost', at: 5 });
-    expect(resolveTier('auto', true, m)).toEqual({ tier: 'safe', choice: 'auto', reason: 'stepped-down' });
+    expect(memoryCap(m, T0)).toBe('safe'); // a page killed now starts at safe next time
+    m = fault(m, 'phone');
+    expect(resolveTier('auto', true, m, T0 + 1)).toMatchObject({ tier: 'safe', reason: 'stepped-down', retry: false });
   });
-  it('a healthy session settles a pending fault and keeps that tier for the next visit', () => {
-    let m = tierReducer(EMPTY_MEMORY, { type: 'trouble', tier: 'phone', kind: 'context-lost' });
-    // next visit: the pending loss lowers this mount
-    expect(resolveTier('auto', true, m).tier).toBe('safe');
-    m = tierReducer(m, { type: 'healthy', tier: 'safe' });
+
+  it('D1a: a lowering from pending trouble only is not permanent', () => {
+    // Desktop: lost + restored, tab closed within 45 s.
+    let m = tierReducer(EMPTY_MEMORY, { type: 'trouble', tier: 'high', kind: 'context-lost' });
+    // Next visit: lowered once.
+    expect(resolveTier('auto', false, m, T0 + DAY)).toMatchObject({ tier: 'phone', reason: 'stepped-down' });
+    m = healthy(m, 'phone', T0 + DAY);
     expect(m.pending).toBeNull();
-    expect(m.good).toBe('safe');
-    expect(resolveTier('auto', true, m).tier).toBe('safe');
+    expect(m.cap).toBeNull();
+    // The visit after: the detected tier again, for good.
+    expect(resolveTier('auto', false, m, T0 + DAY + 1)).toMatchObject({ tier: 'high', reason: 'auto', retry: false });
+    expect(resolveTier('auto', false, m, T0 + 300 * DAY).tier).toBe('high');
   });
-  it('a restored loss at a tier that then stays healthy keeps that tier', () => {
+
+  it('a restored loss that then stays healthy keeps the detected tier', () => {
     let m = tierReducer(EMPTY_MEMORY, { type: 'trouble', tier: 'phone', kind: 'context-lost' });
-    m = tierReducer(m, { type: 'healthy', tier: 'phone' });
-    expect(resolveTier('auto', true, m).tier).toBe('phone');
-    expect(resolveTier('auto', false, m).tier).toBe('phone'); // the cap never rises by itself
+    m = healthy(m, 'phone');
+    expect(resolveTier('auto', true, m, T0).tier).toBe('phone');
+    expect(resolveTier('auto', false, m, T0).tier).toBe('high');
   });
+
+  it('D1b: a fault lowering expires after 7 days; the next visit retries one tier higher once; healthy lifts it', () => {
+    let m = fault(EMPTY_MEMORY, 'high', T0);
+    expect(resolveTier('auto', false, m, T0 + 6 * DAY)).toMatchObject({ tier: 'phone', retry: false });
+    expect(capExpired(m, T0 + 7 * DAY)).toBe(true);
+    const r = resolveTier('auto', false, m, T0 + 7 * DAY);
+    expect(r).toMatchObject({ tier: 'high', reason: 'auto', retry: true });
+    m = tierReducer(m, { type: 'retry', tier: 'high' });
+    m = healthy(m, 'high', T0 + 7 * DAY + 45_000);
+    expect(m).toMatchObject({ cap: null, capUntil: null, backoffMs: 0, retry: null });
+    expect(resolveTier('auto', false, m, T0 + 8 * DAY)).toMatchObject({ tier: 'high', retry: false });
+  });
+
+  it('D1b: or after 5 healthy sessions at the lowered tier', () => {
+    let m = fault(EMPTY_MEMORY, 'phone', T0);
+    for (let i = 0; i < 4; i++) m = healthy(m, 'safe', T0 + i);
+    expect(m.healthyAtCap).toBe(4);
+    expect(resolveTier('auto', true, m, T0 + DAY).tier).toBe('safe');
+    m = healthy(m, 'safe', T0 + 5);
+    expect(sessionsToRetry(m.backoffMs)).toBe(HEALTHY_SESSIONS_TO_RETRY);
+    expect(resolveTier('auto', true, m, T0 + DAY)).toMatchObject({ tier: 'phone', retry: true });
+  });
+
+  it('D1b: a two-step lowering is lifted one step per successful retry', () => {
+    let m = fault(fault(EMPTY_MEMORY, 'high', T0), 'phone', T0); // desktop now at safe
+    expect(resolveTier('auto', false, m, T0 + 7 * DAY)).toMatchObject({ tier: 'phone', retry: true });
+    m = tierReducer(m, { type: 'retry', tier: 'phone' });
+    m = healthy(m, 'phone', T0 + 7 * DAY);
+    expect(m.cap).toBe('phone');
+    expect(m.capUntil).toBe(T0 + 14 * DAY);
+    expect(resolveTier('auto', false, m, T0 + 8 * DAY).tier).toBe('phone');
+    expect(resolveTier('auto', false, m, T0 + 14 * DAY)).toMatchObject({ tier: 'high', retry: true });
+  });
+
+  it('D1b: a retry that faults lowers again and backs off longer (14, 28, 56, 56 days)', () => {
+    let m = fault(EMPTY_MEMORY, 'phone', T0);
+    let at = T0;
+    for (const days of [14, 28, 56, 56]) {
+      at = m.capUntil!;
+      expect(resolveTier('auto', true, m, at)).toMatchObject({ tier: 'phone', retry: true });
+      m = tierReducer(m, { type: 'retry', tier: 'phone' });
+      m = fault(m, 'phone', at);
+      expect(m.cap).toBe('safe');
+      expect(m.backoffMs).toBe(days * DAY);
+      expect(m.capUntil).toBe(at + days * DAY);
+      expect(resolveTier('auto', true, m, at + 1).tier).toBe('safe');
+    }
+    expect(MAX_CAP_EXPIRY_MS).toBe(56 * DAY);
+    expect(sessionsToRetry(m.backoffMs)).toBe(40);
+  });
+
+  it('D1b: a retry whose tab never reached a healthy session counts as a failed retry at the next visit', () => {
+    let m = fault(EMPTY_MEMORY, 'phone', T0);
+    m = tierReducer(m, { type: 'retry', tier: 'phone' });
+    m = tierReducer(m, { type: 'visit', at: T0 + 8 * DAY });
+    expect(m).toMatchObject({ cap: 'safe', retry: null, backoffMs: 14 * DAY, capUntil: T0 + 22 * DAY });
+    expect(m.last?.kind).toBe('unfinished-retry');
+    // A visit with no retry running changes nothing.
+    expect(tierReducer(m, { type: 'visit', at: T0 + 9 * DAY })).toBe(m);
+  });
+
   it('reset (a mode picked in Settings) forgets everything', () => {
-    const m = tierReducer({ ...EMPTY_MEMORY, cap: 'safe', faults: 2, exhausted: true }, { type: 'reset' });
+    const m = tierReducer({ ...fault(EMPTY_MEMORY, 'phone'), exhausted: true }, { type: 'reset' });
     expect(m).toEqual(EMPTY_MEMORY);
   });
+
   it('timing constants are sane', () => {
     expect(GOOD_SESSION_MS).toBeGreaterThanOrEqual(30_000);
     expect(MIN_RECREATE_MS).toBeGreaterThanOrEqual(1000);
+    expect(CAP_EXPIRY_MS).toBe(7 * DAY);
   });
 });
 
-describe('persistence', () => {
+describe('persistence and the page store', () => {
   const mem = () => {
     const data = new Map<string, string>();
     return { data, get: (k: string) => data.get(k) ?? null, set: (k: string, v: string) => void data.set(k, v) };
   };
-  it('parses what it stores and ignores junk', () => {
+  const clock = (t: number) => {
+    const c = { t, now: () => c.t };
+    return c;
+  };
+  it('parses what it stores and ignores junk; older records get defaults', () => {
     expect(parseStored(null)).toEqual({ choice: 'auto', memory: EMPTY_MEMORY });
     expect(parseStored('{nope')).toEqual({ choice: 'auto', memory: EMPTY_MEMORY });
     expect(parseStored('{"choice":"ultra","memory":{"cap":"x","faults":-3}}')).toEqual({ choice: 'auto', memory: EMPTY_MEMORY });
-    const m: TierMemory = { cap: 'safe', pending: { tier: 'phone', kind: 'shader' }, good: 'phone', faults: 1, last: { tier: 'phone', kind: 'context-lost', at: 9 }, exhausted: false };
+    const m: TierMemory = { cap: 'safe', capUntil: T0, backoffMs: 14 * DAY, healthyAtCap: 2, retry: 'phone', pending: { tier: 'phone', kind: 'shader' }, good: 'phone', faults: 1, last: { tier: 'phone', kind: 'context-lost', at: 9 }, exhausted: false };
     expect(parseStored(JSON.stringify({ choice: 'phone', memory: m }))).toEqual({ choice: 'phone', memory: m });
+    // The first version stored no expiry.
+    const old = parseStored(JSON.stringify({ choice: 'auto', memory: { cap: 'safe', faults: 1 } }));
+    expect(old.memory).toMatchObject({ cap: 'safe', capUntil: null, backoffMs: CAP_EXPIRY_MS });
   });
-  it('the store steps down, survives a reload and a Settings pick clears it', () => {
+  it('the store steps down, survives a reload, expires with the clock, and a Settings pick clears it', async () => {
     const s = mem();
-    const a = createGfxTierStore(s, true);
+    const c = clock(T0);
+    const a = createGfxTierStore(s, true, c.now);
     expect(a.getState().mount().tier).toBe('phone');
-    a.getState().dispatch({ type: 'fault', tier: 'phone', kind: 'context-lost', at: 1 });
+    a.getState().dispatch({ type: 'fault', tier: 'phone', kind: 'context-lost', at: c.t });
     expect(a.getState().mount()).toMatchObject({ tier: 'safe', reason: 'stepped-down' });
-    const b = createGfxTierStore(s, true); // next visit
+    const b = createGfxTierStore(s, true, c.now); // next visit
     expect(b.getState().mount().tier).toBe('safe');
+    c.t += 7 * DAY;
+    const r = b.getState().mount();
+    expect(r).toMatchObject({ tier: 'phone', retry: true });
+    expect(b.getState().memory.retry).toBe('phone');
     b.getState().setChoice('auto');
-    expect(b.getState().mount()).toMatchObject({ tier: 'phone', reason: 'auto' });
+    expect(b.getState().current).toMatchObject({ tier: 'phone', reason: 'auto' });
     expect(JSON.parse(s.data.get(TIER_STORAGE_KEY)!).memory.cap).toBeNull();
   });
-  it('no storage (blocked: safeStorage reads null, drops writes): detection, and step-down within the page', () => {
-    const st = createGfxTierStore({ get: () => null, set: () => undefined }, false);
+  it('an old record without an expiry gets one from the first visit', async () => {
+    const s = mem();
+    s.set(TIER_STORAGE_KEY, JSON.stringify({ choice: 'auto', memory: { cap: 'safe', faults: 1 } }));
+    const c = clock(T0);
+    const st = createGfxTierStore(s, true, c.now);
+    expect(st.getState().memory.capUntil).toBe(T0 + CAP_EXPIRY_MS);
+    await Promise.resolve();
+    expect(JSON.parse(s.data.get(TIER_STORAGE_KEY)!).memory.capUntil).toBe(T0 + CAP_EXPIRY_MS);
+  });
+  it('D2: picking the mode already selected (Auto on Auto) clears the memory and bumps the remount counter', () => {
+    const s = mem();
+    const st = createGfxTierStore(s, false, () => T0);
+    st.getState().dispatch({ type: 'fault', tier: 'high', kind: 'context-lost', at: T0 });
+    expect(st.getState().mount()).toMatchObject({ tier: 'phone', reason: 'stepped-down' });
+    const seq = st.getState().resetSeq;
+    st.getState().setChoice('auto');
+    expect(st.getState().choice).toBe('auto');
+    expect(st.getState().resetSeq).toBe(seq + 1);
+    expect(st.getState().memory).toEqual(EMPTY_MEMORY);
+    expect(st.getState().current).toMatchObject({ tier: 'high', reason: 'auto' });
+    // A healthy timer from the old phone mount that fired anyway would no longer cap anything.
+    st.getState().dispatch({ type: 'healthy', tier: 'phone', at: T0 });
     expect(st.getState().mount().tier).toBe('high');
-    st.getState().dispatch({ type: 'fault', tier: 'high', kind: 'webgl', at: 1 });
-    expect(st.getState().mount().tier).toBe('phone');
+  });
+  it('the notice and failure flags', () => {
+    const st = createGfxTierStore({ get: () => null, set: () => undefined }, true, () => T0);
+    expect(st.getState().noticeDone).toBe(false);
+    st.getState().finishNotice();
+    expect(st.getState().noticeDone).toBe(true);
+    st.getState().setWorldFailed(true);
+    expect(st.getState().worldFailed).toBe(true);
+  });
+  it('localStorage that throws (safeStorage): detection, step-down and expiry still work within the page', () => {
+    const throwing = {
+      getItem: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+      setItem: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+      removeItem: () => undefined,
+    };
+    const g = globalThis as { localStorage?: unknown };
+    const prev = g.localStorage;
+    g.localStorage = throwing;
+    try {
+      const st = createGfxTierStore(safeStorage, false, () => T0);
+      expect(st.getState().mount().tier).toBe('high');
+      st.getState().dispatch({ type: 'fault', tier: 'high', kind: 'webgl', at: T0 });
+      expect(st.getState().mount().tier).toBe('phone');
+      st.getState().setChoice('auto');
+      expect(st.getState().mount().tier).toBe('high');
+    } finally {
+      g.localStorage = prev;
+    }
   });
 });
 

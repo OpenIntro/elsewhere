@@ -22,6 +22,7 @@ import { BufferGeometry, Color, Group, IcosahedronGeometry, InstancedBufferAttri
 import { useCurrentTier, type GfxTier } from '../game/gfxTier.js';
 import { registerDebugSection } from '../net/index.js';
 import { bulbMaterial } from '../world/materials.js';
+import { T } from '../world/geom.js';
 import { env } from '../world/env.js';
 import { BULB_CAPS, BULB_COLOR_HZ_LOW, BULB_KINDS, bulbBrightness, bulbLevel, layoutBulbs, type BulbLayout } from './bulbLayout.js';
 import { pieceMaterial } from './materials.js';
@@ -122,7 +123,8 @@ export function BuiltBulbs({ cutaway }: { cutaway: BulbCutaway }) {
       if (mesh) {
         const bulbs = s.layout.bulbs;
         bulbs.forEach((b, i) => {
-          mesh.setMatrixAt(i, _m.compose(_p.set(b.x, b.y, b.z), _q.identity(), _s.setScalar(b.size)));
+          if (b.ray) mesh.setMatrixAt(i, _m.copy(T(b.x, b.y, b.z, b.ray.yaw, 0, b.ray.roll, b.ray.sx, b.ray.sy, b.ray.sz))); // the tree's star (festiveTree.ts)
+          else mesh.setMatrixAt(i, _m.compose(_p.set(b.x, b.y, b.z), _q.identity(), _s.setScalar(b.size)));
           _c.set(b.color);
           s.base[i * 3] = _c.r;
           s.base[i * 3 + 1] = _c.g;
