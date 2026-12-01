@@ -944,3 +944,4 @@ Nothing in this cycle costs money, needs an external service or removes anything
 - BL's "at most +1 draw call" covers the bulb layer only; new piece kinds get their own build groups as every kind does. Triangle budgets per tier stand as written.
 - The five new piece kinds never cast shadows.
 - Server-time sync (`time_sync`) was added after SN found that a page busy at join ran its clock up to 10 s behind; see ARCHITECTURE "Server-time sync".
+- QA defect 2 (BL staged scene: +15 / +11 / +11 draw calls on high / phone / safe, +1 program): accepted. The calls are one build group per new kind and style plus one bulb layer; the program is the garden lamp's existing glow, compiled when the first lantern appears. Built pieces may appear in a phone's first frame when in view, as any built piece does; the Town Square decorations and snowfall do not.
