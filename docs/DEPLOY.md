@@ -15,7 +15,7 @@ the repository root already holds the settings.
 | | |
 |---|---|
 | **Cost** | Fly.io is a paid service and asks for a payment card. One small always-on machine with a 1 GB disk costs a few dollars a month. |
-| **Which code** | Deploy a commit that has been verified. At the time of writing that is `d328f71` (cycle 7). Newer verified commits are named in the project's updates. |
+| **Which code** | Deploy a commit that has been verified. At the time of writing that is `4b4a745` (winter cycle). Newer verified commits are named in the project's updates. |
 | **One machine only** | The server cannot be spread over several machines. Always run exactly one. |
 | **You need** | A computer with `git` and a terminal. Docker is **not** needed on your computer: Fly builds the image. |
 
@@ -26,7 +26,7 @@ the repository root already holds the settings.
 ```sh
 git clone https://github.com/OpenIntro/elsewhere.git
 cd elsewhere
-git checkout d328f71
+git checkout 4b4a745
 ```
 
 ### 2. Install the Fly command-line tool and sign in
