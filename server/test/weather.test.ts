@@ -365,3 +365,28 @@ describe('admin route (HTTP)', { timeout: 60_000 }, () => {
     }
   });
 });
+
+describe('server-time sync (C2S.timeSync → S2C.timeSync)', () => {
+  it('answers a joined player with the echoed t and the server time; validates and rate-limits', async () => {
+    const { createTimeSyncHandler, parseTimeSync, TIME_SYNC_MIN_INTERVAL_MS } = await import('../src/weather/timeSync.js');
+    const clock = clockAt(DEC);
+    const sent: { to: string; type: string; payload: unknown }[] = [];
+    const players = new Set(['p1']);
+    const ctx = { getPlayer: (id: string) => (players.has(id) ? {} : undefined), send: (to: string, type: string, payload: unknown) => sent.push({ to, type, payload }) } as unknown as RoomContext;
+    const handle = createTimeSyncHandler(ctx, clock.now);
+    expect(handle('p1', { t: 123.5 })).toBe(true);
+    expect(sent).toEqual([{ to: 'p1', type: S2C.timeSync, payload: { t: 123.5, serverTime: DEC } }]);
+    // Too soon: dropped silently.
+    clock.advance(TIME_SYNC_MIN_INTERVAL_MS - 1);
+    expect(handle('p1', { t: 1 })).toBe(false);
+    clock.advance(1);
+    expect(handle('p1', { t: 2 })).toBe(true);
+    expect(sent).toHaveLength(2);
+    // Not a joined player; malformed payloads.
+    clock.advance(10_000);
+    expect(handle('ghost', { t: 1 })).toBe(false);
+    for (const bad of [null, [], {}, { t: '1' }, { t: Number.NaN }, { t: Number.POSITIVE_INFINITY }, { t: 1e16 }, 'x']) expect(handle('p1', bad), JSON.stringify(bad)).toBe(false);
+    expect(sent).toHaveLength(2);
+    expect(parseTimeSync({ t: 0, extra: 1 })).toEqual({ t: 0 });
+  });
+});

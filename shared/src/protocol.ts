@@ -247,6 +247,8 @@ export const C2S = {
   jump: 'jump',
   /** Brief MN: order one line of a menu board (free: there is no money in Elsewhere). */
   menuOrder: 'menu_order',
+  /** Server-time sync: ask for the server's clock (answered with S2C.timeSync; changes nothing). */
+  timeSync: 'time_sync',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -425,6 +427,17 @@ export interface C2SPayloads {
   [C2S.homeHelper]: HomeHelperPayload;
   [C2S.jump]: JumpPayload;
   [C2S.menuOrder]: MenuOrderPayload;
+  [C2S.timeSync]: TimeSyncRequest;
+}
+
+/** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
+export interface TimeSyncRequest {
+  t: number;
+}
+/** Server-time sync answer (to the asker only): the echoed `t` and the server's unix ms when it answered. */
+export interface TimeSyncPayload {
+  t: number;
+  serverTime: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +511,8 @@ export const S2C = {
   /** Cycle 08w (Brief WS): the world's season, winter-lights period, weather and snow cover. To each
    *  joining session right after its welcome, and to the room whenever it changes. Clients only render it. */
   weather: 'weather',
+  /** Server-time sync: the answer to the requester's C2S.timeSync (the requester only). */
+  timeSync: 'time_sync',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -856,6 +871,7 @@ export interface S2CPayloads {
   [S2C.menuResult]: MenuResultPayload;
   [S2C.menuTally]: MenuTallyPayload;
   [S2C.weather]: WeatherPayload;
+  [S2C.timeSync]: TimeSyncPayload;
 }
 
 // ---------------------------------------------------------------------------

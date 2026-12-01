@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand';
 import type { ActivityStateView, Appearance, AnimState, ItemId, LocationId, ObjectStateView, ProfileSummary } from '@elsewhere/shared';
+import { clockSync } from '../net/clockSync.js';
 
 /** Low-frequency keeper info (positions live in runtime.keepers). Keepers are world characters, never players. */
 export interface KeeperInfo {
@@ -119,5 +120,7 @@ export const useGameStore = create<GameState>()((set) => ({
 
 /** Server-synchronized "now" (unix ms). Safe to call per frame. */
 export function serverNow(): number {
-  return Date.now() + useGameStore.getState().clock.offsetMs;
+  const now = Date.now();
+  // The estimator (net/clockSync.ts: welcome + time-sync answers, slewed); the stored offset before any sample.
+  return now + (clockSync.target === null ? useGameStore.getState().clock.offsetMs : clockSync.offsetAt(now));
 }

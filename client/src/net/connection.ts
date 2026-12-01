@@ -39,6 +39,7 @@ import {
 import { useGameStore, type PlayerInfo } from '../state/gameStore.js';
 import { runtime, type PoseSnapshot } from '../state/runtime.js';
 import { STORAGE_KEYS, safeStorage } from '../state/storage.js';
+import { TIME_SYNC_EVERY_MS, TIME_SYNC_SCHEDULE_MS, clockSync } from './clockSync.js';
 import { ServerEvents } from './events.js';
 import { ensureRemote, pushInto, removeRemote } from './interpolation.js';
 import { ClientRateLimiter } from './rateLimit.js';
@@ -313,7 +314,12 @@ export class NetClient {
 
     this.detach.push(
       this.on(S2C.welcome, (w) => {
-        store().setClock({ epochMs: w.clockEpoch, dayLengthMs: w.dayLengthMs, offsetMs: w.serverTime - Date.now() });
+        // The welcome is a lower bound of the server clock (read late if the page is busy): time-sync
+        // answers below refine it (net/clockSync.ts); serverNow() follows the estimator.
+        const now = Date.now();
+        clockSync.welcome(w.serverTime, now);
+        store().setClock({ epochMs: w.clockEpoch, dayLengthMs: w.dayLengthMs, offsetMs: clockSync.target ?? w.serverTime - now });
+        this.scheduleTimeSync();
         store().setProfile(w.profile);
         store().setWorld(w.world);
         store().setLists({ blocked: w.blocked, muted: w.muted });
@@ -323,6 +329,11 @@ export class NetClient {
         runtime.localPlayer.lastCorrectionAt = performance.now();
       }),
       this.on(S2C.profile, (p) => store().setProfile(p)),
+      // Server-time sync: keep the answer with the shortest round trip (a late-handled one never pulls the clock back).
+      this.on(S2C.timeSync, (p) => {
+        if (clockSync.sample(p.t, Date.now(), p.serverTime) && clockSync.target !== null) store().setClock({ offsetMs: clockSync.target });
+      }),
+      () => this.clearTimeSync(),
     );
 
     // Structural + low-frequency fields → zustand. Positions → runtime buffers.
@@ -512,6 +523,26 @@ export class NetClient {
       setTimeout(() => void tick(), 1000);
     };
     setTimeout(() => void tick(), 1000);
+  }
+
+  private timeSyncTimers: ReturnType<typeof setTimeout>[] = [];
+  /** Ask the server's clock a few times after a join (the page may be busy at first), then every 30 s. */
+  private scheduleTimeSync(): void {
+    this.clearTimeSync();
+    const ask = () => void this.send(C2S.timeSync, { t: Date.now() });
+    for (const ms of TIME_SYNC_SCHEDULE_MS) this.timeSyncTimers.push(setTimeout(ask, ms));
+    const last = TIME_SYNC_SCHEDULE_MS[TIME_SYNC_SCHEDULE_MS.length - 1] ?? 0;
+    this.timeSyncTimers.push(
+      setTimeout(() => {
+        this.timeSyncTimers.push(setInterval(ask, TIME_SYNC_EVERY_MS) as unknown as ReturnType<typeof setTimeout>);
+      }, last),
+    );
+  }
+  private clearTimeSync(): void {
+    for (const t of this.timeSyncTimers.splice(0)) {
+      clearTimeout(t);
+      clearInterval(t as unknown as ReturnType<typeof setInterval>);
+    }
   }
 
   private unbind(): void {

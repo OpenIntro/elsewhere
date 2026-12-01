@@ -28,6 +28,7 @@ import {
   type WeatherSample,
 } from '@elsewhere/shared';
 import type { RoomContext, RoomHooks } from '../rooms/RoomContext.js';
+import { routeTimeSync } from './timeSync.js';
 
 export interface WeatherOptions {
   enabled: boolean;
@@ -175,6 +176,8 @@ export function createWeather(opts: WeatherOptions): WeatherService {
       roomKeys.set(ctx.roomId, weatherChangeKey(current()));
     },
     onPlayerJoin(ctx, sessionId) {
+      // Server-time sync answers (C2S.timeSync) ride on this hook: registered once per live room.
+      routeTimeSync(ctx);
       // A room whose key is stale gets the broadcast now (the joiner included); otherwise only the joiner.
       if (!syncRoom(ctx)) ctx.send(sessionId, S2C.weather, current());
     },
