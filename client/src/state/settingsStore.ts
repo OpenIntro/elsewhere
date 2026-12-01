@@ -23,6 +23,8 @@ export interface SettingsState {
     cameraZoom: number;
   };
   reducedMotion: boolean;
+  /** Cycle 08w (Brief SN): draw falling snow (Settings → Display "Falling snow"; snow on the ground stays). */
+  snowfall: boolean;
 
   setVolume(channel: VolumeChannel, v: number): void;
   setMasterVolume(v: number): void;
@@ -30,6 +32,7 @@ export interface SettingsState {
   setGraphics(q: GraphicsQuality): void;
   setControls(patch: Partial<SettingsState['controls']>): void;
   setReducedMotion(v: boolean): void;
+  setSnowfall(v: boolean): void;
 }
 
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -43,18 +46,20 @@ export const useSettingsStore = create<SettingsState>()(
       graphics: 'medium',
       controls: { runByDefault: false, showNames: true, showTouchControls: 'auto', cameraZoom: 38 },
       reducedMotion: false,
+      snowfall: true,
       setVolume: (channel, v) => set((s) => ({ volumes: { ...s.volumes, [channel]: clamp01(v) } })),
       setMasterVolume: (v) => set({ masterVolume: clamp01(v) }),
       setMuted: (muted) => set({ muted }),
       setGraphics: (graphics) => set({ graphics }),
       setControls: (patch) => set((s) => ({ controls: { ...s.controls, ...patch } })),
       setReducedMotion: (reducedMotion) => set({ reducedMotion }),
+      setSnowfall: (snowfall) => set({ snowfall }),
     }),
     {
       name: STORAGE_KEYS.settings,
       version: 1,
       storage: createJSONStorage(() => zustandSafeStorage),
-      partialize: (s) => ({ masterVolume: s.masterVolume, volumes: s.volumes, muted: s.muted, graphics: s.graphics, controls: s.controls, reducedMotion: s.reducedMotion }),
+      partialize: (s) => ({ masterVolume: s.masterVolume, volumes: s.volumes, muted: s.muted, graphics: s.graphics, controls: s.controls, reducedMotion: s.reducedMotion, snowfall: s.snowfall }),
     },
   ),
 );

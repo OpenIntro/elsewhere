@@ -7,17 +7,18 @@
 import { Color, Vector3 } from 'three';
 import { daylight, lightsShouldBeOn, phaseForHours, sunAngles, type DayPhase } from '@elsewhere/shared';
 import type { GraphicsQuality } from '../state/settingsStore.js';
+import { weatherNow, type RenderedWeather } from '../net/weather.js';
 
 // ---------------------------------------------------------------------------
 // Weather seam
 // ---------------------------------------------------------------------------
 
 /**
- * Weather the renderer understands. Only `clear` and the fog variants are
- * implemented; rain/snow are typed so a future weather system (server-driven
- * or seasonal) can plug in: add the particle layer + tune `applyWeather`.
+ * Weather the renderer understands: `clear`, the fog variants, `overcast` and `snow` (cycle 08w, Brief SN:
+ * the server's weather, client/src/net/weather.ts, drives it; the dev `?weather=` override still wins).
+ * `rain` is typed only (the server never sends it while rain is not built).
  */
-export type WeatherKind = 'clear' | 'haze' | 'fog' | 'rain' | 'snow';
+export type WeatherKind = 'clear' | 'haze' | 'fog' | 'overcast' | 'rain' | 'snow';
 export interface WeatherState {
   kind: WeatherKind;
   /** 0..1 strength. */
@@ -126,7 +127,7 @@ function parseOverrides(): void {
     }
   }
   const w = q.get('weather');
-  if (w && ['clear', 'haze', 'fog', 'rain', 'snow'].includes(w)) devOverrides.weather = { kind: w as WeatherKind, intensity: num('weatherIntensity') ?? 1 };
+  if (w && ['clear', 'haze', 'fog', 'overcast', 'rain', 'snow'].includes(w)) devOverrides.weather = { kind: w as WeatherKind, intensity: num('weatherIntensity') ?? 1 };
   const inside = q.get('inside');
   if (inside) devOverrides.inside = inside;
   const ql = q.get('quality');
@@ -219,6 +220,14 @@ export const env = {
   waterDeep: new Color(),
   weather: { kind: 'clear', intensity: 0 } as WeatherState,
   season: 'summer' as Season,
+  /** 0..1 snow falling now (Brief SN: the Snowfall layer's density; fades with the server's ramp). */
+  snowfall: 0,
+  /** 0..1 snow lying on the ground (eased; the terrain recolour and, on `high`, the snow on tops). */
+  snowCover: 0,
+  /** The server's weather has arrived (or a dev override is in force): phone particles may be allowed. */
+  weatherKnown: false,
+  /** The server lets phone / safe clients draw falling snow (WEATHER_PHONE_PARTICLES). */
+  particlesOnPhones: false,
   /** Seconds since start (animation clock). */
   time: 0,
   /** Wind strength 0..1 (weather could raise it). */
@@ -245,10 +254,16 @@ export const uniforms = {
   uWaterDeep: { value: env.waterDeep },
   uBgTop: { value: env.bgTop },
   uBgBottom: { value: env.bgBottom },
+  /** 0..1 snow on up-facing faces (Brief SN; read only by the `high` tier's patched materials). */
+  uSnowCover: { value: 0 },
 };
 
 let worldWeather: WeatherState = { kind: 'clear', intensity: 0 };
-/** Public weather seam: a future weather system calls this. */
+/**
+ * The old local weather seam (kept; nothing calls it): while set to anything but `clear` it overrides the
+ * server's weather like the dev `?weather=` override does. The server's weather arrives through
+ * client/src/net/weather.ts (cycle 08w).
+ */
 export function setWeather(w: WeatherState): void {
   worldWeather = { kind: w.kind, intensity: Math.max(0, Math.min(1, w.intensity)) };
 }
@@ -278,13 +293,46 @@ function sampleKeys(hours: number): void {
   env.glow = a.glow + (b.glow - a.glow) * t;
 }
 
-function applyWeather(w: WeatherState): void {
-  env.weather = w;
+/** How the sky looks for a weather: the haze/fog strength of the existing path and the snow amount. */
+export interface WeatherLook {
+  /** Strength of the existing haze / fog path (0 = none). */
+  haze: number;
+  /** 0..1 snow falling (pale fog, dimmer sun, a little more sky light). */
+  snow: number;
+}
+
+/**
+ * Pure mapping (unit tested). Dev override (`?weather=`): haze 0.45 × i, fog i, overcast = haze at 0.6 × i,
+ * snow i. Server weather (`weatherNow()`): the overcast share that is not snow as haze at 0.6 ×, and the
+ * snowfall (both already faded over the server's ramp).
+ */
+export function weatherLook(dev: WeatherState | null, rw: Pick<RenderedWeather, 'overcast' | 'snowfall'>): WeatherLook {
+  const c = (v: number) => Math.max(0, Math.min(1, v));
+  if (dev) {
+    const i = c(dev.intensity);
+    switch (dev.kind) {
+      case 'haze':
+        return { haze: i * 0.45, snow: 0 };
+      case 'fog':
+        return { haze: i, snow: 0 };
+      case 'overcast':
+        return { haze: 0.6 * i * 0.45, snow: 0 };
+      case 'snow':
+        return { haze: 0, snow: i };
+      default:
+        return { haze: 0, snow: 0 };
+    }
+  }
+  const snow = c(rw.snowfall);
+  return { haze: 0.6 * c(rw.overcast - snow) * 0.45, snow };
+}
+
+/** Apply a look on top of the time-of-day palette (CPU only: fog colour, sun, sky, hemisphere light). */
+export function applyWeather(look: WeatherLook): void {
   env.fogDensity = 1;
   env.wind = 0.5;
-  if (w.kind === 'haze' || w.kind === 'fog') {
-    const k = w.kind === 'fog' ? 1 : 0.45;
-    const s = w.intensity * k;
+  const s = look.haze;
+  if (s > 0) {
     env.fogDensity = 1 + s * 5;
     tmpC.set('#c9cfd2').lerp(env.fogColor, 0.35 + env.night * 0.5);
     env.fogColor.lerp(tmpC, s * 0.8);
@@ -293,7 +341,17 @@ function applyWeather(w: WeatherState): void {
     env.bgBottom.lerp(env.fogColor, s * 0.8);
     env.hemiIntensity *= 1 + s * 0.15;
   }
-  // rain / snow: not implemented yet (seam) — would add particles, wet ground and dimming here.
+  const n = look.snow;
+  if (n > 0) {
+    // Pale fog (towards the night palette after dark, so nothing glows), a dimmer sun, a little more sky light.
+    tmpC.set('#e4e9ef').lerp(env.fogColor, 0.3 + env.night * 0.6);
+    env.fogColor.lerp(tmpC, n * 0.75);
+    env.fogDensity *= 1 + n * 2.2;
+    env.sunIntensity *= 1 - 0.35 * n;
+    env.bgTop.lerp(env.fogColor, n * 0.6);
+    env.bgBottom.lerp(env.fogColor, n * 0.7);
+    env.hemiIntensity *= 1 + 0.1 * n;
+  }
 }
 
 /** Recompute the environment for a given time of day (0..1). */
@@ -323,7 +381,18 @@ export function updateEnvironment(timeOfDay: number, dt: number): void {
     env.keyDir.set(-0.45, 0.78, -0.42).normalize();
   }
 
-  applyWeather(getWeather());
+  // Cycle 08w (Brief SN): the server's weather (client/src/net/weather.ts), unless the dev override is set.
+  const rw = weatherNow();
+  // The old seam (setWeather) counts as an override too while it is set to anything but clear.
+  const dev = devOverrides.weather ?? (worldWeather.kind === 'clear' ? null : worldWeather);
+  env.weather = dev ? dev : { kind: rw.snowfall > 0.001 ? 'snow' : rw.overcast > 0.001 ? 'overcast' : 'clear', intensity: rw.snowfall > 0.001 ? rw.snowfall : rw.overcast };
+  if (rw.known) env.season = rw.season;
+  env.snowfall = dev ? (dev.kind === 'snow' ? Math.max(0, Math.min(1, dev.intensity)) : 0) : rw.snowfall;
+  env.snowCover = rw.snowCover;
+  env.weatherKnown = rw.known || !!dev;
+  env.particlesOnPhones = dev ? true : rw.particlesOnPhones;
+  applyWeather(weatherLook(dev, rw));
+  uniforms.uSnowCover.value = env.snowCover;
 
   uniforms.uTime.value = env.time;
   uniforms.uWind.value = env.wind;

@@ -284,6 +284,22 @@ Sync and filtering: `S2C.homes {homes: HomeWire[]}` right after the build snapsh
 
 Client: `client/src/build/homes.ts` (zustand store fed by `sync.ts`: `applyHomes` / `applyHomeChanged` / `applyHomeResult`; `homeActions.set/clear/pin`; `houseOfPiece` runs the shared rule on the local pieces only to offer the button; `insideCount(home)` counts `net.state.players` inside the room; read-only `snapshot().homes { synced, pending, result, mine, homes[{…, inside}], stats }`). `BuildUi.tsx`: `HomeControls` on the selection card of your own piece (`home-make` / `home-is-yours` + `home-stop` / `home-refusal`); `NamePrompt` shows the nearest home within 4 m of its outline first ("Fern Cottage · Ivy’s home · N inside", N ≥ 1 only). `SimplePanels.tsx` `HomePanel`; `MapPanel.tsx` pins (`map-home-<profileId>`, label "Fern Cottage · Ivy" / "Ivy’s home"). No new render objects.
 
+## Snow on screen (cycle 08w, Brief SN; belongs in "Weather and seasons")
+
+The client draws the server's weather (`client/src/net/weather.ts` `weatherNow()`) in three ways, none of
+which touches movement or world data. `env.ts` `updateEnvironment` reads it each frame (the dev
+`?weather=` override still wins) into `env.snowfall` / `env.snowCover` / `uniforms.uSnowCover` and maps
+`overcast` / `snow` onto the CPU sky path (`weatherLook` → `applyWeather`). `Terrain.tsx` keeps a copy of
+its baked vertex colours and a per-vertex snow weight (slope, paving, a fixed noise, nothing under water);
+`snowCover.ts` `SnowCoverPainter` recolours in 1/32 steps, chunked to ≤ 3 ms per frame, one upload per
+step. `materials.ts` `patch()` adds the "tops" snippet (world-normal Y from the vertex stage, mixed towards
+snow by `uSnowCover`) only when `currentTier()` was `high` at module evaluation, and keys it in
+`customProgramCacheKey`; on phone/safe the generated source is byte-identical to the base (hash-pinned in
+`client/test/snow.test.ts`). `Snowfall.tsx` is one lazily created `Points` + `ShaderMaterial` (motion in
+the vertex shader, box wrapped around `env.focus`, intensity = draw range), gated by `snowGate` (never the
+first frame; phones ≥ 8 s, no pending tier trouble, `particlesOnPhones`; never safe); it stays once made so
+nothing recompiles. Read-only `snapshot().snow`.
+
 ## Server
 
 `index.ts` → `initServices()` (composition root `services.ts`) → `defineServer({ rooms: { world: WorldRoom }, express })`. Express app (inside Colyseus' HTTP server) mounts `/api/*`, static `client/dist`, SPA fallback. Colyseus matchmaking (`/matchmake/*`) and websockets share the port.
