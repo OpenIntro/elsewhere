@@ -91,24 +91,13 @@ function useContextGate(active: boolean, epoch: number): boolean {
 export function GameCanvas() {
   const quality = useSettingsStore((s) => s.graphics);
   const playing = useUiStore((s) => s.phase === 'playing');
-  const choice = useGfxTier((s) => s.choice);
+  const resetSeq = useGfxTier((s) => s.resetSeq);
   const exhausted = useGfxTier((s) => s.memory.exhausted);
   // The tier this mount runs at: resolved now, again on "Try again" and when the player picks a mode.
   const [mounted, setMounted] = useState<ResolvedTier>(() => useGfxTier.getState().mount());
   const [epoch, setEpoch] = useState(0);
   const tierRef = useRef(mounted.tier);
   tierRef.current = mounted.tier;
-
-  const firstChoice = useRef(true);
-  useEffect(() => {
-    if (firstChoice.current) {
-      firstChoice.current = false;
-      return;
-    }
-    const next = useGfxTier.getState().mount();
-    if (next.tier !== tierRef.current) setEpoch((e) => e + 1); // a different tier needs a new context
-    setMounted(next);
-  }, [choice]);
 
   const cfg = canvasConfig(mounted.tier, quality, window.devicePixelRatio || 1, window.innerWidth, window.innerHeight);
   const ready = useContextGate(mounted.tier !== 'high', epoch);
@@ -129,25 +118,51 @@ export function GameCanvas() {
   }, [ready, mounted, quality, cfg.plannedDpr, shadowsOn]);
 
   // Healthy for GOOD_SESSION_MS → keep this tier; trouble → remembered; fault → step down.
+  // `healthyGen` invalidates a timer started for an earlier mount / before a Settings pick.
   const healthyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const healthyGen = useRef(0);
   const stopHealthy = () => {
+    healthyGen.current++;
     if (healthyTimer.current) clearTimeout(healthyTimer.current);
     healthyTimer.current = null;
   };
   const startHealthy = () => {
     stopHealthy();
+    const gen = healthyGen.current;
+    const tier = tierRef.current;
     healthyTimer.current = setTimeout(() => {
       healthyTimer.current = null;
-      useGfxTier.getState().dispatch({ type: 'healthy', tier: tierRef.current });
+      if (gen !== healthyGen.current) return;
+      useGfxTier.getState().dispatch({ type: 'healthy', tier, at: Date.now() });
     }, GOOD_SESSION_MS);
   };
   useEffect(() => stopHealthy, []);
+
+  // A mode picked in Settings (the selected one too): the memory is cleared (setChoice); forget the old
+  // tier's healthy timer and remount at the newly resolved tier (a new context if the tier changed).
+  const firstReset = useRef(true);
+  useEffect(() => {
+    if (firstReset.current) {
+      firstReset.current = false;
+      return;
+    }
+    stopHealthy();
+    const next = useGfxTier.getState().mount();
+    if (next.tier !== tierRef.current) setEpoch((e) => e + 1);
+    else if (!useGfxTier.getState().worldFailed) startHealthy(); // same tier, same context: a fresh healthy period
+    tierRef.current = next.tier;
+    setMounted(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSeq]);
 
   const onCanvasEvent = useCallback((e: CanvasEventInfo) => {
     const store = useGfxTier.getState();
     const tier = tierRef.current;
     switch (e.type) {
       case 'created':
+        store.setWorldFailed(false);
+        startHealthy();
+        break;
       case 'restored':
         startHealthy();
         break;
@@ -161,9 +176,11 @@ export function GameCanvas() {
         break;
       case 'fault':
         stopHealthy();
+        store.setWorldFailed(true);
         store.dispatch({ type: 'fault', tier, kind: e.fault.kind, at: Date.now() });
         break;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // "Try again": the next mount resolves the (now lower) tier.

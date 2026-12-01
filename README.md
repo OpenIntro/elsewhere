@@ -216,7 +216,7 @@ The server is a single process on a single port.
 | `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building") |
 | `node scripts/interior-screenshots.mjs [devUrl]` | every interior day/night on desktop and phone + exteriors at night + the four camera rotations → `docs/screenshots/interiors/` (dev client; uses `?inside=`) |
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
-| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 7 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; the world starts at graphics mode Phone (pixel ratio ≤ 2, ≤ 2.5 MP, no MSAA, shadow map ≤ 512); a world context lost and not restored shows the graphics diagnostics and "Try again" brings the world back in Safe mode; WebGL refused even in Safe: the error screen says reload / close other tabs; no uncaught page errors (10 checks). `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
+| `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 11 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; the world starts at graphics mode Phone (pixel ratio ≤ 2, ≤ 2.5 MP, no MSAA, shadow map ≤ 512); a world context lost and not restored shows the graphics diagnostics and "Try again" brings the world back in Safe mode; WebGL refused even in Safe: the error screen says reload / close other tabs; a remembered step-down shows the one-per-page "simpler graphics" notice, which opens Settings → Display, and picking Auto while Auto is already selected clears the memory and remounts the world at Phone; no uncaught page errors. `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
 | `npm run build && npm run e2e:camera` | turning the view: own production server (port `CAMERA_PORT`, default 2644), desktop + Pixel 7; 9 named checks — desktop turn buttons with key tooltips; a full circle by button, by `]` and by right / middle drag, each step followed by W going screen-up and click-to-move arriving (server positions); touch button + two-finger twist turn, a pinch zooms without turning; the Café cutaway open and the player on screen at all four sides (desktop + phone); in build mode `]` turns the view, R the piece, and the ghost stays under the still pointer; turning while seated; zero console errors. Screenshots to `docs/screenshots/camera/` |
 | `npm run build && npm run e2e:homes` | homes: own production server (port `HOMES_PORT`, default 2671, fresh temp data dir), desktop A + Pixel 7 touch B (+ a late desktop joiner C); 8 named checks — A builds a 4 x 4 hut with a name board through the real UI and makes it home from the selection card (both snapshots list it), B walks up by tap-to-move and reads "Fern Cottage · A’s home · 1 inside" while A stands inside and no count once A has left, B's map has no pin until A switches it on (then within 2 s), B blocks A and the pin goes, unblocks and it is back, A removes the roof and the home is cleared on both with a notice to A, re-roofed + home again + pin on survive a server restart and C sees the label and the pin, a forged `homeSet` from B on A's house and on B's bare floor tile is refused with reasons, zero console errors; plus a setup check of the Home panel without a home. Screenshots to `docs/screenshots/homes/` (`HOMES_SHOTS=0` disables) |
 | `npm run build && npm run e2e:posthouse` | letters at the Post House: own production server (port `POSTHOUSE_PORT`, default 2675, fresh temp data dir, `BUILD_RANGE=400` and `LETTERS_PER_PAIR_PER_DAY=3`), desktop A + Pixel 7 touch B + desktop C; 5 named checks — A walks into the Post House by click-to-move (cutaway open, "Write a letter" prompt at the desk), B makes and pins a home (protocol helper with B's own token) and A writes to B from the desk through the panel and sees only "Posted." while B's Home panel shows "1 letter waiting", B reads it at the pigeonholes by tap-to-move (shown as text) and C's forged `letterList` / `mailRead` / `mailSend` get nothing, B blocks A and A's next letter is refused with "This letter can’t be delivered.", zero console errors. Logic is in `server/test/letters.test.ts`. Screenshots with `POSTHOUSE_SHOTS=<dir>`; `POSTHOUSE_CLIENT_DIST` serves another client build |
@@ -452,16 +452,32 @@ Phone / Safe, next to the Low / Medium / High quality setting, which still appli
 | Mode | Who gets it | What it does |
 |---|---|---|
 | High | desktops and tablets (Auto) | exactly what the game always did: the quality setting alone decides |
-| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px) | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's |
-| Safe | after a graphics fault at Phone, or chosen | pixel ratio 1, no shadows, no MSAA, the Low scene (no lamp point lights, low-detail characters), `failIfMajorPerformanceCaveat: false`; avatar previews in the world are flat (one WebGL context on the page) |
+| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px); desktops after a graphics fault at High | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's |
+| Safe | after a graphics fault at Phone (one step lower each time: High → Phone → Safe), or chosen | pixel ratio 1, no shadows, no MSAA, the Low scene (no lamp point lights, low-detail characters), `failIfMajorPerformanceCaveat: false`; avatar previews in the world are flat (one WebGL context on the page) |
 
 **Step-down.** If the world's context is lost and does not come back, cannot be created, or the
 scene fails, the mode drops one step (High → Phone → Safe), is remembered (localStorage), and "Try
-again" starts the 3D view in the lower mode — never sooner than 1.5 s after the loss. A loss or
-shader error the page survives is remembered as pending (a tab killed by it starts lower next time)
-and forgotten after 45 s of healthy rendering, which also keeps the mode that worked for the next
-visit. Picking a mode in Settings clears this memory. If even Safe cannot start, the error screen
-says so plainly: reload the page, and if it still fails close other browser tabs and apps.
+again" starts the 3D view in the lower mode — never sooner than 1.5 s after the loss. If even Safe
+cannot start, the error screen says so plainly: reload the page, and if it still fails close other
+browser tabs and apps.
+
+**The step-down does not last for ever.**
+- *Trouble the page survives* (a lost context that came back, a shader error) lowers only the next
+  visit (so a tab killed by it starts lower) and is forgotten after 45 s of healthy rendering; the
+  visit after that tries the device's own mode again.
+- *A real fault* lowers the mode for 7 days or 5 healthy sessions at the lower mode, whichever comes
+  first. The next visit after that retries one mode higher, once. If the retry renders healthily for
+  45 s the step-down is lifted (one step per retry); if it faults, or its tab never reaches 45 s
+  healthy (closed or crashed), the mode goes back down and the wait doubles: 14, 28, then 56 days at
+  most (10, 20, 40 sessions), so a device that truly cannot run a mode is not made to crash on
+  every visit. Why these numbers: a week is long enough that a phone which crashed with 97 tabs open
+  is not retried during the same busy spell, short enough that a one-off driver hiccup costs little;
+  doubling to eight weeks bounds a hopeless retry to about six a year.
+- While stepped down, a small notice shows once per page under the top bar ("Running in simpler
+  graphics after a problem. Change in Settings.", closes by itself after 20 s, never with the error
+  screen); its Settings button opens Settings → Display.
+- Picking any mode in Settings → Display → Graphics mode, including the one already selected,
+  clears all of this and restarts the 3D view at the mode it now resolves to.
 
 **What the error screen reports.** Under the log lines, in small type for a screenshot: the mode
 and why (auto / chosen / stepped-down), the device pixel ratio → the one used, the canvas size in
@@ -470,7 +486,7 @@ shadow map size and MSAA, shader errors with whether a `webglcontextlost` event 
 first one and whether the context was already lost then (a lost context makes the driver return "no
 info log"), and the `statusMessage` of the context-lost / creation-error events. The same lines are
 kept with the error in the local client error report. Device facts only; nothing is sent anywhere.
-Headless checks: `e2e:blank` checks 7–9 (Chromium SwiftShader only, not a real phone GPU).
+Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a real phone GPU).
 
 ## Controls
 

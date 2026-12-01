@@ -27,6 +27,7 @@ import { Spinner } from './primitives.js';
 import { useLettersStore } from '../net/letters.js';
 import { registerDebugSection } from '../net/index.js';
 import { myHome } from '../build/homes.js';
+import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 
 // "You have a letter" (Brief ML): computed here, on the recipient's own client, from their own lettersWaiting.
@@ -297,6 +298,7 @@ function Toasts() {
     <div className="toasts" aria-live="polite" aria-atomic="false" data-testid="toasts">
       <InviteToast />
       <LetterToast />
+      <GfxNotice />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
@@ -312,6 +314,46 @@ function Toasts() {
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** How long the stepped-down graphics notice stays before it closes by itself (ms). */
+const GFX_NOTICE_MS = 20_000;
+
+/**
+ * Once per page: the world runs in a lower graphics mode after a problem (game/gfxTier.ts). Small,
+ * in the toast stack under the top bar (out of the way on phones), never while the error screen shows;
+ * "Settings" opens Settings → Display.
+ */
+function GfxNotice() {
+  const stepped = useGfxTier((s) => s.current?.reason === 'stepped-down');
+  const done = useGfxTier((s) => s.noticeDone);
+  const failed = useGfxTier((s) => s.worldFailed);
+  const finish = useGfxTier((s) => s.finishNotice);
+  const show = stepped && !done && !failed;
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(finish, GFX_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [show, finish]);
+  if (!show) return null;
+  const open = () => {
+    finish();
+    useUiStore.getState().openPanel({ kind: 'settings' });
+    setTimeout(() => document.getElementById('set-display')?.scrollIntoView({ block: 'start' }), 60);
+  };
+  return (
+    <div className="toast toast--info" role="status" data-testid="gfx-notice">
+      <div className="toast__body">
+        <p className="toast__text">Running in simpler graphics after a problem. Change in Settings.</p>
+      </div>
+      <button type="button" className="btn btn--primary btn--xs toast__action" onClick={open} data-testid="gfx-notice-settings">
+        Settings
+      </button>
+      <button type="button" className="toast__x" aria-label="Dismiss" onClick={finish} data-testid="gfx-notice-dismiss">
+        <Icon name="close" size={14} />
+      </button>
     </div>
   );
 }
