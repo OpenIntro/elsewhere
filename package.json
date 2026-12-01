@@ -49,6 +49,7 @@
     "e2e:menu": "node scripts/e2e-menu.mjs",
     "e2e:weather": "node scripts/e2e-weather.mjs",
     "e2e:winterlights": "node scripts/e2e-winterlights.mjs",
+    "e2e:snow": "node scripts/e2e-snow.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

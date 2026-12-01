@@ -106,6 +106,8 @@ function DisplaySection() {
   const setGraphics = useSettingsStore((s) => s.setGraphics);
   const reduced = useSettingsStore((s) => s.reducedMotion);
   const setReduced = useSettingsStore((s) => s.setReducedMotion);
+  const snowfall = useSettingsStore((s) => s.snowfall);
+  const setSnowfall = useSettingsStore((s) => s.setSnowfall);
   const prefs = useUiPrefs();
   return (
     <Section title="Display" id="set-display">
@@ -143,6 +145,7 @@ function DisplaySection() {
         />
       </div>
       <Toggle label="Reduce motion" hint="Fewer animations in menus and transitions." checked={reduced} onChange={setReduced} />
+      <Toggle label="Falling snow" hint="Snowflakes when it snows. Snow on the ground stays." checked={snowfall} onChange={setSnowfall} testId="snowfall-toggle" />
     </Section>
   );
 }

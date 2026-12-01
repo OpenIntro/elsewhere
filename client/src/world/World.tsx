@@ -46,6 +46,7 @@ import { Mechanisms } from './Mechanisms.js';
 import { Nature } from './Nature.js';
 import { Pickups } from './Pickups.js';
 import { Sky } from './Sky.js';
+import { Snowfall } from './Snowfall.js';
 import { Terrain } from './Terrain.js';
 import { Unknown } from './Unknown.js';
 import { Water } from './Water.js';
@@ -245,6 +246,7 @@ export function World(_props: WorldProps) {
       <DevHook />
       <RendererSetup pixelRatioCap={Q.pixelRatioCap} tier={tier} />
       <Sky vignette={Q.post} />
+      <Snowfall />
       <Lighting shadows={shadows} mapSize={Q.shadowMapSize} />
       <Terrain resolution={Q.terrainResolution} />
       <Water detail={Q.waterDetail} />

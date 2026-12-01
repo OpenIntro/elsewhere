@@ -526,6 +526,7 @@ Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a rea
 | Menu boards | click / tap a menu board or A-frame (or E / the action button beside it) to read it; inside its builder's shop, **Order** on a line hands you the item (free: prices are for show). See [Menu boards and orders](#menu-boards-and-orders) |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
+| Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
 ## Building activities
@@ -1307,6 +1308,39 @@ shadow caster; on Phone / Safe nothing appears until 2 s after the first frame, 
 (Brief WL). The tree's shape lives in `client/src/world/festiveTree.ts`, shared with the buildable holiday
 tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:winterlights` (port
 `WINTERLIGHTS_PORT` 2705). Screenshots: `docs/screenshots/winterlights/`. Dev builds: `?festive=1|0`.
+
+### Snow
+
+(Cycle 08w, Brief SN: the server decides when it snows, every client only draws it. Client only: `client/src/world/{Snowfall.tsx,snowCover.ts}`, `env.ts`, `materials.ts`, `Terrain.tsx`.)
+
+- **Falling snow:** soft flakes drift down around wherever you are looking while the server's weather is
+  `snow`, fading in and out over the server's ramp (90 s). One draw call (a `Points` layer with its own
+  small shader: the only new program), at most 2,400 flakes on tier High, 600 on Phone, none on Safe.
+  It is never created in the world's first frame; on a phone not before 8 s after it, not while the
+  graphics-mode memory holds a GPU fault from this session, and not when the server says
+  `WEATHER_PHONE_PARTICLES=0`. Once made it stays (hidden when it stops), so snow starting or stopping
+  never compiles anything. Settings → Display → **Falling snow** turns it off; Reduce motion halves it.
+- **Snow on the ground:** after a while the ground turns white, grass and open ground first, the plaza and
+  paths only lightly (trodden), steep slopes not at all. Done on the CPU by blending the terrain's vertex
+  colours (in 1/32 steps, at most every 2 s, ≤ 3 ms of work per frame, one buffer upload per step): no
+  shader, program or draw call is added on any tier. On tier High only, roofs, tree tops, benches and
+  players' builds also gather snow on their upper faces (one uniform and a few shader lines, only while the page
+  started at High and stayed there: after a step-down the new graphics context gets the plain shaders; on
+  Phone and Safe every shader is byte-identical to before).
+- **Sky:** pale fog, the sun a third dimmer, a little more sky light while it snows; `overcast` dims like
+  a light haze. CPU only.
+- **Visual only:** walking, jumping, building and where you can go do not change (e2e:snow check 5).
+- Dev client only: `?weather=snow&weatherIntensity=0.6&snowCover=0.7` previews without a server payload
+  (the `?weather=` override wins over the server's weather).
+- Measured (headless SwiftShader only; no real phone): `perf:baseline --views town_square --weather snow:1
+  --cover 0.6 --tier <t>` against the same run without the weather flags (2,000-piece mix, noon):
+  High 687 → 688 frame calls, 53 → 54 programs; Phone 686 → 687 calls, 52 → 53 programs; Safe 400 → 400
+  calls, 41 → 41 programs (triangle differences within ±0.2 %, the keepers' noise; points add none). In one
+  page, Falling snow off / on changes the frame by exactly 1 call (`e2e:snow` check 1). Phone flakes appear
+  8.0 s after the first frame; 600 at most (2,400 on High, none on Safe). Ground recolour: 41,607 vertices
+  (18,626 on Safe), one pass 0.1-9 ms of CPU spread over frames, one upload per 1/32 step.
+- Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
+  `docs/screenshots/weather/`.
 
 ## Moderation and admin
 

@@ -296,6 +296,23 @@ Cycle 08w, Brief WS. **Model (`shared/src/weather.ts`, pure; imports only `confi
 
 **Winter lights (Brief WL).** `world/WinterLights.tsx` (mounted after `<Lamps />`) draws the Town Square's decorations while `useFestive()` (net/weather.ts, the server's `festive`) is true; `world/winterLightsLayout.ts` is the pure layout (strand catenaries from the `light_square_*` posts, the holiday fir from `world/festiveTree.ts` on a deck over the fountain basin, rim ring, wreaths, cart dressing, bulbs per tier, merged geometry), tested in `client/test/winterLights.test.ts` (no collider / world data change, strands ≥ 2.8 m, every lower part inside its host's collider footprint, per-tier caps). Three draw calls at most (bulbs: `bulbMaterial` instanced; everything else: one `solidMaterial` mesh; halos on high: the lamp halos' billboards), zero new programs, raycast disabled; phone / safe mount 2 s after the first frame. While the tree stands, `fountainDressing.treeUp` (written by WinterLights, read by `Fountain.tsx`) hides the fountain's water flows and its stage-3 crown group. `snapshot().winterLights` reports mount, tier, bulbs, calls, triangles and the light level.
 
+### Snow on screen (Brief SN)
+
+The client draws the server's weather (`client/src/net/weather.ts` `weatherNow()`) in three ways, none of
+which touches movement or world data. `env.ts` `updateEnvironment` reads it each frame (the dev
+`?weather=` override still wins) into `env.snowfall` / `env.snowCover` / `uniforms.uSnowCover` and maps
+`overcast` / `snow` onto the CPU sky path (`weatherLook` → `applyWeather`). `Terrain.tsx` keeps a copy of
+its baked vertex colours and a per-vertex snow weight (slope, paving, a fixed noise, nothing under water);
+`snowCover.ts` `SnowCoverPainter` recolours in 1/32 steps, chunked to ≤ 3 ms per frame, one upload per
+step. `materials.ts` `patch()` adds the "tops" snippet (world-normal Y from the vertex stage, mixed towards
+snow by `uSnowCover`) only while the page started at `high` (read once at module evaluation) and every
+mount since has been `high` (a step-down remounts a new context, compiled without it), and keys it in
+`customProgramCacheKey`; on phone/safe the generated source is byte-identical to the base (hash-pinned in
+`client/test/snow.test.ts`). `Snowfall.tsx` is one lazily created `Points` + `ShaderMaterial` (motion in
+the vertex shader, box wrapped around `env.focus`, intensity = draw range), gated by `snowGate` (never the
+first frame; phones ≥ 8 s, no pending tier trouble, `particlesOnPhones`; never safe); it stays once made so
+nothing recompiles. Read-only `snapshot().snow`.
+
 ## Server
 
 `index.ts` → `initServices()` (composition root `services.ts`) → `defineServer({ rooms: { world: WorldRoom }, express })`. Express app (inside Colyseus' HTTP server) mounts `/api/*`, static `client/dist`, SPA fallback. Colyseus matchmaking (`/matchmake/*`) and websockets share the port.
