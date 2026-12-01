@@ -65,6 +65,7 @@ import { pieces, useBuildStore, variantFor, type DragCellView, type DragView, ty
 import { DRAG_MAX, aimRequest, dragCountLabel, dragShape, planDrag, type DragMode, type DragPlan } from './dragPlan.js';
 import { floorThisRoom, nearestRoomSide, planFloorThisRoom, planRoomDrag, roomApplies, roomCountLabel, roomRect } from './dragPlan.js';
 import { DragQueue, TokenBucket, topDown, type QueueItem, type QueueSnapshot } from './dragQueue.js';
+import { clientSeasonalGate } from '../net/weather.js';
 
 let reqSeq = 0;
 /** Last aimed ground point (re-validated when the rotation/piece changes). */
@@ -170,7 +171,9 @@ function myId(): string {
 function placementContext() {
   const lp = runtime.localPlayer;
   const helping = helpingRooms();
-  return { index: pieces.index, builderId: myId(), builderPos: lp.ready ? { x: lp.x, z: lp.z } : null, players: playerPositions(), cleared: useBuildStore.getState().cleared, ...(helping.length ? { helping } : {}) };
+  // Brief BL: the ghost previews the seasonal gate as the server will judge it (absent before the first weather message).
+  const seasonal = clientSeasonalGate();
+  return { index: pieces.index, builderId: myId(), builderPos: lp.ready ? { x: lp.x, z: lp.z } : null, players: playerPositions(), cleared: useBuildStore.getState().cleared, ...(helping.length ? { helping } : {}), ...(seasonal ? { seasonal } : {}) };
 }
 
 function setGhost(res: PlacementResult, at: { x: number; z: number; level: number; rot: number }, extra: Partial<GhostState> = {}): void {

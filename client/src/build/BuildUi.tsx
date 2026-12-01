@@ -58,6 +58,7 @@ import { BuildOverlayToggle } from './BuildableOverlay.js';
 import { helperNameOf } from '../ui/panels/HomeHelpers.js';
 import { projectData, useActivity } from '../activities/model.js';
 import { MenuEditor, menuDraft, menuText } from './MenuEditor.js';
+import { useFestive, useSeason, useSnowOnGround, useWeatherStore } from '../net/weather.js';
 
 /**
  * The buildable-land overlay toggle (Brief O, `BuildableOverlay.tsx`): mounted in the ··· menu when that
@@ -182,8 +183,17 @@ function Palette({ onPick }: { onPick?: () => void }) {
   const query = useBuildStore((s) => s.query);
   const thumbs = useBuildStore((s) => s.thumbs);
   const mode = useBuildStore((s) => s.mode);
+  // Brief BL: seasonal pieces follow the server's weather message (before it arrives nothing is hidden or
+  // disabled: the server judges). Holiday pieces only in the winter-lights period; the snowman only in
+  // winter, and disabled ("Needs snow on the ground") while no snow lies.
+  const known = useWeatherStore((s) => s.payload !== null);
+  const festive = useFestive();
+  const season = useSeason();
+  const snow = useSnowOnGround();
+  const inSeason = (k: PieceKind) => !known || (PIECES[k].seasonal === 'festive' ? festive : PIECES[k].seasonal === 'snow' ? season === 'winter' : true);
+  const noSnow = (k: PieceKind) => known && PIECES[k].seasonal === 'snow' && !snow;
   const q = query.trim().toLowerCase();
-  const kinds = PALETTE_ORDER.filter((k) => !PIECES[k].legacy || (category === 'roof' && !q)).filter((k) =>
+  const kinds = PALETTE_ORDER.filter((k) => (!PIECES[k].legacy || (category === 'roof' && !q)) && inSeason(k)).filter((k) =>
     q ? PIECES[k].name.toLowerCase().includes(q) || PIECES[k].hint.toLowerCase().includes(q) || k.replace('_', ' ').includes(q) : PIECES[k].category === category,
   );
   return (
@@ -212,14 +222,21 @@ function Palette({ onPick }: { onPick?: () => void }) {
       <div className="build-tiles" role="listbox" aria-label="Pieces">
         {kinds.map((k) => {
           const on = mode === 'place' && k === kind;
+          const off = noSnow(k);
           return (
-            <button key={k} type="button" role="option" aria-selected={on} className={`build-tile${on ? ' is-on' : ''}${PIECES[k].legacy ? ' is-legacy' : ''}`} onClick={() => {
+            <button key={k} type="button" role="option" aria-selected={on} aria-disabled={off || undefined} className={`build-tile${on ? ' is-on' : ''}${PIECES[k].legacy ? ' is-legacy' : ''}${off ? ' is-disabled' : ''}`} onClick={() => {
+                if (off) {
+                  useBuildStore.getState().set({ refusal: { text: 'Needs snow on the ground', at: Date.now() } });
+                  return;
+                }
                 selectKind(k);
                 onPick?.();
               }}
-              title={PIECES[k].hint} data-testid={`build-piece-${k}`}>
+              title={off ? 'Needs snow on the ground' : PIECES[k].hint} data-testid={`build-piece-${k}`} data-disabled={off ? 'yes' : undefined}
+              style={off ? { opacity: 0.55, filter: 'grayscale(0.6)' } : undefined}>
               <span className="build-tile__img">{thumbs[k] ? <img src={thumbs[k]} alt="" draggable={false} /> : <span className="build-tile__ph" />}</span>
               <span className="build-tile__name">{PIECES[k].name}</span>
+              {off ? <span className="build-tile__hint" data-testid={`build-piece-hint-${k}`} style={{ display: 'block', fontSize: '0.72em', lineHeight: 1.15, opacity: 0.9 }}>Needs snow on the ground</span> : null}
             </button>
           );
         })}

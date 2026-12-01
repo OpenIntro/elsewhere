@@ -27,6 +27,11 @@
  *    `unlocks`, rebuilt at load from the project's persisted `completed[]` — no table of its own). Every
  *    placement is validated with that set (locked styles refuse 'locked'); the set rides in the first
  *    snapshot chunk and S2C.buildUnlocked tells every room instance when it grows.
+ *  - Seasons (Brief BL, cycle 08w): `setSeasonal` gives the weather service's gate (server/src/weather); every
+ *    placement is validated with it (holiday pieces only in the winter-lights period, a snowman only with
+ *    snow on the ground) and the snowman caps are checked after the piece caps. When the snow is gone
+ *    (`snowGone`, checked at onRoomCreate and in the 30-second tick check) every snowman melts:
+ *    `meltSnowmen` removes them silently (S2C.buildRemoved by 'melt', no memory, no notice).
  *  - Memory: first_build per profile, world milestones of pieces ever
  *    placed, structure_roofed when a roof closes a structure of walls with a
  *    doorway. Only real events.
@@ -80,6 +85,7 @@ import {
   type PieceView,
   type PieceWire,
   type RateLimitRule,
+  type SeasonalGate,
   type Vec2,
   STAIRS_TEXT,
   cachedLevelWorlds,
@@ -201,6 +207,17 @@ export interface BuildingService extends RoomHooks {
   setUnlocked(ids: readonly string[]): void;
   /** The unlock ids in force (sorted). */
   unlocked(): string[];
+  /**
+   * Brief BL: the world's seasonal gate (the weather service's `gate()`; services.ts sets it). Every placement
+   * is validated with it; null = not enforced (tests, tools) and snowmen never melt.
+   */
+  setSeasonal(fn: (() => SeasonalGate) | null): void;
+  /**
+   * Brief BL: every snowman melts when the snow is gone (`snowGone`): removed from every room at once with
+   * S2C.buildRemoved { by: 'melt' }, no World Memory entry and no notice. Runs from onRoomCreate and the
+   * 30-second tick check; `force` melts whatever the gate says (tests). Returns the removed ids.
+   */
+  meltSnowmen(force?: boolean): Promise<string[]>;
   /** Admin: remove pieces (and everything resting on them). Returns removed ids. */
   adminRemove(ids: readonly string[]): Promise<string[]>;
   /** Admin: remove every piece a profile owns (and what rests on them). */
@@ -350,6 +367,17 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   /** Brief GZ: unlock ids the town has earned at the Workshop (see setUnlocked). */
   let unlockedIds: ReadonlySet<string> = new Set<string>();
   let helpingOf: ((profileId: string) => readonly HelperHome[]) | null = null;
+  /** Brief BL: the world's seasonal gate (see setSeasonal). */
+  let seasonalFn: (() => SeasonalGate) | null = null;
+  const seasonalNow = (): SeasonalGate | undefined => {
+    try {
+      return seasonalFn?.();
+    } catch (err) {
+      console.error('[building] seasonal gate failed', err);
+      return undefined;
+    }
+  };
+  let melting: Promise<string[]> | null = null;
   const helpingFor = (profileId: string): { helping?: readonly HelperHome[] } => {
     const h = helpingOf?.(profileId);
     return h && h.length ? { helping: h } : {};
@@ -815,8 +843,38 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       return [...unlockedIds].sort();
     },
 
-    onRoomCreate(ctx) {
+    setSeasonal(fn) {
+      seasonalFn = fn;
+    },
+
+    meltSnowmen(force = false) {
+      if (melting) return melting;
+      if (!force && !seasonalNow()?.snowGone) return Promise.resolve([]);
+      const run = (async () => {
+        const ids = [...index.all()].filter((p) => p.kind === 'snowman').map((p) => p.id);
+        if (!ids.length) return [];
+        // Snowmen carry nothing (no surface, no mounts), so the cascade is the snowmen themselves.
+        const all = cascadeRemoval(index, ids);
+        for (const id of all) for (const s of seatedOn(id)) standUp(s.ctx, s.sid);
+        await repo.remove(all);
+        const gone = all.map((id) => index.get(id)).filter((p): p is PieceRecord => !!p);
+        for (const id of all) removeLive(id);
+        broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids: all, by: 'melt' }));
+        changed({ removed: gone });
+        service.relocateStranded(gone);
+        service.dropPerched(gone);
+        return all;
+      })();
+      melting = run;
+      return run.finally(() => {
+        melting = null;
+      });
+    },
+
+    async onRoomCreate(ctx) {
       rooms.add(ctx);
+      // Brief BL: after a restart with the snow gone, the first room opens without snowmen.
+      await service.meltSnowmen().catch((err) => console.error('[building] melt failed', err));
     },
     onRoomDispose(ctx) {
       rooms.delete(ctx);
@@ -908,7 +966,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       }
 
       const t0 = performance.now();
-      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
+      const v = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, seasonal: seasonalNow(), ...helpingFor(profile.id) });
       const dt = performance.now() - t0;
       vstats.count++;
       vstats.total += dt;
@@ -923,10 +981,22 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (await blockedNear(profile.id, v)) return fail('blocked');
 
       // Re-validate after the async checks (another request may have landed meanwhile), then commit synchronously.
-      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, ...helpingFor(profile.id) });
+      const again = validatePlacement(m, { index, builderId: profile.id, builderPos: { x: player.x, z: player.z }, range: opts.range, players: playerPositions(), playersAt: playersAtLevels(), collision, cleared: clearedSet(), unlocked: unlockedIds, seasonal: seasonalNow(), ...helpingFor(profile.id) });
       if (!again.ok) return fail(again.reason, again.label);
       if (index.size >= opts.maxPerWorld) return fail('world_cap');
       if (index.countFor(profile.id) >= opts.maxPerPlayer) return fail('player_cap');
+      if (again.kind === 'snowman') {
+        // Brief BL: snowmen per profile and per world (they also count towards the piece caps above).
+        let mine = 0;
+        let world = 0;
+        for (const q of index.all()) {
+          if (q.kind !== 'snowman') continue;
+          world++;
+          if (q.ownerId === profile.id) mine++;
+        }
+        if (mine >= CONFIG.weather.snowmenPerProfile) return fail('snowman_cap');
+        if (world >= CONFIG.weather.snowmenPerWorld) return fail('snowman_cap', 'The island has all the snowmen it can hold.');
+      }
       const piece: PieceRecord = { id: pieceId(now()), kind: again.kind, variant: again.variant, x: again.x, z: again.z, rot: again.rot, level: again.level, y: again.y, ownerId: profile.id, ownerName: profile.displayName, createdAt: now() };
       if (text) piece.text = text;
       if (again.params) piece.params = again.params;
@@ -1221,6 +1291,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       if (t - lastRegrowCheck < 30_000) return;
       lastRegrowCheck = t;
       void service.regrow().catch((err) => console.error('[building] regrow failed', err));
+      void service.meltSnowmen().catch((err) => console.error('[building] melt failed', err)); // Brief BL
     },
 
     async adminRemove(ids) {

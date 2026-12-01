@@ -72,6 +72,14 @@ export const PIECE_KINDS = [
   'menu_aframe',
   // Brief LD (cycle 07): a loft ladder up through a gap in your upper floor (shared/src/building/stairs.ts).
   'ladder',
+  // Cycle 08w (Brief BL): lights to build, holiday pieces and snowmen. APPENDED after every cycle-07 kind:
+  // the wire sends kind indices (PIECE_KINDS.indexOf) and a stale tab skips unknown indices but would misdraw
+  // shifted ones, so the first 57 kinds keep their exact order forever (shared/test/seasonalPieces.test.ts).
+  'string_lights',
+  'wall_lantern',
+  'wreath',
+  'holiday_tree',
+  'snowman',
 ] as const;
 export type PieceKind = (typeof PIECE_KINDS)[number];
 
@@ -165,6 +173,12 @@ export interface PieceDef {
   param?: 'roof';
   /** Not offered in the palette any more (kept so existing worlds still load and render). */
   legacy?: boolean;
+  /**
+   * Brief BL (cycle 08w): placeable only while the world's seasonal gate allows it (validatePlacement
+   * `PlacementContext.seasonal`): 'festive' = the winter-lights period (1 Dec – 6 Jan UTC), 'snow' = snow
+   * lying on the ground. Absent = all year. Placed pieces are never removed by the season (snowmen melt).
+   */
+  seasonal?: 'festive' | 'snow';
   variants: readonly PieceVariant[];
   /** One-line description for the palette. */
   hint: string;
@@ -242,6 +256,34 @@ const CHALKBOARD: readonly PieceVariant[] = [
   { id: 'oak', name: 'Oak frame', colors: { main: '#b48a63', trim: '#7d5a43', accent: '#f1ead8', board: '#2f3a34' } },
   { id: 'walnut', name: 'Walnut frame', colors: { main: '#7d5a43', trim: '#5c4233', accent: '#f1ead8', board: '#2b302e' } },
   { id: 'green', name: 'Painted green', colors: { main: '#5f7a66', trim: '#3f5246', accent: '#f3ecd6', board: '#2d3631' } },
+];
+/**
+ * Brief BL: string lights. main = cord, trim = bulb caps, accent = the bulbs' colour (`festive` mixes warm,
+ * red, green and gold: client/src/build/bulbLayout.ts).
+ */
+const STRING_LIGHTS: readonly PieceVariant[] = [
+  { id: 'warm', name: 'Warm white', colors: { main: '#3b3a35', trim: '#6e6a5e', accent: '#ffd9a0' } },
+  { id: 'festive', name: 'Festive colours', colors: { main: '#2f3b30', trim: '#6e6a5e', accent: '#e0574a' } },
+  { id: 'amber', name: 'Amber', colors: { main: '#3b3a35', trim: '#7a6a4e', accent: '#ffb35c' } },
+  { id: 'icy', name: 'Icy blue', colors: { main: '#cfd6da', trim: '#9aa6ad', accent: '#bfe2ff' } },
+];
+/** Brief BL: wreaths. main = evergreen, trim = the bow, accent = the bulbs. */
+const WREATH: readonly PieceVariant[] = [
+  { id: 'red', name: 'Red bow', colors: { main: '#3f6a45', trim: '#b8383a', accent: '#ffd9a0' } },
+  { id: 'gold', name: 'Gold bow', colors: { main: '#3f6a45', trim: '#c9a046', accent: '#ffd9a0' } },
+  { id: 'plaid', name: 'Berries & plaid', colors: { main: '#476f4a', trim: '#7d3a3a', accent: '#ff6a5a' } },
+];
+/** Brief BL: holiday trees. main = the pot, trim = the fir, accent = the bulbs (`festive`: mixed). */
+const HOLIDAY_TREE: readonly PieceVariant[] = [
+  { id: 'warm', name: 'Warm lights', colors: { main: '#b8735a', trim: '#3f6a45', accent: '#ffd9a0' } },
+  { id: 'festive', name: 'Coloured lights', colors: { main: '#a8433a', trim: '#3f6a45', accent: '#e0574a' } },
+  { id: 'gold', name: 'Gold lights', colors: { main: '#e2d6bd', trim: '#456f4c', accent: '#ffc56a' } },
+];
+/** Brief BL: the three snowman looks. main = the hat, trim = the scarf, accent = the hat band. Carrot nose always. */
+const SNOWMAN: readonly PieceVariant[] = [
+  { id: 'tophat', name: 'Top hat & red scarf', colors: { main: '#2b2a2c', trim: '#b8383a', accent: '#8a2f30' } },
+  { id: 'woolly', name: 'Woolly hat & green scarf', colors: { main: '#c94f44', trim: '#4f7a4a', accent: '#f1ead8' } },
+  { id: 'bucket', name: 'Bucket hat & blue scarf', colors: { main: '#8a7a5a', trim: '#4f6f9a', accent: '#6b5d43' } },
 ];
 const FABRIC: readonly PieceVariant[] = [
   { id: 'sage', name: 'Sage', colors: { main: '#8d9c7e', trim: '#7d5a43', accent: '#e6dcc6' } },
@@ -393,6 +435,15 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   // parsed, checked and re-encoded by the server; inside a room of your own it takes orders (free: no money).
   menu_board: def({ kind: 'menu_board', name: 'Menu board', category: 'sign', w: 0.9, d: 0.06, h: 1.0, layer: 'mount', solid: false, structural: false, snap: 1, text: true, textFormat: 'menu', textMax: CONFIG.building.menu.textMax, mount: { y0: 1.1, y1: 2.1, depth: 0.06 }, variants: CHALKBOARD, hint: 'A chalkboard menu for your wall: items and prices.' }),
   menu_aframe: def({ kind: 'menu_aframe', name: 'A-frame menu', category: 'sign', w: 0.7, d: 0.6, h: 1.1, layer: 'solid', solid: true, structural: false, snap: 0.5, text: true, textFormat: 'menu', textMax: CONFIG.building.menu.textMax, variants: CHALKBOARD, hint: 'A standing chalkboard menu.' }),
+  // Brief BL (cycle 08w). Mount bands on the 2.6 m storey (the existing mountWall door/window rule decides):
+  // string lights under the wall top (doorways and windows too), the lantern just below them (shares a face
+  // with string lights), the wreath at eye height on plain walls only. Never `structure` (helpers' rules).
+  string_lights: def({ kind: 'string_lights', name: 'String lights', category: 'decor', w: 2, d: 0.08, h: 0.18, layer: 'mount', solid: false, structural: false, snap: 1, mount: { y0: 2.4, y1: 2.58, depth: 0.08 }, variants: STRING_LIGHTS, hint: 'A 2 m string of bulbs under the eaves. Lit from dusk.' }),
+  wall_lantern: def({ kind: 'wall_lantern', name: 'Wall lantern', category: 'decor', w: 0.3, d: 0.3, h: 0.28, layer: 'mount', solid: false, structural: false, snap: 1, light: true, mount: { y0: 2.1, y1: 2.38, depth: 0.3 }, variants: IRON, hint: 'A glass lantern on a bracket, above a door or by a window.' }),
+  wreath: def({ kind: 'wreath', name: 'Wreath', category: 'decor', w: 0.6, d: 0.1, h: 0.6, layer: 'mount', solid: false, structural: false, snap: 1, seasonal: 'festive', mount: { y0: 1.4, y1: 2.0, depth: 0.1 }, variants: WREATH, hint: 'A lit evergreen wreath for a plain wall. 1 December to 6 January.' }),
+  holiday_tree: def({ kind: 'holiday_tree', name: 'Holiday tree', category: 'garden', w: 0.8, d: 0.8, h: 1.6, layer: 'solid', solid: true, structural: false, snap: 0.5, seasonal: 'festive', variants: HOLIDAY_TREE, hint: 'A potted fir with lights and a star. 1 December to 6 January.' }),
+  // Level 0 only; one small collider (a crate's rules stop it blocking a door). Melts when the snow goes.
+  snowman: def({ kind: 'snowman', name: 'Snowman', category: 'garden', w: 0.7, d: 0.7, h: 1.35, layer: 'solid', solid: true, structural: false, maxLevel: 0, snap: 0.5, seasonal: 'snow', colliders: [{ x: 0, z: 0, hw: 0.3, hd: 0.3 }], variants: SNOWMAN, hint: 'Only while snow lies on the ground; it melts with the snow. Up to 3 each.' }),
 };
 
 export const PIECE_CATEGORIES: readonly { id: PieceCategory; name: string }[] = [

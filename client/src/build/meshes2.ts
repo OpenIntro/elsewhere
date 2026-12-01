@@ -13,6 +13,7 @@ import { gableEnds, roof } from '../world/arch/kit.js';
 import { stairsMesh } from './stairsMesh.js';
 import { ladderMesh } from './ladderMesh.js';
 import { menuAframeMesh, menuBoardMesh } from './menuMesh.js';
+import { LANTERN, holidayTreeMesh, snowmanMesh, stringLightsMesh, wallLanternMesh, wreathMesh } from './seasonalMeshes.js';
 import { GeoBuilder, T, box, cone, cyl, gableWall, rbox, sphere as sphereHi, type AddOpts, type ColorLike } from '../world/geom.js';
 
 type C = Readonly<Record<string, string>>;
@@ -1408,6 +1409,21 @@ export function buildRound2(B: GeoBuilder, kind: PieceKind, c: C, variant: strin
     case 'menu_aframe':
       menuAframeMesh(B, c); // Brief MN
       return true;
+    case 'string_lights':
+      stringLightsMesh(B, c, variant); // Brief BL (client/src/build/seasonalMeshes.ts; bulbs: BuiltBulbs.tsx)
+      return true;
+    case 'wall_lantern':
+      wallLanternMesh(B, c); // Brief BL
+      return true;
+    case 'wreath':
+      wreathMesh(B, c); // Brief BL
+      return true;
+    case 'holiday_tree':
+      holidayTreeMesh(B, c); // Brief BL
+      return true;
+    case 'snowman':
+      snowmanMesh(B, c, variant); // Brief BL
+      return true;
     default:
       return false;
   }
@@ -1424,5 +1440,7 @@ export const GLOW_AT: Partial<Record<PieceKind, { y: number; z: number; size: nu
   name_board: { y: 2.74, z: WALL_HALF + 0.26, size: 0.5 },
   name_hanging: { y: 2.42, z: WALL_HALF + 0.62, size: 0.42 },
   name_plaque: { y: 1.94, z: WALL_HALF + 0.18, size: 0.32 },
+  // Brief BL: the wall lantern glows like the garden lamp (its glass, out from the wall face).
+  wall_lantern: { y: LANTERN.y, z: WALL_HALF + LANTERN.z, size: 0.55 },
 };
 void CONFIG;

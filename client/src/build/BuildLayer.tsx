@@ -60,6 +60,7 @@ import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
+import { BuiltBulbs } from './BuiltBulbs.js';
 import { stairsDrawScale } from './stairsState.js';
 import { ladderDrawScale } from './ladderClimb.js';
 
@@ -1123,6 +1124,7 @@ export function BuildLayer() {
       <primitive object={natureRing} />
       <BuildableOverlay />
       <DragGhosts />
+      <BuiltBulbs cutaway={cutaway} />
       {lights.map((l, i) => (
         <primitive key={i} object={l} />
       ))}

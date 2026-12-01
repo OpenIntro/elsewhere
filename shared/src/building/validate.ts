@@ -19,6 +19,7 @@ import { restsOn, notYourSupport, helperRefusal, helperWorkUnder, homePropped, h
 import { natureBlocking } from './clearing.js';
 import { getProject } from '../activities.js';
 import { ladderRule, stairsRule } from './stairs.js';
+import type { SeasonalGate } from '../weather.js';
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -64,7 +65,11 @@ export type BuildRefusal =
   | 'occupied'
   | 'not_text'
   // Brief GZ: a Workshop-made style the town has not unlocked yet
-  | 'locked';
+  | 'locked'
+  // Brief BL (cycle 08w): the seasonal gate (holiday pieces, snowmen) and the snowman caps (server)
+  | 'holiday_only'
+  | 'needs_snow'
+  | 'snowman_cap';
 
 /** Short human text for a refusal (the client shows it next to the ghost). */
 export function refusalText(reason: BuildRefusal, label?: string): string {
@@ -145,6 +150,13 @@ export function refusalText(reason: BuildRefusal, label?: string): string {
       return 'That piece has no words';
     case 'locked':
       return label ? `Made at the Workshop — the town unlocks it by finishing “${label}”` : 'Made at the Workshop — not unlocked yet';
+    case 'holiday_only':
+      return 'Holiday pieces come out from 1 December to 6 January.';
+    case 'needs_snow':
+      return 'A snowman needs snow on the ground.';
+    case 'snowman_cap':
+      // The world cap passes its own words as the label.
+      return label ?? 'You have three snowmen already.';
   }
 }
 
@@ -180,6 +192,11 @@ export interface PlacementContext<P extends PieceLike = PieceLike> {
   unlocked?: ReadonlySet<string>;
   /** Brief ST: every player with the level they stand on (a solid piece upstairs may not overlap one). */
   playersAt?: readonly { x: number; z: number; level: number }[];
+  /**
+   * Brief BL (cycle 08w): the world's seasonal gate (shared/src/weather.ts). The server always passes its
+   * weather service's gate; absent = not enforced (old tests, tools, a client before its first weather message).
+   */
+  seasonal?: SeasonalGate;
 }
 
 export type PlacementResult =
@@ -196,6 +213,19 @@ export function variantLock(req: PlaceRequest, unlocked: ReadonlySet<string> | u
   const v = PIECES[req.kind].variants.find((x) => x.id === req.variant);
   if (!v?.unlockedBy || unlocked.has(v.unlockedBy)) return null;
   return { ok: false, reason: 'locked', label: getProject(v.unlockedBy)?.name ?? v.unlockedBy };
+}
+
+/**
+ * Brief BL: the seasonal gate. A `festive` piece is refused 'holiday_only' outside the winter-lights period,
+ * a `snow` piece (the snowman) 'needs_snow' without snow on the ground. Every other kind, any malformed
+ * request and an absent gate pass (null) — the rest of validatePlacement then judges the request as before.
+ */
+export function seasonalLock(req: PlaceRequest, gate: SeasonalGate | undefined): PlacementResult | null {
+  if (!gate || !isPieceKind(req.kind)) return null;
+  const s = PIECES[req.kind].seasonal;
+  if (s === 'festive' && !gate.festive) return { ok: false, reason: 'holiday_only' };
+  if (s === 'snow' && !gate.snowOnGround) return { ok: false, reason: 'needs_snow' };
+  return null;
 }
 
 /** Walls, fences, gables and pillars (thin in one direction). */
@@ -308,6 +338,8 @@ export function baseHeightFor<P extends PieceLike>(index: PieceIndex<P>, kind: P
 export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: PlacementContext<P>): PlacementResult {
   const lock = variantLock(req, ctx.unlocked);
   if (lock) return lock;
+  const season = seasonalLock(req, ctx.seasonal); // Brief BL
+  if (season) return season;
   if (!isPieceKind(req.kind)) return { ok: false, reason: 'unknown_piece' };
   const kind = req.kind;
   const d = PIECES[kind];
