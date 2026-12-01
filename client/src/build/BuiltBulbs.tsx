@@ -30,6 +30,9 @@ import { templateFor } from './meshes.js';
 import { pieces } from './store.js';
 import { meltFx } from './sync.js';
 
+/** Brief BL (phone rule: every new mesh casts no shadow): the cycle-08w kinds' build groups cast none. */
+export const NO_SHADOW_KINDS: ReadonlySet<string> = new Set(['string_lights', 'wall_lantern', 'wreath', 'holiday_tree', 'snowman']);
+
 /** What BuildLayer's built-interior cutaway knows (its ref is passed in). */
 export interface BulbCutaway {
   current: { hidden: ReadonlySet<string>; cut: ReadonlySet<string> };

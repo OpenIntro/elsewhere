@@ -977,10 +977,15 @@ minute: it just goes (a short slump on the High tier), with no notice and nothin
 server restart with no snow, they are gone before the first player arrives. Snowmen carry nothing, so
 nobody is moved or trapped by a melt.
 
-**Cost.** One extra draw call at most for every bulb of every built light (one instanced layer with the
-lamps' bulb material — no new shader), created only once a light piece exists; at most 2,048 bulbs on
-High, 512 on Phone and 256 on Safe, nearest to the camera first. Bulbs in a room's cut-away walls are
-hidden with them.
+**Cost.** Every bulb of every built light is drawn by one instanced layer with the lamps' bulb material
+(one draw call, no new shader), created only once a light piece exists; at most 2,048 bulbs on High, 512
+on Phone and 256 on Safe, nearest to the camera first. Bulbs in a room's cut-away walls are hidden with
+them. The pieces themselves are ordinary build groups (one call per kind and style in view) and cast no
+shadows. Measured (`node scripts/perf-festive-build.mjs`, SwiftShader, the brief's staged scene of 20
+string lights, 4 wreaths, 4 holiday trees, 3 lanterns and 3 snowmen on a plot of ten walls, same page
+before and after; `docs/perf/festive-build-tiers.json`): High +11,600 triangles / +15 calls, Phone +6,284 /
++11, Safe +5,836 / +11; one program more on every tier — the garden lamp's glow, first used by the
+lantern (without lanterns: 0).
 
 ## Cove Meadow (new land)
 
