@@ -166,7 +166,9 @@ try {
     await openBuild(a);
     // While festive: every new kind is in the palette (the snowman disabled: no snow).
     const decor = await tiles(a, 'decor');
+    await shot(a, 'palette-decor-desktop');
     const garden = await tiles(a, 'garden');
+    await shot(a, 'palette-garden-desktop');
     for (const k of ['string_lights', 'wall_lantern', 'wreath']) assert(decor.some((t) => t.kind === k), `A's Walls & decor lacks ${k}`);
     assert(garden.some((t) => t.kind === 'holiday_tree'), "A's Garden lacks the holiday tree");
     assert(garden.find((t) => t.kind === 'snowman')?.disabled === true, `snowman tile ${JSON.stringify(garden.find((t) => t.kind === 'snowman'))}`);
@@ -240,6 +242,7 @@ try {
     const garden = await tiles(b, 'garden');
     const sm = garden.find((t) => t.kind === 'snowman');
     assert(sm && sm.disabled && sm.hint === 'Needs snow on the ground', `B's snowman tile ${JSON.stringify(sm)}`);
+    await b.locator('[data-testid=build-piece-snowman]').scrollIntoViewIfNeeded().catch(() => undefined);
     await shot(b, 'palette-snowman-disabled-phone');
     const g = await builderClient(BASE, { name: 'Forger2' });
     let forged;
@@ -337,7 +340,8 @@ async function reviewShots() {
       { kind: 'doorway', x: -19, z: 2, rot: 0, variant: 'cream' },
       { kind: 'string_lights', x: -19, z: 2, rot: 0, variant: 'warm' },
       { kind: 'wreath', x: -16, z: 1, rot: 1, variant: 'red' },
-      { kind: 'holiday_tree', x: -17.5, z: 0.5, variant: 'festive' },
+      { kind: 'holiday_tree', x: -17.5, z: 1, variant: 'festive' },
+      { kind: 'holiday_tree', x: -14.5, z: 5.5, variant: 'warm' },
       { kind: 'roof_peak', x: -19, z: 1, rot: 1, level: 1, variant: 'terracotta' },
       { kind: 'roof_peak', x: -17, z: 1, rot: 1, level: 1, variant: 'terracotta' },
     ]);
@@ -360,12 +364,21 @@ async function reviewShots() {
   const night = (s) => s.builtBulbs && s.builtBulbs.level > 0.7;
   await waitSnap(a, day, 'day', 300_000);
   await cameraSettled(a).catch(() => undefined);
-  await shot(a, 'cottage-lights-day-desktop');
-  await shot(a, 'snowmen-three-looks-day-desktop');
+  await shot(a, 'cottage-tree-snowmen-day-desktop');
+  const closeUp = async (name) => {
+    await hopToward(a, { x: -14.2, z: 8.2 }, 0.8).catch(() => undefined);
+    for (let i = 0; i < 3; i++) await a.keyboard.press('Equal');
+    await sleep(1200);
+    await cameraSettled(a).catch(() => undefined);
+    await shot(a, name);
+    for (let i = 0; i < 3; i++) await a.keyboard.press('Minus');
+  };
+  await closeUp('tree-snowmen-in-snow-closeup-day-desktop');
   await shot(b, 'snowmen-three-looks-day-phone');
   await waitSnap(a, night, 'night', 300_000);
   await cameraSettled(a).catch(() => undefined);
-  await shot(a, 'cottage-lights-night-desktop');
+  await shot(a, 'cottage-tree-lights-night-desktop');
+  await closeUp('tree-snowmen-closeup-night-desktop');
   await shot(b, 'cottage-lights-night-phone');
   // Indoors: A walks in through the doorway (the built-interior cutaway opens the room).
   await hopToward(a, { x: -19, z: 3.2 }, 0.8).catch(() => undefined);
