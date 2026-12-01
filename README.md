@@ -964,8 +964,9 @@ winter-lights period (1 December 00:00 – 7 January 00:00 UTC, or as the operat
 they leave the palette, and a forged request is refused "Holiday pieces come out from 1 December to 6
 January." **Whatever you put up stays until you take it down** — nothing is removed when the period ends.
 The snowman needs snow lying on the ground (snow cover at least 0.25): in winter without snow its tile is
-greyed with "Needs snow on the ground" and the server refuses "A snowman needs snow on the ground.";
-outside winter it is not in the palette. All placement rules of a crate hold for a snowman (buildable land
+greyed with a small "Needs snow" badge (the full reason in its tooltip and for screen readers) and the server refuses "A snowman needs snow on the ground.";
+outside winter it is not in the palette. If the server cannot read the weather (its gate fails, or is not set up yet), it refuses holiday pieces and
+snowmen and melts nothing until it can (other pieces are unaffected; the error is logged once). All placement rules of a crate hold for a snowman (buildable land
 only — never the Town Square, paths, door aprons, spawn or by interactables; not on anyone; the build
 rate limit, bans, blocks), and it counts towards your piece cap.
 

@@ -166,7 +166,17 @@ export interface BuildingDeps {
   options?: Partial<BuildingOptions>;
   /** Collision world whose dynamic layer receives piece colliders (default: the process-wide one). */
   collision?: CollisionWorld;
+  /**
+   * Brief BL: the seasonal gate is required (the server: services.ts sets it from the weather service). Then
+   * the gate FAILS CLOSED: until `setSeasonal` gives one, or whenever it throws, holiday pieces and snowmen
+   * are refused (other pieces unaffected) and no snowman melts. Absent / false (tests, tools): no gate set =
+   * not enforced, as `PlacementContext.seasonal` absent.
+   */
+  seasonalRequired?: boolean;
 }
+
+/** Brief BL: the gate used when the real one is missing (required) or failed: no holiday pieces, no snowmen, no melt. */
+export const SEASONAL_CLOSED: SeasonalGate = Object.freeze({ festive: false, snowOnGround: false, snowGone: false });
 
 export interface BuildStats {
   pieces: number;
@@ -209,7 +219,8 @@ export interface BuildingService extends RoomHooks {
   unlocked(): string[];
   /**
    * Brief BL: the world's seasonal gate (the weather service's `gate()`; services.ts sets it). Every placement
-   * is validated with it; null = not enforced (tests, tools) and snowmen never melt.
+   * is validated with it. null: not enforced (tests, tools) — unless `seasonalRequired` (the server), where a
+   * missing or throwing gate is SEASONAL_CLOSED (holiday pieces and snowmen refused, no melt). Never melts on null.
    */
   setSeasonal(fn: (() => SeasonalGate) | null): void;
   /**
@@ -369,12 +380,23 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   let helpingOf: ((profileId: string) => readonly HelperHome[]) | null = null;
   /** Brief BL: the world's seasonal gate (see setSeasonal). */
   let seasonalFn: (() => SeasonalGate) | null = null;
+  /** Logged once per failure streak (a failing gate is read on every placement and every tick check). */
+  let seasonalFailing = false;
   const seasonalNow = (): SeasonalGate | undefined => {
+    if (!seasonalFn) return deps.seasonalRequired ? SEASONAL_CLOSED : undefined;
     try {
-      return seasonalFn?.();
+      const g = seasonalFn();
+      if (seasonalFailing) {
+        seasonalFailing = false;
+        console.warn('[building] seasonal gate recovered');
+      }
+      return g;
     } catch (err) {
-      console.error('[building] seasonal gate failed', err);
-      return undefined;
+      if (!seasonalFailing) {
+        seasonalFailing = true;
+        console.error('[building] seasonal gate failed: holiday pieces and snowmen refused, no snowman melts, until it works again', err);
+      }
+      return SEASONAL_CLOSED;
     }
   };
   let melting: Promise<string[]> | null = null;

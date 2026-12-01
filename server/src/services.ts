@@ -65,7 +65,7 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
     clock: () => ({ epochMs: collective.facts().clockEpochMs, dayLengthMs: ENV.dayLengthMs, startTimeOfDay: CONFIG.clock.startTimeOfDay }),
   });
   gazette.start();
-  const building = createBuilding({ persistence, memory, moderation, worldId: collective.worldId, options: ENV.building });
+  const building = createBuilding({ persistence, memory, moderation, worldId: collective.worldId, options: ENV.building, seasonalRequired: true }); // Brief BL: the seasonal gate fails closed
   await building.load();
   // Homes: after building (the rule reads its pieces; it hears every piece change and snapshot).
   const homes = createHomes({ persistence, memory, moderation, building, worldId: collective.worldId });

@@ -11,8 +11,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CONFIG, PIECES, seasonalGate, type BuildPlacePayload, type BuildRemovedPayload, type BuildResultPayload, type PieceKind, type SeasonalGate } from '@elsewhere/shared';
+import { SEASONAL_CLOSED, createBuilding } from '../src/building/index.js';
 import { createPersistence } from '../src/persistence/index.js';
 import { FakeClock, makeWorld, type World } from './helpers.js';
 
@@ -263,5 +264,85 @@ describe('Brief BL: snowmen melt (server)', { timeout: 120_000 }, () => {
     const snap = room.received(late, 'build_snapshot') as { pieces: unknown[] }[];
     expect(snap.reduce((n, c) => n + c.pieces.length, 0)).toBe(8);
     await w2.close();
+  });
+});
+
+describe('Brief BL QA: the seasonal gate fails closed on the server', { timeout: 120_000 }, () => {
+  /** A building service as services.ts makes it (seasonalRequired), on the test world's room. */
+  async function required(w: World) {
+    const b = createBuilding({ persistence: w.persistence, memory: w.memory, moderation: w.moderation, now: w.clock.now, collision: w.collision, options: OPTS, seasonalRequired: true });
+    await b.load();
+    await b.onRoomCreate!(w.ctx);
+    return b;
+  }
+  async function placeWith(b: ReturnType<typeof createBuilding>, w: World, sid: string, kind: PieceKind, x: number, z: number): Promise<BuildResultPayload> {
+    const id = ++req;
+    w.clock.advance(2000);
+    await b.place(w.ctx, sid, { reqId: id, kind, variant: PIECES[kind].variants[0]!.id, x, z, rot: 0, level: 0 });
+    return (w.received(sid, 'build_result') as BuildResultPayload[]).find((r) => r.reqId === id)!;
+  }
+
+  it('required, before setSeasonal: holiday pieces and snowmen refused, other pieces placeable, nothing melts', async () => {
+    const w = await makeWorld({ building: OPTS });
+    const b = await required(w);
+    const a = await w.join('Ada', STAND.x, STAND.z);
+    expect(await placeWith(b, w, a, 'holiday_tree', SITE.x, SITE.z)).toMatchObject({ ok: false, reason: 'holiday_only' });
+    expect(await placeWith(b, w, a, 'snowman', SITE.x, SITE.z)).toMatchObject({ ok: false, reason: 'needs_snow' });
+    expect(await placeWith(b, w, a, 'crate', SITE.x, SITE.z)).toMatchObject({ ok: true });
+    expect(await placeWith(b, w, a, 'plant_tall', SITE.x + 2, SITE.z)).toMatchObject({ ok: true });
+    // A snowman placed while the gate worked does not melt when the gate goes away (missing = closed, never melts).
+    b.setSeasonal(() => seasonalGate(0.6, true));
+    expect(await placeWith(b, w, a, 'snowman', SITE.x + 4, SITE.z)).toMatchObject({ ok: true });
+    b.setSeasonal(null);
+    expect(await placeWith(b, w, a, 'snowman', SITE.x - 2, SITE.z)).toMatchObject({ ok: false, reason: 'needs_snow' });
+    w.clock.advance(30_001);
+    b.tick!(w.ctx, 50);
+    await b.meltSnowmen();
+    expect([...b.index.all()].filter((p) => p.kind === 'snowman')).toHaveLength(1);
+    expect(SEASONAL_CLOSED).toEqual({ festive: false, snowOnGround: false, snowGone: false });
+  });
+
+  it('a throwing gate: seasonal kinds refused, no melt, the error logged once (not per message); recovers when the gate works again', async () => {
+    const w = await makeWorld({ building: OPTS });
+    const b = await required(w);
+    const a = await w.join('Ada', STAND.x, STAND.z);
+    b.setSeasonal(() => seasonalGate(0.6, true));
+    expect(await placeWith(b, w, a, 'snowman', SITE.x, SITE.z)).toMatchObject({ ok: true });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      let calls = 0;
+      b.setSeasonal(() => {
+        calls++;
+        throw new Error('weather down');
+      });
+      for (let i = 0; i < 3; i++) {
+        expect(await placeWith(b, w, a, 'holiday_tree', SITE.x + 2 + i * 2, SITE.z)).toMatchObject({ ok: false, reason: 'holiday_only' });
+        expect(await placeWith(b, w, a, 'snowman', SITE.x + 2 + i * 2, SITE.z + 2)).toMatchObject({ ok: false, reason: 'needs_snow' });
+      }
+      expect(await placeWith(b, w, a, 'crate', SITE.x - 2, SITE.z)).toMatchObject({ ok: true });
+      for (let i = 0; i < 3; i++) {
+        w.clock.advance(30_001);
+        b.tick!(w.ctx, 50);
+        await b.meltSnowmen();
+      }
+      expect(calls).toBeGreaterThan(5);
+      expect([...b.index.all()].filter((p) => p.kind === 'snowman')).toHaveLength(1); // a failing gate melts nothing
+      expect(err.mock.calls.filter((c) => String(c[0]).includes('seasonal gate failed'))).toHaveLength(1);
+      // The gate works again: one note, and the pieces are placeable as the gate says.
+      b.setSeasonal(() => seasonalGate(0.6, true));
+      expect(await placeWith(b, w, a, 'holiday_tree', SITE.x + 2, SITE.z)).toMatchObject({ ok: true });
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('seasonal gate recovered'))).toHaveLength(1);
+    } finally {
+      err.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('not required (tests, tools): no gate set = not enforced, as before', async () => {
+    const w = await makeWorld({ building: OPTS });
+    const a = await w.join('Ada', STAND.x, STAND.z);
+    expect(await place(w, a, 'snowman', SITE.x, SITE.z)).toMatchObject({ ok: true });
+    expect(await place(w, a, 'holiday_tree', SITE.x + 2, SITE.z)).toMatchObject({ ok: true });
   });
 });

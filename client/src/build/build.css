@@ -281,6 +281,33 @@
 .build-search__input::placeholder { color: var(--text-3); }
 .build-search__input:focus { width: 140px; border-color: rgba(243, 207, 152, 0.5); background: rgba(255, 238, 214, 0.09); }
 .build-tile.is-legacy { opacity: 0.72; }
+/* Brief BL: a piece out of its season's condition (the snowman without snow): greyed, its reason as a badge
+   over the picture so the tile (and the palette) keeps its height; the full words are the tooltip and,
+   for screen readers, a visually hidden line. */
+.build-tile { position: relative; }
+.build-tile.is-disabled { color: var(--text-3, var(--text-2)); }
+.build-tile.is-disabled .build-tile__img { opacity: 0.5; filter: grayscale(0.7); }
+.build-tile.is-disabled .build-tile__name { opacity: 0.7; }
+.build-tile__badge {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 6px);
+  padding: 2px 5px;
+  border-radius: 8px;
+  background: rgba(24, 30, 40, 0.84);
+  border: 1px solid rgba(207, 230, 255, 0.45);
+  color: #e6f2ff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 12px;
+  text-align: center;
+  /* Wraps to two short lines on a narrow (phone) tile rather than cutting the words. */
+  white-space: normal;
+  width: max-content;
+  pointer-events: none;
+}
 
 .build-storey { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 14px; background: var(--fill); }
 .build-storey__btn {
