@@ -1,7 +1,7 @@
 /**
  * Brief BL (cycle 08w): the bulbs of built string lights, wreaths and holiday trees — ONE instanced layer
  * with the world's `bulbMaterial` and per-instance colour (the program of Lamps.tsx's bulbs: zero new
- * programs), an icosahedron per bulb (20 triangles). The layout is pure (bulbLayout.ts): nearest to the
+ * programs), an icosahedron per bulb on high (20 triangles), an octahedron on phone / safe (8). The layout is pure (bulbLayout.ts): nearest to the
  * camera focus first, at most the tier's cap (high 2,048, phone 512, safe 256); pieces hidden or cut by
  * the built-interior cutaway give none.
  *
@@ -18,7 +18,7 @@
  */
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
-import { BufferGeometry, Color, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
+import { BufferGeometry, Color, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, OctahedronGeometry, Quaternion, Vector3 } from 'three';
 import { useCurrentTier, type GfxTier } from '../game/gfxTier.js';
 import { registerDebugSection } from '../net/index.js';
 import { bulbMaterial } from '../world/materials.js';
@@ -60,7 +60,8 @@ export function BuiltBulbs({ cutaway }: { cutaway: BulbCutaway }) {
     level: -1,
     melts: [] as { mesh: InstancedMesh; at: number; x: number; y: number; z: number; yaw: number }[],
   });
-  const geo = useMemo(() => new IcosahedronGeometry(1, 0), []);
+  // An icosahedron per bulb on high (20 triangles), an octahedron (8) on phone / safe (BULB_TRIS).
+  const geo = useMemo(() => (tier === 'high' ? new IcosahedronGeometry(1, 0) : new OctahedronGeometry(1, 0)), [tier]);
 
   useEffect(() => {
     registerDebugSection('builtBulbs', () => ({ ...stats, drawCalls: stats.count > 0 ? 1 : 0 }));

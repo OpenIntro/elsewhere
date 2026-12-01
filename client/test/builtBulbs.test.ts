@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { PIECES, WALL_HALF, footprintOf, type PieceKind } from '@elsewhere/shared';
-import { BULB_CAPS, BULB_KINDS, FESTIVE_MIX, bulbBrightness, bulbLevel, bulbSpots, layoutBulbs, type BulbPiece } from '../src/build/bulbLayout.js';
+import { BULB_CAPS, BULB_KINDS, BULB_TRIS, FESTIVE_MIX, bulbBrightness, bulbLevel, bulbSpots, layoutBulbs, type BulbPiece } from '../src/build/bulbLayout.js';
 import { templateFor, templateTriangles } from '../src/build/meshes.js';
 import { GLOW_AT } from '../src/build/meshes2.js';
 
@@ -124,6 +124,17 @@ describe('meshes of the new pieces', () => {
         expect(tris, `${kind}:${v.id}`).toBeLessThanOrEqual(TRIS[kind]);
         expect([...t.keys()].sort(), kind).toEqual(kind === 'wall_lantern' ? ['glow', 'solid'] : ['solid']);
       }
+  });
+  it('the staged scene of the budget (20 string lights, 4 wreaths, 4 trees, 3 lanterns, 3 snowmen) stays within ≤ +12,000 (high) / ≤ +8,000 (phone, safe) triangles', () => {
+    const tri = (k: PieceKind, i = 0) => templateTriangles(templateFor(k, PIECES[k].variants[i % PIECES[k].variants.length]!.id));
+    const mesh = 20 * tri('string_lights') + 4 * tri('wreath') + 4 * tri('holiday_tree') + 3 * tri('wall_lantern') + [0, 1, 2].reduce((n, i) => n + tri('snowman', i), 0);
+    const bulbs = 20 * bulbSpots('string_lights', 'festive').length + 4 * bulbSpots('wreath', 'red').length + 4 * bulbSpots('holiday_tree', 'festive').length;
+    const total = { high: mesh + bulbs * BULB_TRIS.high, phone: mesh + bulbs * BULB_TRIS.phone, safe: mesh + bulbs * BULB_TRIS.safe };
+    console.log(`[builtBulbs] staged scene: ${mesh} mesh triangles + ${bulbs} bulbs → ${JSON.stringify(total)}`);
+    expect(total.high).toBeLessThanOrEqual(12_000);
+    expect(total.phone).toBeLessThanOrEqual(8_000);
+    expect(total.safe).toBeLessThanOrEqual(8_000);
+    expect(bulbs).toBeLessThanOrEqual(BULB_CAPS.safe * 2); // every bulb drawn on high and phone; safe draws the nearest 256
   });
   it('the three snowman looks differ (their hats); within 1.35 m and the 0.7 m footprint', () => {
     const tris = PIECES.snowman.variants.map((v) => templateTriangles(templateFor('snowman', v.id)));

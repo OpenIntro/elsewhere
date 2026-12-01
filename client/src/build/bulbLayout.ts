@@ -15,6 +15,11 @@ import { FESTIVE_TREE, festiveTreeBulbs } from './festiveTreeLocal.js';
 export type BulbTier = 'high' | 'phone' | 'safe';
 /** Bulbs drawn at most, per graphics tier (nearest to the focus first). */
 export const BULB_CAPS: Readonly<Record<BulbTier, number>> = { high: 2048, phone: 512, safe: 256 };
+/**
+ * Triangles of one bulb per tier: an icosahedron (20) on high, an octahedron (8) on phone / safe — a 2-3 cm
+ * bulb reads the same, and the staged scene stays inside the phone budget (client/test/builtBulbs.test.ts).
+ */
+export const BULB_TRIS: Readonly<Record<BulbTier, number>> = { high: 20, phone: 8, safe: 8 };
 /** Phone / safe: bulb colours update at most this often (and only when the level moved), no twinkle. */
 export const BULB_COLOR_HZ_LOW = 10;
 

@@ -75,14 +75,14 @@ export function festiveTreeMesh(B: GeoBuilder, height: number, base = 0, fir: Co
   B.add('solid', cyl(t.r * h, t.r * h * 1.2, t.h * h, 6), FESTIVE_TREE.colors.trunk, T(0, base + (t.h * h) / 2, 0), FLAT);
   FESTIVE_TREE.tiers.forEach(([y0, th, r], i) => {
     const c = new Color(fir as Color).lerp(new Color(FESTIVE_TREE.colors.firDark), 0.25 - i * 0.12);
-    B.add('solid', cone(r * h, th * h, 9), c, T(0, base + (y0 + th / 2) * h, 0, i * 0.35), SOFT);
+    B.add('solid', cone(r * h, th * h, 8), c, T(0, base + (y0 + th / 2) * h, 0, i * 0.35), SOFT);
   });
   // The star: five rays in the front plane around a small centre.
   const sy = base + FESTIVE_TREE.starY * h;
   const ray = FESTIVE_TREE.starRay * h;
   for (let k = 0; k < 5; k++) {
     const a = (k / 5) * Math.PI * 2;
-    B.add('solid', box(0.022 * h, ray, 0.018 * h), FESTIVE_TREE.colors.star, T(Math.sin(a) * ray * 0.5, sy + Math.cos(a) * ray * 0.5, 0, 0, 0, -a), FLAT);
+    B.add('solid', cone(0.016 * h, ray, 3), FESTIVE_TREE.colors.star, T(Math.sin(a) * ray * 0.5, sy + Math.cos(a) * ray * 0.5, 0, 0, 0, -a), FLAT);
   }
   B.add('solid', box(0.04 * h, 0.04 * h, 0.03 * h), FESTIVE_TREE.colors.star, T(0, sy, 0, 0, 0, Math.PI / 4), FLAT);
 }
