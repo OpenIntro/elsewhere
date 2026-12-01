@@ -13,6 +13,7 @@ import { Segmented, Sheet, Slider, Spinner, Toggle } from '../primitives.js';
 import { CREDENTIAL_ERRORS, FlowError, logout, upgradeGuest, validateCredentials } from '../session.js';
 import { formatMonthYear } from '../lib/format.js';
 import { frameReadout } from '../../game/perf.js';
+import { useGfxTier, type GfxTier, type GfxTierChoice } from '../../game/gfxTier.js';
 
 function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
   return (
@@ -64,6 +65,42 @@ function PerformanceLine() {
   );
 }
 
+const TIER_LABEL: Record<GfxTier, string> = { high: 'High', phone: 'Phone', safe: 'Safe' };
+
+/** Graphics mode (game/gfxTier.ts): how much the 3D view asks of this device's graphics chip. */
+function GraphicsModeControl() {
+  const choice = useGfxTier((s) => s.choice);
+  const setChoice = useGfxTier((s) => s.setChoice);
+  const current = useGfxTier((s) => s.current);
+  const running = current ? TIER_LABEL[current.tier] : null;
+  const hint = !running
+    ? 'Phone and Safe ask less of the graphics chip. Safe is the lightest.'
+    : current?.reason === 'stepped-down'
+      ? `Running in ${running} mode after a graphics problem. Pick a mode to start over.`
+      : choice === 'auto'
+        ? `Auto picked ${running} for this device.`
+        : `Running in ${running} mode.`;
+  return (
+    <div className="row-control row-control--stack">
+      <span className="row-control__label">
+        <span>Graphics mode</span>
+        <small data-testid="gfx-mode-hint">{hint}</small>
+      </span>
+      <Segmented<GfxTierChoice>
+        label="Graphics mode"
+        value={choice}
+        onChange={setChoice}
+        options={[
+          { id: 'auto', label: 'Auto' },
+          { id: 'high', label: 'High' },
+          { id: 'phone', label: 'Phone' },
+          { id: 'safe', label: 'Safe' },
+        ]}
+      />
+    </div>
+  );
+}
+
 function DisplaySection() {
   const graphics = useSettingsStore((s) => s.graphics);
   const setGraphics = useSettingsStore((s) => s.setGraphics);
@@ -88,6 +125,7 @@ function DisplaySection() {
           ]}
         />
       </div>
+      <GraphicsModeControl />
       <PerformanceLine />
       <div className="row-control">
         <span className="row-control__label">

@@ -14,6 +14,7 @@ import { FlatPreview } from './FlatPreview.js';
 import { gfxProfile } from '../game/gfxProfile.js';
 import { isPhone } from '../game/device.js';
 import { SafeCanvas } from '../game/SafeCanvas.js';
+import { tierSettings, useCurrentTier } from '../game/gfxTier.js';
 
 /**
  * Phones get a lighter preview (in-game it shares the GPU with the world canvas): pixel ratio capped
@@ -130,6 +131,16 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
     drag.current.active = false;
     drag.current.idle = 0;
   };
+
+  // The safe graphics tier keeps one WebGL context on the page (the world's): the flat preview instead.
+  const tier = useCurrentTier();
+  if (!tierSettings(tier).previewCanvasInWorld) {
+    return (
+      <div ref={rootRef} className={className} data-testid="character-preview" data-flat="safe" style={{ position: 'relative', width: '100%', height: '100%', minHeight: 160, ...style }}>
+        <FlatPreview appearance={appearance} reason="Simple preview: graphics are in Safe mode." small={!className} />
+      </div>
+    );
+  }
 
   return (
     <div

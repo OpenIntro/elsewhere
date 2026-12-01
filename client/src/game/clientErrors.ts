@@ -17,6 +17,8 @@ export interface ClientError {
   /** One short line (see shortError). */
   message: string;
   at: number;
+  /** Device diagnostics at the time (world canvas faults: graphics tier, pixel ratio, GPU; game/gfxDiagnostics.ts). */
+  details?: string[];
 }
 
 const MAX_LEN = 180;
@@ -90,10 +92,11 @@ export const useClientErrors = create<ClientErrorState>()((set) => ({
 }));
 
 /** Record an error (returns the entry, or null when it was benign and ignored). */
-export function reportClientError(kind: ClientErrorKind, err: unknown, where = 'app'): ClientError | null {
+export function reportClientError(kind: ClientErrorKind, err: unknown, where = 'app', details?: string[]): ClientError | null {
   const message = shortError(err);
   if ((kind === 'uncaught' || kind === 'rejection') && isBenignError(message)) return null;
   const e: ClientError = { kind, where, message, at: Date.now() };
+  if (details?.length) e.details = details.map((d) => shortError(d, 200));
   useClientErrors.getState().push(e);
   return e;
 }

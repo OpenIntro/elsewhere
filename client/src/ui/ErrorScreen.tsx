@@ -2,7 +2,8 @@
  * What the player sees instead of a blank page.
  *
  *  - <ErrorScreen>: a readable full-screen card: what went wrong (short error text from the
- *    client error report), "Try again" and "Reload".
+ *    client error report), "Try again" and "Reload"; for the world canvas also the graphics
+ *    diagnostics (tier, pixel ratio, canvas size, GPU; game/gfxDiagnostics.ts) and plain advice.
  *  - <RootErrorBoundary>: wraps the whole app (main.tsx). Any render error that nothing below
  *    caught lands here instead of unmounting the app (React's default: an empty #root).
  *  - <ErrorChip>: a small dismissable line at the bottom of the screen for an uncaught error or
@@ -11,8 +12,9 @@
  * Self-contained styles (errors.css, token fallbacks inline) so it renders even if the rest of the UI
  * failed to load. Nothing is sent anywhere.
  */
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
 import { errorTitle, reportClientError, shortError, useClientErrors, type ClientError, type ClientErrorKind } from '../game/clientErrors.js';
+import { diagnosticLines, useGfxDiagnostics } from '../game/gfxDiagnostics.js';
 import './errors.css';
 
 export interface ErrorScreenProps {
@@ -22,10 +24,30 @@ export interface ErrorScreenProps {
   /** Extra action (e.g. "Continue without 3D"). */
   secondary?: { label: string; onClick(): void };
   testId?: string;
+  /** Show the graphics diagnostics of this canvas ('world') under the log lines. */
+  diagnosticsFor?: string;
+  /** One plain sentence on what to do next (e.g. reload / close other tabs). */
+  advice?: string;
 }
 
-export function ErrorScreen({ kind, message, onRetry, secondary, testId = 'error-screen' }: ErrorScreenProps) {
+/** The graphics diagnostics lines of one canvas (game/gfxDiagnostics.ts), small, for a screenshot. */
+function DiagnosticLines({ where }: { where: string }) {
+  const d = useGfxDiagnostics((s) => s.byWhere[where]);
+  const lines = d ? diagnosticLines(d) : [];
+  if (!lines.length) return null;
+  return (
+    <ul className="error-screen__diag" data-testid="error-diagnostics">
+      {lines.map((l) => (
+        <li key={l}>{l}</li>
+      ))}
+    </ul>
+  );
+}
+
+export function ErrorScreen({ kind, message, onRetry, secondary, testId = 'error-screen', diagnosticsFor, advice }: ErrorScreenProps) {
   const others = useClientErrors((s) => s.errors).filter((e) => e.message !== message).slice(-2);
+  // "Try again" may wait a moment before the new attempt (SafeCanvas: no new context right after a loss).
+  const [starting, setStarting] = useState(false);
   return (
     <div className="error-screen" role="alertdialog" aria-labelledby="error-screen-title" data-testid={testId}>
       <div className="error-screen__card">
@@ -45,14 +67,29 @@ export function ErrorScreen({ kind, message, onRetry, secondary, testId = 'error
             ))}
           </ul>
         ) : null}
+        {diagnosticsFor ? <DiagnosticLines where={diagnosticsFor} /> : null}
+        {advice ? (
+          <p className="error-screen__advice" data-testid="error-advice">
+            {advice}
+          </p>
+        ) : null}
         <div className="error-screen__actions">
           {secondary ? (
             <button type="button" className="error-screen__btn" onClick={secondary.onClick} data-testid="error-secondary">
               {secondary.label}
             </button>
           ) : null}
-          <button type="button" className="error-screen__btn error-screen__btn--primary" onClick={onRetry} data-testid="error-retry">
-            Try again
+          <button
+            type="button"
+            className="error-screen__btn error-screen__btn--primary"
+            disabled={starting}
+            onClick={() => {
+              setStarting(true);
+              onRetry();
+            }}
+            data-testid="error-retry"
+          >
+            {starting ? 'Starting…' : 'Try again'}
           </button>
         </div>
         <button type="button" className="error-screen__link" onClick={() => location.reload()}>

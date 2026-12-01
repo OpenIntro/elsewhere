@@ -26,6 +26,7 @@ import { NPC_MARKER_MATERIAL, TOY_MATERIALS, groundBlobMaterial, toyMaterial, ty
 import { tickToyLighting } from './lighting.js';
 import type { Detail } from './geometry.js';
 import { useSettingsStore } from '../state/settingsStore.js';
+import { effectiveQualityLevel, useCurrentTier } from '../game/gfxTier.js';
 import { BONE_COUNT, BONE_PARENT, B } from './rig.js';
 import type { BuiltCharacter } from './build.js';
 
@@ -112,7 +113,8 @@ export const Character = memo(function Character({
   detail,
   groundShadow = true,
 }: CharacterProps) {
-  const quality = useSettingsStore((s) => s.graphics);
+  // The safe graphics tier builds the scene at `low` whatever the setting (game/gfxTier.ts).
+  const quality = effectiveQualityLevel(useSettingsStore((s) => s.graphics), useCurrentTier());
   const level: Detail = detail ?? (quality === 'low' ? 'low' : quality === 'medium' ? 'medium' : 'high');
   const { key, built } = getCharacter(appearance, level);
   const inst = useMemo(() => new CharacterInstance(built), [built]);

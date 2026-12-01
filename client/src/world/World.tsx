@@ -10,6 +10,10 @@
  * map size, point-light budget, terrain resolution, decoration/particle
  * density, pixel-ratio cap and the vignette overlay (see env.ts QUALITY).
  *
+ * Graphics tier (game/gfxTier.ts; `high` on desktops = the level alone, unchanged): `phone` caps the
+ * pixel ratio (≤ 2 and a canvas pixel budget), the shadow map (≤ 512) and drops the vignette; `safe`
+ * renders the `low` profile at pixel ratio 1 with no shadows. snapshot().gfx reports the tier.
+ *
  * `?gfx=test` (production too; game/gfxProfile.ts): the headless-test render profile on top of the
  * quality level: no shadow map, no MSAA, no vignette, a fixed low canvas pixel ratio. Scene content is
  * unchanged. snapshot().gfx reports what the renderer actually runs with.
@@ -26,6 +30,7 @@ import { INTERACTABLES, timeOfDayAt } from '@elsewhere/shared';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useSettingsStore } from '../state/settingsStore.js';
 import { gfxProfile } from '../game/gfxProfile.js';
+import { effectiveDpr, tierQuality, tierSettings, useCurrentTier, type GfxTier } from '../game/gfxTier.js';
 import { registerDebugSection } from '../net/index.js';
 import { Architecture, buildWorld } from './Architecture.js';
 import { coverageReport, markRepresented } from './coverage.js';
@@ -162,27 +167,39 @@ function DevHook() {
   return null;
 }
 
-function RendererSetup({ pixelRatioCap }: { pixelRatioCap: number }) {
+function RendererSetup({ pixelRatioCap, tier }: { pixelRatioCap: number; tier: GfxTier }) {
   const gl = useThree((s) => s.gl);
   const setDpr = useThree((s) => s.setDpr);
+  const width = useThree((s) => s.size.width);
+  const height = useThree((s) => s.size.height);
   useEffect(() => {
     gl.toneMapping = ACESFilmicToneMapping;
     gl.toneMappingExposure = 1.0;
   }, [gl]);
   useEffect(() => {
-    setDpr(gfxProfile ? gfxProfile.pixelRatio : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
-  }, [setDpr, pixelRatioCap]);
+    if (gfxProfile || tier === 'high') {
+      setDpr(gfxProfile ? gfxProfile.pixelRatio : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+      return;
+    }
+    // Phone / safe: the tier's ceiling and canvas pixel budget (re-applied when the viewport changes).
+    const t = tierSettings(tier);
+    setDpr(effectiveDpr(window.devicePixelRatio || 1, pixelRatioCap, t.maxDpr, t.maxPixels, width, height));
+  }, [setDpr, pixelRatioCap, tier, width, height]);
   useEffect(() => {
-    // Read-only: what the renderer runs with (the test profile, the pixel ratio, shadows, MSAA).
+    // Read-only: what the renderer runs with (the tier, the test profile, the pixel ratio, shadows, MSAA).
     registerDebugSection('gfx', () => ({
       profile: gfxProfile?.profile ?? 'default',
+      tier,
       quality: env.quality.level,
       pixelRatio: gl.getPixelRatio(),
+      deviceRatio: window.devicePixelRatio || 1,
+      canvas: { width: gl.domElement.width, height: gl.domElement.height },
       shadows: gl.shadowMap.enabled,
+      shadowMapSize: gl.shadowMap.enabled ? env.quality.shadowMapSize : 0,
       antialias: !!gl.getContextAttributes()?.antialias,
       post: env.quality.post,
     }));
-  }, [gl]);
+  }, [gl, tier]);
   return null;
 }
 
@@ -191,7 +208,8 @@ export function World(_props: WorldProps) {
   useEffect(() => {
     if (devOverrides.quality && devOverrides.quality !== useSettingsStore.getState().graphics) useSettingsStore.getState().setGraphics(devOverrides.quality);
   }, []);
-  const Q0 = QUALITY[graphics] ?? QUALITY.medium;
+  const tier = useCurrentTier();
+  const Q0 = useMemo(() => tierQuality(QUALITY[graphics] ?? QUALITY.medium, QUALITY.low, tier), [graphics, tier]);
   // The test profile drops only the cosmetic passes; scene content (density, terrain, lamps) stays the level's.
   const Q = useMemo(() => (gfxProfile ? { ...Q0, shadows: false, post: false, pixelRatioCap: gfxProfile.pixelRatio } : Q0), [Q0]);
   env.quality = Q;
@@ -224,7 +242,7 @@ export function World(_props: WorldProps) {
       <EnvironmentController />
       <DevCamera />
       <DevHook />
-      <RendererSetup pixelRatioCap={Q.pixelRatioCap} />
+      <RendererSetup pixelRatioCap={Q.pixelRatioCap} tier={tier} />
       <Sky vignette={Q.post} />
       <Lighting shadows={shadows} mapSize={Q.shadowMapSize} />
       <Terrain resolution={Q.terrainResolution} />

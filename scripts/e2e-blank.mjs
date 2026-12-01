@@ -21,7 +21,14 @@
  *  4. world context lost while playing: restored, still in the world (HUD, canvas, no error screen)
  *  5. world WebGL cannot be created: the error screen shows the message; its "Try again" brings the world back
  *  6. localStorage throws: the guest still finishes onboarding and enters the world
- *  7. no uncaught page errors on any page
+ *  7. graphics tier (client/src/game/gfxTier.ts): a phone starts the world at tier `phone`: pixel
+ *     ratio ≤ 2, canvas ≤ 2.5 MP, no MSAA, shadow map ≤ 512, no vignette
+ *  8. world context lost and not restored (restoreContext stubbed out, like a GPU reset the browser
+ *     does not undo): the error screen lists the graphics diagnostics; "Try again" brings the world
+ *     back at tier `safe` (pixel ratio 1, no shadows, no MSAA), remembered in localStorage
+ *  9. WebGL cannot be created at tier `safe` (remembered step-down + every context refused): the error
+ *     screen tells the player in plain words to reload / close other tabs, with the diagnostics
+ * 10. no uncaught page errors on any page
  *
  * Env: BLANK_ONLY=1,3 (run only these checks), BLANK_PORT, BLANK_CLIENT_DIST (serve another client build), BLANK_SHOTS (screenshot dir, default
  * docs/screenshots/blank; 0 = none), BLANK_VERBOSE=1, E2E_RESULT (result file).
@@ -273,7 +280,98 @@ try {
     return 'entered';
   });
 
-  await check('7. no uncaught page errors', async () => {
+  await check('7. phone: the world starts at graphics tier phone with a capped pixel ratio (no MSAA, small shadow map)', async () => {
+    const page = await phonePage(browser, 'check7');
+    await page.goto(`${BASE}/?autojoin=1`);
+    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier, 'joined with a world canvas', 120_000);
+    await present(page, '[data-testid=hud]', 'HUD', T);
+    const g = (await snap(page)).gfx;
+    assert(g.tier === 'phone', `tier ${g.tier}, expected phone`);
+    assert(g.deviceRatio === 3.5, `device ratio ${g.deviceRatio}`);
+    assert(g.pixelRatio > 0 && g.pixelRatio <= 2, `pixel ratio ${g.pixelRatio} not capped at 2`);
+    const px = g.canvas.width * g.canvas.height;
+    assert(px <= 2_500_000, `canvas ${g.canvas.width}x${g.canvas.height} = ${px} px over the 2.5 MP budget`);
+    assert(g.antialias === false, 'MSAA on at tier phone');
+    assert(!g.shadows || g.shadowMapSize <= 512, `shadow map ${g.shadowMapSize}`);
+    assert(g.post === false, 'vignette on at tier phone');
+    await page.context().close();
+    return `tier ${g.tier}; dpr ${g.deviceRatio} → ${g.pixelRatio}; canvas ${g.canvas.width}x${g.canvas.height}; shadows ${g.shadows ? g.shadowMapSize : 'off'}; MSAA off`;
+  });
+
+  await check('8. world context lost and NOT restored: error screen with graphics diagnostics; its Try again brings the world back at tier safe', async () => {
+    const page = await phonePage(browser, 'check8');
+    await page.goto(`${BASE}/?autojoin=1`);
+    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'phone', 'joined at tier phone', 120_000);
+    await present(page, '[data-testid=hud]', 'HUD', T);
+    await sleep(1500);
+    // A real GPU reset the browser does not undo: the page's restoreContext() request goes nowhere.
+    const r = await page.evaluate(() => {
+      const c = document.querySelector('canvas');
+      const gl = c?.getContext('webgl2') ?? c?.getContext('webgl');
+      const ext = gl?.getExtension('WEBGL_lose_context');
+      if (!ext) return 'no WEBGL_lose_context';
+      ext.restoreContext = () => undefined;
+      ext.loseContext();
+      return 'lost';
+    });
+    assert(r === 'lost', r);
+    await present(page, '[data-testid=world-error]', 'world error screen after the restore timeout', 30_000);
+    const msg = await page.textContent('[data-testid=world-error] [data-testid=error-message]');
+    assert(/lost/i.test(msg ?? ''), `message "${msg}"`);
+    await present(page, '[data-testid=world-error] [data-testid=error-diagnostics]', 'diagnostics lines', 5_000);
+    const diag = await page.textContent('[data-testid=world-error] [data-testid=error-diagnostics]');
+    for (const want of ['tier phone', 'dpr 3.5 →', 'canvas ', 'WebGL', 'max texture', 'lost status']) assert(diag.includes(want), `diagnostics lack "${want}": ${diag}`);
+    await shot(page, 'phone-context-lost-diagnostics');
+    await tap(page, '[data-testid=world-error] [data-testid=error-retry]');
+    await waitFor(page, () => !document.querySelector('[data-testid=world-error]') && !!document.querySelector('canvas'), null, 'world canvas after Try again', 20_000);
+    await waitSnap(page, (s) => s.gfx?.tier === 'safe', 'world at tier safe', 30_000);
+    await sleep(2000);
+    const s = await snap(page);
+    assert(s.gfx.profile === 'test' || s.gfx.pixelRatio === 1, `pixel ratio ${s.gfx.pixelRatio} at tier safe`);
+    assert(!s.gfx.shadows && !s.gfx.antialias, 'shadows or MSAA on at tier safe');
+    assert(s.connection === 'connected', `connection ${s.connection}`);
+    assert(!(await page.$('[data-testid=world-error]')), 'error screen back');
+    // The world draws: draw calls reach the new (live) context.
+    const draws = await page.evaluate(async () => {
+      const c = document.querySelector('canvas');
+      const gl = c?.getContext('webgl2') ?? c?.getContext('webgl');
+      if (!gl || gl.isContextLost()) return -1;
+      let n = 0;
+      for (const fn of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+        const o = gl[fn]?.bind(gl);
+        if (o) gl[fn] = (...a) => (n++, o(...a));
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+      return n;
+    });
+    assert(draws > 0, `no draw calls on the new context at tier safe (${draws})`);
+    const stored = await page.evaluate(() => localStorage.getItem('elsewhere.gfxTier.v1'));
+    assert(/"cap":"safe"/.test(stored ?? ''), `step-down not remembered: ${stored}`);
+    await assertNeverBlank(page, 'world after Try again');
+    await page.context().close();
+    return `diagnostics "${diag.replace(/\s+/g, ' ').slice(0, 160)}…"; Try again → tier safe, dpr ${s.gfx.pixelRatio}, ${draws} draw calls in 2 s; remembered`;
+  });
+
+  await check('9. WebGL cannot be created even at tier safe: plain advice to reload / close other tabs, diagnostics shown', async () => {
+    const page = await phonePage(browser, 'check9', { failMode: 'all' });
+    await page.context().addInitScript(() => {
+      try {
+        localStorage.setItem('elsewhere.gfxTier.v1', JSON.stringify({ choice: 'auto', memory: { cap: 'safe', pending: null, good: null, faults: 1, last: null, exhausted: false } }));
+      } catch {}
+    });
+    await page.goto(`${BASE}/?autojoin=1`);
+    await present(page, '[data-testid=world-error]', 'world error screen', 120_000);
+    const advice = await page.textContent('[data-testid=world-error] [data-testid=error-advice]');
+    assert(/reload the page/i.test(advice ?? '') && /close other (browser )?tabs/i.test(advice ?? ''), `advice "${advice}"`);
+    const diag = await page.textContent('[data-testid=world-error] [data-testid=error-diagnostics]');
+    assert(/tier safe/.test(diag ?? '') && /no WebGL context/.test(diag ?? ''), `diagnostics "${diag}"`);
+    await shot(page, 'phone-error-screen-safe');
+    await assertNeverBlank(page, 'error screen');
+    await page.context().close();
+    return `advice "${advice}"`;
+  });
+
+  await check('10. no uncaught page errors', async () => {
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
     return 'none';
   });

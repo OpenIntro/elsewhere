@@ -42,6 +42,20 @@
   user-select: text;
 }
 .error-screen__more { margin: 0; padding-left: 18px; color: var(--text-2, rgba(246, 234, 216, 0.72)); font-size: 0.8rem; word-break: break-word; }
+.error-screen__advice { margin: 0; font-size: 0.9rem; line-height: 1.4; }
+.error-screen__diag {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-3, rgba(246, 234, 216, 0.55));
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.error-screen__btn:disabled { opacity: 0.6; cursor: default; }
 .error-screen__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .error-screen__btn {
   min-height: 44px;
