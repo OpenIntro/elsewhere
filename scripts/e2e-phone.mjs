@@ -82,7 +82,11 @@ async function check(name, fn) {
   }
 }
 
-const env = { ADMIN_TOKEN, ...(process.env.PHONE_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.PHONE_CLIENT_DIST) } : {}) };
+// Check 10 compares the desktop dock with rects measured before cycle 08w. In winter the Garden tab also
+// lists the snowman (greyed until snow lies), one more tile that wraps the palette onto a second row: pin a
+// season without seasonal tiles so the reference stays comparable in December (unless E2E_WEATHER=on).
+const SEASON_PIN = process.env.E2E_WEATHER === 'on' || process.env.SEASON_FORCE ? {} : { SEASON_FORCE: 'autumn' };
+const env = { ADMIN_TOKEN, ...SEASON_PIN, ...(process.env.PHONE_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.PHONE_CLIENT_DIST) } : {}) };
 const server = createServer({ port: PORT, env, ...(process.env.PHONE_DATA_DIR ? { dataDir: process.env.PHONE_DATA_DIR } : {}), label: 'phone', verbose: !!process.env.PHONE_VERBOSE, tmpPrefix: 'elsewhere-phone-' });
 const BASE = server.url;
 
