@@ -17,7 +17,7 @@ import { CONFIG, FURNITURE, PIECES, PieceIndex, clearableNature, doorSpots, encl
 import { NavGrid, findPath } from '../src/player/pathfinding.js';
 import { approachPoint } from '../src/player/navigation.js';
 import { BASE_YAW, ELEVATION } from '../src/player/camera.js';
-import { DOUBLE_TAP_MS, UsedTapGuard } from '../src/player/input.js';
+import { DOUBLE_TAP_MS, USED_TAP_GUARD_MS, UsedTapGuard } from '../src/player/input.js';
 import { mountedAnchor, pickStorey } from '../src/player/picking.js';
 import { pieces } from '../src/build/store.js';
 import { ladderPiece, loftRoom } from '../../shared/test/ladderFixture.js';
@@ -517,7 +517,7 @@ describe('cycle 07 QA D3: a phone double-tap on something a tap used', () => {
     const g = new UsedTapGuard();
     expect(g.repeats(tap(100, 100, 0))).toBe(false);
     g.used(tap(100, 100, 0));
-    expect(g.repeats(tap(100, 100, 60 + DOUBLE_TAP_MS + 50))).toBe(false);
+    expect(g.repeats(tap(100, 100, 60 + USED_TAP_GUARD_MS + 50))).toBe(false);
     g.used(tap(100, 100, 0));
     expect(g.repeats(tap(160, 100, 120))).toBe(false);
     g.used(tap(100, 100, 0));

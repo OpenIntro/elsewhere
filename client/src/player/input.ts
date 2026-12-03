@@ -320,29 +320,62 @@ export class DoubleTapDetector {
 }
 
 /**
+ * Brief FT (cycle 08): how long after a used tap ended a second tap there still counts as part of it. Its
+ * own window, longer than the jump's DOUBLE_TAP_MS (which stays 300 ms): a double-tap on a menu board whose
+ * second tap came 343 ms after the first (event times, a loaded phone) was taken as a world tap, against a
+ * view the opened sheet had meanwhile re-framed, and walked the player out of the shop.
+ */
+export const USED_TAP_GUARD_MS = 600;
+
+/**
  * Cycle 07 QA, D3: a touch tap that used something at once (a menu board, a shelf, a book) followed
- * within the double-tap window and slop by another is one impatient double-tap on that thing, not a
+ * within USED_TAP_GUARD_MS and DOUBLE_TAP_PX by another is one impatient double-tap on that thing, not a
  * world tap of its own: the second tap is dropped. Without this, the panel the first tap opened (a
  * phone sheet re-frames the camera) left the second tap on whatever the screen now showed there, the
- * ground outside a shop included. Not for a deferred indoor use (`DeferredIndoorUse`): that one's
+ * ground outside a shop included. Brief FT: the second tap (within DOUBLE_TAP_PX) is also dropped, however
+ * late, while the camera is still easing from a re-frame that began after the used tap (a phone sheet's
+ * focus shift: its target moved since then and the shift has not reached it): the view under the finger
+ * is not the one the player tapped. Not for a deferred indoor use (`DeferredIndoorUse`): that one's
  * second tap is the jump, as before.
  */
 export class UsedTapGuard {
   private last: WorldTap | null = null;
-  /** A touch tap that used something at once. */
-  used(t: WorldTap): void {
+  private lastTarget: { x: number; y: number } | null = null;
+  /** A touch tap that used something at once (`frame`: the camera's focus shift then, see CameraFrame). */
+  used(t: WorldTap, frame?: CameraFrame): void {
     this.last = t;
+    this.lastTarget = frame ? { x: frame.shiftTargetX, y: frame.shiftTargetY } : null;
   }
-  /** True when `t` is the second tap of a double-tap on what the last tap used (the pair is used up). */
-  repeats(t: WorldTap): boolean {
+  /**
+   * True when `t` is the second tap of a double-tap on what the last tap used (the pair is used up).
+   * `frame`: the camera's focus shift now.
+   */
+  repeats(t: WorldTap, frame?: CameraFrame): boolean {
     const l = this.last;
+    const target = this.lastTarget;
     this.last = null;
-    return !!l && t.downAt - l.upAt <= DOUBLE_TAP_MS && t.downAt >= l.downAt && Math.hypot(t.x - l.x, t.y - l.y) <= DOUBLE_TAP_PX;
+    this.lastTarget = null;
+    if (!l || t.downAt < l.downAt || Math.hypot(t.x - l.x, t.y - l.y) > DOUBLE_TAP_PX) return false;
+    if (t.downAt - l.upAt <= USED_TAP_GUARD_MS) return true;
+    if (!frame || !target) return false;
+    const reframed = Math.abs(frame.shiftTargetX - target.x) > SHIFT_EPS_PX || Math.abs(frame.shiftTargetY - target.y) > SHIFT_EPS_PX;
+    const easing = Math.abs(frame.shiftX - frame.shiftTargetX) > SHIFT_EPS_PX || Math.abs(frame.shiftY - frame.shiftTargetY) > SHIFT_EPS_PX;
+    return reframed && easing;
   }
   reset(): void {
     this.last = null;
+    this.lastTarget = null;
   }
 }
+/** The camera's screen-space focus shift (a phone sheet re-frames the view: `cameraRuntime` has these). */
+export interface CameraFrame {
+  shiftX: number;
+  shiftY: number;
+  shiftTargetX: number;
+  shiftTargetY: number;
+}
+/** Below this (CSS px) a focus shift counts as settled / unchanged. */
+const SHIFT_EPS_PX = 0.5;
 
 export type WorldTapRoute = 'build' | 'player' | 'interactable' | 'jump' | 'walk';
 

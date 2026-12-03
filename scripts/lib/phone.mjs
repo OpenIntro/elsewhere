@@ -169,11 +169,42 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
           lastErr = `panel ${panel} did not open`;
         }
       } else lastErr = `pick ${JSON.stringify(pick)}`;
-    } else lastErr = 'not on screen';
+    } else lastErr = `not on screen ${JSON.stringify(await screenDiag(page, p))}`;
+    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id}: ${lastErr}`);
     await sleep(600);
   }
   const s = await snap(page);
   throw new Error(`could not use ${id}: ${lastErr}; at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(s.target)}, interior ${JSON.stringify(s.interior)}`);
+}
+
+/**
+ * What is at a screen point and around the player, for a failure message: the point, the element there
+ * (tag, test id, its nearest test-id ancestor), the prompt target, the player's spot, the open panel, the
+ * toasts on screen and the camera (focus, zoom, the phone sheet's focus shift and its target).
+ */
+export async function screenDiag(page, p) {
+  const s = await snap(page).catch(() => null);
+  const el = p
+    ? await page.evaluate(([x, y]) => {
+        const e = document.elementFromPoint(x, y);
+        if (!e) return null;
+        const up = e.closest('[data-testid]');
+        return { tag: e.tagName, testid: e.getAttribute('data-testid'), cls: String(e.className?.baseVal ?? e.className ?? '').slice(0, 60), within: up?.getAttribute('data-testid') ?? null };
+      }, [p.x, p.y])
+    : null;
+  const toasts = await page.evaluate(() => [...document.querySelectorAll('.toast, [data-testid*=toast]')].map((e) => (e.getAttribute('data-testid') ?? e.className) + ':' + (e.textContent ?? '').trim().slice(0, 40))).catch(() => []);
+  const r = (v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v);
+  return {
+    at: p ? { x: r(p.x), y: r(p.y) } : null,
+    vp: page.viewportSize(),
+    el,
+    target: s?.target ?? null,
+    me: s ? { x: r(s.local.x), z: r(s.local.z) } : null,
+    panel: s?.ui?.panel ?? null,
+    toasts,
+    camera: s?.camera ? { focus: { x: r(s.camera.focus.x), z: r(s.camera.focus.z) }, zoom: r(s.camera.zoom), yaw: r(s.camera.yaw) } : null,
+    shift: s?.cameraShift ? { shift: s.cameraShift.shift, target: s.cameraShift.target } : null,
+  };
 }
 
 /** A CDP session per page (touch input). */
@@ -193,6 +224,30 @@ export async function touchDrag(page, x, y, dx, dy, steps = 8) {
     await sleep(30);
   }
   await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/**
+ * A double-tap by one finger on a touch page: tap 1 at (x, y), tap 2 at (x + dx, y + dy). All four touch
+ * events go out back to back on one CDP session, each stamped with the moment its finger came down or
+ * lifted (`hold` ms down per tap, `gap` ms from the first lift to the second touch), so the page sees the
+ * event times of a person's double-tap. Two `touchscreen.tap` calls cannot promise that: each waits for the
+ * page to handle its events, and on a loaded machine the second touch then reaches the browser 0.3-1.5 s
+ * after the first lift (measured in e2e:menu check 5), which is no double-tap at all.
+ * Returns the event times sent (ms since the epoch).
+ */
+export async function touchDoubleTap(page, x, y, { dx = 0, dy = 0, hold = 60, gap = 120 } = {}) {
+  const c = await cdp(page);
+  // Stamped a little in the past: the page takes an event time later than its own clock for a bad one.
+  const t0 = Date.now() - (2 * hold + gap + 50);
+  const at = [t0, t0 + hold, t0 + hold + gap, t0 + 2 * hold + gap];
+  const pt = (px, py) => [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }];
+  await Promise.all([
+    c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(x, y), timestamp: at[0] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: at[1] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(x + dx, y + dy), timestamp: at[2] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: at[3] / 1000 }),
+  ]);
+  return at;
 }
 
 /**
