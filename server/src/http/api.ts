@@ -13,6 +13,7 @@ import {
   type ProfileResponse,
   type RelationsResponse,
   type SessionResponse,
+  type TodayResponse,
   type WorldEventKind,
   type LocationId,
 } from '@elsewhere/shared';
@@ -24,6 +25,34 @@ import { services } from '../services.js';
 import { createAdminRouter } from './admin.js';
 import { ApiFailure } from './errors.js';
 import { perfReadingsFor } from './perfReadings.js';
+import { roomRegistry } from '../rooms/RoomContext.js';
+import { createToday, type TodayService } from '../memory/today.js';
+
+/** Brief AR: one today service per services instance (its 60 s cache lives here). */
+let today: { svc: ReturnType<typeof services>; today: TodayService } | null = null;
+export function todayFor(s: ReturnType<typeof services>): TodayService {
+  if (!today || today.svc !== s) {
+    today = {
+      svc: s,
+      today: createToday({
+        query: (sql, params) => s.persistence.sql.query(sql, params),
+        latestGazette: () => s.persistence.gazette.latest(),
+        // Joined players over every world room (what the admin players route lists). The matchmaker's
+        // listing that /api/health sums can lag a join by a moment, which showed a newcomer "1 here now"
+        // while two were.
+        onlineNow: async () => {
+          let n = 0;
+          for (const ctx of roomRegistry) for (const sid of ctx.sessionIds()) if (ctx.getPlayer(sid)) n++;
+          return n;
+        },
+        fountain: () => ({ stage: s.collective.facts().fountainStage, distinct: s.collective.facts().fountainContributors }),
+        fountainStages: () => s.collective.describe().rules.find((r) => r.id === 'fountain')?.stages ?? [],
+        nextGathering: (viewer) => s.gatherings?.nextFor(viewer) ?? null,
+      }),
+    };
+  }
+  return today.today;
+}
 
 const startedAt = Date.now();
 
@@ -221,6 +250,15 @@ export function createApiRouter(): Router {
         );
       }
       return { ok: true };
+    }),
+  );
+
+  // Brief AR: "On the island today" (session required, the `rest` per-IP limit above). Real aggregates only.
+  r.get(
+    API.today,
+    route(async (req): Promise<TodayResponse> => {
+      const profile = await requireProfile(req);
+      return todayFor(services()).get(profile.id);
     }),
   );
 

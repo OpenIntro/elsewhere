@@ -16,6 +16,8 @@ export interface UiPrefs {
   /** 'auto' = on for touch devices. */
   cameraButtons: 'auto' | 'on' | 'off';
   mapShowOthers: boolean;
+  /** Brief AR: the one-time "Keep your place" note has been shown in this browser (written when shown). */
+  keepPlaceShown: boolean;
   set(patch: Partial<Omit<UiPrefs, 'set'>>): void;
 }
 
@@ -26,6 +28,7 @@ export const useUiPrefs = create<UiPrefs>()(
       clockStyle: '24h',
       cameraButtons: 'auto',
       mapShowOthers: true,
+      keepPlaceShown: false,
       set: (patch) => set(patch),
     }),
     {

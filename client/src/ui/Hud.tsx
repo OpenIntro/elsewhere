@@ -4,8 +4,8 @@
  * toasts, one-time controls hint, location title card, camera buttons and the
  * panel host.
  */
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { LOCATIONS, OPENING_HOURS, getInteractable, worldTimeAt } from '@elsewhere/shared';
+import { Suspense, lazy, useEffect, useReducer, useRef, useState } from 'react';
+import { LOCATIONS, OPENING_HOURS, S2C, getInteractable, worldTimeAt } from '@elsewhere/shared';
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
 import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible } from '../player/index.js';
@@ -26,11 +26,17 @@ import { GatheringToast } from './GatheringToast.js';
 import { toasts, useToasts } from './toasts.js';
 import { Spinner } from './primitives.js';
 import { useLettersStore } from '../net/letters.js';
-import { registerDebugSection } from '../net/index.js';
+import { net, registerDebugQuery, registerDebugSection } from '../net/index.js';
 import { myHome } from '../build/homes.js';
 import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
+import { KeepPlaceToast } from './KeepPlaceToast.js';
+import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
+import { jumpButtonVisible } from '../player/TouchControls.js';
+import { jumpEnabled } from '../player/jumpState.js';
+import { runtime } from '../state/runtime.js';
+import { useSettingsStore } from '../state/settingsStore.js';
 
 // "You have a letter" (Brief ML): computed here, on the recipient's own client, from their own lettersWaiting.
 installLetterNotice({
@@ -303,6 +309,7 @@ function Toasts() {
       <GfxNotice />
       <PerfPrompt />
       <GatheringToast />
+      <KeepPlaceToast />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
@@ -390,71 +397,125 @@ function LetterToast() {
   );
 }
 
+/** Brief AR: which jump line the touch hint shows (the ⤒ part only while the jump button shows). */
+function useJumpHint(): 'button' | 'doubleTap' | 'off' {
+  const touchControls = useTouchControlsVisible();
+  const phase = useUiStore((s) => s.phase);
+  const connected = useGameStore((s) => s.sessionId !== null);
+  const panel = useUiStore((s) => s.panel);
+  const menu = useUiStore((s) => s.playerMenu);
+  const seated = useGameStore((s) => !!(s.sessionId && s.players[s.sessionId]?.seat));
+  const building = useBuildStore((s) => s.mode !== 'off');
+  const show = useSettingsStore((s) => s.controls.showJumpButton);
+  // jumpEnabled() is a plain flag set from `welcome`; re-read it on every welcome.
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => net.on(S2C.welcome, () => bump()), []);
+  if (!jumpEnabled()) return 'off';
+  const button = jumpButtonVisible({ touchControls, phase, connected, jumpEnabled: true, building, seated, panelOpen: !!panel, playerMenuOpen: !!menu, showJumpButton: show });
+  return button ? 'button' : 'doubleTap';
+}
+
+let holdHint: (() => void) | null = null;
+/** Debug only: how the hint went (tests tell a walk from the timer). */
+const hintDebug: { shownAt: number | null; closedBy: 'walk' | 'timer' | 'close' | null; walked: number } = { shownAt: null, closedBy: null, walked: 0 };
+registerDebugSection('controlsHint', () => ({ ...hintDebug }));
+registerDebugQuery('holdControlsHint', () => {
+  holdHint?.();
+  return holdHint !== null;
+});
+
+/**
+ * The one-time controls hint (first visit in this browser, from 1.6 s) with, under it, Brief AR's
+ * "On the island today" card. Both go together: on the first walk, the close button, or after 16 s.
+ */
 function ControlsHint() {
   const seen = useUiPrefs((s) => s.controlsHintSeen);
   const set = useUiPrefs((s) => s.set);
   const touch = useIsTouch();
+  const jump = useJumpHint();
+  // Hidden while building: the strip, ghost and taps on the world need that space (its timers still run).
+  const building = useBuildStore((s) => s.mode !== 'off');
   const [show, setShow] = useState(false);
   useEffect(() => {
     if (seen) return;
-    const a = setTimeout(() => setShow(true), 1600);
+    let shown = false;
+    const a = setTimeout(() => {
+      shown = true;
+      hintDebug.shownAt = Date.now();
+      setShow(true);
+    }, 1600);
     const b = setTimeout(() => {
+      hintDebug.closedBy = 'timer';
       setShow(false);
       set({ controlsHintSeen: true });
     }, 16000);
+    // The first walk (any way: joystick, tap, keys) closes it for good. Measured from where you stand
+    // when the hint appears (the arrival's own placement and corrections are settled by then).
+    let start: { x: number; z: number } | null = null;
+    const w = setInterval(() => {
+      const p = runtime.localPlayer;
+      if (!p.ready || !shown) return;
+      if (!start) start = { x: p.x, z: p.z };
+      else if (walkedAway(start, p)) {
+        hintDebug.closedBy = 'walk';
+        hintDebug.walked = Math.round(Math.hypot(p.x - start.x, p.z - start.z) * 10) / 10;
+        setShow(false);
+        set({ controlsHintSeen: true });
+      }
+    }, 250);
+    // Browser suites only (debug hook): keep the hint past its 16 s, so a slow emulated phone can measure
+    // it; the first walk and the close button still end it.
+    holdHint = () => clearTimeout(b);
     return () => {
+      holdHint = null;
       clearTimeout(a);
       clearTimeout(b);
+      clearInterval(w);
     };
   }, [seen, set]);
-  if (seen || !show) return null;
+  if (seen || !show || building) return null;
   const close = () => {
+    hintDebug.closedBy = 'close';
     setShow(false);
     set({ controlsHintSeen: true });
   };
   return (
-    <aside className="hint" aria-label="Controls" data-testid="controls-hint">
-      <ul className="hint__list">
-        {touch ? (
-          <>
-            <li>
-              <span className="hint__key">Joystick</span> to walk
-            </li>
-            <li>
-              <span className="hint__key">Tap</span> the round button to interact
-            </li>
-            <li>
-              <span className="hint__key">Pinch</span> to zoom
-            </li>
-            <li>
-              <span className="hint__key">Twist two fingers</span> or the ↺ ↻ buttons to turn the view
-            </li>
-          </>
-        ) : (
-          <>
-            <li>
-              <kbd>W</kbd>
-              <kbd>A</kbd>
-              <kbd>S</kbd>
-              <kbd>D</kbd> walk, <kbd>Shift</kbd> run
-            </li>
-            <li>
-              <kbd>E</kbd> interact
-            </li>
-            <li>
-              <kbd>[</kbd>
-              <kbd>]</kbd> or <kbd>Q</kbd>
-              <kbd>R</kbd> turn view (or right-drag)
-            </li>
-            <li>
-              <kbd>Enter</kbd> chat
-            </li>
-          </>
-        )}
-      </ul>
-      <button type="button" className="icon-btn icon-btn--xs" aria-label="Got it" onClick={close} data-testid="hint-close">
-        <Icon name="close" size={14} />
-      </button>
+    <aside className={`hint${touch ? ' hint--touch' : ''}`} aria-label="Controls" data-testid="controls-hint">
+      <div className="hint__row">
+        <ul className="hint__list">
+          {touch ? (
+            touchHintLines(jump).map((line) => (
+              <li key={line} data-testid="hint-line">
+                {line}
+              </li>
+            ))
+          ) : (
+            <>
+              <li>
+                <kbd>W</kbd>
+                <kbd>A</kbd>
+                <kbd>S</kbd>
+                <kbd>D</kbd> walk, <kbd>Shift</kbd> run
+              </li>
+              <li>
+                <kbd>E</kbd> interact
+              </li>
+              <li>
+                <kbd>[</kbd>
+                <kbd>]</kbd> or <kbd>Q</kbd>
+                <kbd>R</kbd> turn view (or right-drag)
+              </li>
+              <li>
+                <kbd>Enter</kbd> chat
+              </li>
+            </>
+          )}
+        </ul>
+        <button type="button" className="icon-btn icon-btn--xs" aria-label="Got it" onClick={close} data-testid="hint-close">
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+      <TodayCard />
     </aside>
   );
 }
