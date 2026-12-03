@@ -30,6 +30,9 @@
  *     PLAYER_JUMP=0 (second server start) no button
  *  4. Settings → Jump button off → gone; reload → still off; on → back
  *  5. A double-tap on the ground still jumps (the taps log `jump:true`); zero console errors
+ *  6. With A 1.3 m from B, one finger tap (down, 120 ms, up) on the action button's "Say hi", where the card's
+ *     Whisper button appears once open, opens the player card and nothing else (chat closed, no whisper
+ *     target) at 390x844 and 844x390; zero console errors
  *
  * Env: JUMPBUTTON_ONLY=1,3 (run only these checks), JUMPBUTTON_PORT, JUMPBUTTON_SHOTS (screenshot dir; default none), JUMPBUTTON_CLIENT_DIST (serve another
  * client build; the static server refuses paths containing `.claude`), JUMPBUTTON_VERBOSE=1, E2E_RESULT.
@@ -571,6 +574,106 @@ try {
     assert(ok, `the double-tap never jumped: ${JSON.stringify(tries)}`);
     assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     return `taps ${JSON.stringify(tries)} (jumps ${ok.jumps[0]}→${ok.jumps[1]}); 0 console errors`;
+  });
+
+  await check('6. One tap on the action button\'s "Say hi" opens the player card and nothing else (the touch\'s click never presses a card button that appears under the finger) at 390x844 and 844x390', async () => {
+    // Somewhere with nothing else to use (a sign by the open-ground spot would win the prompt).
+    const MEET = { x: -14, z: -4.5 };
+    await hopToward(b, MEET, 0.5, 180_000);
+    const me = (await snap(b)).local;
+    const nearB = { x: me.x + 1.3, z: me.z + 0.3 };
+    await hopToward(a, nearB, 0.5, 240_000);
+    const sayHi = async () => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 20_000) {
+        const t = await b.locator('[data-testid=touch-action]').textContent({ timeout: 1000 }).catch(() => null);
+        if (t && /say hi/i.test(t)) return t;
+        await sleep(200);
+      }
+      const q = await snap(b);
+      const txt = await b.locator('[data-testid=touch-action]').textContent({ timeout: 500 }).catch(() => null);
+      throw new Error(`the action button never showed "Say hi" (shows ${JSON.stringify(txt)}); B local ${JSON.stringify({ x: q.local.x, z: q.local.z })}; players ${JSON.stringify(q.players.map((p) => [p.id, +p.x.toFixed(2), +p.z.toFixed(2)]))}; panel ${q.ui.panel}`);
+    };
+    const rectOfSel = (sel) => b.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, r: r.right, b: r.bottom };
+    }, sel);
+    // A finger: down, ~120 ms, up (the click follows the lift), as in the report.
+    const fingerTap = async (x, y) => {
+      const cdp = await b.context().newCDPSession(b);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 7 }] });
+      await sleep(120);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach().catch(() => undefined);
+    };
+    const resetUi = async () => {
+      if (await b.$('[data-testid=chat-close]')) await b.locator('[data-testid=chat-close]').tap().catch(() => undefined);
+      for (let i = 0; i < 3 && (await snap(b)).ui?.panel; i++) await b.locator('[data-testid=sheet-close]').first().tap().catch(() => undefined);
+      await waitSnap(b, (s) => !s.ui?.panel && !s.ui?.chatOpen, 'card and chat closed', 10_000);
+    };
+    const rows = [];
+    const problems = [];
+    try {
+      for (const [w, h] of [[390, 844], [844, 390]]) {
+        await b.setViewportSize({ width: w, height: h });
+        await sleep(800);
+        await resetUi();
+        await sayHi();
+        const act = await rectOfSel('[data-testid=touch-action]');
+        // Where the card's buttons land: open it once and record them in the page as soon as the card shows
+        // (the Whisper button's place is what the finger meets; before the fix this probe itself whispers).
+        await b.evaluate(() => {
+          window.__cardButtons = null;
+          const t0 = performance.now();
+          const look = () => {
+            const btns = [...document.querySelectorAll('.sheet button')];
+            if (btns.some((el) => el.getAttribute('data-testid') === 'pc-whisper')) {
+              window.__cardButtons = btns.map((el) => {
+                const r = el.getBoundingClientRect();
+                return { id: el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 20), x: r.left, y: r.top, r: r.right, b: r.bottom };
+              }).filter((r) => r.r - r.x > 1 && r.b - r.y > 1);
+            } else if (performance.now() - t0 < 8000) requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        });
+        await fingerTap((act.x + act.r) / 2, (act.y + act.b) / 2);
+        await sleep(1500);
+        const buttons = await b.evaluate(() => window.__cardButtons);
+        assert(buttons, `${w}x${h}: the card never showed (probe); panel ${(await snap(b)).ui.panel}`);
+        await resetUi();
+        await sayHi();
+        // The tap point: inside the action button AND inside a card button (Whisper first), when they meet.
+        const inter = (p, q) => ({ x: Math.max(p.x, q.x), y: Math.max(p.y, q.y), r: Math.min(p.r, q.r), b: Math.min(p.b, q.b) });
+        const under = [...buttons.filter((q) => q.id === 'pc-whisper'), ...buttons.filter((q) => q.id !== 'pc-whisper')]
+          .map((q) => ({ q, i: inter(act, q) }))
+          .find(({ i }) => i.r - i.x > 4 && i.b - i.y > 4);
+        const pt = under ? { x: (under.i.x + under.i.r) / 2, y: (under.i.y + under.i.b) / 2 } : { x: (act.x + act.r) / 2, y: (act.y + act.b) / 2 };
+        const before = await snap(b);
+        await fingerTap(pt.x, pt.y);
+        await sleep(1500);
+        const after = await snap(b);
+        // Whisper target: the chat's whispers tab with a peer shows a back button ("All whispers").
+        let peerSet = null;
+        if (!after.ui.chatOpen) {
+          await b.locator('[data-testid=nav-chat]').tap().catch(() => undefined);
+          await b.locator('[data-testid=chat]').waitFor({ timeout: 5000 }).catch(() => undefined);
+        }
+        peerSet = await b.evaluate(() => !!document.querySelector('[aria-label="All whispers"]') || document.querySelector('[data-testid=chat-tab-whispers]')?.getAttribute('aria-selected') === 'true');
+        const tag = `${w}x${h}`;
+        if (after.ui.panel !== 'profile') problems.push(`${tag}: panel ${after.ui.panel} (not the card)`);
+        if (after.ui.chatOpen) problems.push(`${tag}: the chat opened`);
+        if (peerSet) problems.push(`${tag}: a whisper target was set`);
+        rows.push(`${tag}: tap at (${Math.round(pt.x)}, ${Math.round(pt.y)}) in the action button ${under ? `over the card's ${under.q.id} once open` : '(no card button lands under it here)'}: panel ${before.ui.panel}→${after.ui.panel}, chat open ${after.ui.chatOpen}, whisper target ${peerSet ? 'SET' : 'none'}`);
+        await resetUi();
+      }
+    } finally {
+      await b.setViewportSize({ width: 412, height: 839 }).catch(() => undefined);
+    }
+    assert(!problems.length, `${problems.join('; ')} — ${rows.join('; ')}`);
+    assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
+    return `${rows.join('; ')}; 0 console errors`;
   });
 } catch (err) {
   console.error('[jumpbutton] fatal', err);
