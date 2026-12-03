@@ -1310,7 +1310,7 @@ nothing is pre-seeded, the empty list says so, and counts are real answers.
 - **Tests.** `shared/test/gatherings.test.ts`, `server/test/gatherings.test.ts`,
   `client/test/gatheringsUi.test.ts`, and `npm run build && npm run e2e:gatherings` (port
   `GATHERINGS_PORT`, default 2711; desktop A in New York time, Pixel 7 B in Tokyo time, desktop C in London
-  time; 5 named checks; about 12 minutes since it waits for a real start and end). Screenshots in
+  time; 5 named checks; 13 to 20 minutes, since it waits for a real start and end). Screenshots in
   `docs/screenshots/gatherings/` (`GATHERINGS_SHOTS`).
 
 ## Weather and seasons

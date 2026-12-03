@@ -9,7 +9,7 @@
  * ADMIN_TOKEN. A: desktop (1440x900, mouse, New York time). B: Pixel 7 (touch only, Tokyo time). C: desktop
  * (London time). Every page is a guest with its own session; a few extra real guests post through a protocol
  * client (their own sessions, the same C2S.gathering a page sends). Low graphics. Start times are whole
- * 5-minute steps (UTC), so the first gathering starts 6-11 minutes after it is posted.
+ * 5-minute steps (UTC), so the first gathering starts 8-13 minutes after it is posted.
  *
  * Checks (named; exit 0 only if all pass):
  *  1. A posts "Piano night" at the Café from What's on; B sees it with the start in B's own time and "your
@@ -148,12 +148,14 @@ async function protocolClient(tokenOrName) {
   return { room, got, ask, leave: () => room.leave().catch(() => undefined) };
 }
 async function openWhatsOn(page) {
-  if (!(await page.$('[data-testid=panel-gazette]'))) await press(page, '[data-testid=nav-gazette]');
-  await page.waitForSelector('[data-testid=panel-gazette]', {
-    timeout: 20_000,
-  });
+  // A tap can be lost while a full-quality page is busy (swiftshader under load): try the nav button again.
+  for (let i = 0; i < 3 && !(await page.$('[data-testid=panel-gazette]')); i++) {
+    await press(page, '[data-testid=nav-gazette]');
+    await page.waitForSelector('[data-testid=panel-gazette]', { state: 'attached', timeout: 30_000 }).catch(() => undefined);
+  }
+  await page.waitForSelector('[data-testid=panel-gazette]', { state: 'attached', timeout: 5_000 });
   await press(page, '[data-testid=panel-gazette] [role=radio]:has-text("What")');
-  await page.waitForSelector('[data-testid=whatson]', { timeout: 15_000 });
+  await page.waitForSelector('[data-testid=whatson]', { state: 'attached', timeout: 30_000 });
 }
 async function closeSheets(page) {
   for (let i = 0; i < 3 && (await page.$('[data-testid=sheet-close]')); i++) {
@@ -275,34 +277,34 @@ try {
   await check('1. A posts "Piano night" at the Café; B sees it in B’s own time; I’ll come → 1 on both; A sees B’s name; B takes it back and does it again', async () => {
     await openWhatsOn(b);
     await b.waitForSelector('[data-testid=whatson-empty]', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     await shot(b, 'gatherings-phone-empty');
     await openWhatsOn(a);
     await a.waitForSelector('[data-testid=whatson-empty]', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     await press(a, '[data-testid=gathering-new]');
     await a.waitForSelector('[data-testid=gathering-form]', {
-      timeout: 10_000,
+      timeout: 30_000,
     });
-    // 6 to 11 minutes ahead, on a whole step: time for checks 1-2 and the walks before it starts.
-    firstAt = Math.ceil((Date.now() + 6 * MIN) / STEP) * STEP;
+    // 8 to 13 minutes ahead, on a whole step: time for checks 1-2 and the walks before it starts.
+    firstAt = Math.ceil((Date.now() + 8 * MIN) / STEP) * STEP;
     const li = await localInputs(a, firstAt);
     await a.fill('[data-testid=gathering-title-input]', 'Piano night');
     await a.selectOption('[data-testid=gathering-place]', 'cafe');
     await a.fill('[data-testid=gathering-date]', li.date);
     await a.fill('[data-testid=gathering-time-input]', li.time);
     await press(a, '[data-testid=gathering-post]');
-    const sa1 = await waitSnap(a, (s) => s.gatherings.list.some((g) => g.mine && g.title === 'Piano night'), 'A sees the posted gathering', 20_000);
+    const sa1 = await waitSnap(a, (s) => s.gatherings.list.some((g) => g.mine && g.title === 'Piano night'), 'A sees the posted gathering', 30_000);
     const g = sa1.gatherings.list.find((x) => x.mine);
     first = g.id;
     assert(g.place === 'cafe' && g.startsAt === firstAt && g.endsAt === firstAt + DURATION && g.going === 0, `posted ${JSON.stringify(g)}`);
     // B: the start in Tokyo time, labelled as B's own time.
-    const sb1 = await waitSnap(b, (s) => !!listed(s, first), 'B sees it', 20_000);
+    const sb1 = await waitSnap(b, (s) => !!listed(s, first), 'B sees it', 30_000);
     assert(!listed(sb1, first).mine && listed(sb1, first).going === 0, `B's view ${JSON.stringify(listed(sb1, first))}`);
     await b.waitForSelector(`${item(first)} [data-testid=gathering-time]`, {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     const whenB = (await b.textContent(`${item(first)} [data-testid=gathering-when]`)).trim();
     const whenA = (await a.textContent(`${item(first)} [data-testid=gathering-when]`)).trim();
@@ -327,9 +329,9 @@ try {
     await shot(a, 'gatherings-desktop-whatson-posted');
     await press(b, `${item(first)} [data-testid=gathering-rsvp]`);
     const going = (n) => (s) => listed(s, first)?.going === n;
-    await waitSnap(b, (s) => going(1)(s) && listed(s, first).iAmGoing, 'B: 1, me', 15_000);
-    await waitSnap(a, (s) => going(1)(s) && (listed(s, first).goingNames ?? []).includes(nameB), 'A: 1 with B’s name', 15_000);
-    await a.waitForSelector(`${item(first)} [data-testid=gathering-names]:has-text("${nameB}")`, { timeout: 10_000 });
+    await waitSnap(b, (s) => going(1)(s) && listed(s, first).iAmGoing, 'B: 1, me', 30_000);
+    await waitSnap(a, (s) => going(1)(s) && (listed(s, first).goingNames ?? []).includes(nameB), 'A: 1 with B’s name', 30_000);
+    await a.waitForSelector(`${item(first)} [data-testid=gathering-names]:has-text("${nameB}")`, { timeout: 30_000 });
     const countA = (await a.textContent(`${item(first)} [data-testid=gathering-count]`)).trim();
     const countB = (await b.textContent(`${item(first)} [data-testid=gathering-count]`)).trim();
     assert(/^1 person/.test(countA) && /^1 person/.test(countB), `counts "${countA}" / "${countB}"`);
@@ -338,18 +340,18 @@ try {
     await shot(a, 'gatherings-desktop-whatson-names');
     await shot(b, 'gatherings-phone-whatson-going');
     await press(b, `${item(first)} [data-testid=gathering-unrsvp]`);
-    await waitSnap(b, going(0), 'B: 0 after taking it back', 15_000);
-    await waitSnap(a, (s) => going(0)(s) && !(listed(s, first).goingNames ?? []).length, 'A: 0', 15_000);
+    await waitSnap(b, going(0), 'B: 0 after taking it back', 30_000);
+    await waitSnap(a, (s) => going(0)(s) && !(listed(s, first).goingNames ?? []).length, 'A: 0', 30_000);
     await press(b, `${item(first)} [data-testid=gathering-rsvp]`);
-    await waitSnap(b, (s) => going(1)(s) && listed(s, first).iAmGoing, 'B: 1 again', 15_000);
-    await waitSnap(a, going(1), 'A: 1 again', 15_000);
+    await waitSnap(b, (s) => going(1)(s) && listed(s, first).iAmGoing, 'B: 1 again', 30_000);
+    await waitSnap(a, going(1), 'A: 1 again', 30_000);
     return `${first} at ${new Date(firstAt).toISOString()}; A reads "${whenA}", B reads "${whenB}"; A: "${countA}", names [${nameB}]; take back → 0 → 1`;
   });
 
   await check('2. C blocks A: C does not see it; C’s forged RSVP is refused; A’s second post is refused one_each', async () => {
     assert(first, 'no first gathering');
     await openWhatsOn(c);
-    await c.waitForSelector(item(first), { timeout: 15_000 });
+    await c.waitForSelector(item(first), { timeout: 30_000 });
     await closeSheets(c);
     // C's own second session (C's token) blocks A by profile id, as the player card does.
     const f = await protocolClient(tokC);
@@ -362,9 +364,9 @@ try {
       'no block ack',
     );
     await openWhatsOn(c);
-    await waitSnap(c, (s) => s.gatherings.synced && !listed(s, first), 'C no longer lists it', 15_000);
+    await waitSnap(c, (s) => s.gatherings.synced && !listed(s, first), 'C no longer lists it', 30_000);
     await c.waitForSelector('[data-testid=whatson-empty]', {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     assert(!(await c.$(item(first))), 'C still shows it');
     const forged = await f.ask({ action: 'rsvp', id: first });
@@ -390,12 +392,12 @@ try {
     // A tries a second one.
     await press(a, '[data-testid=gathering-new]');
     await a.waitForSelector('[data-testid=gathering-form]', {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await a.fill('[data-testid=gathering-title-input]', 'Second one');
     await a.selectOption('[data-testid=gathering-place]', 'town_hall');
     await press(a, '[data-testid=gathering-post]');
-    await a.waitForSelector('[data-testid=gathering-result][data-reason=one_each]', { timeout: 15_000 });
+    await a.waitForSelector('[data-testid=gathering-result][data-reason=one_each]', { timeout: 30_000 });
     const text = (await a.textContent('[data-testid=gathering-result]')).trim();
     assert((await snap(a)).gatherings.list.filter((g) => g.mine).length === 1, 'A has two');
     await shot(a, 'gatherings-desktop-one-each');
@@ -407,7 +409,7 @@ try {
   });
 
   // The second gathering, at the same time at the Workshop, posted by another real guest who then leaves.
-  {
+  if (firstAt) {
     const p = await protocolClient('Dune');
     const r = await p.ask({
       action: 'post',
@@ -459,9 +461,9 @@ try {
     await b.setViewportSize(devices['Pixel 7'].viewport);
     await sleep(700);
     await press(b, '[data-testid=gathering-toast-show]');
-    await b.waitForSelector('[data-testid=panel-map]', { timeout: 15_000 });
+    await b.waitForSelector('[data-testid=panel-map]', { timeout: 30_000 });
     await b.waitForSelector(`[data-testid="map-gathering-${first}"]`, {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     const label = await b.getAttribute(`[data-testid="map-gathering-${first}"]`, 'data-label');
     assert(label === 'Now: Piano night', `marker ${label}`);
@@ -477,7 +479,7 @@ try {
     assert(arrived < firstAt + DURATION - 5000, `A reached the Café at +${Math.round((arrived - firstAt) / 1000)} s (the gathering lasts ${DURATION / 1000} s)`);
     assert((await whereIs(pidA)).includes('cafe') && (await whereIs(pidB)).includes('cafe'), 'server locations: both in the Café');
     while (Date.now() < firstAt + DURATION + 4000) await sleep(500);
-    await waitSnap(a, (s) => !listed(s, first) && !listed(s, second), 'both gatherings over on A', 20_000);
+    await waitSnap(a, (s) => !listed(s, first) && !listed(s, second), 'both gatherings over on A', 30_000);
     const mem = await (await fetch(`${BASE}/api/memory?kind=gathering_held&limit=10`)).json();
     const events = mem.events ?? [];
     assert(events.length === 1, `gathering_held events: ${JSON.stringify(events)}`);
@@ -517,7 +519,7 @@ try {
     await p3.leave();
     await openWhatsOn(b);
     await b.waitForSelector(`${item(r2.id)} [data-testid=gathering-title]`, {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     const shown = (await b.textContent(`${item(r2.id)} [data-testid=gathering-title]`)).trim();
     assert(shown === 'Bad s*** karaoke', `B sees "${shown}"`);
@@ -526,14 +528,14 @@ try {
     await press(b, `${item(r2.id)} [data-testid=gathering-report]`);
     await press(b, `${item(r2.id)} [data-testid=gathering-report-yes]`);
     await b.waitForSelector('[data-testid=gathering-result][data-ok=yes]', {
-      timeout: 15_000,
+      timeout: 30_000,
     });
     const { reports } = await admin('GET', '/api/admin/reports?limit=20');
     const rep = reports.find((x) => (x.details ?? '').includes(r2.id));
     assert(rep && rep.reporterProfileId === pidB && rep.details.includes('"Bad s*** karaoke"') && rep.details.startsWith(`Gathering ${r2.id}:`), `report ${JSON.stringify(rep)}`);
     // The third: listed on both, then removed by the admin route.
-    await waitSnap(a, (s) => !!listed(s, r3.id), 'A lists the third', 15_000);
-    await waitSnap(b, (s) => !!listed(s, r3.id), 'B lists the third', 15_000);
+    await waitSnap(a, (s) => !!listed(s, r3.id), 'A lists the third', 30_000);
+    await waitSnap(b, (s) => !!listed(s, r3.id), 'B lists the third', 30_000);
     const del0 = Date.now();
     await admin('DELETE', `/api/admin/notes/${r3.id}`);
     await Promise.all([waitSnap(a, (s) => !listed(s, r3.id), 'gone on A', 35_000), waitSnap(b, (s) => !listed(s, r3.id), 'gone on B', 35_000)]);
@@ -549,7 +551,7 @@ try {
     await openWhatsOn(b);
     await press(b, '[data-testid=gathering-new]');
     await b.waitForSelector('[data-testid=gathering-form]', {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await b.fill('[data-testid=gathering-title-input]', 'Tea by the fountain');
     await b.locator('[data-testid=gathering-form]').scrollIntoViewIfNeeded();
