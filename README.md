@@ -1466,7 +1466,9 @@ These were not checked, or were checked only in a limited way:
   steps out onto the open ground (`navigation.ts` `findGroundPath`); no collider or fixture changed. A roof
   tap's stop faces the door because the walk ends heading to it (no turn is added): measured once on the Café
   (cos 0.86). From the default view House 5's roof hides part of House 4's gravel path, so a tap there now walks
-  to House 5's door (by design: turn the view to tap the path).
+  to House 5's door (by design: turn the view to tap the path). One exception to "roof = the building": a ray
+  over a built roof whose ground point is inside *another* built room (a hut behind it, reached through its
+  doorway, as `e2e:built-interiors` check 8 taps) still walks into that room, as before.
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the

@@ -164,6 +164,22 @@ describe('a built roofed hut (4 x 4: doorway south, a house roof)', () => {
     expect(pickRoof(o, d, flat(o, d), world())).toBeNull();
   });
 
+  it('a ray over this roof into another hut behind it, through that hut’s doorway, is a tap into that hut (unchanged)', () => {
+    // A 2 x 4 roofed hut west of this one (as e2e:built-interiors stages): walls x X-3..X-1, z Z-1..Z+3, doorway south.
+    const two = [piece('wall', X - 2, Z - 1), piece('doorway', X - 2, Z + 3), piece('wall', X - 3, Z, 1), piece('wall', X - 3, Z + 2, 1), piece('wall', X - 1, Z, 1), piece('wall', X - 1, Z + 2, 1), piece('house_roof', X - 2, Z + 1, 0, 1, roofParamsString({ w: 2, d: 4, style: 'gable', pitch: 1 }))];
+    const both = new PieceIndex<PieceLike>();
+    for (const p of [...list, ...two]) both.add(p);
+    const { o, d } = rayThrough({ x: X - 2, y: 0, z: Z + 1.2 }, BASE_YAW);
+    // The ray does cross this hut's roof first…
+    const alone = pickRoof(o, d, flat(o, d), world());
+    expect(alone?.id).toBe(roof.id);
+    // …but its ground point is inside the other hut: the storey / ground pick takes it, as before.
+    expect(pickRoof(o, d, flat(o, d), { ...world(), index: both })).toBeNull();
+    // A ray onto this roof whose ground point is in this hut is still the roof.
+    const own = rayThrough({ x: X + 2, y: 0, z: Z + 1 }, BASE_YAW);
+    expect(pickRoof(own.o, own.d, flat(own.o, own.d), { ...world(), index: both })?.id).toBe(roof.id);
+  });
+
   it('the roof hidden by the cutaway (you are inside) changes nothing', () => {
     const { o, d } = rayThrough({ x: X + 2, y: CONFIG.building.storeyHeight + 0.6, z: Z + 2 }, BASE_YAW);
     expect(pickRoof(o, d, flat(o, d), world({ hidden: new Set([roof.id]) }))).toBeNull();

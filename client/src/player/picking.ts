@@ -361,6 +361,13 @@ export function pickRoof<P extends PieceLike>(o: { x: number; y: number; z: numb
     }
   }
   if (!best) return null;
+  // The ray's ground point inside another built room (one this roof is not over: a hut behind the roof,
+  // entered through its doorway) is a tap into that room, as before (hard constraint 2: clicks through a
+  // doorway unchanged); the storey / ground pick takes it.
+  if (index && index.size && Number.isFinite(groundT)) {
+    const room = enclosureAt(index, { x: o.x + d.x * groundT, z: o.z + d.z * groundT });
+    if (room && (best.kind === 'town' || !room.above.includes(best.q.id))) return null;
+  }
   if (best.kind === 'town') {
     const approach = townApproach(best.b, player);
     return approach ? { kind: 'town', id: best.b.id, approach, t: best.t } : null;
