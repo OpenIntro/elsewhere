@@ -76,6 +76,26 @@ export async function closePanel(page) {
   await waitSnap(page, (s) => !s.ui?.panel, 'panel closed', 10_000).catch(() => undefined);
 }
 
+/**
+ * Where the phone's round action button is drawn while a prompt is up (TouchControls.tsx actionBtn: 96 px,
+ * --ew-touch-side from the right, --ew-touch-bottom + 14 px from the bottom), with a 12 px margin. It comes and
+ * goes with the prompt, so a point clear of it when checked can be under it a moment later. Brief FT: in the
+ * e2e:glaze failures a hop tap landed on it while it offered "Say hi" to A (A works ~2.1 m from the kiln),
+ * which opened A's player card on the pointer down; the same touch's click then pressed the card's Whisper
+ * button, and the chat sheet covered the kiln from then on.
+ */
+async function actionZone(page) {
+  return page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const px = (name, d) => parseFloat(cs.getPropertyValue(name)) || d;
+    const side = px('--ew-touch-side', 22);
+    const bottom = px('--ew-touch-bottom', 92) + 14;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    return { left: W - side - 96 - 12, right: W - side + 12, top: H - bottom - 96 - 12, bottom: H - bottom + 12 };
+  });
+}
+
 /** Click/tap-to-move in hops towards a target (the camera follows) until within `near` (or `reached`). */
 export async function hop(page, target, near = 1.2, timeout = 180_000, reached = null) {
   const vp = page.viewportSize();
@@ -106,12 +126,21 @@ export async function hop(page, target, near = 1.2, timeout = 180_000, reached =
       stuck = 0;
       continue;
     }
-    if (!(await onCanvas(page, x, y))) y -= 40;
+    // Only a point on the canvas, and on a phone not where the round action button shows up (see
+    // actionZone): a hop tap that lands on the button presses whatever prompt is up at that moment.
+    const zone = page.__touch ? await actionZone(page) : null;
+    const free = async (px, py) => !(zone && px > zone.left && px < zone.right && py > zone.top && py < zone.bottom) && (await onCanvas(page, px, py));
+    for (let k = 0; k < 5 && !(await free(x, y)); k++) y -= 40;
     for (let k = 0; k < 6; k++) {
       const pk = await query(page, 'pick', x, y, page.__touch ? 'touch' : 'mouse');
       if (!pk) break;
       x += (k % 2 ? -1 : 1) * (40 + k * 25);
       y -= 15;
+    }
+    if (!(await free(x, y))) {
+      if (process.env.E2E_DIAG) console.log(`[diag] hop: no free point to tap near (${x.toFixed(0)}, ${y.toFixed(0)}); walking with the keys`);
+      await keyboardRoute(page, [target], { timeout: 90_000 }).catch(() => undefined);
+      continue;
     }
     await tapOrClick(page, x, y);
     await sleep(300);
@@ -142,6 +171,7 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
   assert(it, `no interactable ${id}`);
   const interior = it.interiorId ? getInterior(it.interiorId) : null;
   // close enough to tap it (a tap on it walks the rest of the way, as a player's would)
+  if (process.env.E2E_DIAG) await uiLog(page);
   await hopInto(page, approach ?? it.position, near, 300_000, panel);
   const t0 = Date.now();
   let lastErr = '';
@@ -149,7 +179,16 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     if (panel && (await page.$(`[data-testid=${panel}]`))) return;
     // Standing at it with the interaction prompt on it: E (keyboard) or the round action button (touch).
     const s = await snap(page);
-    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id} try: target ${JSON.stringify(s.target)} at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
+    if (process.env.E2E_DIAG) {
+      const btn = page.__touch
+        ? await page.evaluate(() => {
+            const b = document.querySelector('[data-testid=touch-action]');
+            const r = b?.getBoundingClientRect();
+            return b ? `${b.textContent} at ${Math.round(r.left)}-${Math.round(r.right)} x ${Math.round(r.top)}-${Math.round(r.bottom)}` : 'none';
+          })
+        : null;
+      console.log(`[diag] useThing ${id} try: target ${JSON.stringify(s.target)} at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})${btn ? `; action button ${btn}` : ''}`);
+    }
     if (s.target?.id === id) {
       if (page.__touch) await page.locator('[data-testid=touch-action]').tap().catch(() => undefined);
       else await page.keyboard.press('KeyE');
@@ -179,6 +218,41 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
   throw new Error(`could not use ${id}: ${lastErr}; at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(s.target)}, interior ${JSON.stringify(s.interior)}`);
 }
 
+/** E2E_DIAG: a page-side log of the last pointer downs / clicks (the element each landed on) and of the chat sheet opening or closing. */
+async function uiLog(page) {
+  await page
+    .evaluate(() => {
+      if (window.__ftUi) return;
+      const log = (window.__ftUi = []);
+      const push = (e) => {
+        log.push(e);
+        if (log.length > 30) log.shift();
+      };
+      const desc = (el) => {
+        if (!el?.getAttribute) return null;
+        const up = el.closest('[data-testid]');
+        return `${el.tagName}.${String(el.className?.baseVal ?? el.className ?? '').slice(0, 30)}${up ? `<${up.getAttribute('data-testid')}>` : ''}`;
+      };
+      const t = () => Math.round(performance.now());
+      window.addEventListener('keydown', (e) => push({ t: t(), type: 'keydown', key: e.key, el: desc(e.target) }), true);
+      for (const type of ['pointerdown', 'click']) window.addEventListener(type, (e) => push({ t: t(), type, x: Math.round(e.clientX), y: Math.round(e.clientY), pt: e.pointerType, el: desc(e.target) }), true);
+      // each change of the chat sheet, with the taps just before it (kept apart: the tap log rolls over)
+      const changes = (window.__ftUiChanges = []);
+      let was = '';
+      setInterval(() => {
+        const c = document.querySelector('[data-testid=chat]');
+        const now = c ? `chat open${c.querySelector('.whispers') ? ' (whispers list)' : ''}` : 'chat closed';
+        if (now !== was) {
+          push({ t: t(), type: now });
+          if (was) changes.push({ t: t(), type: now, before: log.slice(-7, -1) });
+          if (changes.length > 6) changes.shift();
+        }
+        was = now;
+      }, 100);
+    })
+    .catch(() => undefined);
+}
+
 /**
  * What is at a screen point and around the player, for a failure message: the point, the element there
  * (tag, test id, its nearest test-id ancestor), the prompt target, the player's spot, the open panel, the
@@ -186,6 +260,8 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
  */
 export async function screenDiag(page, p) {
   const s = await snap(page).catch(() => null);
+  const ui = await page.evaluate(() => (window.__ftUi ?? []).slice(-14)).catch(() => null);
+  const uiChanges = await page.evaluate(() => window.__ftUiChanges ?? []).catch(() => null);
   const el = p
     ? await page.evaluate(([x, y]) => {
         const e = document.elementFromPoint(x, y);
@@ -206,6 +282,9 @@ export async function screenDiag(page, p) {
     toasts,
     camera: s?.camera ? { focus: { x: r(s.camera.focus.x), z: r(s.camera.focus.z) }, zoom: r(s.camera.zoom), yaw: r(s.camera.yaw) } : null,
     shift: s?.cameraShift ? { shift: s.cameraShift.shift, target: s.cameraShift.target } : null,
+    chatOpen: s?.ui?.chatOpen ?? null,
+    ...(ui?.length ? { ui } : {}),
+    ...(uiChanges?.length ? { uiChanges } : {}),
   };
 }
 
