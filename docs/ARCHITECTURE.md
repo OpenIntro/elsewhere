@@ -319,13 +319,68 @@ the vertex shader, box wrapped around `env.focus`, intensity = draw range), gate
 first frame; phones ≥ 8 s, no pending tier trouble, `particlesOnPhones`; never safe); it stays once made so
 nothing recompiles. Read-only `snapshot().snow`.
 
+## Reconnection (resync after an automatic reconnect)
+
+Cycle 08, Brief RS. When a socket blips, Colyseus reconnects the client into the **same session** (the server
+keeps the seat `CONFIG.network.reconnectGraceSeconds`, 20 s): the Colyseus state comes back whole, but every
+message sent while the socket was down is lost, and `WorldRoom.onReconnect` calls no service hook. The
+client already says it is back: on `room.onReconnect` `net/connection.ts` emits `'resumed'` and sends
+`C2S.timeSync { t, resync: true }` (and `build/sync.ts` sends `C2S.buildSync`). The server's resync branch
+(`server/src/weather/timeSync.ts`, joined players only, at most once per second per session) resends the
+weather and fires the weather service's `onResync(ctx, sessionId)` listeners; `services.ts` registers one,
+right after `building.setSeasonal(...)`, that sends **that session only**: `letters.sendWaiting`
+(`S2C.lettersWaiting`, the body of letters' `onPlayerJoin`), `homes.helpers.sendState` (`S2C.homeHelpers`)
+and `building.resendMenuState` (`S2C.menuTally` for each menu the profile owns, at most `MENU_RESYNC_MAX` = 20;
+a menu nobody ordered from today gets zero counts without loading anything). Each call is on its own (a
+failure is logged and does not stop the others). No new message, nothing stored, joins unchanged.
+
+**The order note.** Every `MenuTallyPayload.note` carries `at` (server ms when it was first sent); `menuNotes`
+keeps the last note sent per menu. A resync includes that note again, with its original `at`, when it was sent
+within the last `reconnectGraceSeconds + 5` s (it may be the one the drop swallowed: `takeNote` zeroes the
+pending count, so it would otherwise be gone for good). The client (`net/menu.ts` `noteIsNew`) remembers the
+last 20 `(pieceId, at)` pairs it showed and drops a repeat (no toast, no second `notes` entry; the tally still
+updates); a note without `at` (an older server) shows as before. Tests: `server/test/resync.test.ts`,
+`client/test/menuNoteDedupe.test.ts`, `e2e:resync` (a TCP proxy cut in front of a desktop page: an invitation,
+a letter, two orders and a weather change made while it is away all reach it within 3 s / 5 s of resuming,
+exactly one order note; with the `onResync` listener removed, checks 1-3 fail).
+
+**Already restored by `C2S.buildSync` (unchanged):** the pieces (`S2C.buildSnapshot` chunks), the Workshop
+unlocks (the first chunk's `unlocked`; the client resets to it) and the homes list (`S2C.homes`, sent by the
+homes service's `onSnapshotSent` listener).
+
+**Inventory: per-session pushes and a same-session resume** (a push = `ctx.send` to one session that is not
+the answer to that session's own request; replies are not listed: a client cannot send while its socket is
+down). Room broadcasts of the drop window are lost the same way; the ones that are state come back through
+the Colyseus state (players, objects, the clock, `held`), the build snapshot (`buildPlaced` / `buildRemoved` /
+`buildUpdated` / `buildUnlocked`) or the weather resync; the rest (`chat`, `worldEvent`, `activityEvent`) are
+moments, not state.
+
+| Push (server) | Sent when | Restored on resume? |
+|---|---|---|
+| `S2C.welcome` (`WorldRoom`) | join | not needed (same session, nothing in it changes) |
+| `S2C.weather` (weather) | join; room broadcast on change | **yes**: the resync (cycle 08w) |
+| `S2C.buildSnapshot` + `unlocked` (building) | join | **yes**: `C2S.buildSync` |
+| `S2C.homes` (homes `onSnapshotSent`) | join, `C2S.buildSync` | **yes**: `C2S.buildSync` |
+| `S2C.homeChanged` (homes) | a home set / cleared / pinned, to every session | **yes**: `S2C.homes` after `C2S.buildSync` carries the whole list |
+| `S2C.homeHelpers` (homes/helpers) | join; any change of your relations | **yes**: the resync (Brief RS) |
+| `S2C.lettersWaiting` (letters) | join; a letter for you, read, removed | **yes**: the resync (Brief RS) |
+| `S2C.menuTally` + note (building) | an order from your menu; the note at most once a minute | **yes**: the resync (Brief RS), note once |
+| `S2C.gatherings` (gatherings, Brief GA) | join; any change you may see | **yes**: the client sends `C2S.gathering {action: 'list'}` on `'resumed'` (`net/gatherings.ts`) |
+| `S2C.gatheringStarting` (gatherings, Brief GA) | a gathering you said you'd come to starts | **no**: the note is lost; the list (resent on resume) shows it as happening now and the map marks it |
+| `S2C.homeBook` (homes/door) | live to whoever has a guest book open, on each signing / removal / closing | **no**: an open book stays stale until reopened (reported, not fixed) |
+| `S2C.notice` (`ctx.notice`: helpers' "stopped helping", `home_cleared`, `build_cascade`, `helped_down`, `chat_muted`, …) | events | **no**: a one-off line, lost (the state behind it comes back by the rows above) |
+| `S2C.chat` to one recipient (chat) | someone near you speaks | **no**: lost (no chat history is kept) |
+| `S2C.activityEvent` `drink_done` (activities) | your drink or order runs out | **no**: the line is lost; `held` itself is schema state and comes back |
+| `S2C.correction` (`ctx.teleport`, helped down / put down after a removal) | the server moves you | **no**: the message is lost; the server position is schema state (not verified whether the local prediction then lags) |
+| `S2C.timeSync`, `S2C.*Result`, `S2C.interactResult`, `S2C.letters`, `S2C.mail`, `S2C.discovery`, `S2C.profile`, `S2C.rateLimited` | answers to your own requests | not applicable |
+
 ## Gatherings ("What's on")
 
 Cycle 08, Brief GA. **Rule (`shared/src/gatherings.ts`, pure).** `GATHERING_PLACES` (the town places plus `home`), `roundGatheringStart(ms, cfg)` (to the `stepMinutes` grid), `gatheringWindow(now, cfg)` (`earliest` = the first step at least `leadMinutes` ahead, `latest` = the last step within `horizonDays`), `validateGathering({title, place, startsAt}, now, cfg)` → null or `'title' | 'place' | 'time'`, `GATHERING_REFUSAL_TEXT`. Config `CONFIG.gatherings`, rate limit `CONFIG.rateLimits.gathering` (per profile).
 
 **Server (`server/src/gatherings/index.ts`).** `createGatherings({ persistence, moderation, homes, memory, worldId, options: ENV.gatherings })` — a `RoomHooks` service appended after weather in `services.ts`. `C2S.gathering` is registered on each room from `onPlayerJoin` (the menu-order pattern; `WorldRoom` is not edited) and every action is answered with `S2C.gatheringResult`. **Storage, no migration:** a gathering is an `activity_notes` row on board `gatherings` (`text` = the server's JSON `{title, place, homeOwnerId?, startsAt}`, `expires_at` = the end, so the admin notes routes list and remove it); `world_kv` `gathering:going:<id>` = `{ids}` (deleted at the end or on removal) and `gathering:held:<id>` = `{count}` when recorded. **List per recipient:** `S2C.gatherings {gatherings: GatheringWire[], paused?, rules?}` on join, on every change to everyone who may see it, and on `list` (at most once a second per session); a gathering is left out when the viewer and the poster block each other either way (`moderation.isBlockedBetween` for online players, a stored block-list cache for an offline poster); `going` is a count, `goingNames` only for the poster. **Clock:** `tick` steps the process at most once a second: at the start, one `S2C.gatheringStarting` to each online session of each profile going (not the poster); every `attendanceTickMs` the server positions of every room are read and the distinct profiles at the place (`locationAt`, or inside the pinned home's rect) are kept; at the end, ≥ `minAttendance` → `world_kv` held row + World Memory `gathering_held` (actors `[]`, data `{count, place}`, significance 2; Gazette template `gathering_held`, place and count only, no title, no names) and the rows are cleaned up; every `refreshMs` the notes are re-read so an admin removal leaves every list; a home gathering whose home is no longer pinned is cancelled. A restart reloads from storage and does not repeat a start note for a gathering already under way. `nextFor(profileId)` gives the next gathering a profile may see (for other briefs).
 
-**Client.** `client/src/net/gatherings.ts`: `useGatheringsStore` (list, paused, rules, synced, result, starting, pending), `gatheringActions`, pure helpers (`formatWhen` in the viewer's `Intl` time zone, `toLocalInputs` / `fromLocalInputs`, `defaultStart`, `phaseOf`, `liveMarkers`), `snapshot().gatherings`. `ui/panels/GatheringsPanel.tsx` is the Gazette's **What's on** tab (list, form; `moderatorSeam` stands in for MO's moderator removal until MO merges); `ui/GatheringToast.tsx` the start note through `promptSlot` (`'gathering'` first); `MapPanel.tsx` marks gatherings happening now. Styles in `ui/panels/gatherings.css`. Tests: `shared/test/gatherings.test.ts`, `server/test/gatherings.test.ts`, `client/test/gatheringsUi.test.ts`, `e2e:gatherings`.
+**Client.** `client/src/net/gatherings.ts`: `useGatheringsStore` (list, paused, rules, synced, result, starting, pending), `gatheringActions`, pure helpers (`formatWhen` in the viewer's `Intl` time zone, `toLocalInputs` / `fromLocalInputs`, `defaultStart`, `phaseOf`, `liveMarkers`), `snapshot().gatherings`. `ui/panels/GatheringsPanel.tsx` is the Gazette's **What's on** tab (list, form; a moderator session — MO's `useModStore().moderator` — also gets **Remove (moderator)**, which sends MO's `modActions.removeNote(id)`: the server checks the profile against `MODERATOR_PROFILES` on the action and audits it, and GA's refresh takes the gathering off every list within 30 s); `ui/GatheringToast.tsx` the start note through `promptSlot` (`'gathering'` first); `MapPanel.tsx` marks gatherings happening now. Styles in `ui/panels/gatherings.css`. Tests: `shared/test/gatherings.test.ts`, `server/test/gatherings.test.ts`, `client/test/gatheringsUi.test.ts`, `e2e:gatherings`.
 
 ## Server
 
@@ -354,6 +409,17 @@ Seams (all implemented; each file's header documents its rules):
 Server env: see "Running" above (the full list, parsed in `server/src/env.ts`) and README "Environment variables" (defaults and meaning).
 
 Server checks: `npx vitest run server`; `npx tsx --conditions=source scripts/server-integration.mjs [url] [--save f | --verify-restart f | --position-save f | --position-verify f]` against a running server (header lists the env it expects; it refuses to run if its world-layout fingerprint differs from `GET /api/world`'s `worldDataHash`).
+
+**Moderating in-game (Brief MO).** `server/src/moderation/moderators.ts` routes `C2S.mod` from its own room hook
+(the menu-order pattern; WorldRoom is not edited) and decides every action on the server from the acting
+session's own profile: listed in `MODERATOR_PROFILES` (`ENV.moderatorProfiles`), registered in the room's copy and
+in the stored row, with a live registered session (re-read per action, never cached). Order: joined → the
+per-profile `mod` bucket → moderator → payload → rules (no self, no other moderator, `MOD_DURATIONS`, reasons) →
+the existing admin paths (`moderation.sanction` / `revokeSanction`, `ctx.kick` over `roomRegistry`,
+`building.adminRemove` / `adminRemoveProfile`, `activities.adminRemoveNote`; report closing is one `UPDATE reports`
+through `persistence.sql`). Each action is audited to a log line and a 20 × 50 `world_kv` ring (`mod:audit:<n>`),
+never a world event. Reports/sanctions go only to the asking session (`S2C.modReports`); `S2C.modStatus` only shows
+the client's UI (`client/src/net/moderation.ts`, the card row, the remove-tool button, Settings → Moderation).
 
 ## Client
 

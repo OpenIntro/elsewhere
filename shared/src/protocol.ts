@@ -19,6 +19,7 @@ import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
 import type { Season, WeatherKind, WeatherSample } from './weather.js';
+import type { ModActionPayload, ModReportsPayload, ModResultPayload, ModStatusPayload } from './modTools.js';
 
 export const ROOM_NAME = 'world';
 
@@ -250,6 +251,8 @@ export const C2S = {
   menuOrder: 'menu_order',
   /** Server-time sync: ask for the server's clock (answered with S2C.timeSync; changes nothing). */
   timeSync: 'time_sync',
+  /** Brief MO: a moderator action (server checks the session's profile against MODERATOR_PROFILES every time). */
+  mod: 'mod',
   /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
   gathering: 'gathering',
 } as const;
@@ -431,6 +434,7 @@ export interface C2SPayloads {
   [C2S.jump]: JumpPayload;
   [C2S.menuOrder]: MenuOrderPayload;
   [C2S.timeSync]: TimeSyncRequest;
+  [C2S.mod]: ModActionPayload;
   [C2S.gathering]: GatheringPayload;
 }
 
@@ -522,6 +526,12 @@ export const S2C = {
   weather: 'weather',
   /** Server-time sync: the answer to the requester's C2S.timeSync (the requester only). */
   timeSync: 'time_sync',
+  /** Brief MO: sent only to moderator sessions, right after join: { moderator: true }. Non-moderators get nothing. */
+  modStatus: 'mod_status',
+  /** Brief MO: the answer to one C2S.mod. */
+  modResult: 'mod_result',
+  /** Brief MO: open reports / active sanctions, answer to listReports (moderator sessions only). */
+  modReports: 'mod_reports',
   /** Brief GA: the gatherings this session may see (on join, on change, on list). */
   gatherings: 'gatherings',
   /** Brief GA: the answer to one C2S.gathering. */
@@ -887,6 +897,9 @@ export interface S2CPayloads {
   [S2C.menuTally]: MenuTallyPayload;
   [S2C.weather]: WeatherPayload;
   [S2C.timeSync]: TimeSyncPayload;
+  [S2C.modStatus]: ModStatusPayload;
+  [S2C.modResult]: ModResultPayload;
+  [S2C.modReports]: ModReportsPayload;
   [S2C.gatherings]: GatheringsPayload;
   [S2C.gatheringResult]: GatheringResultPayload;
   [S2C.gatheringStarting]: GatheringStartingPayload;
@@ -967,8 +980,11 @@ export interface MenuTallyPayload {
   counts: number[];
   /** Every order today, including lines since edited away. */
   total: number;
-  /** At most once a minute per menu: "2 orders from your menu" (counts only). */
-  note?: { orders: number; text: string };
+  /**
+   * At most once a minute per menu: "2 orders from your menu" (counts only). `at` (Brief RS): server ms when the
+   * note was first sent; a resync after a reconnect may send the same note again, and the client drops an `at` it showed.
+   */
+  note?: { orders: number; text: string; at?: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -1062,6 +1078,8 @@ export const API = {
   /** Cycle 08w: GET the weather state and override; POST {weather?, cover?, season?, festive?} sets a
    *  memory-only override (null clears one field, {} clears none, {"reset":true} clears all). */
   adminWeather: '/api/admin/weather',
+  /** Brief MO: admin GET — the moderator list (with validity) and the recent moderator audit. */
+  adminModerators: '/api/admin/moderators',
 } as const;
 
 /** GET API.relations */

@@ -83,6 +83,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `NODE_ENV` | (unset) | `production` enables the production safety checks and 1 h static caching. |
 | `SESSION_SECRET` | insecure dev default | HMAC secret for session tokens. **Required, at least 32 chars, when `NODE_ENV=production`**; the server refuses to start otherwise. Changing it invalidates all sessions. |
 | `ADMIN_TOKEN` | (unset) | Enables `/api/admin/*` (at least 16 chars; refused at boot if shorter in production). Unset: admin routes answer 404. |
+| `MODERATOR_PROFILES` | (unset = no moderators) | Brief MO: comma-separated profile ids that may moderate from inside the game (Settings → You → Your island id). A listed id that is missing or a **guest** profile is ignored with one warning line at boot; checked again on every action. On Fly: `fly secrets set MODERATOR_PROFILES=<your island id>` (restarts the server). |
 | `DATABASE_URL` | (unset) | Postgres / Supabase connection string. Unset: embedded PGlite. |
 | `DATA_DIR` | `server/data` | Local persistence directory; PGlite lives in `$DATA_DIR/pglite`. Relative paths resolve against the server's working directory. |
 | `CLIENT_DIST` | `client/dist` | Built client directory to serve. |
@@ -233,6 +234,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:jump` | jumping: own production server (port `JUMP_PORT`, default 2700, fresh temp data dir, `BUILD_RANGE=400`, `PLAYER_JUMP` at its default), desktop A + Pixel 7 touch B; a table, a built bench and a wall are staged with A's own token, and A's crate is placed in front of wherever A stands; 6 named checks — A presses Space on open ground (a server hop along the facing; B draws A's arc with the jump pose, up from the ground and back), A presses Space facing the crate ~1 m away and lands on it (server y the crate's top, B draws A there) and walks off its edge (back on walkable ground), B double-taps the table (the first tap walks, the second jumps; B on the table) and a single tap afterwards still walks and a tap on the bench still sits, A presses Space facing the wall 0.5 m away and stays on its side, indoors (a walled 4 x 4 m room with a menu board over a table) B double-taps the table and lands on it without the board's menu opening (the deferred indoor use is cancelled), a single tap on the table afterwards keeps B in the room, and A presses Space facing a crate in the room and lands on it, zero console errors. Logic: `shared/test/jump.test.ts`, `shared/test/jumpFixture.test.ts`, `server/test/jump.test.ts`, `client/test/jumpInput.test.ts`. With `PLAYER_JUMP=0` it runs one check: nobody hops on Space or a double-tap. Screenshots with `JUMP_SHOTS=docs/screenshots/jump` |
 | `npm run build && npm run e2e:menu` | menu boards and orders: own production server (port `MENU_PORT`, default 2701, fresh temp data dir, `BUILD_RANGE=400`, an `ADMIN_TOKEN` to read the reports), desktop A (the shop's builder) + Pixel 7 touch B (the customer); A's 4 x 4 m room (walls and a doorway, no roof) is staged with A's own token; 6 named checks — A places a menu board on an inside wall through the real build UI (the menu editor: a title and 3 lines, one cup, two parcels, one without a price) and B sees the chalk board, B (touch) outside the doorway taps the board and reads the panel with its footer and an order is refused with "Step inside the shop to order.", B walks in and orders (B's server `held` is the `order_*` item, B's chip names it, A sees B holding it, A's panel tally reads ×1 and A got the note, no item text in A's chat or bubbles), A edits the menu with Edit words and B's order from the old panel is refused with "The menu just changed" and succeeds after reopening (and the 20 s cooldown), inside the shop a click (A) and a tap (B) at the board's pick spot open the menu with nobody jumping or leaving and A orders from the click-opened panel, clicks / taps on the board's drawn face never take anyone outside (each face point's resolution is logged; a phone double-tap on the board is logged, not asserted — see Not verified), B reports the menu (the server's report holds the decoded menu) with zero console errors. Logic: `shared/test/menu.test.ts`, `server/test/menu.test.ts`, `server/test/menuOrder.test.ts`, `server/test/menuOrder-live.test.ts` (over a real Colyseus room: one answer per order however many joined, junk payloads, a second room and a room created after disposal). Screenshots with `MENU_SHOTS=docs/screenshots/menu` (then `DAY_LENGTH_MINUTES=4`, an A-frame staged on open land, night shots after the checks) |
 | `npm run build && npm run e2e:festive-build` | lights to build, holiday pieces and snowmen (Brief BL): own production server (port `FESTIVE_BUILD_PORT`, default 2706, fresh temp data dir, `FESTIVE_FORCE=on WEATHER_FORCE=clear WEATHER_FORCE_COVER=0 DAY_LENGTH_MINUTES=4`, `BUILD_RANGE=400`, an `ADMIN_TOKEN` for the weather override), desktop A + Pixel 7 touch B; 5 named checks — A builds a wall, festive string lights and a wall lantern through the build UI and B sees them (≥ 10 lit bulbs at night on both); with the period off the wreath and tree leave the palette and a forged wreath is refused `holiday_only` while string lights stay placeable; with cover 0 B's snowman tile is greyed "Needs snow on the ground" and a forged snowman is refused `needs_snow`, with cover 0.6 B places one by tap and A sees it; cover 0 melts it on both within 45 s (`by: 'melt'`), A's pieces untouched; the phone's bulb layer is ≤ 1 draw call and ≤ 512 bulbs, zero console errors. Logic: `shared/test/seasonalPieces.test.ts`, `server/test/seasonalBuild.test.ts`, `client/test/builtBulbs.test.ts`. Screenshots with `FESTIVE_BUILD_SHOTS=docs/screenshots/festive-build` |
+| `npm run build && npm run e2e:moderate` | moderating from inside the game (Brief MO): own production server (port `MODERATE_PORT`, default 2709, fresh temp data dir); staged first with no moderators (A registers through the REST API, B and C take guest sessions, B places a sign), then restarted with `MODERATOR_PROFILES=<A>,<C>` (C a guest: ignored) and a random `ADMIN_TOKEN`; desktop A, Pixel 7 touch B, desktop C, later A again on a Pixel 7; 5 named checks — only A sees the Moderator row and B's forged `mod` actions (protocol client with B's token) are refused `not_moderator` and change nothing (audited); A mutes B 1 h (B's chat refused with the mute text), lifts it from Settings → Moderation, B chats again; A's "Remove (moderator)" on B's sign removes it for both and B gets the owner notice, the admin audit has it; B reports C with chat evidence and A on a phone closes it with a note (stored `closed` + note); A kicks B (kicked screen, rejoin works), bans B 24 h with a reason (rejoin refused), the token is in no bundle file, page response or WebSocket frame, zero console errors. Logic: `server/test/moderators.test.ts`, `client/test/modStore.test.ts`. Screenshots with `MODERATE_SHOTS=<dir>` |
 | `npm run build && npm run e2e:upstairs` | living upstairs: own production server (port `UPSTAIRS_PORT`, default 2698, fresh temp data dir, `BUILD_RANGE=400`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; a three-storey 6 x 8 m house (flights 0 → 1 and 1 → 2, an open roof floor, a chair on storey 1) is staged with A's own token; 5 named checks — A walks up both flights with the keyboard (server level 2; B draws A at storey 2's height; A's cutaway keeps the floor A stands on), A taps a ground spot from storey 2 and arrives via both flights (server level 0, within 0.6 m), B taps a storey-1 spot from the ground and arrives (server level 1), A sits on the storey-1 chair (B draws A seated within 0.1 m) and stands up on storey 1, zero console errors. Logic: `shared/test/upstairsSeats.test.ts`, `server/test/upstairsSeats.test.ts`, `client/test/levelRoutes.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the flights are refused and everyone stays on the ground. Screenshots with `UPSTAIRS_SHOTS=docs/screenshots/stairs` |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
@@ -1461,7 +1463,35 @@ Players report a built piece (e.g. a rude sign) with the remove tool → Report 
 piece; it goes through the normal report flow against the builder's profile, with the piece and its
 text as details.
 
-There is no admin UI; these are REST endpoints.
+| `GET /api/admin/moderators` | `MODERATOR_PROFILES` with each id's validity, and the newest 200 moderator audit entries |
+
+There is no admin web page: the admin tools are these REST endpoints, and moderators listed in
+`MODERATOR_PROFILES` can also moderate from inside the game with their own account (below).
+
+### Moderating from inside the game (Brief MO)
+
+Profile ids listed in `MODERATOR_PROFILES` (each a **registered** account; guests are ignored) get, while
+playing, a **Moderator** row on other players' cards (*Mute 1 h* / *24 h*, *Remove from the island*, *Stop
+building* 24 h / 7 days, *Ban* 24 h / 7 days / for good — a ban and a building ban need a reason of 3-200
+characters — and *Remove their N pieces*), **Remove (moderator)** on someone else's piece with the remove
+tool, and a **Moderation** section in Settings (the 50 newest open reports with their evidence and a
+*Close* with an optional note; active sanctions with *Lift*). Every action takes two taps. No token is
+typed on the phone: the moderator uses their normal session.
+
+- The server decides each action from the acting session's own profile (listed, registered in the room and
+  in the database, with a live registered session) — never a client flag. A moderator cannot target
+  themselves or another moderator. Rate limit: `CONFIG.rateLimits.mod` per profile.
+- Actions reuse the admin code (sanctions with `createdBy: 'mod:<id>'`, kick, piece removal with the owner
+  notice, note removal). Closing a report sets `status = 'closed'` and appends
+  `[closed by moderator <name> <ISO time>: <note>]` to its details. `removePieces` is refused above 2,000
+  pieces (use `DELETE /api/admin/build/profiles/:profileId`).
+- Every action, refused ones included, writes one log line (`[mod] <moderatorId> <action> <target> ok|<reason>`)
+  and one audit entry in a `world_kv` ring (20 × 50 = the last 1,000; a flood of rate-limited refusals is
+  sampled, one per profile per 10 s). Read it with `GET /api/admin/moderators`. Nothing reaches World
+  Memory or the Gazette.
+- **Becoming a moderator:** Settings → You → *Your island id* → Copy, then
+  `fly secrets set MODERATOR_PROFILES=<id>` (several: comma-separated). The server restarts (a few seconds'
+  disconnect); the boot log says `[mod] 1 valid moderator`. To remove one, set the list without it.
 
 ## Temporary assets
 
@@ -1498,6 +1528,19 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
+  menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;
+  checked by `server/test/resync.test.ts`, `client/test/menuNoteDedupe.test.ts` and `npm run e2e:resync` (port
+  `RESYNC_PORT` 2714, a TCP proxy on `RESYNC_PROXY_PORT` 2724 cut in front of a headless desktop Chromium page).
+  Not tried: a real phone's network drop (Wi-Fi to mobile data, a tunnel), WebKit. Still lost in a drop (listed in
+  ARCHITECTURE "Reconnection", not fixed): an open guest book's live updates, one-off notices, chat lines and
+  the "your drink is finished" line. A drop longer than the 20 s grace is a fresh join, which sends everything.
+
+- **Moderating in-game (Brief MO):** the Fly secret flow (`fly secrets set MODERATOR_PROFILES=…` restarting the
+  machine) and a moderator acting from the owner's real phone on the live world; the report-closing SQL on a hosted
+  Postgres (`DATABASE_URL`; run only on PGlite here); WebKit / iPhone Safari layout of the Moderator row and the
+  Moderation section; the Copy button's clipboard on a real phone (falls back to selecting the id). Supabase-only
+  accounts count as moderators without the live-session check (they have no session rows).
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the

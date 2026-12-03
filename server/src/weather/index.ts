@@ -28,7 +28,7 @@ import {
   type WeatherSample,
 } from '@elsewhere/shared';
 import type { RoomContext, RoomHooks } from '../rooms/RoomContext.js';
-import { routeTimeSync } from './timeSync.js';
+import { createTimeSyncHandler, routeTimeSync } from './timeSync.js';
 
 export interface WeatherOptions {
   enabled: boolean;
@@ -50,6 +50,14 @@ export interface WeatherService extends RoomHooks {
   /** Admin: replace the runtime override (null fields clear); returns the new payload. */
   setAdminOverride(o: Partial<WeatherOverride> | { reset: true }): WeatherPayload;
   adminState(): { payload: WeatherPayload; env: WeatherOverride; admin: WeatherOverride };
+  /**
+   * Brief RS: called for one session when its client asks for a resync (`C2S.timeSync {resync: true}`, sent
+   * right after an automatic reconnect into the same session), under the request's limit of once a second per
+   * session, joined players only. A throwing listener is logged and does not stop the others. Returns an unsubscribe.
+   */
+  onResync(fn: (ctx: RoomContext, sessionId: string) => void): () => void;
+  /** The C2S.timeSync handler of one room, as the live room routes it (weather resend + onResync listeners; tests). */
+  timeSyncHandler(ctx: RoomContext): (sessionId: string, raw: unknown) => boolean;
 }
 
 export const NO_OVERRIDE: WeatherOverride = Object.freeze({ weather: null, cover: null, season: null, festive: null });
@@ -148,6 +156,18 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     return true;
   }
 
+  /** Brief RS: what a reconnected session gets beyond the weather (services.ts registers it). */
+  const resyncListeners = new Set<(ctx: RoomContext, sessionId: string) => void>();
+  function fireResync(ctx: RoomContext, sid: string): void {
+    for (const fn of resyncListeners) {
+      try {
+        fn(ctx, sid);
+      } catch (err) {
+        console.error('[weather] resync listener failed', err);
+      }
+    }
+  }
+
   return {
     current,
     gate() {
@@ -175,9 +195,16 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     onRoomCreate(ctx) {
       roomKeys.set(ctx.roomId, weatherChangeKey(current()));
     },
+    onResync(fn) {
+      resyncListeners.add(fn);
+      return () => void resyncListeners.delete(fn);
+    },
+    timeSyncHandler(ctx) {
+      return createTimeSyncHandler(ctx, () => ctx.now(), current, (sid) => fireResync(ctx, sid));
+    },
     onPlayerJoin(ctx, sessionId) {
       // Server-time sync answers (C2S.timeSync) ride on this hook: registered once per live room.
-      routeTimeSync(ctx, current);
+      routeTimeSync(ctx, current, (sid) => fireResync(ctx, sid));
       // A room whose key is stale gets the broadcast now (the joiner included); otherwise only the joiner.
       if (!syncRoom(ctx)) ctx.send(sessionId, S2C.weather, current());
     },

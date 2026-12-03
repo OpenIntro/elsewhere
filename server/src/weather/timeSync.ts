@@ -13,6 +13,8 @@
  * `{ t, resync: true }` (sent by a client right after Colyseus reconnected it into the same session, when
  * the room's broadcasts of the drop window are lost) also resends that session's current S2C.weather, at most
  * once per `WEATHER_RESYNC_MIN_INTERVAL_MS` per session, whatever the time answer's own limit says.
+ * Brief RS: under that same limit it also calls `onResync(sid)` (the weather service fires its `onResync`
+ * listeners: letters waiting, home helpers, the owner's menu tallies — services.ts), for that session only.
  */
 import { matchMaker } from '@colyseus/core';
 import { C2S, S2C, type TimeSyncRequest, type WeatherPayload } from '@elsewhere/shared';
@@ -31,8 +33,11 @@ export function parseTimeSync(raw: unknown): TimeSyncRequest | null {
   return (raw as Record<string, unknown>).resync === true ? { t, resync: true } : { t };
 }
 
-/** The handler (unit tested): answers `sid` through ctx.send unless rate-limited or malformed. */
-export function createTimeSyncHandler(ctx: RoomContext, now: () => number = Date.now, weather?: () => WeatherPayload) {
+/**
+ * The handler (unit tested): answers `sid` through ctx.send unless rate-limited or malformed. A `resync`
+ * request (at most once a second per session) resends the weather (`weather`) and calls `onResync` (Brief RS).
+ */
+export function createTimeSyncHandler(ctx: RoomContext, now: () => number = Date.now, weather?: () => WeatherPayload, onResync?: (sid: string) => void) {
   const last = new Map<string, number>();
   const lastResync = new Map<string, number>();
   return (sid: string, raw: unknown): boolean => {
@@ -40,12 +45,13 @@ export function createTimeSyncHandler(ctx: RoomContext, now: () => number = Date
     const req = parseTimeSync(raw);
     if (!req) return false;
     const t = now();
-    if (req.resync && weather) {
+    if (req.resync && (weather || onResync)) {
       const prevResync = lastResync.get(sid);
       if (prevResync === undefined || t - prevResync >= WEATHER_RESYNC_MIN_INTERVAL_MS) {
         lastResync.set(sid, t);
         if (lastResync.size > 4 * 256) for (const id of lastResync.keys()) if (!ctx.getPlayer(id)) lastResync.delete(id);
-        ctx.send(sid, S2C.weather, weather());
+        if (weather) ctx.send(sid, S2C.weather, weather());
+        onResync?.(sid);
       }
     }
     const prev = last.get(sid);
@@ -59,12 +65,12 @@ export function createTimeSyncHandler(ctx: RoomContext, now: () => number = Date
 
 const routed = new WeakSet<RoomContext>();
 /** Register C2S.timeSync on the live Colyseus room behind `ctx` (once per room; no-op without one, e.g. in tests). */
-export function routeTimeSync(ctx: RoomContext, weather?: () => WeatherPayload): void {
+export function routeTimeSync(ctx: RoomContext, weather?: () => WeatherPayload, onResync?: (sid: string) => void): void {
   if (routed.has(ctx)) return;
   const room = matchMaker.getLocalRoomById(ctx.roomId);
   if (!room) return;
   routed.add(ctx);
-  const handle = createTimeSyncHandler(ctx, () => ctx.now(), weather);
+  const handle = createTimeSyncHandler(ctx, () => ctx.now(), weather, onResync);
   room.onMessage(C2S.timeSync, (client: { sessionId: string }, raw: unknown) => {
     try {
       handle(client.sessionId, raw);

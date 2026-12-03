@@ -16,6 +16,7 @@ import { createInteractions, type InteractionService } from './interactions/inde
 import { createLetters, type LetterLimits, type LettersService } from './letters/index.js';
 import { createMemory, type MemoryService } from './memory/index.js';
 import { createModeration, type ModerationService } from './moderation/index.js';
+import { createModeratorTools, type ModeratorTools } from './moderation/moderators.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
 import { createWeather, type WeatherService } from './weather/index.js';
@@ -35,6 +36,8 @@ export interface ServerServices {
   letters: LettersService;
   /** Cycle 08w (Brief WS): season, winter-lights period, weather and snow cover (S2C.weather). */
   weather: WeatherService;
+  /** Brief MO: moderating from inside the game (C2S.mod; MODERATOR_PROFILES, checked per action). */
+  moderators: ModeratorTools;
   /** Brief GA: gatherings ("I'll come"): C2S.gathering, the start note, attendance, nextFor (Brief AR). */
   gatherings: GatheringsService;
   /** Services with room lifecycle hooks, in call order. */
@@ -90,10 +93,23 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
+  // Brief RS: a same-session resume (the client's time-sync resync, at most 1/s per session) gets the pushes it may have missed, to that session only.
+  weather.onResync((ctx, sid) => {
+    letters.sendWaiting(ctx, sid).catch((err: unknown) => console.error('[resync] letters waiting failed', err));
+    try {
+      homes.helpers.sendState(ctx, sid);
+    } catch (err) {
+      console.error('[resync] home helpers failed', err);
+    }
+    building.resendMenuState(ctx, sid).catch((err: unknown) => console.error('[resync] menu tallies failed', err));
+  });
+  // Brief MO: moderator actions reuse the admin code paths above; the list is env only (checked per action).
+  const moderators = createModeratorTools({ persistence, moderation, building, activities, moderatorIds: ENV.moderatorProfiles });
+  await moderators.load();
   // Brief GA: gatherings (activity_notes board 'gatherings' + world kv); reads homes' pins; its hooks run last.
   const gatherings = createGatherings({ persistence, moderation, homes, memory, worldId: collective.worldId, options: ENV.gatherings });
   await gatherings.load();
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, gatherings, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, gatherings] };
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings] };
   return current;
 }
 

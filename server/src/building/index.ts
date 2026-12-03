@@ -273,6 +273,13 @@ export interface BuildingService extends RoomHooks {
   linkTreats(treats: TreatServer | null): void;
   /** Brief MN: today's tally of a menu (tests, the builder's panel). Null when the piece is not a menu. */
   menuTally(pieceId: string, day: number): Promise<MenuTallyPayload | null>;
+  /**
+   * Brief RS: after an automatic reconnect into the same session (the resync request), today's S2C.menuTally
+   * of each menu the session's profile owns (at most MENU_RESYNC_MAX), to that session only; a menu's last
+   * order note goes again, with its original `at`, when it was sent within the reconnect grace + 5 s (the
+   * client drops a note whose `at` it already showed). Nothing is stored.
+   */
+  resendMenuState(ctx: RoomContext, sessionId: string): Promise<void>;
 }
 
 /** Brief MN: the part of the activities service that hands an order over (held item, uses, expiry). */
@@ -289,6 +296,10 @@ interface MenuTallyRow {
   total: number;
 }
 const MENU_TALLY_INDEX = 'menu:tally:index';
+/** Brief RS: the most menus one resync resends tallies for (a profile has no menu cap of its own; this bounds the burst). */
+export const MENU_RESYNC_MAX = 20;
+/** Brief RS: a note sent this recently goes again on a resync (it may have been lost in the drop window). */
+export const MENU_NOTE_REPLAY_MS = (CONFIG.network.reconnectGraceSeconds + 5) * 1000;
 const menuTallyKey = (pieceId: string, day: number) => `menu:tally:${pieceId}:${day}`;
 type MenuClean = { ok: true; text: string } | { ok: false; reason: BuildRefusal; field: string; message: string };
 
@@ -351,7 +362,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   const tallies = new Map<string, Promise<MenuTallyRow>>();
   let tallyKeys = new Set<string>();
   let tallyDay = -1;
-  const menuNotes = new Map<string, { pending: number; last: number; ownerId: string }>();
+  /** Per menu: orders not yet in a note, when the last note went, the owner and (Brief RS) that last note itself. */
+  const menuNotes = new Map<string, { pending: number; last: number; ownerId: string; sent?: { orders: number; text: string; at: number } }>();
   /** Room contexts whose Colyseus room already routes C2S.menuOrder here. */
   const routed = new WeakSet<RoomContext>();
   let placedTotal = 0;
@@ -692,9 +704,11 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   function takeNote(pieceId: string, t: number): MenuTallyPayload['note'] | undefined {
     const n = menuNotes.get(pieceId);
     if (!n || n.pending <= 0 || t - n.last < CONFIG.building.menu.noteIntervalMs) return undefined;
-    const note = { orders: n.pending, text: noteText(n.pending) };
+    // Brief RS: `at` (first-send server ms) lets a client drop the same note when a resync sends it again.
+    const note = { orders: n.pending, text: noteText(n.pending), at: t };
     n.pending = 0;
     n.last = t;
+    n.sent = note;
     return note;
   }
   /** Pending notes whose minute has passed go out from the tick (builders online only; else they lapse). */
@@ -748,6 +762,26 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const piece = index.get(pieceId);
       if (!piece || !isMenuKind(piece.kind)) return null;
       return tallyPayload(piece, day, await tallyRow(menuTallyKey(pieceId, day)));
+    },
+
+    async resendMenuState(ctx, sid) {
+      const profile = ctx.getProfile(sid);
+      if (!profile || !ctx.getPlayer(sid)) return;
+      const menus = index.ownedBy(profile.id).filter((p) => isMenuKind(p.kind)).slice(0, MENU_RESYNC_MAX);
+      if (!menus.length) return;
+      const day = ctx.worldTime().day;
+      for (const piece of menus) {
+        const key = menuTallyKey(piece.id, day);
+        // A menu nobody ordered from today has no row: zero counts, nothing loaded or cached for it.
+        const row = tallies.has(key) || tallyKeys.has(key) ? await tallyRow(key) : { lines: {}, by: {}, total: 0 };
+        // The awaits are over: the session may have left, the menu gone or been edited (its lines as they stand now).
+        const cur = index.get(piece.id);
+        if (!ctx.getPlayer(sid)) return;
+        if (!cur || !isMenuKind(cur.kind)) continue;
+        const n = menuNotes.get(cur.id);
+        const note = n?.sent && n.ownerId === profile.id && now() - n.sent.at <= MENU_NOTE_REPLAY_MS ? { ...n.sent } : undefined;
+        ctx.send(sid, S2C.menuTally, note ? { ...tallyPayload(cur, day, row), note } : tallyPayload(cur, day, row));
+      }
     },
 
     async orderFromMenu(ctx, sid, m) {
