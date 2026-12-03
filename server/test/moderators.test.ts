@@ -502,7 +502,8 @@ describe('GET /api/admin/moderators', { timeout: 60_000 }, () => {
       ]);
       expect(body.audit).toEqual([]);
       expect(svc.moderators.isModerator(mod.id)).toBe(true);
-      expect(svc.hooks[svc.hooks.length - 1]).toBe(svc.moderators);
+      // Section 4 hook order: `..., letters, weather, moderators, gatherings` (Brief GA's service runs last).
+      expect(svc.hooks.slice(-2)).toEqual([svc.moderators, svc.gatherings]);
     } finally {
       await s.close();
       svc.gazette.stop();

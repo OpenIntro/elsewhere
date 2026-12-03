@@ -14,6 +14,7 @@
 import type { Appearance } from './appearance.js';
 import type { BuildRefusal, PieceKind, Rect } from './building.js';
 import type { HomeRefusal } from './homes.js';
+import type { GatheringPayload, GatheringResultPayload, GatheringStartingPayload, GatheringsPayload } from './gatherings.js';
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
@@ -252,6 +253,8 @@ export const C2S = {
   timeSync: 'time_sync',
   /** Brief MO: a moderator action (server checks the session's profile against MODERATOR_PROFILES every time). */
   mod: 'mod',
+  /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
+  gathering: 'gathering',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -432,6 +435,7 @@ export interface C2SPayloads {
   [C2S.menuOrder]: MenuOrderPayload;
   [C2S.timeSync]: TimeSyncRequest;
   [C2S.mod]: ModActionPayload;
+  [C2S.gathering]: GatheringPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -528,6 +532,12 @@ export const S2C = {
   modResult: 'mod_result',
   /** Brief MO: open reports / active sanctions, answer to listReports (moderator sessions only). */
   modReports: 'mod_reports',
+  /** Brief GA: the gatherings this session may see (on join, on change, on list). */
+  gatherings: 'gatherings',
+  /** Brief GA: the answer to one C2S.gathering. */
+  gatheringResult: 'gathering_result',
+  /** Brief GA: "starting now" note, to each online profile that said "I'll come". */
+  gatheringStarting: 'gathering_starting',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -890,6 +900,9 @@ export interface S2CPayloads {
   [S2C.modStatus]: ModStatusPayload;
   [S2C.modResult]: ModResultPayload;
   [S2C.modReports]: ModReportsPayload;
+  [S2C.gatherings]: GatheringsPayload;
+  [S2C.gatheringResult]: GatheringResultPayload;
+  [S2C.gatheringStarting]: GatheringStartingPayload;
 }
 
 // ---------------------------------------------------------------------------

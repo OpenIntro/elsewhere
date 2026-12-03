@@ -9,6 +9,7 @@ import { useGameStore } from '../../state/gameStore.js';
 import { describeEvent, formatRelative, phaseLabel, worldDateAt, worldDayLabel } from '../lib/format.js';
 import { Icon } from '../icons.js';
 import { Empty, Segmented, Sheet, Spinner } from '../primitives.js';
+import { GatheringsPanel } from './GatheringsPanel.js';
 
 const SECTION_LABEL: Record<GazetteSection, string> = {
   front_page: 'Front page',
@@ -276,32 +277,34 @@ function HistoryView() {
   );
 }
 
-export function GazettePanel({ initialTab = 'news', onClose }: { initialTab?: 'news' | 'history'; onClose(): void }) {
-  const [tab, setTab] = useState<'news' | 'history'>(initialTab);
+type GazetteTab = 'news' | 'whatson' | 'history';
+export function GazettePanel({ initialTab = 'news', onClose }: { initialTab?: GazetteTab; onClose(): void }) {
+  const [tab, setTab] = useState<GazetteTab>(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
   return (
     <Sheet
-      title={tab === 'news' ? 'The Elsewhere Gazette' : 'Town history'}
-      eyebrow={tab === 'news' ? 'Newspaper' : 'World Memory'}
-      icon={tab === 'news' ? 'paper' : 'history'}
+      title={tab === 'news' ? 'The Elsewhere Gazette' : tab === 'whatson' ? 'What’s on' : 'Town history'}
+      eyebrow={tab === 'news' ? 'Newspaper' : tab === 'whatson' ? 'Gatherings' : 'World Memory'}
+      icon={tab === 'news' ? 'paper' : tab === 'whatson' ? 'people' : 'history'}
       size="wide"
       onClose={onClose}
       testId="panel-gazette"
       className="sheet--gazette"
       headerInline={
-        <Segmented<'news' | 'history'>
+        <Segmented<GazetteTab>
           label="Gazette sections"
           size="sm"
           value={tab}
           onChange={setTab}
           options={[
             { id: 'news', label: 'Latest issue' },
+            { id: 'whatson', label: 'What’s on' },
             { id: 'history', label: 'Town history' },
           ]}
         />
       }
     >
-      {tab === 'news' ? <GazetteView onHistory={() => setTab('history')} /> : <HistoryView />}
+      {tab === 'news' ? <GazetteView onHistory={() => setTab('history')} /> : tab === 'whatson' ? <GatheringsPanel /> : <HistoryView />}
     </Sheet>
   );
 }

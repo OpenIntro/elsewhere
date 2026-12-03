@@ -22,6 +22,7 @@ import { DiscoveryPanel, MailboxPanel, ReadingPanel } from './panels/ReadingPane
 import { SettingsPanel } from './panels/SettingsPanel.js';
 import { HomePanel, InventoryPanel } from './panels/SimplePanels.js';
 import { InviteToast, useHelpersStore } from './panels/HomeHelpers.js';
+import { GatheringToast } from './GatheringToast.js';
 import { toasts, useToasts } from './toasts.js';
 import { Spinner } from './primitives.js';
 import { useLettersStore } from '../net/letters.js';
@@ -301,6 +302,7 @@ function Toasts() {
       <LetterToast />
       <GfxNotice />
       <PerfPrompt />
+      <GatheringToast />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}

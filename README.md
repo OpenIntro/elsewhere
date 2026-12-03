@@ -130,6 +130,10 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
 | `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
+| `GATHERINGS_ENABLED` | on | Gatherings ("What's on"): `0`/`false` = no posting and no list; the panel says gatherings are paused. Stored gatherings stay. |
+| `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
+| `GATHERING_LEAD_MINUTES` | `15` | The earliest start a gathering may have, in minutes from now. Tests: `1`. |
+| `GATHERING_DURATION_MINUTES` | `60` | How long a gathering lasts (attendance is counted during it). Tests: `2`. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -1336,6 +1340,47 @@ would reveal people you cannot see).
   the **Home** button; the Post House always labelled on the map, with an envelope on it and on your
   own home while letters wait; and your own letterbox's flag up on your screen only (everyone else
   always sees every flag down). They clear with the next `lettersWaiting` after you read or delete.
+
+### Gatherings ("What's on")
+
+Anyone may plan a **gathering** at a town place or at their own pinned home: a short title, a place and a
+start time. Others say **I'll come** (and may take it back). Everything shown is a real player's action:
+nothing is pre-seeded, the empty list says so, and counts are real answers.
+
+- **Where you see it.** The Gazette's third tab, **What's on**: upcoming and happening-now gatherings,
+  each with its start in **your own time** (the browser's time zone, labelled "your time"; never the
+  world clock), the place, who posted it, how many said they'll come and the **I'll come / Take it back**
+  button. The poster also sees the names of who is coming, and may **Cancel**. Everyone else may
+  **Report**. **Plan a gathering** opens the form: title (up to 48 letters), place (a town place, or "My
+  home" once your home is on the map), date and time in your own time. It lasts an hour.
+- **When it starts**, everyone who said they'll come and is online gets one note, "Piano night is starting
+  at the Café", with **Show me**, which opens the map. While it is on, the map marks the place (at most 5
+  marks). No browser notification, no sound, nothing outside the game.
+- **Afterwards.** If at least **2 different players** were at the place during the hour (counted every 5
+  s from the server's own positions; two tabs of one profile count once), World Memory records
+  `gathering_held` with the place and the count only, and the Gazette may say "2 people gathered at the
+  Café." The title and the names never reach the Gazette. One person or none: nothing is recorded.
+- **Rules (server).** `C2S.gathering {action: post | rsvp | unrsvp | cancel | list | report}`; every answer
+  is `S2C.gatheringResult`. Posting needs a profile at least 30 minutes old
+  (`GATHERING_MIN_PROFILE_AGE_MINUTES`), not chat-muted, not banned or build-banned; the title is sanitized
+  and profanity-masked (a title that is only masks is refused); the start is a whole 5 minutes, 15 minutes
+  to 7 days ahead; a home gathering needs your home pinned. One upcoming gathering per profile, 30 in the
+  world, 200 going per gathering, 10 gatherings you are going to. Posting and answering share the
+  per-profile `gathering` rate limit (4, then one per 10 s); reports use the report limit. Players who
+  block each other (either way) never see each other's gatherings, and an RSVP or report across a block
+  is answered like a missing gathering. A home gathering is cancelled when its home leaves the map.
+- **Moderators** (Brief MO) see **Remove (moderator)** on other people's gatherings. It sends MO's
+  `removeNote` (the server checks the moderator on every action and writes the audit); the gathering
+  leaves every list within 30 s, like an admin removal.
+- **Storage** (no migration): one `activity_notes` row on board `gatherings` per gathering (the admin notes
+  route lists and removes them: `DELETE /api/admin/notes/:id` takes it off everyone's list within 30 s);
+  who is going in world kv `gathering:going:<id>` (deleted when it ends); `gathering:held:<id>` when it was
+  recorded.
+- **Tests.** `shared/test/gatherings.test.ts`, `server/test/gatherings.test.ts`,
+  `client/test/gatheringsUi.test.ts`, and `npm run build && npm run e2e:gatherings` (port
+  `GATHERINGS_PORT`, default 2711; desktop A in New York time, Pixel 7 B in Tokyo time, desktop C in London
+  time; A is a registered moderator; 6 named checks; 13 to 20 minutes, since it waits for a real start and end). Screenshots in
+  `docs/screenshots/gatherings/` (`GATHERINGS_SHOTS`).
 
 ## Weather and seasons
 

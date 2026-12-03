@@ -12,3 +12,4 @@ import './moderation.js';
 import { clockSync } from './clockSync.js';
 import { registerDebugSection as registerClockDebug } from './debug.js';
 registerClockDebug('clockSync', () => clockSync.state(Date.now()));
+import './gatherings.js';

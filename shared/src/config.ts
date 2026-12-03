@@ -111,6 +111,8 @@ export const CONFIG = {
     jump: { capacity: 2, refillPerSecond: 1.5 },
     /** Brief MO: moderator actions (C2S.mod; server keys it per PROFILE). */
     mod: { capacity: 6, refillPerSecond: 0.2 },
+    /** Brief GA: gatherings — post / I'll come / take it back / cancel (server keys it per PROFILE). */
+    gathering: { capacity: 4, refillPerSecond: 0.1 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */
@@ -413,6 +415,36 @@ export const CONFIG = {
     /** Snowmen one profile may have at once / in one world (they also count towards the piece caps). */
     snowmenPerProfile: 3,
     snowmenPerWorld: 60,
+  },
+  /**
+   * Brief GA: gatherings ("I'll come"). Times are real UTC ms (never the world clock). Env overrides:
+   * GATHERING_LEAD_MINUTES, GATHERING_DURATION_MINUTES, GATHERING_MIN_PROFILE_AGE_MINUTES.
+   */
+  gatherings: {
+    titleMax: 48,
+    /** A gathering starts at least this long after it is posted… */
+    leadMinutes: 15,
+    /** …and at most this far ahead. */
+    horizonDays: 7,
+    durationMinutes: 60,
+    /** Start times are whole multiples of this (UTC). */
+    stepMinutes: 5,
+    /** Upcoming-or-live gatherings one profile may have posted. */
+    maxUpcomingPerProfile: 1,
+    /** Upcoming-or-live gatherings in one world. */
+    maxUpcomingWorld: 30,
+    /** "I'll come" answers one gathering may hold. */
+    maxGoing: 200,
+    /** Upcoming-or-live gatherings one profile may have said "I'll come" to. */
+    maxGoingPerProfile: 10,
+    /** Distinct real profiles present for "N people gathered" to be recorded (fewer: nothing is said). */
+    minAttendance: 2,
+    /** Owner Q3: an island profile at least this old may post (guests included). */
+    minProfileAgeMinutes: 30,
+    /** During the hour, who is at the place is looked at this often (process-wide). */
+    attendanceTickMs: 5000,
+    /** The list is re-read from storage this often (admin / moderator removals reach everyone). */
+    refreshMs: 30000,
   },
 } as const;
 

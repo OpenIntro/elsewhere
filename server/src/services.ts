@@ -9,6 +9,7 @@ import { createBuilding, type BuildingService } from './building/index.js';
 import { createChat, type ChatService } from './chat/index.js';
 import { createCollective, type CollectiveService } from './collective/index.js';
 import { ENV } from './env.js';
+import { createGatherings, type GatheringsService } from './gatherings/index.js';
 import { createGazette, type GazetteService } from './gazette/index.js';
 import { createHomes, linkModeration, type HomesService } from './homes/index.js';
 import { createInteractions, type InteractionService } from './interactions/index.js';
@@ -37,6 +38,8 @@ export interface ServerServices {
   weather: WeatherService;
   /** Brief MO: moderating from inside the game (C2S.mod; MODERATOR_PROFILES, checked per action). */
   moderators: ModeratorTools;
+  /** Brief GA: gatherings ("I'll come"): C2S.gathering, the start note, attendance, nextFor (Brief AR). */
+  gatherings: GatheringsService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -103,7 +106,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief MO: moderator actions reuse the admin code paths above; the list is env only (checked per action).
   const moderators = createModeratorTools({ persistence, moderation, building, activities, moderatorIds: ENV.moderatorProfiles });
   await moderators.load();
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators] };
+  // Brief GA: gatherings (activity_notes board 'gatherings' + world kv); reads homes' pins; its hooks run last.
+  const gatherings = createGatherings({ persistence, moderation, homes, memory, worldId: collective.worldId, options: ENV.gatherings });
+  await gatherings.load();
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings] };
   return current;
 }
 

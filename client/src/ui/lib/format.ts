@@ -144,6 +144,10 @@ export function describeEvent(e: WorldEvent): string {
       const n = num(e, 'count');
       return `${n ? `${n} people` : who} gathered${where || ' together'}.`;
     }
+    case 'gathering_held': {
+      const n = num(e, 'count');
+      return `${n ? `${n} people` : 'People'} gathered${str(e, 'place') === 'home' ? ' at a home' : where}.`;
+    }
     case 'dance_party':
       return `${who} danced together${where}.`;
     case 'sat_together':
