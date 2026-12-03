@@ -77,6 +77,7 @@ const SUITES = [
   { name: 'jumpbutton', script: 'scripts/e2e-jumpbutton.mjs', port: ['JUMPBUTTON_PORT', 2715], shots: 'JUMPBUTTON_SHOTS', ifExists: true },
   { name: 'readings', script: 'scripts/e2e-readings.mjs', port: ['READINGS_PORT', 2710], shots: 'READINGS_SHOTS', ifExists: true },
   { name: 'gatherings', script: 'scripts/e2e-gatherings.mjs', port: ['GATHERINGS_PORT', 2711], shots: 'GATHERINGS_SHOTS', ifExists: true },
+  { name: 'leftovers', script: 'scripts/e2e-leftovers.mjs', port: ['LEFTOVERS_PORT', 2708], shots: 'LEFTOVERS_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

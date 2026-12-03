@@ -21,6 +21,9 @@ import {
   type DisplayNameError,
 } from '@elsewhere/shared';
 import { CharacterPreview } from '../characters/index.js';
+import { usePreviewCanvas } from '../characters/CharacterPreview.js';
+import { usePreviewLook } from '../characters/previewLook.js';
+import { cameraControls } from '../player/index.js';
 import { Icon } from './icons.js';
 
 export interface CustomizationScreenProps {
@@ -173,15 +176,47 @@ export function CustomizationScreen({
 
   const active = GROUPS.find((g) => g.id === group) ?? GROUPS[0]!;
 
+  // Brief QL: in the world on the phone / safe tiers there is no preview canvas (one WebGL context on the
+  // page): your own character in the world wears the draft look while this is open (local only; nothing
+  // is sent before Save), and the saved look comes back when it closes.
+  const inWorld = !usePreviewCanvas();
+  useEffect(() => {
+    if (inWorld) usePreviewLook.getState().set(appearance);
+  }, [inWorld, appearance]);
+  useEffect(() => {
+    if (!inWorld) return;
+    return () => usePreviewLook.getState().clear();
+  }, [inWorld]);
+
   return (
-    <div className={`customize customize--${layout}`} data-testid="customize">
-      <div className="customize__stage">
-        <CharacterPreview appearance={appearance} anim={anim} spin={0} className="customize__preview" />
-        <span className="customize__hint" aria-hidden="true">Drag to turn</span>
-        <button type="button" className="btn btn--ghost btn--sm customize__random" onClick={randomize} data-testid="randomize">
-          <Icon name="dice" size={18} /> Surprise me
-        </button>
-      </div>
+    // In the world (no stage) the sheet body scrolls the whole editor: it keeps its own height instead of
+    // squeezing the options into what is left of a peek-height sheet.
+    <div className={`customize customize--${layout}${inWorld ? ' customize--in-world' : ''}`} data-testid="customize" style={inWorld ? { flexShrink: 0 } : undefined}>
+      {inWorld ? (
+        <div className="customize__worldbar" data-testid="customize-in-world" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <span className="field__hint">Your character shows the look. Turn the view with ↺ ↻.</span>
+          {/* The HUD's camera buttons hide while a sheet is open: the same turns, here. */}
+          <span style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="icon-btn icon-btn--sm" aria-label="Turn view left" onClick={() => cameraControls.rotateLeft()} data-testid="customize-turn-left">
+              <Icon name="rotateL" size={18} />
+            </button>
+            <button type="button" className="icon-btn icon-btn--sm" aria-label="Turn view right" onClick={() => cameraControls.rotateRight()} data-testid="customize-turn-right">
+              <Icon name="rotateR" size={18} />
+            </button>
+          </span>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={randomize} data-testid="randomize">
+            <Icon name="dice" size={18} /> Surprise me
+          </button>
+        </div>
+      ) : (
+        <div className="customize__stage">
+          <CharacterPreview appearance={appearance} anim={anim} spin={0} className="customize__preview" />
+          <span className="customize__hint" aria-hidden="true">Drag to turn</span>
+          <button type="button" className="btn btn--ghost btn--sm customize__random" onClick={randomize} data-testid="randomize">
+            <Icon name="dice" size={18} /> Surprise me
+          </button>
+        </div>
+      )}
 
       <div className="customize__panel">
         {showName ? (

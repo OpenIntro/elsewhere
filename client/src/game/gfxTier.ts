@@ -98,7 +98,7 @@ export function tierSettings(tier: GfxTier): TierSettings {
     case 'high':
       return { tier, maxDpr: Infinity, maxPixels: Infinity, forceLowQuality: false, maxShadowMap: Infinity, shadows: true, antialias: true, post: true, powerPreference: 'high-performance', previewCanvasInWorld: true };
     case 'phone':
-      return { tier, maxDpr: PHONE_MAX_DPR, maxPixels: PHONE_MAX_PIXELS, forceLowQuality: false, maxShadowMap: PHONE_SHADOW_MAP, shadows: true, antialias: false, post: false, powerPreference: 'default', previewCanvasInWorld: true };
+      return { tier, maxDpr: PHONE_MAX_DPR, maxPixels: PHONE_MAX_PIXELS, forceLowQuality: false, maxShadowMap: PHONE_SHADOW_MAP, shadows: true, antialias: false, post: false, powerPreference: 'default', previewCanvasInWorld: false };
     case 'safe':
       return { tier, maxDpr: 1, maxPixels: Infinity, forceLowQuality: true, maxShadowMap: 0, shadows: false, antialias: false, post: false, powerPreference: 'default', failIfMajorPerformanceCaveat: false, previewCanvasInWorld: false };
   }

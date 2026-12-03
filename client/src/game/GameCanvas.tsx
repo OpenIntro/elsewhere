@@ -25,6 +25,7 @@ import { CameraRig, LocalPlayer, PlayerSystems, TouchControls } from '../player/
 import { useSettingsStore, type GraphicsQuality } from '../state/settingsStore.js';
 import { useUiStore } from '../state/uiStore.js';
 import { ErrorScreen } from '../ui/ErrorScreen.js';
+import { registerDebugSection } from '../net/index.js';
 import { liveContexts, mountDelay, msSinceLastRelease, releaseStale } from './contextRegistry.js';
 import { RemotePlayers } from './RemotePlayers.js';
 import { SafeCanvas, type CanvasEventInfo } from './SafeCanvas.js';
@@ -33,6 +34,9 @@ import { gfxProfile } from './gfxProfile.js';
 import { useGfxDiagnostics } from './gfxDiagnostics.js';
 import { GOOD_SESSION_MS, canvasPixels, effectiveDpr, tierQuality, tierSettings, useGfxTier, type GfxTier, type ResolvedTier } from './gfxTier.js';
 import type { CanvasFault } from './canvasFault.js';
+
+// Brief QL: the page's live WebGL contexts (`snapshot().contexts`; on phone / safe in the world: only 'world').
+registerDebugSection('contexts', () => liveContexts());
 
 /** Phone / safe: pause after an earlier context was released before creating the world's. */
 const CONTEXT_GAP_MS = 400;

@@ -5,7 +5,7 @@
  * show in place. No tutorials, no missions — a new player is in the world in
  * well under a minute.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CONFIG, randomAppearance, randomDisplayName, validateDisplayName, type Appearance } from '@elsewhere/shared';
 import { CharacterPreview } from '../characters/index.js';
 import { CustomizationScreen, NAME_ERRORS } from './CustomizationScreen.js';
@@ -51,11 +51,56 @@ function Intro({ showChoices, children, onSkip }: { showChoices: boolean; childr
   );
 }
 
+/**
+ * Brief QL: the choices ignore pointer activations for this long after they appear (a skip tap, or a
+ * finger already on its way down when the title advanced by itself, must not press "Log in").
+ */
+export const CHOICE_GUARD_MS = 350;
+
+/**
+ * Brief QL (pure): may a click on one of the choices act? Keyboard activations (Enter / Space on a
+ * focused button: no press) always may. A pointer activation may only when its press started on the
+ * choices at least CHOICE_GUARD_MS after they appeared; a press that began before that (or elsewhere,
+ * on the title under the finger) is ignored.
+ */
+export function choiceActivationAllowed(shownAt: number, pressAt: number | null, keyboard: boolean, guardMs = CHOICE_GUARD_MS): boolean {
+  if (keyboard) return true;
+  return pressAt !== null && pressAt >= shownAt && pressAt - shownAt >= guardMs;
+}
+
 function AuthChoice({ onGuest, onRegister, onLogin }: { onGuest(): void; onRegister(): void; onLogin(): void }) {
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => first.current?.focus({ preventScroll: true }), []);
+  // When the choices appeared, and when the press now going on started on them (null: none did).
+  // "Appeared" is when they reached the screen, not when React rendered them: on a busy main thread the
+  // render can come long before the commit and the first frame, so the clock restarts at the commit and
+  // again at the first frame after it (the later, the safer).
+  const shownAt = useRef(Number.POSITIVE_INFINITY);
+  const pressAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    shownAt.current = performance.now();
+    const raf = requestAnimationFrame(() => {
+      shownAt.current = Math.max(shownAt.current, performance.now());
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const onPress = (e: React.PointerEvent) => {
+    // When the finger / button actually went down (the event's own time stamp, same clock), not when a
+    // busy main thread got round to handling it.
+    pressAt.current = e.timeStamp > 0 ? Math.min(e.timeStamp, performance.now()) : performance.now();
+  };
+  const onClickCapture = (e: React.MouseEvent) => {
+    // A click from the keyboard (Enter / Space on a focused button) has detail 0.
+    const keyboard = e.detail === 0;
+    const ok = choiceActivationAllowed(shownAt.current, pressAt.current, keyboard);
+    pressAt.current = null;
+    if (!ok) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
   return (
-    <div className="auth-choice" data-testid="auth-choice">
+    <div className="auth-choice" data-testid="auth-choice" onPointerDownCapture={onPress} onClickCapture={onClickCapture}>
       <button ref={first} type="button" className="btn btn--primary btn--lg auth-choice__main" onClick={onGuest} data-testid="enter-guest">
         <span>Enter as a guest</span>
         <small>No account needed. You can keep your place later.</small>

@@ -3,10 +3,10 @@
  * background after load), the active path, and an optional "interact on
  * arrival" target. Module-level, read by LocalPlayer every frame.
  */
-import { CONFIG, LADDER_CLIMB_MS, flightAt, getInteractable, isSeatInteractable, pieceInteractId, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, LADDER_CLIMB_MS, flightAt, getInteractable, isSeatInteractable, isWalkable, pieceInteractId, rotateOffset, sameSpace, stairsFoot, yawOfRot, type Interactable, type LevelLink, type LevelWorlds, type StairsPlacement, type Vec2 } from '@elsewhere/shared';
 import { runtime } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
-import { NavGrid, findPath, pathLength, type PathResult } from './pathfinding.js';
+import { NavGrid, findPath, pathLength, segmentClear, type PathResult } from './pathfinding.js';
 
 export type ArrivalAction = { kind: 'interact'; id: string } | { kind: 'player'; sessionId: string } | null;
 
@@ -397,6 +397,138 @@ export function cancelPath(): void {
   nav.version++;
 }
 
+// ---------------------------------------------------------------------------
+// Brief QL: dead-end pockets of the grid (House 4's back garden)
+// ---------------------------------------------------------------------------
+
+/** A grid component this small (cells, within POCKET_WINDOW of you) that does not reach the window's edge is a pocket. */
+export const POCKET_CELLS = 24;
+/** Half size of the window a pocket is measured in (cells). */
+const POCKET_WINDOW = 12;
+/** How far (m) to look for the open ground a pocket really opens onto. */
+const POCKET_EXIT_REACH = 3;
+
+/** Is the grid component of `cell` a small closed pocket near it? */
+function isPocket(grid: NavGrid, cell: number): boolean {
+  const comp = grid.comp[cell]!;
+  if (!comp) return false;
+  const c0 = cell % grid.cols;
+  const r0 = (cell - c0) / grid.cols;
+  let n = 0;
+  for (let r = r0 - POCKET_WINDOW; r <= r0 + POCKET_WINDOW; r++) {
+    for (let c = c0 - POCKET_WINDOW; c <= c0 + POCKET_WINDOW; c++) {
+      if (!grid.inside(c, r) || grid.comp[grid.index(c, r)] !== comp) continue;
+      if (Math.abs(r - r0) === POCKET_WINDOW || Math.abs(c - c0) === POCKET_WINDOW) return false;
+      if (++n > POCKET_CELLS) return false;
+    }
+  }
+  return true;
+}
+
+/** Step of the fine lattice a pocket's way out is searched on (m). */
+const POCKET_STEP = 0.1;
+
+/**
+ * Brief QL: when you stand in a pocket of the grid that the real collision does not close (House 4's back
+ * garden: the 0.5 m grid never cuts a corner diagonally and keeps a 0.1 m margin, so a few cells between the
+ * cottage, its fence and its mailbox are cut off from the garden they open onto), the way out onto the open
+ * ground: waypoints (the last one a cell of a grid component that is not a pocket) walkable with the shared
+ * collision, found on a fine lattice within POCKET_EXIT_REACH. Null when you are not in a pocket, or it is
+ * a true dead end.
+ */
+export function pocketExit(grid: NavGrid, from: Vec2): Vec2[] | null {
+  if (!grid.ready) grid.build();
+  const start = grid.nearestCell(from.x, from.z, 0, 8);
+  if (start < 0 || !isPocket(grid, start)) return null;
+  const comp = grid.comp[start]!;
+  const n = Math.ceil(POCKET_EXIT_REACH / POCKET_STEP);
+  const side = 2 * n + 1;
+  const at = (i: number): Vec2 => ({ x: from.x + ((i % side) - n) * POCKET_STEP, z: from.z + (Math.floor(i / side) - n) * POCKET_STEP });
+  const open = new Map<number, boolean>();
+  const walkable = (i: number) => {
+    let v = open.get(i);
+    if (v === undefined) {
+      v = isWalkable(at(i), grid.radius, grid.world);
+      open.set(i, v);
+    }
+    return v;
+  };
+  /** The open-ground cell centre a lattice point reaches in a straight line, if any. */
+  const exitOf = (p: Vec2): Vec2 | null => {
+    const c = grid.colOf(p.x);
+    const r = grid.rowOf(p.z);
+    for (let dr = -1; dr <= 1; dr++)
+      for (let dc = -1; dc <= 1; dc++) {
+        if (!grid.walkableCell(c + dc, r + dr)) continue;
+        const i = grid.index(c + dc, r + dr);
+        if (grid.comp[i] === comp || isPocket(grid, i)) continue;
+        const q = { x: grid.centerX(c + dc), z: grid.centerZ(r + dr) };
+        if (isWalkable(q, grid.radius, grid.world) && segmentClear(p, q, grid, 0.1)) return q;
+      }
+    return null;
+  };
+  // Breadth-first over the lattice (8-connected, no corner cutting) from where you stand.
+  const s0 = n * side + n;
+  const parent = new Map<number, number>([[s0, -1]]);
+  const queue = [s0];
+  for (let h = 0; h < queue.length; h++) {
+    const cur = queue[h]!;
+    const p = at(cur);
+    const out = exitOf(p);
+    if (out) {
+      const chain: Vec2[] = [out];
+      for (let i = cur; i !== -1; i = parent.get(i)!) chain.push(at(i));
+      chain.reverse(); // from (you) … out
+      // String-pull with the shared collision: from each anchor jump to the farthest point in a clear line.
+      const pts: Vec2[] = [];
+      let k = 0;
+      while (k < chain.length - 1) {
+        let j = chain.length - 1;
+        while (j > k + 1 && !segmentClear(chain[k]!, chain[j]!, grid, 0.1)) j--;
+        pts.push(chain[j]!);
+        k = j;
+      }
+      return pts;
+    }
+    const c = cur % side;
+    const r = Math.floor(cur / side);
+    for (let dr = -1; dr <= 1; dr++)
+      for (let dc = -1; dc <= 1; dc++) {
+        if (!dr && !dc) continue;
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nr < 0 || nc >= side || nr >= side) continue;
+        const ni = nr * side + nc;
+        if (parent.has(ni) || !walkable(ni)) continue;
+        if (dr && dc && (!walkable(r * side + nc) || !walkable(nr * side + c))) continue;
+        parent.set(ni, cur);
+        queue.push(ni);
+      }
+  }
+  return null;
+}
+
+/**
+ * Brief QL: a ground walk. As `findPath`, except that from inside a pocket (see `pocketExit`) the route
+ * first steps out onto the open ground it opens onto, instead of being swallowed by the pocket (every
+ * target outside it used to resolve to a spot inside it). A target inside your own pocket stays as it was;
+ * a route from outside never ends in a pocket (findPath keeps to your own component).
+ */
+export function findGroundPath(grid: NavGrid, from: Vec2, to: Vec2): PathResult | null {
+  const exit = pocketExit(grid, from);
+  if (exit && exit.length) {
+    const start = grid.nearestCell(from.x, from.z, 0, 8);
+    const tc = grid.colOf(to.x);
+    const tr = grid.rowOf(to.z);
+    const toOwn = grid.walkableCell(tc, tr) && grid.comp[grid.index(tc, tr)] === grid.comp[start];
+    if (!toOwn) {
+      const rest = findPath(grid, exit[exit.length - 1]!, to);
+      if (rest) return { points: [...exit, ...rest.points], goal: rest.goal, exact: rest.exact };
+    }
+  }
+  return findPath(grid, from, to);
+}
+
 /**
  * Walk to a point (pathfinding around obstacles). Returns false if no path at all. `level` (Brief ST):
  * the storey the point is on (default the ground); one storey away goes via a flight of stairs.
@@ -416,7 +548,7 @@ export function walkTo(target: Vec2, opts: { onArrive?: ArrivalAction; arriveNea
   const toLevel = opts.level ?? 0;
   let res: PathResult | null;
   let ladder: RouteStep | null = null;
-  if (fromLevel === 0 && toLevel === 0) res = findPath(navGrid(), from, target);
+  if (fromLevel === 0 && toLevel === 0) res = findGroundPath(navGrid(), from, target);
   else {
     // Brief LU: up and down flights and ladders (at most 3 links); this leg runs to the first ladder.
     const route = planLevelRoute(from, fromLevel, target, toLevel, navGrid());
