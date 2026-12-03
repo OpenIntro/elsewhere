@@ -22,6 +22,8 @@
  *   GET    /api/admin/weather                      weather payload now + env and admin overrides
  *   POST   /api/admin/weather  { weather?, cover?, season?, festive? } | { reset: true }  memory-only override
  *   GET    /api/admin/moderators                  MODERATOR_PROFILES with validity + the newest 200 audit entries (Brief MO)
+ *   GET    /api/admin/perf?since=<ms>&limit=<n ≤ 2000>   opt-in performance readings (newest first) + medians
+ *   DELETE /api/admin/perf                     wipe every stored performance reading
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -31,6 +33,7 @@ import { ENV } from '../env.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
 import { services } from '../services.js';
 import { ApiFailure } from './errors.js';
+import { perfReadingsFor } from './perfReadings.js';
 
 function isAdmin(req: Request): boolean {
   const expected = ENV.adminToken;
@@ -241,6 +244,19 @@ export function createAdminRouter(): Router {
       const m = services().moderators;
       return { moderators: await m.list(), audit: m.audit(200) };
     }),
+  );
+  // Brief PR: the owner's read of the opt-in performance readings (never shown in any client), and a wipe.
+  r.get(
+    API.adminPerf,
+    route(async (req) => {
+      const since = Number(req.query.since ?? 0);
+      const limit = Math.min(2000, Math.max(1, Number.parseInt(String(req.query.limit ?? '500'), 10) || 500));
+      return perfReadingsFor(services().persistence.worldState, ENV.version).list(Number.isFinite(since) ? since : 0, limit);
+    }),
+  );
+  r.delete(
+    API.adminPerf,
+    route(async () => ({ ok: true, removed: await perfReadingsFor(services().persistence.worldState, ENV.version).wipe() })),
   );
 
   return r;

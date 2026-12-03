@@ -129,6 +129,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
+| `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -489,8 +490,68 @@ device pixels, WebGL1/2, the GPU renderer string (`UNMASKED_RENDERER_WEBGL`), `M
 shadow map size and MSAA, shader errors with whether a `webglcontextlost` event came before the
 first one and whether the context was already lost then (a lost context makes the driver return "no
 info log"), and the `statusMessage` of the context-lost / creation-error events. The same lines are
-kept with the error in the local client error report. Device facts only; nothing is sent anywhere.
+kept with the error in the local client error report. Device facts only; nothing is sent unless you choose
+Send this reading (below).
 Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a real phone GPU).
+
+### Phone readings (opt-in performance reports)
+
+Cycle 08, Brief PR. A player may send **one performance reading** to the game's own server, so the people
+who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous and never automatic.
+
+- **Settings → Display → Send this reading** (under the Performance line) opens a preview that lists
+  every field with the value that will be sent, then an **unticked** box "Include my graphics chip name
+  (…)" (hidden when the browser gives no name), then **Send** / **Cancel**. Only Send sends. After
+  sending: "Thank you — reading sent."
+- **On a phone only** (never on a desktop), after about five minutes of play in the page (the game
+  showing, the tab visible) and a full frame-meter window (300 frames), one quiet note asks once: "Help
+  make Elsewhere smoother on phones like yours? Send one reading." — **Show me** (opens the preview in
+  Settings) / **No thanks**. It waits while building, while a panel is open, while the helper invite or
+  the letter note shows, and behind the other new prompts (one prompt at a time,
+  `client/src/ui/promptSlot.ts`). The browser key `elsewhere.perfPrompt.v1` is written when the note is
+  **shown**, so it never asks twice in that browser, even after a crash or reload; where the browser's
+  storage does not work it never asks.
+- **Preview text (exact).** Title "Send one performance reading?"; body "This helps make Elsewhere run
+  better on devices like yours. It sends the numbers below once, with nothing that says who you are. It is
+  kept on the game's own server for up to 90 days and read only by the people who run Elsewhere. Nothing
+  is sent to anyone else."
+- **Fields** (exactly `PerfReadingPayload`, `shared/src/perfReading.ts`): frames per second, typical
+  and slow (95th percentile) frame time, frames measured, draw calls, triangles (from the frame meter);
+  graphics mode and why (auto / chosen / stepped-down), quality (Low / Medium / High); pixel ratio used
+  and the device's, drawing size in device pixels, screen size in CSS pixels rounded to 10; phone or
+  desktop; browser family and major version (parsed on the device; the user-agent string is never
+  sent); WebGL 1 or 2, MSAA on / off, shadow map size; the graphics chip name **only if ticked**
+  (≤ 120 characters). The values are read from the existing collectors (`perf.ts`, `gfxTier.ts`,
+  `gfxDiagnostics.ts`).
+- **What the server keeps.** The reading plus the hour it arrived (rounded down) and the game version.
+  Never a profile id, session, account name, IP address, user agent or exact time. Stored in
+  `world_kv` (`perf:readings:<n>`, 20 buckets × 100, the oldest bucket overwritten when full, so the
+  last 1,901–2,000 readings); readings older than **90 days** are dropped on every write and read. No
+  external or paid service is involved.
+- **Limits.** `POST /api/perf-reading` needs a session (401), the per-IP `rest` limit, a body of at most
+  2 KB (413), a valid reading (400: unknown keys dropped, numbers clamped, enums checked), and daily caps
+  counted in memory only (forgotten at restart): 3 per profile per UTC day and 300 in all per UTC day
+  (429 with `Retry-After` to the next UTC day; the preview says "You have sent three readings today…").
+  `PERF_READINGS_ENABLED=0` switches it all off (the route answers 404, the button and the note never show).
+- **Reading them (owner).** Never shown in any client:
+
+  ```sh
+  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser
+  curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf?since=0&limit=500"
+  # wipe every stored reading
+  curl -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf"
+  ```
+
+  `since` = epoch ms (readings from that hour on), `limit` ≤ 2000. Without `ADMIN_TOKEN` both answer 404.
+- **What browsers give.** Observed here (headless Chromium with SwiftShader, desktop and Pixel 7
+  emulation): the chip name comes through `WEBGL_debug_renderer_info` as
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) …), SwiftShader driver)" — a software
+  renderer, not a phone GPU. **Not verified:** what Chrome on a real Android phone reports (expected:
+  the GPU model, e.g. an Adreno or Mali name), Firefox (documented to return a generalized renderer
+  string), and Safari / WebKit (documented to report a generic "Apple GPU" and coarser timers) — no
+  real phone and no WebKit browser were available. Frame times are `performance.now()` deltas wherever
+  they come from. Tests: `shared/test/perfReading.test.ts`, `client/test/perfReport.test.ts`,
+  `server/test/perfReadings.test.ts`, `npm run e2e:readings` (port 2710, five checks).
 
 ## Controls
 
@@ -531,7 +592,7 @@ Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a rea
 | Menu boards | click / tap a menu board or A-frame (or E / the action button beside it) to read it; inside its builder's shop, **Order** on a line hands you the item (free: prices are for show). See [Menu boards and orders](#menu-boards-and-orders) |
 | Settings → Controls & camera → Jump button | on by default: shows the touch jump button (the switch shows on every device, "On touch screens"); off hides it, remembered on this device |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
-| Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
+| Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device; nothing is sent unless you choose Send this reading |
 | Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
@@ -1505,6 +1566,9 @@ These were not checked, or were checked only in a limited way:
 - **Cycle 08 (Brief JB):** the jump button was checked only in Chromium's Pixel 7 emulation (and 390x844 /
   844x390) with synthetic touches: not on a real phone, not in WebKit / iPhone Safari. Its reach and comfort for
   a thumb, and how it lays out with real safe-area insets, are not verified.
+- **Cycle 08 phone readings (Brief PR):** checked only in headless Chromium (SwiftShader, desktop and Pixel 7
+  emulation). Not verified: the values and chip name a real phone reports (no real device here), Firefox's and
+  Safari / WebKit's renderer strings and timer resolution, and the prompt's layout on WebKit.
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the
