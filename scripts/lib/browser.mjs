@@ -10,6 +10,11 @@ import { CONFIG, PIECES, isWalkable } from '@elsewhere/shared';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const snap = (page) => page.evaluate(() => window.__ELSEWHERE__?.snapshot() ?? null);
 export const query = (page, name, ...args) => page.evaluate(([n, a]) => window.__ELSEWHERE__.query(n, ...a), [name, args]);
+/**
+ * The closed roof under a screen point, or null (Brief QL: a tap whose ray meets a closed roof walks to that
+ * building's door, not to the ground behind it). Null too on a client without the query (before QL).
+ */
+export const roofAt = (page, x, y) => query(page, 'roofFromScreen', x, y).catch(() => null);
 export function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
@@ -126,7 +131,8 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     for (const [dx, dy] of [[0, 0], [0, 16], [16, 0], [-16, 0], [0, -16], [0, 24], [24, 0], [-24, 0], [0, -24], [0, 40], [40, 0], [-40, 0], [0, -40]]) {
       const sg = await query(page, 'storeyFromScreen', x + dx, y + dy);
       const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', x + dx, y + dy);
-      if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && (await onCanvas(page, x + dx, y + dy))) {
+      // Not a point on a closed roof either: that tap walks to the building's door (Brief QL), and every retry would.
+      if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && !(await roofAt(page, x + dx, y + dy)) && (await onCanvas(page, x + dx, y + dy))) {
         const d = Math.hypot(g.x - target.x, g.z - target.z);
         if (!nudge || d < nudge.d - 1e-6) nudge = { dx, dy, d };
         if (dx === 0 && dy === 0) break;

@@ -8,7 +8,7 @@
  * against the camera the player sees). Every action is a real input.
  */
 import { CONFIG, getInteractable, getInterior, groundHeight, interiorAt, isWalkable } from '@elsewhere/shared';
-import { assert, boardsAim, keyboardRoute, onCanvas, query, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
+import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
 
 const ELEVATION = (37 * Math.PI) / 180;
 
@@ -131,8 +131,10 @@ export async function hop(page, target, near = 1.2, timeout = 180_000, reached =
     const zone = page.__touch ? await actionZone(page) : null;
     const free = async (px, py) => !(zone && px > zone.left && px < zone.right && py > zone.top && py < zone.bottom) && (await onCanvas(page, px, py));
     for (let k = 0; k < 5 && !(await free(x, y)); k++) y -= 40;
+    // Beside a person or thing (a tap would use it), and off a closed roof (Brief QL: that tap walks to the
+    // building's door, so every retry would).
     for (let k = 0; k < 6; k++) {
-      const pk = await query(page, 'pick', x, y, page.__touch ? 'touch' : 'mouse');
+      const pk = (await query(page, 'pick', x, y, page.__touch ? 'touch' : 'mouse')) ?? (await roofAt(page, x, y));
       if (!pk) break;
       x += (k % 2 ? -1 : 1) * (40 + k * 25);
       y -= 15;
