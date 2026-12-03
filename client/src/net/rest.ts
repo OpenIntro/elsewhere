@@ -18,6 +18,7 @@ import {
   type RegisterRequest,
   type SaveProfileRequest,
   type SessionResponse,
+  type TodayResponse,
 } from '@elsewhere/shared';
 
 export class RestError extends Error {
@@ -64,4 +65,6 @@ export const rest = {
   gazette: (q: GazetteListQuery = {}) => request<GazetteListResponse>('GET', `${API.gazette}${qs(q)}`),
   gazetteIssue: (id: string) => request<GazetteIssueResponse>('GET', API.gazetteIssue.replace(':id', encodeURIComponent(id))),
   memory: (q: MemoryListQuery = {}) => request<MemoryListResponse>('GET', `${API.memory}${qs(q)}`),
+  /** Brief AR: "On the island today" (session required). */
+  today: () => request<TodayResponse>('GET', API.today),
 };

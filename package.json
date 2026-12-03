@@ -56,6 +56,7 @@
     "e2e:jumpbutton": "node scripts/e2e-jumpbutton.mjs",
     "e2e:readings": "node scripts/e2e-readings.mjs",
     "e2e:gatherings": "node scripts/e2e-gatherings.mjs",
+    "e2e:arrival": "node scripts/e2e-arrival.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

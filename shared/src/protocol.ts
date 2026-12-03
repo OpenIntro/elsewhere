@@ -1084,6 +1084,8 @@ export const API = {
   perfReading: '/api/perf-reading',
   /** Brief PR: admin GET ?since=&limit= readings + medians; admin DELETE wipes them all. */
   adminPerf: '/api/admin/perf',
+  /** Brief AR: GET the "On the island today" aggregates (session required). */
+  today: '/api/today',
 } as const;
 
 /** GET API.relations */
