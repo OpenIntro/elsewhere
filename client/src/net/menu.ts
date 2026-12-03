@@ -4,7 +4,8 @@
  * read (its `rev`: an order from it after an edit is refused — reopen to see the new one); orders go
  * as C2S.menuOrder (piece, line index, rev — never a name or a price); the orderer's own answers
  * (S2C.menuResult) and, for a builder, today's tally of their menus (S2C.menuTally, counts only) and
- * the once-a-minute note. Orders are free: there is no money in Elsewhere.
+ * the once-a-minute note (shown once, even when a resync after a reconnect sends it again: Brief RS).
+ * Orders are free: there is no money in Elsewhere.
  * Read-only `snapshot().menu` for tests.
  */
 import { create } from 'zustand';
@@ -62,10 +63,27 @@ net.on(S2C.menuResult, (r) => {
   const s = st();
   s.set({ result: { ...r, at: Date.now() }, pending: Math.max(0, s.pending - 1), ...(r.ok && r.item && r.label ? { inHand: { item: r.item, label: r.label } } : {}) });
 });
+/**
+ * Brief RS: the order notes already shown, as (pieceId, at) pairs, newest last (the last 20). A resync after an
+ * automatic reconnect sends a menu's last note again (it may have been lost in the drop window): a note
+ * whose pair is here was shown, so it is dropped. A note without `at` (an older server) is always new.
+ */
+export const shownNotes: { pieceId: string; at: number }[] = [];
+export const SHOWN_NOTES_MAX = 20;
+/** True when this note should be shown (and remembers it); false for a resent one already shown. */
+export function noteIsNew(pieceId: string, at: number | undefined, seen = shownNotes): boolean {
+  if (typeof at !== 'number') return true;
+  if (seen.some((n) => n.pieceId === pieceId && n.at === at)) return false;
+  seen.push({ pieceId, at });
+  if (seen.length > SHOWN_NOTES_MAX) seen.splice(0, seen.length - SHOWN_NOTES_MAX);
+  return true;
+}
+
 net.on(S2C.menuTally, (t) => {
   const s = st();
-  s.set({ tallies: { ...s.tallies, [t.pieceId]: t }, ...(t.note ? { notes: [...s.notes.slice(-19), t.note.text] } : {}) });
-  if (t.note) toasts.push({ level: 'info', text: t.note.text, ttlMs: 5000, id: `menu-note-${t.pieceId}` });
+  const note = t.note && noteIsNew(t.pieceId, t.note.at) ? t.note : undefined;
+  s.set({ tallies: { ...s.tallies, [t.pieceId]: t }, ...(note ? { notes: [...s.notes.slice(-19), note.text] } : {}) });
+  if (note) toasts.push({ level: 'info', text: note.text, ttlMs: 5000, id: `menu-note-${t.pieceId}` });
 });
 net.onLifecycle((e) => {
   if (e === 'joined') st().set({ open: null, result: null, tallies: {}, inHand: null, pending: 0 });

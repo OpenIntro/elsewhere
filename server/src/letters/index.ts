@@ -152,6 +152,11 @@ export interface LettersService extends RoomHooks {
   receive(ctx: RoomContext, sessionId: string, payload: LettersReceivePayload): Promise<void>;
   /** Admin (read-only): one profile's pigeonhole and switch. */
   adminList(profileId: string): Promise<{ profileId: string; receiving: boolean; letters: (LetterRow & { read: boolean })[] }>;
+  /**
+   * S2C.lettersWaiting (unread count, receiving switch) to one session: on join, and (Brief RS) again on a
+   * resync after an automatic reconnect into the same session. Nothing for a session without a profile.
+   */
+  sendWaiting(ctx: RoomContext, sessionId: string): Promise<void>;
   readonly repo: LetterRepository;
 }
 
@@ -321,6 +326,10 @@ export function createLetters(deps: LettersDeps): LettersService {
       rooms.delete(ctx);
     },
     async onPlayerJoin(ctx, sid) {
+      await service.sendWaiting(ctx, sid);
+    },
+
+    async sendWaiting(ctx, sid) {
       const me = profileOf(ctx, sid);
       if (!me) return;
       const [{ rows, read }, off] = await Promise.all([visibleInbox(me.id), repo.isOff(me.id)]);

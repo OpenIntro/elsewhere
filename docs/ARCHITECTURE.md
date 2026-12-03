@@ -319,6 +319,59 @@ the vertex shader, box wrapped around `env.focus`, intensity = draw range), gate
 first frame; phones ≥ 8 s, no pending tier trouble, `particlesOnPhones`; never safe); it stays once made so
 nothing recompiles. Read-only `snapshot().snow`.
 
+## Reconnection (resync after an automatic reconnect)
+
+Cycle 08, Brief RS. When a socket blips, Colyseus reconnects the client into the **same session** (the server
+keeps the seat `CONFIG.network.reconnectGraceSeconds`, 20 s): the Colyseus state comes back whole, but every
+message sent while the socket was down is lost, and `WorldRoom.onReconnect` calls no service hook. The
+client already says it is back: on `room.onReconnect` `net/connection.ts` emits `'resumed'` and sends
+`C2S.timeSync { t, resync: true }` (and `build/sync.ts` sends `C2S.buildSync`). The server's resync branch
+(`server/src/weather/timeSync.ts`, joined players only, at most once per second per session) resends the
+weather and fires the weather service's `onResync(ctx, sessionId)` listeners; `services.ts` registers one,
+right after `building.setSeasonal(...)`, that sends **that session only**: `letters.sendWaiting`
+(`S2C.lettersWaiting`, the body of letters' `onPlayerJoin`), `homes.helpers.sendState` (`S2C.homeHelpers`)
+and `building.resendMenuState` (`S2C.menuTally` for each menu the profile owns, at most `MENU_RESYNC_MAX` = 20;
+a menu nobody ordered from today gets zero counts without loading anything). Each call is on its own (a
+failure is logged and does not stop the others). No new message, nothing stored, joins unchanged.
+
+**The order note.** Every `MenuTallyPayload.note` carries `at` (server ms when it was first sent); `menuNotes`
+keeps the last note sent per menu. A resync includes that note again, with its original `at`, when it was sent
+within the last `reconnectGraceSeconds + 5` s (it may be the one the drop swallowed: `takeNote` zeroes the
+pending count, so it would otherwise be gone for good). The client (`net/menu.ts` `noteIsNew`) remembers the
+last 20 `(pieceId, at)` pairs it showed and drops a repeat (no toast, no second `notes` entry; the tally still
+updates); a note without `at` (an older server) shows as before. Tests: `server/test/resync.test.ts`,
+`client/test/menuNoteDedupe.test.ts`, `e2e:resync` (a TCP proxy cut in front of a desktop page: an invitation,
+a letter, two orders and a weather change made while it is away all reach it within 3 s / 5 s of resuming,
+exactly one order note; with the `onResync` listener removed, checks 1-3 fail).
+
+**Already restored by `C2S.buildSync` (unchanged):** the pieces (`S2C.buildSnapshot` chunks), the Workshop
+unlocks (the first chunk's `unlocked`; the client resets to it) and the homes list (`S2C.homes`, sent by the
+homes service's `onSnapshotSent` listener).
+
+**Inventory: per-session pushes and a same-session resume** (a push = `ctx.send` to one session that is not
+the answer to that session's own request; replies are not listed: a client cannot send while its socket is
+down). Room broadcasts of the drop window are lost the same way; the ones that are state come back through
+the Colyseus state (players, objects, the clock, `held`), the build snapshot (`buildPlaced` / `buildRemoved` /
+`buildUpdated` / `buildUnlocked`) or the weather resync; the rest (`chat`, `worldEvent`, `activityEvent`) are
+moments, not state.
+
+| Push (server) | Sent when | Restored on resume? |
+|---|---|---|
+| `S2C.welcome` (`WorldRoom`) | join | not needed (same session, nothing in it changes) |
+| `S2C.weather` (weather) | join; room broadcast on change | **yes**: the resync (cycle 08w) |
+| `S2C.buildSnapshot` + `unlocked` (building) | join | **yes**: `C2S.buildSync` |
+| `S2C.homes` (homes `onSnapshotSent`) | join, `C2S.buildSync` | **yes**: `C2S.buildSync` |
+| `S2C.homeChanged` (homes) | a home set / cleared / pinned, to every session | **yes**: `S2C.homes` after `C2S.buildSync` carries the whole list |
+| `S2C.homeHelpers` (homes/helpers) | join; any change of your relations | **yes**: the resync (Brief RS) |
+| `S2C.lettersWaiting` (letters) | join; a letter for you, read, removed | **yes**: the resync (Brief RS) |
+| `S2C.menuTally` + note (building) | an order from your menu; the note at most once a minute | **yes**: the resync (Brief RS), note once |
+| `S2C.homeBook` (homes/door) | live to whoever has a guest book open, on each signing / removal / closing | **no**: an open book stays stale until reopened (reported, not fixed) |
+| `S2C.notice` (`ctx.notice`: helpers' "stopped helping", `home_cleared`, `build_cascade`, `helped_down`, `chat_muted`, …) | events | **no**: a one-off line, lost (the state behind it comes back by the rows above) |
+| `S2C.chat` to one recipient (chat) | someone near you speaks | **no**: lost (no chat history is kept) |
+| `S2C.activityEvent` `drink_done` (activities) | your drink or order runs out | **no**: the line is lost; `held` itself is schema state and comes back |
+| `S2C.correction` (`ctx.teleport`, helped down / put down after a removal) | the server moves you | **no**: the message is lost; the server position is schema state (not verified whether the local prediction then lags) |
+| `S2C.timeSync`, `S2C.*Result`, `S2C.interactResult`, `S2C.letters`, `S2C.mail`, `S2C.discovery`, `S2C.profile`, `S2C.rateLimited` | answers to your own requests | not applicable |
+
 ## Server
 
 `index.ts` → `initServices()` (composition root `services.ts`) → `defineServer({ rooms: { world: WorldRoom }, express })`. Express app (inside Colyseus' HTTP server) mounts `/api/*`, static `client/dist`, SPA fallback. Colyseus matchmaking (`/matchmake/*`) and websockets share the port.
