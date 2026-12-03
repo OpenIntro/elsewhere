@@ -192,12 +192,12 @@ function bandColour(img) {
     for (let x = Math.floor(img.w * 0.25); x < Math.floor(img.w * 0.75); x++, n++) for (let k = 0; k < 3; k++) sum[k] += img.px[(y * img.w + x) * img.bpp + k];
   return sum.map((v) => v / Math.max(1, n));
 }
-/** The character's torso colour: the band mean of 3 shots ~0.3 s apart, averaged (the idle sway at a few fps). */
-async function torso(page) {
+/** The character's torso colour: the band mean of `n` shots ~0.3 s apart, averaged (the idle sway at a few fps). */
+async function torso(page, n = 3) {
   const acc = [0, 0, 0];
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < n; k++) {
     if (k) await sleep(300);
-    bandColour(await charShot(page)).forEach((v, i) => (acc[i] += v / 3));
+    bandColour(await charShot(page)).forEach((v, i) => (acc[i] += v / n));
   }
   return acc;
 }
@@ -793,7 +793,13 @@ try {
       await swatches.nth(i).tap();
       const ps = await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown >= looks.length + 2, `look ${looks.length + 1} shown`, 30_000);
       await sleep(900);
-      const c = await torso(b);
+      let c = await torso(b);
+      // A reading under the bar on a loaded machine (the camera still easing, a frame late): look again, longer, once.
+      // The bar is the same; a look the character did not wear stays at the noise.
+      if (changed(c, prev) <= Math.max(8, 2.5 * noise)) {
+        await sleep(1500);
+        c = await torso(b, 6);
+      }
       looks.push({ label, c, diff: changed(c, prev), shirt: JSON.parse(ps.previewLook.look).shirtColor });
       prev = c;
     }
