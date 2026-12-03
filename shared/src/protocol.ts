@@ -954,8 +954,11 @@ export interface MenuTallyPayload {
   counts: number[];
   /** Every order today, including lines since edited away. */
   total: number;
-  /** At most once a minute per menu: "2 orders from your menu" (counts only). */
-  note?: { orders: number; text: string };
+  /**
+   * At most once a minute per menu: "2 orders from your menu" (counts only). `at` (Brief RS): server ms when the
+   * note was first sent; a resync after a reconnect may send the same note again, and the client drops an `at` it showed.
+   */
+  note?: { orders: number; text: string; at?: number };
 }
 
 // ---------------------------------------------------------------------------

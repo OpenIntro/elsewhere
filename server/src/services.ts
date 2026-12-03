@@ -87,6 +87,16 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
+  // Brief RS: a same-session resume (the client's time-sync resync, at most 1/s per session) gets the pushes it may have missed, to that session only.
+  weather.onResync((ctx, sid) => {
+    letters.sendWaiting(ctx, sid).catch((err: unknown) => console.error('[resync] letters waiting failed', err));
+    try {
+      homes.helpers.sendState(ctx, sid);
+    } catch (err) {
+      console.error('[resync] home helpers failed', err);
+    }
+    building.resendMenuState(ctx, sid).catch((err: unknown) => console.error('[resync] menu tallies failed', err));
+  });
   current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather] };
   return current;
 }

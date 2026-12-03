@@ -1456,6 +1456,14 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
+  menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;
+  checked by `server/test/resync.test.ts`, `client/test/menuNoteDedupe.test.ts` and `npm run e2e:resync` (port
+  `RESYNC_PORT` 2714, a TCP proxy on `RESYNC_PROXY_PORT` 2724 cut in front of a headless desktop Chromium page).
+  Not tried: a real phone's network drop (Wi-Fi to mobile data, a tunnel), WebKit. Still lost in a drop (listed in
+  ARCHITECTURE "Reconnection", not fixed): an open guest book's live updates, one-off notices, chat lines and
+  the "your drink is finished" line. A drop longer than the 20 s grace is a fresh join, which sends everything.
+
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the

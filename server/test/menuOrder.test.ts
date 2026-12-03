@@ -217,7 +217,7 @@ describe('ordering from a menu', { timeout: 60_000 }, () => {
     const { w, ivy, oak, board, rev } = await shop();
     const notes = () => (w.received(ivy, 'menu_tally') as MenuTallyPayload[]).filter((t) => t.note).map((t) => t.note!);
     expect((await order(w, oak, board.id, 0, rev)).ok).toBe(true);
-    expect(notes()).toEqual([{ orders: 1, text: 'One order from your menu' }]);
+    expect(notes()).toEqual([{ orders: 1, text: 'One order from your menu', at: w.clock.t }]);
     for (let i = 0; i < 2; i++) {
       later(w);
       w.building!.tick!(w.ctx, 50);
@@ -229,8 +229,8 @@ describe('ordering from a menu', { timeout: 60_000 }, () => {
     w.building!.tick!(w.ctx, 50);
     await new Promise((r) => setTimeout(r, 30));
     expect(notes()).toEqual([
-      { orders: 1, text: 'One order from your menu' },
-      { orders: 2, text: '2 orders from your menu' },
+      { orders: 1, text: 'One order from your menu', at: expect.any(Number) },
+      { orders: 2, text: '2 orders from your menu', at: w.clock.t },
     ]);
     w.clock.advance(C.noteIntervalMs);
     w.building!.tick!(w.ctx, 50);

@@ -72,6 +72,7 @@ const SUITES = [
   { name: 'snow', script: 'scripts/e2e-snow.mjs', port: ['SNOW_PORT', 2704], shots: 'SNOW_SHOTS', ifExists: true },
   { name: 'winterlights', script: 'scripts/e2e-winterlights.mjs', port: ['WINTERLIGHTS_PORT', 2705], shots: 'WINTERLIGHTS_SHOTS', ifExists: true },
   { name: 'festive-build', script: 'scripts/e2e-festive-build.mjs', port: ['FESTIVE_BUILD_PORT', 2706], shots: 'FESTIVE_BUILD_SHOTS', ifExists: true },
+  { name: 'resync', script: 'scripts/e2e-resync.mjs', port: ['RESYNC_PORT', 2714], ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },
