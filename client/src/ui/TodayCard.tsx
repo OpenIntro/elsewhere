@@ -11,6 +11,7 @@ import { GATHERING_PLACE_NAMES, type TodayResponse } from '@elsewhere/shared';
 import { rest } from '../net/rest.js';
 import { registerDebugSection } from '../net/index.js';
 import { formatWhen } from '../net/gatherings.js';
+import { runtime } from '../state/runtime.js';
 import './today.css';
 
 /**
@@ -61,22 +62,36 @@ export function todayLines(r: TodayResponse, nowMs: number, opts: { timeZone?: s
 let last: { status: 'idle' | 'loading' | 'ok' | 'error'; data: TodayResponse | null; lines: TodayLine[] } = { status: 'idle', data: null, lines: [] };
 registerDebugSection('today', () => ({ status: last.status, data: last.data, lines: last.lines.map((l) => l.text) }));
 
+/** The longest the card waits for your own join before it asks anyway. */
+const JOIN_WAIT_MS = 15_000;
+
 export function TodayCard() {
   const [data, setData] = useState<TodayResponse | null>(null);
   useEffect(() => {
     let live = true;
     last = { status: 'loading', data: null, lines: [] };
-    rest.today().then(
-      (r) => {
-        last = { status: 'ok', data: r, lines: todayLines(r, Date.now()) };
-        if (live) setData(r);
-      },
-      () => {
-        last = { status: 'error', data: null, lines: [] };
-      },
-    );
+    const load = () =>
+      rest.today().then(
+        (r) => {
+          last = { status: 'ok', data: r, lines: todayLines(r, Date.now()) };
+          if (live) setData(r);
+        },
+        () => {
+          last = { status: 'error', data: null, lines: [] };
+        },
+      );
+    // Asked once you are in the world, so "here now" counts you (at most JOIN_WAIT_MS of waiting).
+    const t0 = Date.now();
+    const wait = window.setInterval(() => {
+      if (!live) return;
+      if (runtime.localPlayer.ready || Date.now() - t0 > JOIN_WAIT_MS) {
+        window.clearInterval(wait);
+        void load();
+      }
+    }, 200);
     return () => {
       live = false;
+      window.clearInterval(wait);
     };
   }, []);
   if (!data) return null;
