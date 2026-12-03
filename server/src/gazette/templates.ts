@@ -4,7 +4,7 @@
  * places). A variant is chosen deterministically from the source event ids,
  * so recompiling the same period yields the same text.
  *
- * Placeholders: {names} {name} {count} {stage} {place} {time} (mid-sentence) / {Time} (sentence start) {item} {voices}
+ * Placeholders: {names} {name} {count} {stage} {place} {Place} {time} (mid-sentence) / {Time} (sentence start) {item} {voices}
  * {awakenings} {discovery} {milestone} {n} {title} {project} {outcome} {stages} {stageName} {question} {result} {tallies}
  */
 import type { GazetteSection } from '@elsewhere/shared';
@@ -217,6 +217,13 @@ export const TEMPLATES = {
     section: 'small_moments',
     headlines: ['Smoke from the Chimneys', 'Warm Hearths'],
     bodies: ['Hearths were lit in the homes by {names}.'],
+  },
+  /** Brief GA: a posted gathering that real people came to — the place and the count only (never its title or anyone's name). */
+  gathering_held: {
+    id: 'gathering_held',
+    section: 'town_news',
+    headlines: ['A Gathering at {Place}', '{count} Came to {Place}'],
+    bodies: ['{count} people gathered at {place}.'],
   },
   numbers: {
     id: 'numbers',

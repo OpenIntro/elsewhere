@@ -16,6 +16,8 @@ import { useBuildStore } from '../../build/store.js';
 import { DISTRICT_LABEL_OFFSET, estimateWidth, fitView, fixedMapRects, isPinOnly, pinRect, placeLabels, textRect, toScreen, type Measure, type PlacedLabel, type Placement } from '../lib/mapLabels.js';
 import { useLettersStore } from '../../net/letters.js';
 import { letterMarkers } from '../letterNotice.js';
+import { liveMarkers, useGatheringsStore } from '../../net/gatherings.js';
+import { useTicker } from '../hooks.js';
 
 const UNKNOWN = LOCATIONS.find((l) => l.id === 'the_unknown')!;
 /** The Post House (Brief ML): always labelled; an envelope sits on it while you have unread letters. */
@@ -24,6 +26,8 @@ const POST_HOUSE_NAME = 'Post House';
 const POST_SIZE = 3;
 /** A small envelope (screen-aligned, ~3.6 x 2.6 units), drawn above the place it marks. */
 const ENVELOPE = 'M-1.8 -1.3 H1.8 V1.3 H-1.8 Z M-1.8 -1.3 L0 0.2 L1.8 -1.3';
+/** Brief GA: a gathering happening now (a small star, screen-aligned, ~3.6 units across). */
+const STAR = 'M0 -1.9 L0.55 -0.6 L1.9 -0.55 L0.85 0.3 L1.2 1.7 L0 0.9 L-1.2 1.7 L-0.85 0.3 L-1.9 -0.55 L-0.55 -0.6 Z';
 const pinLabel = (h: { name: string; ownerName: string }) => (h.name ? `${h.name} · ${h.ownerName}` : `${h.ownerName}’s home`);
 const deg = (r: number) => (r * 180) / Math.PI;
 const pts = (list: readonly { x: number; z: number }[]) => list.map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ');
@@ -121,6 +125,16 @@ export function MapPanel({ onClose }: { onClose(): void }) {
   const waiting = useLettersStore((s) => s.waiting);
   const markers = useMemo(() => letterMarkers(waiting, POST_HOUSE ? POST_HOUSE.position : null, myHome), [waiting, myHome]);
   const { me, others } = useLivePositions(showOthers);
+  // Brief GA: gatherings happening now (the server's list for this player), at most 5, on the place or the home's pin.
+  const gatheringList = useGatheringsStore((s) => s.list);
+  const minute = useTicker(15_000);
+  const live = useMemo(() => {
+    void minute;
+    return liveMarkers(gatheringList, Date.now(), (ownerId) => {
+      const h = homes[ownerId];
+      return h && h.pinned ? { x: (h.rect.minX + h.rect.maxX) / 2, z: (h.rect.minZ + h.rect.maxZ) / 2 } : null;
+    });
+  }, [gatheringList, homes, minute]);
   const [selected, setSelected] = useState<Location | null>(null);
   /** A tapped home pin (its name goes in the caption; useful when the pin is drawn without a label). */
   const [tappedPin, setTappedPin] = useState<string | null>(null);
@@ -167,6 +181,11 @@ export function MapPanel({ onClose }: { onClose(): void }) {
       const c = toScreen((h.rect.minX + h.rect.maxX) / 2, (h.rect.minZ + h.rect.maxZ) / 2, yaw);
       return { id: h.profileId, x: c.x, y: c.y, full: pinLabel(h), short: h.name || h.ownerName };
     });
+    // Brief GA: live gatherings' labels go through the same placement (never over a district label or a pin label).
+    for (const m of live) {
+      const c = toScreen(m.x, m.z, yaw);
+      input.push({ id: `g:${m.id}`, x: c.x, y: c.y, full: `Now: ${m.title}`, short: 'Now' });
+    }
     const placed = placeLabels(fixed, input, measurePin, { bounds: view, fontSize: PIN_SIZE });
     const byId = new Map<string, { placement: Placement; x: number; y: number }>();
     const at = new Map(input.map((q) => [q.id, q]));
@@ -175,7 +194,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
       if (pin) byId.set(p.id, { placement: p, x: pin.x, y: pin.y });
     }
     return { byId, post };
-  }, [pins, yaw, view, fontsReady]);
+  }, [pins, live, yaw, view, fontsReady]);
 
   const rot = deg(yaw);
   const counter = `rotate(${-rot})`;
@@ -325,6 +344,25 @@ export function MapPanel({ onClose }: { onClose(): void }) {
                       {l.text}
                     </text>
                   </g>
+                </g>
+              );
+            })}
+            {/* Brief GA: gatherings happening now — a star on the place (or the home's pin) and its label, placed like the pins'. */}
+            {live.map((m) => {
+              const p = pinLabels.byId.get(`g:${m.id}`);
+              const l = p && !isPinOnly(p.placement) ? p.placement : null;
+              return (
+                <g key={m.id} transform={`translate(${m.x} ${m.z})`} className="map__gathering" data-testid={`map-gathering-${m.id}`} data-label={`Now: ${m.title}`}>
+                  <g transform={counter}>
+                    <path d={STAR} className="map__gathering-halo" transform="scale(1.45)" />
+                    <path d={STAR} className="map__gathering-icon" />
+                    {l && p ? (
+                      <text x={l.x - p.x} y={l.y - p.y} textAnchor={l.anchor} dominantBaseline="central" className="map__label map__label--pin map__label--gathering" data-side={l.side}>
+                        {l.text}
+                      </text>
+                    ) : null}
+                  </g>
+                  <title>{`Happening now: ${m.title}`}</title>
                 </g>
               );
             })}

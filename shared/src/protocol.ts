@@ -14,6 +14,7 @@
 import type { Appearance } from './appearance.js';
 import type { BuildRefusal, PieceKind, Rect } from './building.js';
 import type { HomeRefusal } from './homes.js';
+import type { GatheringPayload, GatheringResultPayload, GatheringStartingPayload, GatheringsPayload } from './gatherings.js';
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
@@ -249,6 +250,8 @@ export const C2S = {
   menuOrder: 'menu_order',
   /** Server-time sync: ask for the server's clock (answered with S2C.timeSync; changes nothing). */
   timeSync: 'time_sync',
+  /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
+  gathering: 'gathering',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -428,6 +431,7 @@ export interface C2SPayloads {
   [C2S.jump]: JumpPayload;
   [C2S.menuOrder]: MenuOrderPayload;
   [C2S.timeSync]: TimeSyncRequest;
+  [C2S.gathering]: GatheringPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -518,6 +522,12 @@ export const S2C = {
   weather: 'weather',
   /** Server-time sync: the answer to the requester's C2S.timeSync (the requester only). */
   timeSync: 'time_sync',
+  /** Brief GA: the gatherings this session may see (on join, on change, on list). */
+  gatherings: 'gatherings',
+  /** Brief GA: the answer to one C2S.gathering. */
+  gatheringResult: 'gathering_result',
+  /** Brief GA: "starting now" note, to each online profile that said "I'll come". */
+  gatheringStarting: 'gathering_starting',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -877,6 +887,9 @@ export interface S2CPayloads {
   [S2C.menuTally]: MenuTallyPayload;
   [S2C.weather]: WeatherPayload;
   [S2C.timeSync]: TimeSyncPayload;
+  [S2C.gatherings]: GatheringsPayload;
+  [S2C.gatheringResult]: GatheringResultPayload;
+  [S2C.gatheringStarting]: GatheringStartingPayload;
 }
 
 // ---------------------------------------------------------------------------

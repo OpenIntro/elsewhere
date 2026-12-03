@@ -9,6 +9,7 @@ import { createBuilding, type BuildingService } from './building/index.js';
 import { createChat, type ChatService } from './chat/index.js';
 import { createCollective, type CollectiveService } from './collective/index.js';
 import { ENV } from './env.js';
+import { createGatherings, type GatheringsService } from './gatherings/index.js';
 import { createGazette, type GazetteService } from './gazette/index.js';
 import { createHomes, linkModeration, type HomesService } from './homes/index.js';
 import { createInteractions, type InteractionService } from './interactions/index.js';
@@ -34,6 +35,8 @@ export interface ServerServices {
   letters: LettersService;
   /** Cycle 08w (Brief WS): season, winter-lights period, weather and snow cover (S2C.weather). */
   weather: WeatherService;
+  /** Brief GA: gatherings ("I'll come"): C2S.gathering, the start note, attendance, nextFor (Brief AR). */
+  gatherings: GatheringsService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -87,7 +90,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather] };
+  // Brief GA: gatherings (activity_notes board 'gatherings' + world kv); reads homes' pins; its hooks run last.
+  const gatherings = createGatherings({ persistence, moderation, homes, memory, worldId: collective.worldId, options: ENV.gatherings });
+  await gatherings.load();
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, gatherings, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, gatherings] };
   return current;
 }
 

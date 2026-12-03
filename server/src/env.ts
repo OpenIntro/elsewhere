@@ -100,6 +100,34 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
   };
 }
 
+/** Brief GA: the gatherings switches, parsed (pure; unit tested). */
+export interface GatheringsEnv {
+  /** GATHERINGS_ENABLED (default on): off = no posting, no list (the panel says gatherings are paused). */
+  enabled: boolean;
+  /** GATHERING_MIN_PROFILE_AGE_MINUTES (default 30, Owner Q3): a profile this old may post. */
+  minProfileAgeMinutes: number;
+  /** GATHERING_LEAD_MINUTES (default 15): a gathering starts at least this long after it is posted. */
+  leadMinutes: number;
+  /** GATHERING_DURATION_MINUTES (default 60). */
+  durationMinutes: number;
+}
+
+export function gatheringsEnvFrom(e: Record<string, string | undefined>): GatheringsEnv {
+  const n = (k: string, fallback: number, min: number): number => {
+    const v = e[k]?.trim();
+    if (v === undefined || v === '') return fallback;
+    const x = Number(v);
+    return Number.isFinite(x) && x >= min ? x : fallback;
+  };
+  const off = (e.GATHERINGS_ENABLED ?? '').trim().toLowerCase();
+  return {
+    enabled: !(off === '0' || off === 'false' || off === 'off' || off === 'no'),
+    minProfileAgeMinutes: n('GATHERING_MIN_PROFILE_AGE_MINUTES', CONFIG.gatherings.minProfileAgeMinutes, 0),
+    leadMinutes: n('GATHERING_LEAD_MINUTES', CONFIG.gatherings.leadMinutes, 0),
+    durationMinutes: n('GATHERING_DURATION_MINUTES', CONFIG.gatherings.durationMinutes, 1),
+  };
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
@@ -173,6 +201,8 @@ export const ENV = {
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
   /** Cycle 08w (Brief WS): seasons and weather switches (see weatherEnvFrom and .env.example). */
   weather: weatherEnvFrom(process.env),
+  /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
+  gatherings: gatheringsEnvFrom(process.env),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];
