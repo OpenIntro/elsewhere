@@ -1049,6 +1049,10 @@ export const API = {
   /** Cycle 08w: GET the weather state and override; POST {weather?, cover?, season?, festive?} sets a
    *  memory-only override (null clears one field, {} clears none, {"reset":true} clears all). */
   adminWeather: '/api/admin/weather',
+  /** Brief PR: POST one performance reading (session required). */
+  perfReading: '/api/perf-reading',
+  /** Brief PR: admin GET ?since=&limit= readings + medians; admin DELETE wipes them all. */
+  adminPerf: '/api/admin/perf',
 } as const;
 
 /** GET API.relations */

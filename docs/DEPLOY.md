@@ -146,6 +146,17 @@ Raise it with `fly scale memory 2048`.
 **Moderation.** With `ADMIN_TOKEN` set, the admin tools are at `/api/admin/*`; send the token as
 `Authorization: Bearer <ADMIN_TOKEN>`. See "Moderation and admin" in the README.
 
+**Reading the phone readings.** Players may send one anonymous performance reading each (Settings →
+Display → Send this reading, or the one-time note on phones). They are kept on the game's own disk for
+90 days. Read them, with medians by device, graphics mode and browser:
+
+```sh
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<your-app>.fly.dev/api/admin/perf?limit=500"
+```
+
+Wipe them all with `curl -X DELETE -H "Authorization: Bearer <ADMIN_TOKEN>" https://<your-app>.fly.dev/api/admin/perf`.
+`fly secrets set PERF_READINGS_ENABLED=0` switches readings off. See "Phone readings" in the README.
+
 **Useful switches.** Set any of these with `fly secrets set NAME=value` (the server restarts):
 
 | Variable | Effect |

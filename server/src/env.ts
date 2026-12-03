@@ -173,6 +173,11 @@ export const ENV = {
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
   /** Cycle 08w (Brief WS): seasons and weather switches (see weatherEnvFrom and .env.example). */
   weather: weatherEnvFrom(process.env),
+  /** Cycle 08 (Brief PR): opt-in performance readings. PERF_READINGS_ENABLED (default on); `0` / `false`: the
+   *  reading route answers 404, Settings hides "Send this reading" and the phone prompt never shows. */
+  perfReadings: {
+    enabled: process.env.PERF_READINGS_ENABLED !== '0' && process.env.PERF_READINGS_ENABLED !== 'false',
+  },
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

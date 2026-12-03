@@ -16,13 +16,14 @@ import {
   type WorldEventKind,
   type LocationId,
 } from '@elsewhere/shared';
-import { COLLIDERS, INTERACTABLES, sanitizeAppearance, validateDisplayName } from '@elsewhere/shared';
+import { COLLIDERS, INTERACTABLES, PERF_READING_MAX_BYTES, cleanPerfReading, sanitizeAppearance, validateDisplayName } from '@elsewhere/shared';
 import { toProfileSummary } from '../auth/index.js';
 import { ENV } from '../env.js';
 import { RateLimiter } from '../moderation/rateLimit.js';
 import { services } from '../services.js';
 import { createAdminRouter } from './admin.js';
 import { ApiFailure } from './errors.js';
+import { perfReadingsFor } from './perfReadings.js';
 
 const startedAt = Date.now();
 
@@ -190,6 +191,39 @@ export function createApiRouter(): Router {
     }),
   );
 
+  // Brief PR: one opt-in performance reading (session required; nothing that identifies the player is stored).
+  // GET answers whether readings are switched on (404 when PERF_READINGS_ENABLED is off), POST stores one.
+  r.get(
+    API.perfReading,
+    route(async (req) => {
+      if (!ENV.perfReadings.enabled) throw new ApiFailure('not_found', 'Unknown API route');
+      await requireProfile(req);
+      return { enabled: true };
+    }),
+  );
+  r.post(
+    API.perfReading,
+    route(async (req, res) => {
+      if (!ENV.perfReadings.enabled) throw new ApiFailure('not_found', 'Unknown API route');
+      const profile = await requireProfile(req);
+      const declared = Number(req.headers['content-length'] ?? 0);
+      if (declared > PERF_READING_MAX_BYTES || Buffer.byteLength(JSON.stringify(req.body ?? null)) > PERF_READING_MAX_BYTES) {
+        throw new ApiFailure('bad_request', `A reading is at most ${PERF_READING_MAX_BYTES} bytes`, 413);
+      }
+      const reading = cleanPerfReading(req.body);
+      if (!reading) throw new ApiFailure('bad_request', 'Not a valid performance reading');
+      const added = await perfReadingsFor(services().persistence.worldState, ENV.version).add(reading, profile.id);
+      if (!added.ok) {
+        res.setHeader('Retry-After', String(added.retryAfterSec));
+        throw new ApiFailure(
+          'rate_limited',
+          added.reason === 'profile_cap' ? 'You have sent three readings today. Thank you. You can send another tomorrow.' : 'Enough readings have come in today. Thank you. You can send one tomorrow.',
+        );
+      }
+      return { ok: true };
+    }),
+  );
+
   r.use('/api', (_req, res) => {
     res.status(404).json(new ApiFailure('not_found', 'Unknown API route').toBody());
   });
@@ -202,6 +236,10 @@ export function createApiRouter(): Router {
     }
     if (err && typeof err === 'object' && 'type' in err && (err as { type: unknown }).type === 'entity.parse.failed') {
       res.status(400).json(new ApiFailure('bad_request', 'Malformed JSON').toBody());
+      return;
+    }
+    if (err && typeof err === 'object' && 'type' in err && (err as { type: unknown }).type === 'entity.too.large') {
+      res.status(413).json(new ApiFailure('bad_request', 'Request body too large', 413).toBody());
       return;
     }
     console.error('[api] unhandled error', err);

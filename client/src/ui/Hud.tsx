@@ -29,6 +29,7 @@ import { registerDebugSection } from '../net/index.js';
 import { myHome } from '../build/homes.js';
 import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
+import { PerfPrompt } from './PerfPrompt.js';
 
 // "You have a letter" (Brief ML): computed here, on the recipient's own client, from their own lettersWaiting.
 installLetterNotice({
@@ -299,6 +300,7 @@ function Toasts() {
       <InviteToast />
       <LetterToast />
       <GfxNotice />
+      <PerfPrompt />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
