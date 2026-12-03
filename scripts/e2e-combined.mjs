@@ -25,7 +25,9 @@
  *     refuses the same spots from a modified client; the shared rulebook has
  *     no buildable point in any footprint / apron / keeper route / station
  *  2. a player-built wall line near (legally outside) the Café door apron does
- *     not seal it: click-to-move (client A*) routes A in and out, the script's
+ *     not seal it: click-to-move (client A*) routes A in and out (a click on the
+ *     café floor from outside is its closed roof, cycle 08 QL: A stops outside the
+ *     door with its prompt; a click through the doorway walks in), the script's
  *     A* (with the pieces) too; keepers (server-moved) keep their route; no
  *     door of any building can be sealed by any legal placement (rulebook)
  *  3. inside the Café with the cutaway open: the barista is drawn with its
@@ -831,11 +833,62 @@ try {
       if (p) break;
     }
     assert(p, 'no café floor spot on A’s screen');
+    // Cycle 08 Brief QL item 1: from outside, that click lands on the café's closed roof — the building:
+    // A walks to the door's outside point and stops there, outside, with the door prompt showing.
+    const roof = await query(a, 'roofFromScreen', p.x, p.y);
+    assert(roof?.kind === 'town' && roof.id === 'cafe', `a click on the café floor from outside is not the café roof: ${JSON.stringify(roof)}`);
     await tapOrClick(a, p.x, p.y);
+    await sleep(200);
+    const plan0 = (await snap(a)).motion?.path;
+    assert(plan0?.goal, 'A planned no path to the café door');
+    assert(Math.hypot(plan0.goal.x - cafeDoor.outside.x, plan0.goal.z - cafeDoor.outside.z) < 0.3, `the roof click's goal (${plan0.goal.x.toFixed(2)}, ${plan0.goal.z.toFixed(2)}) is not the door's outside point (${cafeDoor.outside.x.toFixed(2)}, ${cafeDoor.outside.z.toFixed(2)})`);
+    const track = [];
+    const tDoor = Date.now();
+    let sDoor = await snap(a);
+    while (sDoor.motion?.path) {
+      assert(Date.now() - tDoor < 60_000, 'A never reached the café door');
+      track.push(where(sDoor.local));
+      await sleep(150);
+      sDoor = await snap(a);
+    }
+    track.push(where(sDoor.local));
+    const atDoor = sDoor.local;
+    const dDoor = Math.hypot(atDoor.x - cafeDoor.outside.x, atDoor.z - cafeDoor.outside.z);
+    assert(dDoor <= 1.2, `the roof click stopped A ${dDoor.toFixed(2)} m from the door's outside point (at (${atDoor.x.toFixed(2)}, ${atDoor.z.toFixed(2)}))`);
+    assert(track.every((w) => w === 'outdoors'), `the roof click took A inside: ${[...new Set(track)].join(',')}`);
+    const doorId = getBuilding('cafe').doorId;
+    const sPrompt = await waitSnap(a, (s) => s.target?.id === doorId, `A's target is the café door (${doorId})`, 15_000);
+    await a.waitForSelector('[data-testid=interact-prompt]', { timeout: 15_000 });
+    // ...then a click on the floor seen through the open doorway (the roof stays on while A is outside)
+    // walks in through the door.
+    const inward = { x: cafeDoor.inside.x - cafeDoor.outside.x, z: cafeDoor.inside.z - cafeDoor.outside.z };
+    const iL = Math.hypot(inward.x, inward.z) || 1;
+    const across = { x: -inward.z / iL, z: inward.x / iL };
+    let pIn = null;
+    const tried = [];
+    for (const k of [0.3, 0.8, 1.4, 2, 2.8, 0]) {
+      for (const l of [0, -0.35, 0.35]) {
+        const w = { x: cafeDoor.inside.x + (inward.x / iL) * k + across.x * l, z: cafeDoor.inside.z + (inward.z / iL) * k + across.z * l };
+        if (where(w) !== 'cafe') continue;
+        const q = await query(a, 'worldToScreen', w.x, w.z, cafe.floorY);
+        if (!q || !(await onCanvas(a, q.x, q.y))) continue;
+        const rf = await query(a, 'roofFromScreen', q.x, q.y);
+        const pk = await query(a, 'pick', q.x, q.y, 'mouse');
+        const g = (await query(a, 'storeyFromScreen', q.x, q.y)) ?? (await query(a, 'groundFromScreen', q.x, q.y));
+        tried.push(`(${w.x.toFixed(1)}, ${w.z.toFixed(1)}) roof ${rf?.id ?? '-'} pick ${pk?.id ?? '-'} lands ${g ? where(g) : '-'}`);
+        if (!rf && !pk && g && where(g) === 'cafe') {
+          pIn = q;
+          break;
+        }
+      }
+      if (pIn) break;
+    }
+    assert(pIn, `no spot of the café floor clickable through the doorway from the door: ${tried.join('; ')}`);
+    await tapOrClick(a, pIn.x, pIn.y);
     await sleep(200);
     const plan = (await snap(a)).motion?.path;
     assert(plan?.goal, 'A planned no path into the café');
-    const viaDoor = [start, ...plan.points].some((q, i, arr) => {
+    const viaDoor = [atDoor, ...plan.points].some((q, i, arr) => {
       if (!i) return false;
       const q0 = arr[i - 1];
       for (let t = 0; t <= 1; t += 0.05) if (Math.hypot(q0.x + (q.x - q0.x) * t - cafeDoor.position.x, q0.z + (q.z - q0.z) * t - cafeDoor.position.z) < cafeDoor.width / 2 + 0.3) return true;
@@ -870,7 +923,7 @@ try {
     const kb = (await snap(b)).activities.keepers.keeper_barista;
     const ka = (await snap(a)).activities.keepers.keeper_barista;
     assert(Math.hypot(ka.x - kb.x, ka.z - kb.z) < 1.5, `A and B disagree on the barista: ${JSON.stringify(ka)} vs ${JSON.stringify(kb)}`);
-    return `${walls.length} walls placed (script A*: ${r1} legs in, ${r2} out, walls solid), nearest ${apronGap.toFixed(2)} m outside the protected apron margin; A clicked the café floor → path via the door, inside; then out to (${posOf(sOut, idA).x.toFixed(1)}, ${posOf(sOut, idA).z.toFixed(1)}) beyond the walls; barista moved along its route (${samples.length} samples); seal analysis: ${seal.length} doors, none sealable`;
+    return `${walls.length} walls placed (script A*: ${r1} legs in, ${r2} out, walls solid), nearest ${apronGap.toFixed(2)} m outside the protected apron margin; A clicked the café floor from outside → the café roof: stopped ${dDoor.toFixed(2)} m from the door's outside point, never inside, target ${sPrompt.target.id} with its prompt; a click through the doorway → path via the door, inside; then out to (${posOf(sOut, idA).x.toFixed(1)}, ${posOf(sOut, idA).z.toFixed(1)}) beyond the walls; barista moved along its route (${samples.length} samples); seal analysis: ${seal.length} doors, none sealable`;
   });
 
   await check('3. inside the Café with the cutaway open: keeper drawn with its KEEPER tag, B’s name tag and speech bubble on A, online count 2 while keepers are on duty', async () => {
