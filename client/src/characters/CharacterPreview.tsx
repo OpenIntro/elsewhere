@@ -14,7 +14,8 @@ import { FlatPreview } from './FlatPreview.js';
 import { gfxProfile } from '../game/gfxProfile.js';
 import { isPhone } from '../game/device.js';
 import { SafeCanvas } from '../game/SafeCanvas.js';
-import { tierSettings, useCurrentTier } from '../game/gfxTier.js';
+import { tierSettings, useCurrentTier, type GfxTier } from '../game/gfxTier.js';
+import { useUiStore } from '../state/uiStore.js';
 
 /**
  * Phones get a lighter preview (in-game it shares the GPU with the world canvas): pixel ratio capped
@@ -22,6 +23,23 @@ import { tierSettings, useCurrentTier } from '../game/gfxTier.js';
  */
 const PREVIEW_DPR: [number, number] = isPhone ? [1, 1.5] : [1, 2];
 const PREVIEW_SHADOW_MAP = isPhone ? 512 : 1024;
+
+/**
+ * Brief QL (pure): may an avatar preview open its own WebGL context now? Only on a tier that allows a
+ * second context while the world runs (desktop `high`), or while the world is not running (onboarding:
+ * phones create the world's context only after the avatar maker released its own). On `phone` and `safe`
+ * in the world the page keeps one context, the world's.
+ */
+export function previewCanvasAllowed(tier: GfxTier, worldRunning: boolean): boolean {
+  return tierSettings(tier).previewCanvasInWorld || !worldRunning;
+}
+
+/** Brief QL: `previewCanvasAllowed` for the current tier and the app phase (the world runs while playing). */
+export function usePreviewCanvas(): boolean {
+  const tier = useCurrentTier();
+  const playing = useUiStore((s) => s.phase === 'playing');
+  return previewCanvasAllowed(tier, playing);
+}
 
 export interface CharacterPreviewProps {
   appearance: Appearance;
@@ -132,12 +150,14 @@ export function CharacterPreview({ appearance, anim = 'idle', animSeq = 0, spin 
     drag.current.idle = 0;
   };
 
-  // The safe graphics tier keeps one WebGL context on the page (the world's): the flat preview instead.
+  // Brief QL: on the phone and safe graphics tiers the page keeps one WebGL context while the world runs
+  // (the world's): the flat portrait instead, without a reason line or "Try 3D again".
   const tier = useCurrentTier();
-  if (!tierSettings(tier).previewCanvasInWorld) {
+  const canvas = usePreviewCanvas();
+  if (!canvas) {
     return (
-      <div ref={rootRef} className={className} data-testid="character-preview" data-flat="safe" style={{ position: 'relative', width: '100%', height: '100%', minHeight: 160, ...style }}>
-        <FlatPreview appearance={appearance} reason="Simple preview: graphics are in Safe mode." small={!className} />
+      <div ref={rootRef} className={className} data-testid="character-preview" data-flat={tier} style={{ position: 'relative', width: '100%', height: '100%', minHeight: 160, ...style }}>
+        <FlatPreview appearance={appearance} small={!className} />
       </div>
     );
   }

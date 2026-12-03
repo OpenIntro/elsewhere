@@ -19,7 +19,7 @@ import { installInteraction, interactWith, target, updateTargeting } from './int
 import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
 import { cancelPath, navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
-import { groundFromScreen, pickAt, standTopFromScreen, storeyFromScreen, view3d, worldToScreen } from './picking.js';
+import { groundFromScreen, pickAt, roofFromScreen, standTopFromScreen, storeyFromScreen, view3d, worldToScreen } from './picking.js';
 
 /** Frame-time ring for the debug hook / load tests. */
 const FRAMES = 600;
@@ -96,6 +96,9 @@ export function PlayerSystems() {
           if (type === 'touch') usedTap.used(worldTap);
           return;
         }
+        // Brief QL: a closed roof in front of the ground is the building: walk to its door and stop outside.
+        const roof = roofFromScreen(x, y);
+        if (roof) return noteTap('walk', walkTo(roof.approach, { level: 0 }));
         // Brief ST: the spot on the storey the tap hits (a storey above or below walks via the stairs).
         const g = storeyFromScreen(x, y);
         // Inside a room, a click on its furniture / far walls stays inside (the ground ray goes through them).
@@ -155,6 +158,7 @@ export function PlayerSystems() {
     registerDebugQuery('worldToScreen', (x: number, z: number, y?: number) => worldToScreen(x, y ?? groundHeight(x, z), z, { x: 0, y: 0 }));
     registerDebugQuery('groundFromScreen', (x: number, y: number) => groundFromScreen(x, y, { x: 0, z: 0 }));
     registerDebugQuery('storeyFromScreen', (x: number, y: number) => storeyFromScreen(x, y)); // Brief ST
+    registerDebugQuery('roofFromScreen', (x: number, y: number) => roofFromScreen(x, y)); // Brief QL: the closed roof a tap there walks to the door of
     registerDebugQuery('indoorClick', (x: number, y: number) => indoorClick(x, y, storeyFromScreen(x, y))); // what a tap there does from inside a room
     registerDebugQuery('isWalkable', (x: number, z: number) => isWalkable({ x, z }));
     registerDebugQuery('interactable', (id: string) => INTERACTABLES.find((i) => i.id === id) ?? null);

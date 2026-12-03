@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { C2S, DEFAULT_APPEARANCE, S2C, appearanceEquals, type Appearance } from '@elsewhere/shared';
 import { actions, net } from '../../net/index.js';
 import { useGameStore } from '../../state/gameStore.js';
+import { usePreviewCanvas } from '../../characters/CharacterPreview.js';
 import { CustomizationScreen } from '../CustomizationScreen.js';
 import { Sheet } from '../primitives.js';
 import { toasts } from '../toasts.js';
@@ -14,6 +15,9 @@ export function CustomizePanel({ onClose }: { onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offs = useRef<(() => void)[]>([]);
+  // Brief QL: on the phone / safe tiers your character in the world is the preview: the sheet opens at
+  // peek height (phones) so the camera keeps you in view above it.
+  const inWorld = !usePreviewCanvas();
 
   useEffect(() => () => offs.current.forEach((o) => o()), []);
 
@@ -57,7 +61,7 @@ export function CustomizePanel({ onClose }: { onClose(): void }) {
   };
 
   return (
-    <Sheet title="Your character" eyebrow="Edit" icon="user" size="wide" onClose={onClose} testId="panel-customize" className="sheet--customize">
+    <Sheet title="Your character" eyebrow="Edit" icon="user" size="wide" onClose={onClose} testId="panel-customize" className="sheet--customize" peek={inWorld}>
       <CustomizationScreen initial={initial} initialName={me?.name ?? profile?.name ?? ''} showName layout="panel" saveLabel="Save" onSave={save} onCancel={onClose} busy={busy} error={error} />
     </Sheet>
   );
