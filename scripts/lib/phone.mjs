@@ -149,6 +149,7 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     if (panel && (await page.$(`[data-testid=${panel}]`))) return;
     // Standing at it with the interaction prompt on it: E (keyboard) or the round action button (touch).
     const s = await snap(page);
+    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id} try: target ${JSON.stringify(s.target)} at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`);
     if (s.target?.id === id) {
       if (page.__touch) await page.locator('[data-testid=touch-action]').tap().catch(() => undefined);
       else await page.keyboard.press('KeyE');
@@ -158,6 +159,7 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     // the ground) or the ground itself — not y 0, which on the island's hills is under the ground.
     const y = (interior?.floorY ?? (await boardsAim(page, it.position.x, it.position.z)).y ?? groundHeight(it.position.x, it.position.z)) + 0.7;
     const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
+    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id} aim: ${JSON.stringify(await screenDiag(page, p))}`);
     if (p && (await onCanvas(page, p.x, p.y))) {
       const pick = await query(page, 'pick', p.x, p.y, page.__touch ? 'touch' : 'mouse');
       if (pick?.id === id) {
