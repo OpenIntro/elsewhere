@@ -21,6 +21,11 @@ export interface SettingsState {
     showTouchControls: 'auto' | 'always' | 'never';
     /** Camera zoom level (orthographic zoom). */
     cameraZoom: number;
+    /**
+     * Cycle 08 (Brief JB): the on-screen jump button on touch screens (on by default). An old stored
+     * `controls` object has no such field: read it as `showJumpButton !== false`.
+     */
+    showJumpButton: boolean;
   };
   reducedMotion: boolean;
   /** Cycle 08w (Brief SN): draw falling snow (Settings → Display "Falling snow"; snow on the ground stays). */
@@ -44,7 +49,7 @@ export const useSettingsStore = create<SettingsState>()(
       volumes: { music: 0.5, sfx: 0.8, ambience: 0.6 },
       muted: false,
       graphics: 'medium',
-      controls: { runByDefault: false, showNames: true, showTouchControls: 'auto', cameraZoom: 38 },
+      controls: { runByDefault: false, showNames: true, showTouchControls: 'auto', cameraZoom: 38, showJumpButton: true },
       reducedMotion: false,
       snowfall: true,
       setVolume: (channel, v) => set((s) => ({ volumes: { ...s.volumes, [channel]: clamp01(v) } })),

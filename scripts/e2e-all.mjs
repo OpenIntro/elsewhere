@@ -74,6 +74,7 @@ const SUITES = [
   { name: 'festive-build', script: 'scripts/e2e-festive-build.mjs', port: ['FESTIVE_BUILD_PORT', 2706], shots: 'FESTIVE_BUILD_SHOTS', ifExists: true },
   { name: 'resync', script: 'scripts/e2e-resync.mjs', port: ['RESYNC_PORT', 2714], ifExists: true },
   { name: 'moderate', script: 'scripts/e2e-moderate.mjs', port: ['MODERATE_PORT', 2709], shots: 'MODERATE_SHOTS', ifExists: true },
+  { name: 'jumpbutton', script: 'scripts/e2e-jumpbutton.mjs', port: ['JUMPBUTTON_PORT', 2715], shots: 'JUMPBUTTON_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

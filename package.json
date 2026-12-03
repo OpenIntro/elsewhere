@@ -53,6 +53,7 @@
     "e2e:festive-build": "node scripts/e2e-festive-build.mjs",
     "e2e:resync": "node scripts/e2e-resync.mjs",
     "e2e:moderate": "node scripts/e2e-moderate.mjs",
+    "e2e:jumpbutton": "node scripts/e2e-jumpbutton.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

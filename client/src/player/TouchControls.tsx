@@ -3,18 +3,25 @@
  *  - Virtual joystick (bottom-left): analog walk, near-full deflection runs.
  *  - Contextual action button (bottom-right, near the thumb): shown while an
  *    interaction prompt / player prompt is active, or "Stand" while seated.
+ *  - Jump button (cycle 08, Brief JB): a 56 px round button in a fixed slot just above where the action
+ *    button sits (whether or not it is showing; on a landscape phone 12 px left of it, clear of the camera
+ *    buttons); a tap asks for a jump the way you face, as Space does
+ *    (`requestJump(null)`; the server's C2S.jump rules decide). Hidden per `jumpButtonVisible`.
  * Shown per settings.controls.showTouchControls ('auto' = touch devices only).
  * Layout hooks for the UI worker (CSS custom properties on :root):
  *   --ew-touch-bottom (default 92px)  distance from the bottom edge (clear a bottom nav)
  *   --ew-touch-side   (default 22px)  distance from the side edges
- * Elements: [data-testid=joystick], [data-testid=joystick-knob], [data-testid=touch-action].
+ * Elements: [data-testid=joystick], [data-testid=joystick-knob], [data-testid=touch-action], [data-testid=touch-jump].
  */
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { S2C } from '@elsewhere/shared';
+import { useEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useGameStore } from '../state/gameStore.js';
 import { useSettingsStore } from '../state/settingsStore.js';
 import { useUiStore } from '../state/uiStore.js';
 import { pressContextual, pressInteract, setTouchMove } from './input.js';
+import { jumpEnabled, requestJump } from './jumpState.js';
 import { useBuildStore } from '../build/store.js';
+import { net } from '../net/index.js';
 
 const BASE = 124;
 const KNOB = 52;
@@ -53,6 +60,7 @@ export function TouchControls() {
     <>
       <Joystick />
       <ActionButton />
+      <JumpButton />
     </>
   );
 }
@@ -167,6 +175,100 @@ function ActionButton() {
   );
 }
 
+/** Brief JB: everything the jump button's visibility depends on. */
+export interface JumpButtonInputs {
+  /** `useTouchControlsVisible()`: a touch screen (setting Auto) or the setting Always. */
+  touchControls: boolean;
+  phase: string;
+  connected: boolean;
+  /** `jumpEnabled()`: the server's PLAYER_JUMP switch (welcome.jump). */
+  jumpEnabled: boolean;
+  building: boolean;
+  seated: boolean;
+  panelOpen: boolean;
+  playerMenuOpen: boolean;
+  /** `controls.showJumpButton` (an old stored settings object has none: reads as on). */
+  showJumpButton: boolean | undefined;
+}
+
+/** Brief JB: the jump button shows only when all of these hold. */
+export function jumpButtonVisible(s: JumpButtonInputs): boolean {
+  return s.touchControls && s.phase === 'playing' && s.connected && s.jumpEnabled && !s.building && !s.seated && !s.panelOpen && !s.playerMenuOpen && s.showJumpButton !== false;
+}
+
+function useMedia(query: string): boolean {
+  const get = () => {
+    try {
+      return window.matchMedia?.(query).matches ?? false;
+    } catch {
+      return false;
+    }
+  };
+  const [on, setOn] = useState(get);
+  useEffect(() => {
+    let mq: MediaQueryList | undefined;
+    try {
+      mq = window.matchMedia?.(query);
+    } catch {
+      return;
+    }
+    if (!mq) return;
+    const list = mq;
+    const update = () => setOn(list.matches);
+    update();
+    list.addEventListener('change', update);
+    return () => list.removeEventListener('change', update);
+  }, [query]);
+  return on;
+}
+
+function JumpButton() {
+  const landscape = useMedia(LANDSCAPE_PHONE);
+  const panel = useUiStore((s) => s.panel);
+  const menu = useUiStore((s) => s.playerMenu);
+  const seated = useGameStore((s) => !!(s.sessionId && s.players[s.sessionId]?.seat));
+  const building = useBuildStore((s) => s.mode !== 'off');
+  const show = useSettingsStore((s) => s.controls.showJumpButton);
+  // jumpEnabled() is a plain flag that jumpState.ts sets from `welcome` (its handler is registered first,
+  // at import): re-render on every welcome so a server with PLAYER_JUMP=0 hides the button.
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => net.on(S2C.welcome, () => bump()), []);
+  // TouchControls only renders this while touch controls show, playing and connected.
+  const visible = jumpButtonVisible({
+    touchControls: true,
+    phase: 'playing',
+    connected: true,
+    jumpEnabled: jumpEnabled(),
+    building,
+    seated,
+    panelOpen: !!panel,
+    playerMenuOpen: !!menu,
+    showJumpButton: show,
+  });
+  if (!visible) return null;
+  return (
+    <button
+      type="button"
+      data-testid="touch-jump"
+      className="ew-touch-jump"
+      data-slot={landscape ? 'beside' : 'above'}
+      aria-label="Jump"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        requestJump(null);
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ ...jumpBtn, ...(landscape ? jumpBeside : jumpAbove) }}
+    >
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 19V6" />
+        <path d="M6 11.5 12 5.5l6 6" />
+      </svg>
+    </button>
+  );
+}
+
 const joyBase: CSSProperties = {
   position: 'fixed',
   left: 'calc(var(--ew-touch-side, 22px) + env(safe-area-inset-left, 0px))',
@@ -217,6 +319,42 @@ const actionBtn: CSSProperties = {
   userSelect: 'none',
   WebkitTapHighlightColor: 'transparent',
   boxShadow: '0 4px 18px rgba(0,0,0,0.22)',
+  zIndex: 20,
+  cursor: 'pointer',
+};
+
+/**
+ * Brief JB: 56 px, centred on the action button's column (96 px wide), its bottom 12 px above the action
+ * button's top. Landscape phones (styles.css's `(max-height: 500px) and (orientation: landscape)`): the
+ * touch camera buttons' column comes down the right edge to the action button's top, so there the button
+ * sits 12 px to the LEFT of the action button, centred on it vertically (one fixed slot per orientation).
+ */
+const JUMP = 56;
+const LANDSCAPE_PHONE = '(max-height: 500px) and (orientation: landscape)';
+const jumpAbove: CSSProperties = {
+  right: `calc(var(--ew-touch-side, 22px) + ${(96 - JUMP) / 2}px + env(safe-area-inset-right, 0px))`,
+  bottom: 'calc(var(--ew-touch-bottom, 92px) + 14px + 96px + 12px + env(safe-area-inset-bottom, 0px))',
+};
+const jumpBeside: CSSProperties = {
+  right: 'calc(var(--ew-touch-side, 22px) + 96px + 12px + env(safe-area-inset-right, 0px))',
+  bottom: `calc(var(--ew-touch-bottom, 92px) + 14px + ${(96 - JUMP) / 2}px + env(safe-area-inset-bottom, 0px))`,
+};
+const jumpBtn: CSSProperties = {
+  position: 'fixed',
+  width: JUMP,
+  height: JUMP,
+  borderRadius: '50%',
+  border: '1.5px solid rgba(239,228,207,0.45)',
+  background: 'rgba(42,38,34,0.72)',
+  color: '#efe4cf',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 0,
+  touchAction: 'none',
+  userSelect: 'none',
+  WebkitTapHighlightColor: 'transparent',
+  boxShadow: '0 4px 14px rgba(0,0,0,0.2)',
   zIndex: 20,
   cursor: 'pointer',
 };
