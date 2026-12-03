@@ -158,6 +158,16 @@ The server restarts (players see a few seconds' disconnect). Check the boot log 
 other players' cards now have a Moderator row and Settings has a Moderation section. To stop being one,
 set the list without your id. `GET /api/admin/moderators` (with `ADMIN_TOKEN`) lists the ids with their
 validity and the latest moderator actions.
+**Reading the phone readings.** Players may send one anonymous performance reading each (Settings →
+Display → Send this reading, or the one-time note on phones). They are kept on the game's own disk for
+90 days. Read them, with medians by device, graphics mode and browser:
+
+```sh
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<your-app>.fly.dev/api/admin/perf?limit=500"
+```
+
+Wipe them all with `curl -X DELETE -H "Authorization: Bearer <ADMIN_TOKEN>" https://<your-app>.fly.dev/api/admin/perf`.
+`fly secrets set PERF_READINGS_ENABLED=0` switches readings off. See "Phone readings" in the README.
 
 **Useful switches.** Set any of these with `fly secrets set NAME=value` (the server restarts):
 

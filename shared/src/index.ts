@@ -21,4 +21,5 @@ export * from './jump.js';
 export * from './building/menu.js';
 export * from './weather.js';
 export * from './modTools.js';
+export * from './perfReading.js';
 export * from './gatherings.js';

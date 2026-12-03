@@ -13,6 +13,7 @@ import { Segmented, Sheet, Slider, Spinner, Toggle } from '../primitives.js';
 import { CREDENTIAL_ERRORS, FlowError, logout, upgradeGuest, validateCredentials } from '../session.js';
 import { formatMonthYear } from '../lib/format.js';
 import { frameReadout } from '../../game/perf.js';
+import { PerfSendControl } from '../PerfPrompt.js';
 import { useGfxTier, type GfxTier, type GfxTierChoice } from '../../game/gfxTier.js';
 import { CONFIRM_IDLE, closeModeration, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../../net/moderation.js';
 import { REPORT_REASONS } from './PlayerCard.js';
@@ -59,12 +60,15 @@ function PerformanceLine() {
   }, []);
   const text = m.n ? `${Math.round(m.fps)} fps · ${Math.round(m.p50Ms)} / ${Math.round(m.p95Ms)} ms · ${m.calls} draw calls` : 'Measuring…';
   return (
-    <div className="row-control" data-testid="perf-line">
-      <span className="row-control__label">
-        <span>Performance</span>
-        <small title="Frames per second · typical / slow frame time · draw calls in the last frame. Measured on this device; nothing is sent anywhere.">{text}</small>
-      </span>
-    </div>
+    <>
+      <div className="row-control" data-testid="perf-line">
+        <span className="row-control__label">
+          <span>Performance</span>
+          <small title="Frames per second · typical / slow frame time · draw calls in the last frame. Measured on this device; nothing is sent unless you choose Send this reading.">{text}</small>
+        </span>
+      </div>
+      <PerfSendControl />
+    </>
   );
 }
 
@@ -177,6 +181,7 @@ function ControlsSection() {
         />
       </div>
       <Toggle label="Run by default" hint="Hold Shift to walk instead." checked={controls.runByDefault} onChange={(v) => setControls({ runByDefault: v })} />
+      <Toggle label="Jump button" hint="On touch screens." checked={controls.showJumpButton !== false} onChange={(v) => setControls({ showJumpButton: v })} testId="jump-button-toggle" />
       <div className="row-control">
         <span className="row-control__label">
           <span>Stuck somewhere?</span>

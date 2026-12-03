@@ -220,6 +220,11 @@ export const ENV = {
   weather: weatherEnvFrom(process.env),
   /** Brief MO: profile ids that may moderate from inside the game (each must be a registered profile). */
   moderatorProfiles: parseModeratorProfiles(process.env.MODERATOR_PROFILES),
+  /** Cycle 08 (Brief PR): opt-in performance readings. PERF_READINGS_ENABLED (default on); `0` / `false`: the
+   *  reading route answers 404, Settings hides "Send this reading" and the phone prompt never shows. */
+  perfReadings: {
+    enabled: process.env.PERF_READINGS_ENABLED !== '0' && process.env.PERF_READINGS_ENABLED !== 'false',
+  },
   /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
   gatherings: gatheringsEnvFrom(process.env),
 } as const;

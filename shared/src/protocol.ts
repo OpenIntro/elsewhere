@@ -1080,6 +1080,10 @@ export const API = {
   adminWeather: '/api/admin/weather',
   /** Brief MO: admin GET — the moderator list (with validity) and the recent moderator audit. */
   adminModerators: '/api/admin/moderators',
+  /** Brief PR: POST one performance reading (session required). */
+  perfReading: '/api/perf-reading',
+  /** Brief PR: admin GET ?since=&limit= readings + medians; admin DELETE wipes them all. */
+  adminPerf: '/api/admin/perf',
 } as const;
 
 /** GET API.relations */

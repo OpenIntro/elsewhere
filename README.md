@@ -129,6 +129,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
+| `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
 | `GATHERINGS_ENABLED` | on | Gatherings ("What's on"): `0`/`false` = no posting and no list; the panel says gatherings are paused. Stored gatherings stay. |
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
 | `GATHERING_LEAD_MINUTES` | `15` | The earliest start a gathering may have, in minutes from now. Tests: `1`. |
@@ -235,6 +236,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:menu` | menu boards and orders: own production server (port `MENU_PORT`, default 2701, fresh temp data dir, `BUILD_RANGE=400`, an `ADMIN_TOKEN` to read the reports), desktop A (the shop's builder) + Pixel 7 touch B (the customer); A's 4 x 4 m room (walls and a doorway, no roof) is staged with A's own token; 6 named checks — A places a menu board on an inside wall through the real build UI (the menu editor: a title and 3 lines, one cup, two parcels, one without a price) and B sees the chalk board, B (touch) outside the doorway taps the board and reads the panel with its footer and an order is refused with "Step inside the shop to order.", B walks in and orders (B's server `held` is the `order_*` item, B's chip names it, A sees B holding it, A's panel tally reads ×1 and A got the note, no item text in A's chat or bubbles), A edits the menu with Edit words and B's order from the old panel is refused with "The menu just changed" and succeeds after reopening (and the 20 s cooldown), inside the shop a click (A) and a tap (B) at the board's pick spot open the menu with nobody jumping or leaving and A orders from the click-opened panel, clicks / taps on the board's drawn face never take anyone outside (each face point's resolution is logged; a phone double-tap on the board is logged, not asserted — see Not verified), B reports the menu (the server's report holds the decoded menu) with zero console errors. Logic: `shared/test/menu.test.ts`, `server/test/menu.test.ts`, `server/test/menuOrder.test.ts`, `server/test/menuOrder-live.test.ts` (over a real Colyseus room: one answer per order however many joined, junk payloads, a second room and a room created after disposal). Screenshots with `MENU_SHOTS=docs/screenshots/menu` (then `DAY_LENGTH_MINUTES=4`, an A-frame staged on open land, night shots after the checks) |
 | `npm run build && npm run e2e:festive-build` | lights to build, holiday pieces and snowmen (Brief BL): own production server (port `FESTIVE_BUILD_PORT`, default 2706, fresh temp data dir, `FESTIVE_FORCE=on WEATHER_FORCE=clear WEATHER_FORCE_COVER=0 DAY_LENGTH_MINUTES=4`, `BUILD_RANGE=400`, an `ADMIN_TOKEN` for the weather override), desktop A + Pixel 7 touch B; 5 named checks — A builds a wall, festive string lights and a wall lantern through the build UI and B sees them (≥ 10 lit bulbs at night on both); with the period off the wreath and tree leave the palette and a forged wreath is refused `holiday_only` while string lights stay placeable; with cover 0 B's snowman tile is greyed "Needs snow on the ground" and a forged snowman is refused `needs_snow`, with cover 0.6 B places one by tap and A sees it; cover 0 melts it on both within 45 s (`by: 'melt'`), A's pieces untouched; the phone's bulb layer is ≤ 1 draw call and ≤ 512 bulbs, zero console errors. Logic: `shared/test/seasonalPieces.test.ts`, `server/test/seasonalBuild.test.ts`, `client/test/builtBulbs.test.ts`. Screenshots with `FESTIVE_BUILD_SHOTS=docs/screenshots/festive-build` |
 | `npm run build && npm run e2e:moderate` | moderating from inside the game (Brief MO): own production server (port `MODERATE_PORT`, default 2709, fresh temp data dir); staged first with no moderators (A registers through the REST API, B and C take guest sessions, B places a sign), then restarted with `MODERATOR_PROFILES=<A>,<C>` (C a guest: ignored) and a random `ADMIN_TOKEN`; desktop A, Pixel 7 touch B, desktop C, later A again on a Pixel 7; 5 named checks — only A sees the Moderator row and B's forged `mod` actions (protocol client with B's token) are refused `not_moderator` and change nothing (audited); A mutes B 1 h (B's chat refused with the mute text), lifts it from Settings → Moderation, B chats again; A's "Remove (moderator)" on B's sign removes it for both and B gets the owner notice, the admin audit has it; B reports C with chat evidence and A on a phone closes it with a note (stored `closed` + note); A kicks B (kicked screen, rejoin works), bans B 24 h with a reason (rejoin refused), the token is in no bundle file, page response or WebSocket frame, zero console errors. Logic: `server/test/moderators.test.ts`, `client/test/modStore.test.ts`. Screenshots with `MODERATE_SHOTS=<dir>` |
+| `npm run build && npm run e2e:jumpbutton` | the jump button on phones (Brief JB): own production server (port `JUMPBUTTON_PORT`, default 2715, fresh temp data dir, `BUILD_RANGE=400`, `PLAYER_JUMP` at its default; a second start with `PLAYER_JUMP=0`), Pixel 7 touch B + desktop A (A's token stages an A-frame menu, a bench and a crate, and whispers to B); 5 named checks — at Pixel 7 portrait and landscape and 390x844 / 844x390 the button shows, `elementFromPoint` at its centre is the button, it sits 12 px above the (showing) action button on its column (landscape phone: 12 px left of it, centred on it) and overlaps no joystick, action button, camera button, toast or bottom nav; with a live chat preview (a whisper) the button is still what its centre hits, the preview overlaps none of those or the button, and a tap on the button jumps, the landscape build strip and a peek sheet hide it, the desktop page has none; facing a crate one tap jumps (synced anim `jump`, `jump.jumps` +1) and lands B on its top, on open ground one tap hops forward; no button in build mode, seated, with Settings open, or with `PLAYER_JUMP=0`; Settings → Jump button off hides it, a reload keeps it off, on brings it back; a double-tap on the ground still jumps, zero console errors. Logic: `client/test/jumpButton.test.ts`. Screenshots with `JUMPBUTTON_SHOTS=<dir>`; `JUMPBUTTON_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:upstairs` | living upstairs: own production server (port `UPSTAIRS_PORT`, default 2698, fresh temp data dir, `BUILD_RANGE=400`, `BUILD_UPSTAIRS` at its default), desktop A + Pixel 7 touch B; a three-storey 6 x 8 m house (flights 0 → 1 and 1 → 2, an open roof floor, a chair on storey 1) is staged with A's own token; 5 named checks — A walks up both flights with the keyboard (server level 2; B draws A at storey 2's height; A's cutaway keeps the floor A stands on), A taps a ground spot from storey 2 and arrives via both flights (server level 0, within 0.6 m), B taps a storey-1 spot from the ground and arrives (server level 1), A sits on the storey-1 chair (B draws A seated within 0.1 m) and stands up on storey 1, zero console errors. Logic: `shared/test/upstairsSeats.test.ts`, `server/test/upstairsSeats.test.ts`, `client/test/levelRoutes.test.ts`. With `BUILD_UPSTAIRS=0` it runs one check: the flights are refused and everyone stays on the ground. Screenshots with `UPSTAIRS_SHOTS=docs/screenshots/stairs` |
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
@@ -492,8 +494,68 @@ device pixels, WebGL1/2, the GPU renderer string (`UNMASKED_RENDERER_WEBGL`), `M
 shadow map size and MSAA, shader errors with whether a `webglcontextlost` event came before the
 first one and whether the context was already lost then (a lost context makes the driver return "no
 info log"), and the `statusMessage` of the context-lost / creation-error events. The same lines are
-kept with the error in the local client error report. Device facts only; nothing is sent anywhere.
+kept with the error in the local client error report. Device facts only; nothing is sent unless you choose
+Send this reading (below).
 Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a real phone GPU).
+
+### Phone readings (opt-in performance reports)
+
+Cycle 08, Brief PR. A player may send **one performance reading** to the game's own server, so the people
+who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous and never automatic.
+
+- **Settings → Display → Send this reading** (under the Performance line) opens a preview that lists
+  every field with the value that will be sent, then an **unticked** box "Include my graphics chip name
+  (…)" (hidden when the browser gives no name), then **Send** / **Cancel**. Only Send sends. After
+  sending: "Thank you — reading sent."
+- **On a phone only** (never on a desktop), after about five minutes of play in the page (the game
+  showing, the tab visible) and a full frame-meter window (300 frames), one quiet note asks once: "Help
+  make Elsewhere smoother on phones like yours? Send one reading." — **Show me** (opens the preview in
+  Settings) / **No thanks**. It waits while building, while a panel is open, while the helper invite or
+  the letter note shows, and behind the other new prompts (one prompt at a time,
+  `client/src/ui/promptSlot.ts`). The browser key `elsewhere.perfPrompt.v1` is written when the note is
+  **shown**, so it never asks twice in that browser, even after a crash or reload; where the browser's
+  storage does not work it never asks.
+- **Preview text (exact).** Title "Send one performance reading?"; body "This helps make Elsewhere run
+  better on devices like yours. It sends the numbers below once, with nothing that says who you are. It is
+  kept on the game's own server for up to 90 days and read only by the people who run Elsewhere. Nothing
+  is sent to anyone else."
+- **Fields** (exactly `PerfReadingPayload`, `shared/src/perfReading.ts`): frames per second, typical
+  and slow (95th percentile) frame time, frames measured, draw calls, triangles (from the frame meter);
+  graphics mode and why (auto / chosen / stepped-down), quality (Low / Medium / High); pixel ratio used
+  and the device's, drawing size in device pixels, screen size in CSS pixels rounded to 10; phone or
+  desktop; browser family and major version (parsed on the device; the user-agent string is never
+  sent); WebGL 1 or 2, MSAA on / off, shadow map size; the graphics chip name **only if ticked**
+  (≤ 120 characters). The values are read from the existing collectors (`perf.ts`, `gfxTier.ts`,
+  `gfxDiagnostics.ts`).
+- **What the server keeps.** The reading plus the hour it arrived (rounded down) and the game version.
+  Never a profile id, session, account name, IP address, user agent or exact time. Stored in
+  `world_kv` (`perf:readings:<n>`, 20 buckets × 100, the oldest bucket overwritten when full, so the
+  last 1,901–2,000 readings); readings older than **90 days** are dropped on every write and read. No
+  external or paid service is involved.
+- **Limits.** `POST /api/perf-reading` needs a session (401), the per-IP `rest` limit, a body of at most
+  2 KB (413), a valid reading (400: unknown keys dropped, numbers clamped, enums checked), and daily caps
+  counted in memory only (forgotten at restart): 3 per profile per UTC day and 300 in all per UTC day
+  (429 with `Retry-After` to the next UTC day; the preview says "You have sent three readings today…").
+  `PERF_READINGS_ENABLED=0` switches it all off (the route answers 404, the button and the note never show).
+- **Reading them (owner).** Never shown in any client:
+
+  ```sh
+  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser
+  curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf?since=0&limit=500"
+  # wipe every stored reading
+  curl -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf"
+  ```
+
+  `since` = epoch ms (readings from that hour on), `limit` ≤ 2000. Without `ADMIN_TOKEN` both answer 404.
+- **What browsers give.** Observed here (headless Chromium with SwiftShader, desktop and Pixel 7
+  emulation): the chip name comes through `WEBGL_debug_renderer_info` as
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) …), SwiftShader driver)" — a software
+  renderer, not a phone GPU. **Not verified:** what Chrome on a real Android phone reports (expected:
+  the GPU model, e.g. an Adreno or Mali name), Firefox (documented to return a generalized renderer
+  string), and Safari / WebKit (documented to report a generic "Apple GPU" and coarser timers) — no
+  real phone and no WebKit browser were available. Frame times are `performance.now()` deltas wherever
+  they come from. Tests: `shared/test/perfReading.test.ts`, `client/test/perfReport.test.ts`,
+  `server/test/perfReadings.test.ts`, `npm run e2e:readings` (port 2710, five checks).
 
 ## Controls
 
@@ -506,6 +568,7 @@ Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a rea
 | Space | jump (a short hop forward; onto a crate, chest, barrel, table, desk, counter or dresser in front of you); while seated, stand up. Not while building |
 | G | wave |
 | Double-tap the ground (touch) | jump toward the tapped point (onto a table, crate… there if it is within reach). The first tap still walks at once; a tap on a person, a thing or a seat is never part of a double-tap; not in build mode |
+| Jump button (touch) | the small round ↑ button just above where the round action button appears (on a landscape phone just left of it, clear of the camera buttons; the same spot whether or not that button is showing): one tap hops forward the way you face, exactly like Space (onto a crate, table, counter…). Not in build mode, while seated, while a panel or the player menu is open, or when the server has jumping off (`PLAYER_JUMP=0`). While it shows in portrait, the chat preview line sits just above it instead of over it |
 | Enter | open chat |
 | Esc | close panel, cancel path, recenter camera |
 | [ / ] (or Q / R) | turn the view 90 degrees left / right (eased). [ / ] work everywhere; in build mode R turns the piece instead, so use [ / ] or Q there. The ↺ ↻ buttons at the right edge do the same (always shown; on a computer only these two, on a touch screen with zoom) |
@@ -531,8 +594,9 @@ Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a rea
 | Loft ladder | walk up to a built ladder and press E (or the action button), or click / tap it: "Climb up" takes you through the gap to the floor above in about 0.6 s; at the top, E or a tap on the ladder ("Climb down") takes you back down |
 | Built seats | walk up to a built chair / bench / sofa / bed and press E (or the action button), or click it |
 | Menu boards | click / tap a menu board or A-frame (or E / the action button beside it) to read it; inside its builder's shop, **Order** on a line hands you the item (free: prices are for show). See [Menu boards and orders](#menu-boards-and-orders) |
+| Settings → Controls & camera → Jump button | on by default: shows the touch jump button (the switch shows on every device, "On touch screens"); off hides it, remembered on this device |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
-| Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device only |
+| Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device; nothing is sent unless you choose Send this reading |
 | Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
@@ -1544,6 +1608,12 @@ These were not checked, or were checked only in a limited way:
   Postgres (`DATABASE_URL`; run only on PGlite here); WebKit / iPhone Safari layout of the Moderator row and the
   Moderation section; the Copy button's clipboard on a real phone (falls back to selecting the id). Supabase-only
   accounts count as moderators without the live-session check (they have no session rows).
+- **Cycle 08 (Brief JB):** the jump button was checked only in Chromium's Pixel 7 emulation (and 390x844 /
+  844x390) with synthetic touches: not on a real phone, not in WebKit / iPhone Safari. Its reach and comfort for
+  a thumb, and how it lays out with real safe-area insets, are not verified.
+- **Cycle 08 phone readings (Brief PR):** checked only in headless Chromium (SwiftShader, desktop and Pixel 7
+  emulation). Not verified: the values and chip name a real phone reports (no real device here), Firefox's and
+  Safari / WebKit's renderer strings and timer resolution, and the prompt's layout on WebKit.
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the
