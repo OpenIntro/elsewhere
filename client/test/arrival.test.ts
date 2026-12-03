@@ -93,13 +93,15 @@ describe('keep your place', () => {
     expect(shouldOfferKeepPlace({ kind: 'guest', shown: false, pending: false, trigger: null })).toBe(false);
   });
   it('shows in its turn of the prompt slot (after a gathering note, before a reading), never over the invite or letter notes, never to an account', () => {
-    const base = { pending: true, kind: 'guest' as const, inviteShowing: false, letterShowing: false };
+    const base = { pending: true, kind: 'guest' as const, inviteShowing: false, letterShowing: false, building: false };
     expect(keepPlaceShows({ ...base, turn: slotTurn(['keepPlace', 'perfReading'], 'keepPlace') })).toBe(true);
     expect(keepPlaceShows({ ...base, turn: slotTurn(['keepPlace', 'gathering'], 'keepPlace') })).toBe(false);
     expect(keepPlaceShows({ ...base, turn: true, inviteShowing: true })).toBe(false);
     expect(keepPlaceShows({ ...base, turn: true, letterShowing: true })).toBe(false);
     expect(keepPlaceShows({ ...base, turn: true, kind: 'registered' })).toBe(false);
     expect(keepPlaceShows({ ...base, turn: true, pending: false })).toBe(false);
+    // Not over the world while building: it waits for Done.
+    expect(keepPlaceShows({ ...base, turn: true, building: true })).toBe(false);
   });
   it('the store: asked once, closed for good', () => {
     useKeepPlace.getState().ask('piece');

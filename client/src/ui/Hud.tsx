@@ -433,6 +433,8 @@ function ControlsHint() {
   const set = useUiPrefs((s) => s.set);
   const touch = useIsTouch();
   const jump = useJumpHint();
+  // Hidden while building: the strip, ghost and taps on the world need that space (its timers still run).
+  const building = useBuildStore((s) => s.mode !== 'off');
   const [show, setShow] = useState(false);
   useEffect(() => {
     if (seen) return;
@@ -471,7 +473,7 @@ function ControlsHint() {
       clearInterval(w);
     };
   }, [seen, set]);
-  if (seen || !show) return null;
+  if (seen || !show || building) return null;
   const close = () => {
     hintDebug.closedBy = 'close';
     setShow(false);

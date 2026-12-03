@@ -5,9 +5,13 @@
  * a home made (S2C.homeResult set ok), a letter sent (S2C.letterResult send ok) asks for the note, once
  * per browser (`useUiPrefs.keepPlaceShown`, written when the note is first shown, so a reload or a crash
  * cannot show it twice). The note itself (KeepPlaceToast.tsx) takes the prompt slot at priority 1 and
- * waits while the helper invite or the letter note shows. It never blocks play.
+ * waits while the helper invite or the letter note shows, and while building (it shows after Done). It
+ * never blocks play: it goes by itself after `KEEP_PLACE_SHOW_MS` on screen (like Not now).
  */
 import { create } from 'zustand';
+
+/** How long the note stays on screen unanswered before it goes by itself (once per browser still holds). */
+export const KEEP_PLACE_SHOW_MS = 15_000;
 
 export type KeepPlaceTrigger = 'piece' | 'home' | 'letter';
 
@@ -31,9 +35,12 @@ export function shouldOfferKeepPlace(s: { kind: 'guest' | 'registered' | undefin
   return s.trigger !== null && s.kind === 'guest' && !s.shown && !s.pending;
 }
 
-/** Pure: does the note show now (it wants the slot, its turn, nothing older on screen, still a guest)? */
-export function keepPlaceShows(s: { pending: boolean; kind: 'guest' | 'registered' | undefined; turn: boolean; inviteShowing: boolean; letterShowing: boolean }): boolean {
-  return s.pending && s.kind === 'guest' && s.turn && !s.inviteShowing && !s.letterShowing;
+/**
+ * Pure: does the note show now (it wants the slot, its turn, nothing older on screen, still a guest, not
+ * building: the toast stack would sit over the world the builder is tapping, so it waits for Done)?
+ */
+export function keepPlaceShows(s: { pending: boolean; kind: 'guest' | 'registered' | undefined; turn: boolean; inviteShowing: boolean; letterShowing: boolean; building: boolean }): boolean {
+  return s.pending && s.kind === 'guest' && s.turn && !s.inviteShowing && !s.letterShowing && !s.building;
 }
 
 interface KeepPlaceState {

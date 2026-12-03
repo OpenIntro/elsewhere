@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { S2C } from '@elsewhere/shared';
 import { net, registerDebugSection } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
+import { useBuildStore } from '../build/store.js';
 import { useUiStore } from '../state/uiStore.js';
 import { useHelpersStore } from './panels/HomeHelpers.js';
 import { useLetterNote } from './letterNotice.js';
@@ -15,7 +16,7 @@ import { useUiPrefs } from './localState.js';
 import { useMediaQuery } from './hooks.js';
 import { Icon } from './icons.js';
 import { PHONE_LAYOUT_QUERY } from './primitives.js';
-import { keepPlaceShows, shouldOfferKeepPlace, triggerOf, useKeepPlace, type KeepPlaceEvent } from './keepPlace.js';
+import { KEEP_PLACE_SHOW_MS, keepPlaceShows, shouldOfferKeepPlace, triggerOf, useKeepPlace, type KeepPlaceEvent } from './keepPlace.js';
 
 export const KEEP_PLACE_TEXT = 'Keep your place: make an account (your character and builds come with you)';
 
@@ -81,6 +82,7 @@ export function KeepPlaceToast() {
   const want = usePromptSlot((s) => s.want);
   const inviteShowing = useHelpersStore((s) => s.invites.some((i) => !s.dismissed.includes(i.ownerId)));
   const letterShowing = useLetterNote((s) => !!s.note);
+  const building = useBuildStore((s) => s.mode !== 'off');
   const shown = useUiPrefs((s) => s.keepPlaceShown);
   const setPrefs = useUiPrefs((s) => s.set);
   const narrow = useMediaQuery(PHONE_LAYOUT_QUERY);
@@ -103,11 +105,17 @@ export function KeepPlaceToast() {
   }, [pending, kind, want]);
   useEffect(() => () => want('keepPlace', false), [want]);
 
-  const show = keepPlaceShows({ pending, kind, turn: slotTurn(wanting, 'keepPlace'), inviteShowing, letterShowing });
+  const show = keepPlaceShows({ pending, kind, turn: slotTurn(wanting, 'keepPlace'), inviteShowing, letterShowing, building });
   // "Once per browser" is written when it is shown, not when it is answered.
   useEffect(() => {
     if (show && !shown) setPrefs({ keepPlaceShown: true });
   }, [show, shown, setPrefs]);
+  // It never sits over the world for long: unanswered, it goes by itself (as Not now would).
+  useEffect(() => {
+    if (!show) return;
+    const t = window.setTimeout(close, KEEP_PLACE_SHOW_MS);
+    return () => window.clearTimeout(t);
+  }, [show, close]);
   const { ref, maxW } = useClearOfCamera(show);
   if (!show) return null;
   const make = () => {

@@ -24,12 +24,12 @@
  *     centre of each of those is still that control and at the card's centre is the card; gone after the
  *     first walk (tap-to-move). The hint closes by itself after 16 s, less than an emulated phone on a
  *     busy machine needs for checks 1-2, so the suite holds it open (debug query `holdControlsHint`, which
- *     only cancels that timer) as soon as the card shows; the walk then ends it as for a player
+ *     only cancels that timer) as soon as the hint's timers exist; the walk then ends it as for a player
  *  3. Fresh server (Q): "Quiet today. You might be the first."; D (desktop) shows the card under the
  *     desktop hint; after D posts a gathering through What's on, G's card has the next-gathering line in
  *     Tokyo time, exactly
- *  4. The guest P places a first piece → the keep-place note once (a second piece adds none); "Make an
- *     account" opens Settings with the Create account button in view and focused; the registered page D
+ *  4. The guest P places a first piece → the keep-place note is asked for and shows once after Done (a
+ *     second piece adds none); "Make an account" opens Settings with the Create account button in view and focused; the registered page D
  *     places a piece and never sees it
  *  5. /api/today without a session or with a bad one → 401; the JSON keys are exactly the five; a burst is
  *     rate-limited (429); zero console errors on every page
@@ -156,6 +156,21 @@ async function cardOf(page, timeout = 20_000) {
   const lines = await page.$$eval('[data-testid=today-card] li', (els) => els.map((e) => ({ key: e.getAttribute('data-line'), text: e.textContent })));
   return { data: t.data, lines, seenAt: Date.now() };
 }
+/**
+ * Open the game on a page and hold its first-visit hint past its 16 s (checks 1-3 read it, check 2 then
+ * ends it by walking): held as soon as the hint's timers exist, since a busy emulated page can reach 16 s
+ * before the card renders. The hold only cancels that timer.
+ */
+async function arrive(page) {
+  await page.goto(`${BASE}/?autojoin=1`);
+  let held = false;
+  for (const t0 = Date.now(); !held && Date.now() - t0 < 120_000; ) {
+    held = !!(await query(page, 'holdControlsHint').catch(() => false));
+    if (!held) await sleep(200);
+  }
+  assert(held, 'the hint was gone before it could be held');
+}
+
 let lastCardAt = 0;
 const noteCard = (c) => {
   lastCardAt = Math.max(lastCardAt, c.seenAt);
@@ -273,7 +288,7 @@ try {
     q = await ctx({ ...devices['Pixel 7'] }, 'Q(phone)', 'Europe/Berlin');
     q.__touch = true;
     pages.Q = q;
-    await q.goto(`${BASE}/?autojoin=1`);
+    await arrive(q);
     const qc = noteCard(await cardOf(q, 120_000));
     await waitSnap(q, ready, 'Q joined', 120_000);
     const qp = await profileOf(q);
@@ -291,7 +306,7 @@ try {
     known.add(dAcct.id);
     d = await ctx({ viewport: { width: 1440, height: 900 } }, 'D(desktop)', 'America/New_York', dAcct.token);
     pages.D = d;
-    await d.goto(`${BASE}/?autojoin=1`);
+    await arrive(d);
     noteCard(await cardOf(d, 120_000));
     const dHint = await d.evaluate(() => {
       const h = document.querySelector('[data-testid=controls-hint]');
@@ -300,6 +315,8 @@ try {
     });
     assert(dHint.kbd > 0 && dHint.inside, `desktop hint/card ${JSON.stringify(dHint)}`);
     await shot(d, 'arrival-desktop-card');
+    // D was held open (arrive); its ✕ ends it as a player's would, before D uses the screen.
+    await press(d, '[data-testid=hint-close]');
     await waitSnap(d, ready, 'D joined', 120_000);
 
     // D posts a gathering through What's on.
@@ -324,7 +341,7 @@ try {
     g = await ctx({ ...devices['Pixel 7'] }, 'G(phone)', 'Asia/Tokyo');
     g.__touch = true;
     pages.G = g;
-    await g.goto(`${BASE}/?autojoin=1`);
+    await arrive(g);
     const gc = noteCard(await cardOf(g, 120_000));
     known.add((await profileOf(g)).id);
     const want = `Next gathering: Tea by the water, the Café, ${formatWhen(at, Date.now(), 'Asia/Tokyo')} your time`;
@@ -347,8 +364,10 @@ try {
     const wall = await placeHere(d, WALL_D.x, WALL_D.z);
     await sleep(2500);
     const s = await snap(d);
-    const visible = await d.locator('[data-testid=keep-place-toast]').count();
     await closeBuild(d);
+    await sleep(1500);
+    // After Done too (a guest's note shows then).
+    const visible = await d.locator('[data-testid=keep-place-toast]').count();
     registeredNoNote = { ok: visible === 0 && s.keepPlace?.pending === false && s.keepPlace?.shown === false, detail: `D placed ${wall.kind} ${wall.id}; note on screen ${visible}; keepPlace ${JSON.stringify(s.keepPlace)}` };
   } catch (err) {
     registeredNoNote = { ok: false, detail: `D's placement: ${String(err?.message ?? err)}` };
@@ -364,10 +383,8 @@ try {
   p.__touch = true;
   pages.P = p;
   await check('1. Pixel 7 new guest: the four hint lines exactly; the card’s visitors and online numbers equal the server’s', async () => {
-    await p.goto(`${BASE}/?autojoin=1`);
+    await arrive(p);
     const pc = await cardOf(p, 120_000);
-    // Keep the hint past its 16 s on this slow emulated phone (checks 2 measures it, then ends it by walking).
-    assert(await query(p, 'holdControlsHint'), 'the hint was gone before it could be held');
     await p.waitForSelector('[data-testid=touch-jump]', { timeout: 10_000 });
     const lines = await p.$$eval('[data-testid=hint-line]', (els) => els.map((e) => e.textContent));
     const online = (await adminPlayers()).length;
@@ -445,24 +462,29 @@ try {
     await openBuild(p);
     await choosePiece(p, 'crate', { category: PIECES.crate.category });
     const c1 = await placeHere(p, CRATE_1.x, CRATE_1.z);
-    await p.waitForSelector('[data-testid=keep-place-toast]', { timeout: 8_000 });
-    const text = await p.textContent('[data-testid=keep-place-toast] .toast__text');
-    assert(text === 'Keep your place: make an account (your character and builds come with you)', `note text "${text}"`);
-    const s1 = await snap(p);
-    assert(s1.keepPlace.shown === true && s1.keepPlace.trigger === 'piece', `after the piece ${JSON.stringify(s1.keepPlace)}`);
-    await shot(p, 'arrival-phone-keepplace');
+    // Asked for at once, shown after Done (it stays off the world while building).
+    const s1 = await waitSnap(p, (s) => s.keepPlace?.pending === true, 'note asked for', 8_000);
+    assert(s1.keepPlace.trigger === 'piece' && (await p.locator('[data-testid=keep-place-toast]').count()) === 0, `while building ${JSON.stringify(s1.keepPlace)}`);
     let second = 'no second piece';
     try {
       const c2 = await placeHere(p, CRATE_2.x, CRATE_2.z);
       await sleep(1200);
-      const n = await p.locator('[data-testid=keep-place-toast]').count();
-      assert(n === 1, `${n} notes after a second piece`);
-      second = `second piece ${c2.id}: still one note`;
+      const k = (await snap(p)).keepPlace;
+      assert(k.pending === true && k.trigger === 'piece', `after a second piece ${JSON.stringify(k)}`);
+      second = `second piece ${c2.id}: still the one asked note`;
     } catch (err) {
-      if (String(err?.message).includes('notes after')) throw err;
+      if (String(err?.message).includes('after a second piece')) throw err;
       second = `second piece not placed (${String(err?.message ?? err).slice(0, 80)})`;
     }
     await closeBuild(p);
+    await p.waitForSelector('[data-testid=keep-place-toast]', { timeout: 8_000 });
+    const text = await p.textContent('[data-testid=keep-place-toast] .toast__text');
+    assert(text === 'Keep your place: make an account (your character and builds come with you)', `note text "${text}"`);
+    const n1 = await p.locator('[data-testid=keep-place-toast]').count();
+    assert(n1 === 1, `${n1} notes`);
+    const sDone = await snap(p);
+    assert(sDone.keepPlace.shown === true, `after Done ${JSON.stringify(sDone.keepPlace)}`);
+    await shot(p, 'arrival-phone-keepplace');
     // Clear of the controls on the phone too.
     const clear = await p.evaluate(() => {
       const el = document.querySelector('[data-testid=keep-place-toast]');
