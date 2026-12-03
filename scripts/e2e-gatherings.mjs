@@ -191,7 +191,7 @@ const hhmm = (ms, timeZone) =>
 /** The server's own view of where everyone is (admin route; `location` is the server's). */
 const whereIs = async (pid) => (await admin('GET', '/api/admin/players')).players.filter((p) => p.profileId === pid).map((p) => p.location);
 /** Every rect of the phone's controls that a new control must keep clear of. */
-const CONTROLS = ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=camera-buttons]', 'nav.nav', '[data-testid=jump-button]'];
+const CONTROLS = ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=camera-buttons]', 'nav.nav', '.ew-touch-jump'];
 /** `overlap: false` for controls inside a sheet (the sheet covers the touch controls; only what is on top counts). */
 async function clearOfControls(page, sel, { overlap = true } = {}) {
   await page.locator(sel).first().scrollIntoViewIfNeeded().catch(() => undefined);
@@ -461,6 +461,8 @@ try {
       return Date.now();
     })();
     aToCafe.catch(() => undefined);
+    // The readings prompt (Brief PR; due after 5 minutes of play on a phone) may be up now; the note takes the slot.
+    const readingsBefore = !!(await b.$('[data-testid=perf-prompt]'));
     await b.waitForSelector('[data-testid=gathering-toast]', {
       timeout: firstAt - Date.now() + 30_000,
     });
@@ -470,6 +472,7 @@ try {
     assert(!(await a.$('[data-testid=gathering-toast]')), 'the poster got a note');
     await shot(b, 'gatherings-phone-start-note');
     const sizes = [];
+    let jumpSeen = false;
     for (const vp of [
       { width: 390, height: 844 },
       { width: 844, height: 390 },
@@ -478,6 +481,9 @@ try {
       await sleep(700);
       const r = await clearOfControls(b, '[data-testid=gathering-toast]');
       assert(r.ok, `note at ${vp.width}x${vp.height}: ${r.why}`);
+      // Brief PR: one prompt at a time — the readings prompt is never on screen with the note.
+      assert(!(await b.$('[data-testid=perf-prompt]')), `the readings prompt is on screen with the note at ${vp.width}x${vp.height}`);
+      jumpSeen ||= !!(await b.$('.ew-touch-jump'));
       sizes.push(`${vp.width}x${vp.height} ok`);
     }
     await b.setViewportSize(devices['Pixel 7'].viewport);
@@ -492,7 +498,8 @@ try {
     assert(!(await b.$('[data-testid=gathering-toast]')), 'note still up after Show me');
     await shot(b, 'gatherings-phone-map-marker');
     await closeSheets(b);
-    return `note ${lag} ms after the start: "${text}"; clear of the controls (${sizes.join(', ')}); map marks the Café ("${label}")`;
+    assert(jumpSeen, 'no jump button on the phone to check against');
+    return `note ${lag} ms after the start: "${text}"; readings prompt ${readingsBefore ? 'was up and yielded to it' : 'was not up'}; clear of the controls incl. the jump button (${sizes.join(', ')}); map marks the Café ("${label}")`;
   });
 
   await check('4. A and B walk into the Café during the 2 minutes; the Gazette has "2 people gathered at the Café" and no title; with only A at the second, nothing', async () => {

@@ -102,6 +102,19 @@ describe('the start note', () => {
     expect(slotTurn(['perfReading', 'gathering'], 'perfReading')).toBe(false);
     expect(slotTurn(['perfReading', 'keepPlace'], 'keepPlace')).toBe(true);
   });
+
+  it('never on screen together with the readings prompt (Brief PR): for every set of wanting prompts, at most one has the slot', () => {
+    const ids = ['gathering', 'keepPlace', 'perfReading'] as const;
+    for (let mask = 0; mask < 8; mask++) {
+      const wanting = ids.filter((_, i) => mask & (1 << i));
+      const note = gatheringToastShows({ starting: n, wanting, inviteShowing: false, letterShowing: false, nowMs: NOW });
+      const readings = slotTurn(wanting, 'perfReading');
+      expect(note && readings).toBe(false);
+      expect(ids.filter((id) => slotTurn(wanting, id)).length).toBe(wanting.length ? 1 : 0);
+      // The note goes first when both want it (a readings prompt already up yields until the note is gone).
+      if (wanting.includes('gathering')) expect(note).toBe(true);
+    }
+  });
 });
 
 describe('store wiring', () => {
