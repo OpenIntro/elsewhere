@@ -453,7 +453,7 @@ Phone / Safe, next to the Low / Medium / High quality setting, which still appli
 | Mode | Who gets it | What it does |
 |---|---|---|
 | High | desktops and tablets (Auto) | exactly what the game always did: the quality setting alone decides |
-| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px); desktops after a graphics fault at High | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's |
+| Phone | phones (Auto: touch-first, short side ≤ 600 CSS px); desktops after a graphics fault at High | the quality setting, but canvas pixel ratio ≤ 2 and ≤ 2.5 MP, shadow map ≤ 512, no MSAA, no vignette, `powerPreference: 'default'`; waits until the avatar maker's WebGL context is released (+400 ms) before creating the world's; in the world the page keeps that one context: player cards show the flat portrait, and Edit character has no preview canvas (the sheet opens at peek height and your own character in the world wears the draft look until Save; Cancel restores it; ↺ ↻ turn the view) |
 | Safe | after a graphics fault at Phone (one step lower each time: High → Phone → Safe), or chosen | pixel ratio 1, no shadows, no MSAA, the Low scene (no lamp point lights, low-detail characters), `failIfMajorPerformanceCaveat: false`; avatar previews in the world are flat (one WebGL context on the page) |
 
 **Step-down.** If the world's context is lost and does not come back, cannot be created, or the
@@ -496,6 +496,7 @@ Headless checks: `e2e:blank` checks 7–10 (Chromium SwiftShader only, not a rea
 | WASD / arrow keys | walk (camera-relative); hold Shift to run (inverted by the "run by default" setting) |
 | Click / tap the ground | walk there (pathfinding) |
 | Click / tap an object or player | walk to it and use it / open the player card |
+| Click / tap a building's roof (from outside) | walk to its door and stop outside it, facing it, where the door prompt shows (town buildings and built roofed rooms: 0.8 m out from the doorway); a click on open ground past the roof still walks there |
 | E | interact with the highlighted object |
 | Space | jump (a short hop forward; onto a crate, chest, barrel, table, desk, counter or dresser in front of you); while seated, stand up. Not while building |
 | G | wave |
@@ -1456,6 +1457,16 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 08 Brief QL (leftovers):** roof taps, the intro tap guard, House 4's pocket and the one-context
+  phone tier are checked by `client/test/roofPick.test.ts`, `introTap.test.ts`, `house4Pocket.test.ts`,
+  `gfxTier.test.ts` and `e2e:leftovers` (desktop Chromium and Pixel 7 emulation, SwiftShader). Nothing ran on a
+  real phone or in WebKit (Safari's touch timing for the 350 ms intro guard, a real GPU's context limit). House
+  4's pocket (two nav-grid cells between the cottage, its garden fence and mailbox, open in the shared collision
+  but cut off on the grid by the no-corner-cutting rule) is fixed client-side: a route from such a pocket first
+  steps out onto the open ground (`navigation.ts` `findGroundPath`); no collider or fixture changed. A roof
+  tap's stop faces the door because the walk ends heading to it (no turn is added): measured once on the Café
+  (cos 0.86). From the default view House 5's roof hides part of House 4's gravel path, so a tap there now walks
+  to House 5's door (by design: turn the view to tap the path).
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the

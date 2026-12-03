@@ -78,7 +78,7 @@ describe('what each tier sets', () => {
   });
   it('phone: dpr ≤ 2, pixel budget, small shadow map, no MSAA, no vignette', () => {
     const t = tierSettings('phone');
-    expect(t).toMatchObject({ maxDpr: PHONE_MAX_DPR, maxPixels: PHONE_MAX_PIXELS, antialias: false, post: false, powerPreference: 'default', shadows: true });
+    expect(t).toMatchObject({ maxDpr: PHONE_MAX_DPR, maxPixels: PHONE_MAX_PIXELS, antialias: false, post: false, powerPreference: 'default', shadows: true, previewCanvasInWorld: false });
     const q = tierQuality(QUALITY.high, QUALITY.low, 'phone');
     expect(q.shadowMapSize).toBe(PHONE_SHADOW_MAP);
     expect(q.pixelRatioCap).toBe(2);

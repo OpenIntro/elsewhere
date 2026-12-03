@@ -32,6 +32,7 @@ import { audio } from '../audio/index.js';
 import { hopPose, jumpEnabled, takeJumpRequest, type Hop } from './jumpState.js';
 import { climbBetween, climbPose, type Climb } from '../build/ladderClimb.js';
 import { Character } from '../characters/index.js';
+import { usePreviewLook } from '../characters/previewLook.js';
 import { perfAdd } from '../game/perf.js';
 import { net, registerDebugQuery, registerDebugSection } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
@@ -275,6 +276,8 @@ const SEATED_ONE_SHOTS: readonly AnimState[] = ['wave', 'interact'];
 export function LocalPlayer() {
   const sessionId = useGameStore((s) => s.sessionId);
   const me = useGameStore((s) => (s.sessionId ? s.players[s.sessionId] : undefined));
+  // Brief QL: the draft look "Edit character" shows on you on the phone / safe tiers (local only).
+  const previewLook = usePreviewLook((s) => s.look);
   const group = useRef<Group>(null);
   const [anim, setAnim] = useState<AnimState>('idle');
   const animRef = useRef<AnimState>('idle');
@@ -627,7 +630,7 @@ export function LocalPlayer() {
   if (!me) return null;
   return (
     <group ref={group} name="local-player">
-      <Character appearance={me.appearance} anim={anim} animSeq={anim === 'jump' ? motion.jumps : me.animSeq} held={me.held} />
+      <Character appearance={previewLook ?? me.appearance} anim={anim} animSeq={anim === 'jump' ? motion.jumps : me.animSeq} held={me.held} />
     </group>
   );
 }
