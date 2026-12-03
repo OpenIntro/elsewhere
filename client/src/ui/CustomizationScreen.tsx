@@ -23,6 +23,7 @@ import {
 import { CharacterPreview } from '../characters/index.js';
 import { usePreviewCanvas } from '../characters/CharacterPreview.js';
 import { usePreviewLook } from '../characters/previewLook.js';
+import { cameraControls } from '../player/index.js';
 import { Icon } from './icons.js';
 
 export interface CustomizationScreenProps {
@@ -194,6 +195,15 @@ export function CustomizationScreen({
       {inWorld ? (
         <div className="customize__worldbar" data-testid="customize-in-world" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <span className="field__hint">Your character shows the look. Turn the view with ↺ ↻.</span>
+          {/* The HUD's camera buttons hide while a sheet is open: the same turns, here. */}
+          <span style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="icon-btn icon-btn--sm" aria-label="Turn view left" onClick={() => cameraControls.rotateLeft()} data-testid="customize-turn-left">
+              <Icon name="rotateL" size={18} />
+            </button>
+            <button type="button" className="icon-btn icon-btn--sm" aria-label="Turn view right" onClick={() => cameraControls.rotateRight()} data-testid="customize-turn-right">
+              <Icon name="rotateR" size={18} />
+            </button>
+          </span>
           <button type="button" className="btn btn--ghost btn--sm" onClick={randomize} data-testid="randomize">
             <Icon name="dice" size={18} /> Surprise me
           </button>
