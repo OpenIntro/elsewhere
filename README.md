@@ -1305,6 +1305,9 @@ nothing is pre-seeded, the empty list says so, and counts are real answers.
   per-profile `gathering` rate limit (4, then one per 10 s); reports use the report limit. Players who
   block each other (either way) never see each other's gatherings, and an RSVP or report across a block
   is answered like a missing gathering. A home gathering is cancelled when its home leaves the map.
+- **Moderators** (Brief MO) see **Remove (moderator)** on other people's gatherings. It sends MO's
+  `removeNote` (the server checks the moderator on every action and writes the audit); the gathering
+  leaves every list within 30 s, like an admin removal.
 - **Storage** (no migration): one `activity_notes` row on board `gatherings` per gathering (the admin notes
   route lists and removes them: `DELETE /api/admin/notes/:id` takes it off everyone's list within 30 s);
   who is going in world kv `gathering:going:<id>` (deleted when it ends); `gathering:held:<id>` when it was
@@ -1312,7 +1315,7 @@ nothing is pre-seeded, the empty list says so, and counts are real answers.
 - **Tests.** `shared/test/gatherings.test.ts`, `server/test/gatherings.test.ts`,
   `client/test/gatheringsUi.test.ts`, and `npm run build && npm run e2e:gatherings` (port
   `GATHERINGS_PORT`, default 2711; desktop A in New York time, Pixel 7 B in Tokyo time, desktop C in London
-  time; 5 named checks; 13 to 20 minutes, since it waits for a real start and end). Screenshots in
+  time; A is a registered moderator; 6 named checks; 13 to 20 minutes, since it waits for a real start and end). Screenshots in
   `docs/screenshots/gatherings/` (`GATHERINGS_SHOTS`).
 
 ## Weather and seasons

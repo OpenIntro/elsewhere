@@ -6,8 +6,10 @@
  *
  * Own production server (scripts/lib/server.mjs; port $GATHERINGS_PORT or 2711, fresh temp DATA_DIR) with
  * GATHERING_MIN_PROFILE_AGE_MINUTES=0 GATHERING_LEAD_MINUTES=1 GATHERING_DURATION_MINUTES=2 and an
- * ADMIN_TOKEN. A: desktop (1440x900, mouse, New York time). B: Pixel 7 (touch only, Tokyo time). C: desktop
- * (London time). Every page is a guest with its own session; a few extra real guests post through a protocol
+ * ADMIN_TOKEN. Before it, a staging server on the same data dir registers A's account, and the real server
+ * starts with MODERATOR_PROFILES=<A's id> (Brief MO). A: desktop (1440x900, mouse, New York time, registered,
+ * a moderator). B: Pixel 7 (touch only, Tokyo time). C: desktop
+ * (London time). B and C are guests, each with its own session; a few extra real guests post through a protocol
  * client (their own sessions, the same C2S.gathering a page sends). Low graphics. Start times are whole
  * 5-minute steps (UTC), so the first gathering starts 8-13 minutes after it is posted.
  *
@@ -23,6 +25,9 @@
  *  5. A title with a word from the filter list shows masked on B; B's report (server-built details with the
  *     stored title) is in the admin reports; admin DELETE of a third gathering removes it from both within
  *     35 s; zero console errors
+ *  6. Brief MO: A (a moderator) sees "Remove (moderator)" on another player's gathering and B does not; B's
+ *     forged `mod removeNote` (protocol client, B's own token) is refused `not_moderator` and audited; A
+ *     removes it and it leaves A's and B's lists within 35 s; the audit has A's removal; zero console errors
  *
  * Env: GATHERINGS_PORT, GATHERINGS_SHOTS (screenshot dir, default docs/screenshots/gatherings; 0 = none),
  * GATHERINGS_CLIENT_DIST (serve another client build), GATHERINGS_VERBOSE=1, E2E_RESULT.
@@ -37,6 +42,7 @@ import { assert, hopToward, press, sleep, snap, waitSnap } from './lib/browser.m
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
+import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.GATHERINGS_PORT ?? 2711);
@@ -44,21 +50,21 @@ const SHOTS = shotsDir(process.env.GATHERINGS_SHOTS, 'docs/screenshots/gathering
 const VERBOSE = !!process.env.GATHERINGS_VERBOSE;
 const ADMIN = randomBytes(18).toString('hex');
 const clientEnv = process.env.GATHERINGS_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.GATHERINGS_CLIENT_DIST) } : {};
-const server = createServer({
-  port: PORT,
-  env: {
-    ...clientEnv,
-    ADMIN_TOKEN: ADMIN,
-    GATHERING_MIN_PROFILE_AGE_MINUTES: '0',
-    GATHERING_LEAD_MINUTES: '1',
-    GATHERING_DURATION_MINUTES: '2',
-    GATHERINGS_ENABLED: '1',
-  },
-  label: 'gatherings',
-  verbose: VERBOSE,
-  logPrefix: '[gatherings] server: ',
-  tmpPrefix: 'elsewhere-gatherings-',
-});
+const DATA_DIR = tempDir('elsewhere-gatherings-');
+const SECRET = randomBytes(32).toString('hex');
+const serverOpts = { port: PORT, dataDir: DATA_DIR, label: 'gatherings', verbose: VERBOSE, logPrefix: '[gatherings] server: ' };
+const gatheringEnv = {
+  ...clientEnv,
+  SESSION_SECRET: SECRET,
+  ADMIN_TOKEN: ADMIN,
+  GATHERING_MIN_PROFILE_AGE_MINUTES: '0',
+  GATHERING_LEAD_MINUTES: '1',
+  GATHERING_DURATION_MINUTES: '2',
+  GATHERINGS_ENABLED: '1',
+};
+delete process.env.MODERATOR_PROFILES;
+const staging = createServer({ ...serverOpts, env: gatheringEnv });
+let server = staging;
 const BASE = server.url;
 const log = (...x) => console.log('[gatherings]', ...x);
 const MIN = 60_000;
@@ -218,8 +224,22 @@ async function clearOfControls(page, sel, { overlap = true } = {}) {
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const suiteStart = Date.now();
+// Staging: A registers an account (a moderator must be a registered profile), then the real server lists A.
+const regA = await (async () => {
+  await staging.start();
+  const r = await fetch(`${BASE}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: `ash${randomBytes(3).toString('hex')}`, password: `pw-${randomBytes(8).toString('hex')}`, displayName: 'Ash' }),
+  });
+  const body = await r.json();
+  await staging.stop();
+  if (!r.ok || body?.profile?.kind !== 'registered') throw new Error(`register A: ${r.status} ${JSON.stringify(body)}`);
+  return { token: body.token, id: body.profile.profileId };
+})();
+server = createServer({ ...serverOpts, env: { ...gatheringEnv, MODERATOR_PROFILES: regA.id } });
 await server.start();
-log(`server ${BASE}; data dir ${server.dataDir}${clientEnv.CLIENT_DIST ? `; client ${clientEnv.CLIENT_DIST}` : ''}`);
+log(`server ${BASE}; data dir ${server.dataDir}; moderator ${regA.id}${clientEnv.CLIENT_DIST ? `; client ${clientEnv.CLIENT_DIST}` : ''}`);
 const browser = await launchBrowser(chromium, {
   args: SWIFTSHADER_ARGS,
   shots: SHOTS,
@@ -232,13 +252,15 @@ let first = '';
 let firstAt = 0;
 let second = '';
 let tokC = '';
+let tokB = '';
 let pidA = '';
 let pidB = '';
 let nameB = '';
 let aToCafe = null;
 const cleanup = [];
 try {
-  const [tokA, tokB] = [await guest('Ash'), await guest('Birch')];
+  const tokA = regA.token;
+  tokB = await guest('Birch');
   tokC = await guest('Cedar');
   const ctx = async (opts, token, label, tz) => {
     const x = await browser.newContext({
@@ -258,7 +280,7 @@ try {
   b.__touch = true;
   Object.assign(pages, { A: a, B: b, C: c });
   for (const p of [a, b, c]) await p.goto(`${BASE}/?autojoin=1`);
-  const [sa, sb] = [await waitSnap(a, ready, 'A joined', 120_000), await waitSnap(b, ready, 'B joined', 120_000)];
+  const [sa, sb] = [await waitSnap(a, (s) => ready(s) && s.mod?.moderator === true, 'A joined as a moderator', 120_000), await waitSnap(b, ready, 'B joined', 120_000)];
   await waitSnap(c, ready, 'C joined', 120_000);
   {
     const players = (await admin('GET', '/api/admin/players')).players;
@@ -559,6 +581,54 @@ try {
     await closeSheets(b);
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
     return `B sees "${shown}"; report ${rep.id}: "${rep.details}"; admin DELETE gone from A and B in ${(took / 1000).toFixed(1)} s; no console errors`;
+  });
+
+  await check('6. A moderator removes a gathering and it leaves everyone’s list; a non-moderator’s forged removal is refused and audited', async () => {
+    const t = Math.ceil((Date.now() + 10 * MIN) / STEP) * STEP;
+    const pg = await protocolClient('Gale');
+    const rg = await pg.ask({ action: 'post', title: 'Kite flying', place: 'waterfront', startsAt: t });
+    assert(rg.ok, `Gale's post ${JSON.stringify(rg)}`);
+    await pg.leave();
+    await waitSnap(a, (s) => !!listed(s, rg.id), 'A lists Gale’s gathering', 30_000);
+    await waitSnap(b, (s) => !!listed(s, rg.id), 'B lists Gale’s gathering', 30_000);
+    assert((await snap(b)).mod?.moderator === false, 'B thinks it is a moderator');
+    // B: no moderator button; B's own session forges MO's removeNote anyway.
+    await openWhatsOn(b);
+    await b.waitForSelector(item(rg.id), { state: 'attached', timeout: 30_000 });
+    assert(!(await b.$(`${item(rg.id)} [data-testid=gathering-mod-remove]`)), 'B has the moderator button');
+    await closeSheets(b);
+    const fb = await protocolClient(tokB);
+    cleanup.push(fb.leave);
+    await sleep(400);
+    const n0 = fb.got.length;
+    fb.room.send('mod', { action: 'removeNote', noteId: rg.id });
+    let forged = null;
+    for (let i = 0; i < 200 && !forged; i++) {
+      forged = fb.got.slice(n0).find((x) => x.type === 'mod_result')?.m ?? null;
+      if (!forged) await sleep(50);
+    }
+    await fb.leave();
+    assert(forged && !forged.ok && forged.reason === 'not_moderator', `B's forged removal answered ${JSON.stringify(forged)}`);
+    await sleep(1500);
+    assert(!!listed(await snap(a), rg.id) && !!listed(await snap(b), rg.id), 'the forged removal took it down');
+    // A: Remove (moderator) → Yes.
+    await openWhatsOn(a);
+    await a.waitForSelector(`${item(rg.id)} [data-testid=gathering-mod-remove]`, { timeout: 30_000 });
+    await shot(a, 'gatherings-desktop-moderator');
+    await press(a, `${item(rg.id)} [data-testid=gathering-mod-remove]`);
+    await press(a, `${item(rg.id)} [data-testid=gathering-remove-yes]`);
+    const t0 = Date.now();
+    await waitSnap(a, (s) => s.mod?.last?.action === 'removeNote' && s.mod.last.ok === true, 'A’s removeNote answered ok', 30_000);
+    await Promise.all([waitSnap(a, (s) => !listed(s, rg.id), 'gone on A', 35_000), waitSnap(b, (s) => !listed(s, rg.id), 'gone on B', 35_000)]);
+    const took = Date.now() - t0;
+    assert(took <= 35_000, `moderator removal took ${took} ms`);
+    await closeSheets(a);
+    const { audit } = await admin('GET', '/api/admin/moderators');
+    const mine = audit.find((e) => e.moderatorId === pidA && e.action === 'removeNote' && e.target === rg.id && e.ok === true);
+    const theirs = audit.find((e) => e.moderatorId === pidB && e.action === 'removeNote' && e.ok === false && e.reason === 'not_moderator');
+    assert(mine && theirs, `audit ${JSON.stringify(audit.slice(0, 6))}`);
+    assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
+    return `B forged removeNote → ${forged.reason} ("${forged.text}"), still listed; A removed it, gone from A and B in ${(took / 1000).toFixed(1)} s; audit: A ok, B not_moderator; no console errors`;
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });

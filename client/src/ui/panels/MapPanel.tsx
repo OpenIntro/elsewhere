@@ -182,9 +182,16 @@ export function MapPanel({ onClose }: { onClose(): void }) {
       return { id: h.profileId, x: c.x, y: c.y, full: pinLabel(h), short: h.name || h.ownerName };
     });
     // Brief GA: live gatherings' labels go through the same placement (never over a district label or a pin label).
+    // The star sits on the place's centre, where the place's own name is: lift it just above that name.
+    const districts = fixed.slice(0, LOCATIONS.length);
+    const starDy = new Map<string, number>();
     for (const m of live) {
       const c = toScreen(m.x, m.z, yaw);
-      input.push({ id: `g:${m.id}`, x: c.x, y: c.y, full: `Now: ${m.title}`, short: 'Now' });
+      const star = pinRect(c, 2.4);
+      const under = districts.find((d) => star.x < d.x + d.w && d.x < star.x + star.w && star.y < d.y + d.h && d.y < star.y + star.h);
+      const dy = under ? under.y - 2.4 - 0.4 - c.y : 0;
+      starDy.set(m.id, dy);
+      input.push({ id: `g:${m.id}`, x: c.x, y: c.y + dy, full: `Now: ${m.title}`, short: 'Now' });
     }
     const placed = placeLabels(fixed, input, measurePin, { bounds: view, fontSize: PIN_SIZE });
     const byId = new Map<string, { placement: Placement; x: number; y: number }>();
@@ -193,7 +200,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
       const pin = at.get(p.id);
       if (pin) byId.set(p.id, { placement: p, x: pin.x, y: pin.y });
     }
-    return { byId, post };
+    return { byId, post, starDy };
   }, [pins, live, yaw, view, fontsReady]);
 
   const rot = deg(yaw);
@@ -353,7 +360,7 @@ export function MapPanel({ onClose }: { onClose(): void }) {
               const l = p && !isPinOnly(p.placement) ? p.placement : null;
               return (
                 <g key={m.id} transform={`translate(${m.x} ${m.z})`} className="map__gathering" data-testid={`map-gathering-${m.id}`} data-label={`Now: ${m.title}`}>
-                  <g transform={counter}>
+                  <g transform={`${counter} translate(0 ${pinLabels.starDy.get(m.id) ?? 0})`}>
                     <path d={STAR} className="map__gathering-halo" transform="scale(1.45)" />
                     <path d={STAR} className="map__gathering-icon" />
                     {l && p ? (

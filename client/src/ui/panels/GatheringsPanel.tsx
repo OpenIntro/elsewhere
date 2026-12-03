@@ -8,21 +8,11 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { CONFIG, GATHERING_PLACES, gatheringWindow, roundGatheringStart, validateGathering, type GatheringPlace, type GatheringWire } from '@elsewhere/shared';
 import { useHomesStore } from '../../build/homes.js';
 import { cap, defaultStart, formatWhen, fromLocalInputs, gatheringActions, phaseOf, placeLabel, startsIn, toLocalInputs, useGatheringsStore } from '../../net/gatherings.js';
+import { modActions, useModStore } from '../../net/moderation.js';
 import { useGameStore } from '../../state/gameStore.js';
 import { useTicker } from '../hooks.js';
 import { Spinner } from '../primitives.js';
 import './gatherings.css';
-
-/**
- * Brief MO seam: whether this viewer is a moderator and MO's `removeNote` action. Until MO merges there are
- * no moderators on the client, so the "Remove (moderator)" button never shows; on merge this becomes
- * `{ useIsModerator: () => useModStore((s) => s.moderator), removeNote: (id) => modActions.removeNote(id) }`.
- * The server decides either way (MO's C2S.mod), and GA's refresh carries the removal to everyone.
- */
-export const moderatorSeam: { useIsModerator(): boolean; removeNote(id: string): unknown } = {
-  useIsModerator: () => false,
-  removeNote: () => false,
-};
 
 const TOWN_PLACES = GATHERING_PLACES.filter((p) => p !== 'home');
 const RESULT_MS = 8000;
@@ -48,7 +38,8 @@ function Result({ forAction }: { forAction?: readonly string[] }) {
 
 function Gathering({ g, now }: { g: GatheringWire; now: number }) {
   const pending = useGatheringsStore((s) => s.pending > 0);
-  const isModerator = moderatorSeam.useIsModerator();
+  // Brief MO: only a moderator session gets S2C.modStatus; the server checks the profile again on removeNote.
+  const isModerator = useModStore((s) => s.moderator);
   const [confirm, setConfirm] = useState<null | 'cancel' | 'report' | 'remove'>(null);
   const phase = phaseOf(g, now);
   const where = cap(placeLabel(g, g.postedBy));
@@ -94,7 +85,7 @@ function Gathering({ g, now }: { g: GatheringWire; now: number }) {
               onClick={() => {
                 if (confirm === 'cancel') gatheringActions.cancel(g.id);
                 else if (confirm === 'report') gatheringActions.report(g.id);
-                else moderatorSeam.removeNote(g.id);
+                else modActions.removeNote(g.id);
                 setConfirm(null);
               }}
             >
