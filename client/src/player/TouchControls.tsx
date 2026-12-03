@@ -134,6 +134,54 @@ function Joystick() {
   );
 }
 
+/** How long after the pointer lifts its follow-up `click` may still arrive (browsers send it right after the lift). */
+export const FOLLOW_UP_CLICK_MS = 600;
+/** Give up waiting for a lift after this long (a lost pointerup must not leave a click trap behind). */
+export const FOLLOW_UP_HOLD_MAX_MS = 10_000;
+
+/**
+ * The touch controls act on pointer DOWN (responsive: sit, use, a door at once). `preventDefault` there stops
+ * the touch's compatibility mouse events but NOT its `click`, which the browser sends after the lift to whatever
+ * is under the finger THEN: often UI the press itself just opened (a player card's Whisper button, a menu
+ * sheet's line). One press, two actions. So when a control acts on pointer down, the same pointer's
+ * follow-up click (from the down until FOLLOW_UP_CLICK_MS after its lift) is swallowed in the capture phase
+ * before any page handler sees it. A click from another pointer passes.
+ */
+export function swallowFollowUpClick(pointerId: number, target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> = window, now: () => number = () => performance.now()): () => void {
+  const opts = { capture: true } as const;
+  let liftedAt: number | null = null;
+  const startedAt = now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const done = () => {
+    target.removeEventListener('click', onClick, opts);
+    target.removeEventListener('pointerup', onLift, opts);
+    target.removeEventListener('pointercancel', onLift, opts);
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const onLift = (e: Event) => {
+    if ((e as PointerEvent).pointerId !== pointerId) return;
+    liftedAt = now();
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(done, FOLLOW_UP_CLICK_MS);
+  };
+  const onClick = (e: Event) => {
+    const id = (e as PointerEvent).pointerId;
+    // `click` is a PointerEvent in current browsers (with the pointer's id); older ones give none or -1.
+    if (typeof id === 'number' && id >= 0 && id !== pointerId) return;
+    if (liftedAt !== null && now() - liftedAt > FOLLOW_UP_CLICK_MS) return done();
+    if (now() - startedAt > FOLLOW_UP_HOLD_MAX_MS) return done();
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    done();
+  };
+  target.addEventListener('click', onClick, opts);
+  target.addEventListener('pointerup', onLift, opts);
+  target.addEventListener('pointercancel', onLift, opts);
+  timer = setTimeout(done, FOLLOW_UP_HOLD_MAX_MS);
+  return done;
+}
+
 function ActionButton() {
   const prompt = useUiStore((s) => s.prompt);
   const playerPrompt = useUiStore((s) => s.playerPrompt);
@@ -164,6 +212,7 @@ function ActionButton() {
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
+        swallowFollowUpClick(e.pointerId);
         onPress();
       }}
       onContextMenu={(e) => e.preventDefault()}
@@ -256,6 +305,7 @@ function JumpButton() {
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
+        swallowFollowUpClick(e.pointerId);
         requestJump(null);
       }}
       onContextMenu={(e) => e.preventDefault()}

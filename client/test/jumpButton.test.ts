@@ -13,7 +13,8 @@ const stored = new Map<string, string>();
   removeItem: (k: string) => void stored.delete(k),
 };
 
-const { jumpButtonVisible } = await import('../src/player/TouchControls.js');
+const TC = await import('../src/player/TouchControls.js');
+const { jumpButtonVisible } = TC;
 const { useSettingsStore } = await import('../src/state/settingsStore.js');
 type Inputs = Parameters<typeof jumpButtonVisible>[0];
 
@@ -79,5 +80,68 @@ describe('the Jump button setting', () => {
     stored.set('elsewhere.settings.v1', JSON.stringify({ state: { controls: { runByDefault: false, showNames: true, showTouchControls: 'auto', cameraZoom: 38, showJumpButton: false } }, version: 1 }));
     await useSettingsStore.persist.rehydrate();
     expect(jumpButtonVisible({ ...on, showJumpButton: useSettingsStore.getState().controls.showJumpButton })).toBe(false);
+  });
+});
+
+/**
+ * The touch controls act on pointer down; that touch's follow-up `click` (sent after the lift to whatever is
+ * under the finger then, e.g. a player card's Whisper button the press just opened) must not reach the page.
+ */
+describe('the follow-up click of a touch control press is swallowed', () => {
+  const { swallowFollowUpClick, FOLLOW_UP_CLICK_MS } = TC;
+  const ev = (type: string, pointerId?: number) => {
+    const e = new Event(type, { cancelable: true });
+    if (pointerId !== undefined) Object.defineProperty(e, 'pointerId', { value: pointerId });
+    return e;
+  };
+  /** The page: our listener first (capture on window), then a page handler (a card button's onClick). */
+  const setup = (id = 3) => {
+    let t = 1000;
+    const target = new EventTarget();
+    const done = swallowFollowUpClick(id, target, () => t);
+    const pageClicks: Event[] = [];
+    target.addEventListener('click', (e) => pageClicks.push(e));
+    return { target, pageClicks, done, advance: (ms: number) => (t += ms) };
+  };
+
+  it('the same pointer\'s click right after the lift never reaches the page', () => {
+    const s = setup();
+    s.target.dispatchEvent(ev('pointerup', 3));
+    s.advance(120);
+    const click = ev('click', 3);
+    s.target.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(s.pageClicks).toHaveLength(0);
+  });
+
+  it('a click without a pointer id (older browsers) is swallowed too; only one click is swallowed', () => {
+    const s = setup();
+    s.target.dispatchEvent(ev('pointerup', 3));
+    s.target.dispatchEvent(ev('click'));
+    expect(s.pageClicks).toHaveLength(0);
+    s.target.dispatchEvent(ev('click', 3));
+    expect(s.pageClicks).toHaveLength(1);
+  });
+
+  it('another pointer\'s click passes (a second finger tapping the card)', () => {
+    const s = setup();
+    s.target.dispatchEvent(ev('click', 9));
+    expect(s.pageClicks).toHaveLength(1);
+    s.done();
+  });
+
+  it('a click long after the lift passes', () => {
+    const s = setup();
+    s.target.dispatchEvent(ev('pointerup', 3));
+    s.advance(FOLLOW_UP_CLICK_MS + 50);
+    s.target.dispatchEvent(ev('click', 3));
+    expect(s.pageClicks).toHaveLength(1);
+  });
+
+  it('cleaned up: after done() nothing is swallowed', () => {
+    const s = setup();
+    s.done();
+    s.target.dispatchEvent(ev('click', 3));
+    expect(s.pageClicks).toHaveLength(1);
   });
 });
