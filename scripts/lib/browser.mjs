@@ -10,6 +10,11 @@ import { CONFIG, PIECES, isWalkable } from '@elsewhere/shared';
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const snap = (page) => page.evaluate(() => window.__ELSEWHERE__?.snapshot() ?? null);
 export const query = (page, name, ...args) => page.evaluate(([n, a]) => window.__ELSEWHERE__.query(n, ...a), [name, args]);
+/**
+ * The closed roof under a screen point, or null (Brief QL: a tap whose ray meets a closed roof walks to that
+ * building's door, not to the ground behind it). Null too on a client without the query (before QL).
+ */
+export const roofAt = (page, x, y) => query(page, 'roofFromScreen', x, y).catch(() => null);
 export function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
@@ -126,7 +131,8 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     for (const [dx, dy] of [[0, 0], [0, 16], [16, 0], [-16, 0], [0, -16], [0, 24], [24, 0], [-24, 0], [0, -24], [0, 40], [40, 0], [-40, 0], [0, -40]]) {
       const sg = await query(page, 'storeyFromScreen', x + dx, y + dy);
       const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', x + dx, y + dy);
-      if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && (await onCanvas(page, x + dx, y + dy))) {
+      // Not a point on a closed roof either: that tap walks to the building's door (Brief QL), and every retry would.
+      if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && !(await roofAt(page, x + dx, y + dy)) && (await onCanvas(page, x + dx, y + dy))) {
         const d = Math.hypot(g.x - target.x, g.z - target.z);
         if (!nudge || d < nudge.d - 1e-6) nudge = { dx, dy, d };
         if (dx === 0 && dy === 0) break;
@@ -135,7 +141,7 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     if (nudge) {
       x += nudge.dx;
       y += nudge.dy;
-    }
+    } else if (await roofDoorway(page, s, x, y, target)) continue;
     // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
     // in the room (cycle 07 indoor clicks: player/indoorClick.ts), so it never leads out towards a target
     // beyond that wall. Tap instead where the plain walk applies (out through the door / a cut-away wall,
@@ -187,6 +193,31 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
   }
   const s = await snap(page);
   throw new Error(`could not hop to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}); at ${JSON.stringify(s?.local)} ${s?.connection} motion ${JSON.stringify(s?.motion)} zoom ${s?.view?.zoom?.toFixed(1)} build ${s?.build?.mode} panel ${JSON.stringify(s?.ui?.panel ?? null)}; last ${JSON.stringify(last)}`);
+}
+
+/**
+ * Brief QL: a target under a closed roof (a spot inside a built room seen from outside) has no screen point
+ * nearby that walks to it: a tap there meets the roof and walks to that building's door. So tap the roof
+ * (the product's own walk to the door) until the player stands at its door, then walk in with the keys.
+ * True when it moved the player this way (the caller re-plans), false when (x, y) is not on a roof.
+ */
+export async function roofDoorway(page, s, x, y, target) {
+  const r = await roofAt(page, x, y);
+  if (!r?.approach) return false;
+  if (Math.hypot(s.local.x - r.approach.x, s.local.z - r.approach.z) > 0.8) {
+    if (process.env.E2E_DIAG) console.log(`[diag] hop: (${target.x.toFixed(1)}, ${target.z.toFixed(1)}) is under the ${r.kind} roof ${r.id}: tapping it walks to its door (${r.approach.x.toFixed(1)}, ${r.approach.z.toFixed(1)})`);
+    await tapOrClick(page, x, y);
+    await sleep(300);
+    await waitSnap(page, (q) => !q.motion?.path && q.local.speed < 0.05, 'hop finished', 40_000);
+    // still not at the door (a tap elsewhere took it, or no path): in through the door with the keys
+    const q = await snap(page);
+    if (Math.hypot(q.local.x - r.approach.x, q.local.z - r.approach.z) <= 0.8) return true;
+    await keyboardRoute(page, [r.approach], { timeout: 90_000 }).catch(() => undefined);
+    return true;
+  }
+  if (process.env.E2E_DIAG) console.log(`[diag] hop: at the door of ${r.id}; walking in to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}) with the keys`);
+  await keyboardRoute(page, [target], { timeout: 90_000 }).catch(() => undefined);
+  return true;
 }
 
 /** A* on a 0.25 m grid over the shared collision (+ optional extra blockers), string-pulled. */

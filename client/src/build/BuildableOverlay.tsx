@@ -61,6 +61,19 @@ const CLASS_ID: Record<OverlayClass, number> = { buildable: 0, clear: 1, protect
 export interface OverlayCache {
   terrain: Map<number, number>;
   land: Map<number, number>;
+  /** Optional work counters (tests): each rebuild that uses this cache adds its work here. No effect on the output. */
+  stats?: OverlayStats;
+}
+/** The work one or more rebuilds did (Brief FT: the timing test's deterministic bound). */
+export interface OverlayStats {
+  /** Cells classified (drawn: inside the disc and not under a piece). */
+  cells: number;
+  /** Terrain heights sampled (`terrainHeight` calls: lattice points not already in the cache). */
+  terrainSamples: number;
+  /** Protected-zone tests (`buildableAt` calls: cells whose land answer was not in the cache). */
+  zoneTests: number;
+  /** Plant tests (`natureBlocking` calls: buildable cells a clearable plant could touch). */
+  natureTests: number;
 }
 export const overlayCache: OverlayCache = { terrain: new Map(), land: new Map() };
 const CACHE_MAX = 200_000;
@@ -140,6 +153,9 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
   const land = cache?.land;
   if (terrain && terrain.size > CACHE_MAX) terrain.clear();
   if (land && land.size > CACHE_MAX) land.clear();
+  let nTerrain = 0;
+  let nZone = 0;
+  let nNature = 0;
   const height = (a: number, b: number): number => {
     const o = b * na + a;
     let v = h[o]!;
@@ -148,8 +164,11 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
     const B = b0 + b;
     const key = latticeKey(A, B);
     const c = terrain?.get(key);
-    v = c ?? terrainHeight(A * L, B * L);
-    if (c === undefined) terrain?.set(key, v);
+    if (c === undefined) {
+      v = terrainHeight(A * L, B * L);
+      nTerrain++;
+      terrain?.set(key, v);
+    } else v = c;
     h[o] = v;
     return v;
   };
@@ -160,6 +179,7 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
     const known = land?.get(key);
     if (known !== undefined) return known;
     let v = buildableAt(c).code === 'ok' ? 1 : 0;
+    nZone++;
     if (v === 1) {
       let mn = Infinity;
       let mx = -Infinity;
@@ -206,7 +226,9 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
         continue;
       }
       const l = landAt(i, j, c);
-      const k: OverlayClass = l === 0 ? 'protected' : l === 2 ? 'steep' : near[j * ni + i] && natureBlocking(cellRect(c), cleared) ? 'clear' : 'buildable';
+      const tested = l === 1 && near[j * ni + i] === 1;
+      if (tested) nNature++;
+      const k: OverlayClass = l === 0 ? 'protected' : l === 2 ? 'steep' : tested && natureBlocking(cellRect(c), cleared) ? 'clear' : 'buildable';
       xz[count * 2] = cx;
       xz[count * 2 + 1] = cz;
       cls[count] = CLASS_ID[k];
@@ -248,6 +270,13 @@ export function computeOverlay(centre: Vec2, range: number, cleared?: ReadonlySe
         if (edge) mark[c] = MARK_DOT;
       }
     }
+  const st = cache?.stats;
+  if (st) {
+    st.cells += count;
+    st.terrainSamples += nTerrain;
+    st.zoneTests += nZone;
+    st.natureTests += nNature;
+  }
   return { xz, cls, mark, count, counts, covered: cov };
 }
 /** `OverlayCells.mark`: a protected edge cell that carries a dot. */

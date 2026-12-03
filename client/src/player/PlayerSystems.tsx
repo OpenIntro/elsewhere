@@ -68,7 +68,7 @@ export function PlayerSystems() {
           usedTap.reset();
           return void routeWorldTap({ building: true, pick: null, pointerType: type, jump: false }, worldTap, doubleTap);
         }
-        if (type === 'touch' && usedTap.repeats(worldTap)) {
+        if (type === 'touch' && usedTap.repeats(worldTap, cameraRuntime)) {
           doubleTap.reset();
           return;
         }
@@ -93,7 +93,7 @@ export function PlayerSystems() {
         }
         if (pick?.kind === 'interactable') {
           interactWith(pick.target.id);
-          if (type === 'touch') usedTap.used(worldTap);
+          if (type === 'touch') usedTap.used(worldTap, cameraRuntime);
           return;
         }
         // Brief QL: a closed roof in front of the ground is the building: walk to its door and stop outside.
@@ -109,7 +109,7 @@ export function PlayerSystems() {
           if (type === 'touch' && jumpEnabled()) indoorUse.schedule(() => interactWith(id), DOUBLE_TAP_MS);
           else {
             interactWith(id);
-            if (type === 'touch') usedTap.used(worldTap);
+            if (type === 'touch') usedTap.used(worldTap, cameraRuntime);
           }
           noteTap('walk', true);
           return;

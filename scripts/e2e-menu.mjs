@@ -40,7 +40,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MENU_FREE_TEXT, MENU_TEXT, PIECES, addInteractableResolver, parseMenu, pieceMenuInteractable } from '@elsewhere/shared';
 import { assert, buildState, cameraSettled, choosePiece, closeBuild, onCanvas, openBuild, placeHere, press, query, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
-import { closePanel, hop, useThing } from './lib/phone.mjs';
+import { closePanel, hop, touchDoubleTap, useThing } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -387,14 +387,31 @@ try {
       // World taps (walk / jump, `snap().taps`) logged from here on (by page time: the log keeps the last 8).
       const tapsFrom = await page.evaluate(() => performance.now());
       let second = null;
-      await tapOrClick(page, sp.x, sp.y);
-      if (double) {
-        // A second tap right after (a double-tap on the board, as an impatient player might): nothing is
-        // queried between the two taps, so they stay within the 300 ms double-tap window.
-        const firstAt = Date.now();
-        await sleep(60);
-        await page.touchscreen.tap(sp.x + 2, sp.y + 1);
-        second = { gapMs: Date.now() - firstAt };
+      // Diagnostics: each pointer event on the canvas as the page saw it (event time, handler time), and
+      // the camera's focus shift (a phone sheet re-frames the view) sampled every animation frame.
+      if (double)
+        await page.evaluate(() => {
+          const log = (window.__ftTapLog = { ev: [], cam: [] });
+          const c = document.querySelector('canvas');
+          for (const t of ['pointerdown', 'pointerup'])
+            c?.addEventListener(t, (e) => log.ev.length < 12 && log.ev.push({ t, at: Math.round(e.timeStamp), ran: Math.round(performance.now()), x: Math.round(e.clientX), y: Math.round(e.clientY) }), { capture: true });
+          const t0 = performance.now();
+          const tick = () => {
+            const sh = window.__ELSEWHERE__?.snapshot()?.cameraShift;
+            if (sh && log.cam.length < 40) log.cam.push({ at: Math.round(performance.now()), s: [sh.shift.x, sh.shift.y], tg: [sh.target.x, sh.target.y] });
+            if (performance.now() - t0 < 4000) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      if (!double) await tapOrClick(page, sp.x, sp.y);
+      else {
+        // A second tap soon after (a double-tap on the board, as an impatient player might), its touch
+        // 400 ms after the first lift by the event times the page sees: longer than the jump's 300 ms
+        // window, within the used-tap guard's 600 ms (input.ts USED_TAP_GUARD_MS). Both taps' events go out
+        // back to back with those times (scripts/lib/phone.mjs touchDoubleTap): two touchscreen.tap calls
+        // reached the page 0.3-1.5 s apart on a loaded machine.
+        const sent = await touchDoubleTap(page, sp.x, sp.y, { dx: 2, dy: 1, hold: 60, gap: 400 });
+        second = { gapMs: sent[2] - sent[1] };
         await sleep(120);
         const s2 = await snap(page);
         second.panel = s2.ui?.panel ?? null;
@@ -407,6 +424,14 @@ try {
       await sleep(1500);
       const s = await snap(page);
       const taps = (s.taps ?? []).filter((t) => t.at >= Math.floor(tapsFrom)).map((t) => `${t.route}:${t.ok}`);
+      if (double) {
+        second.events = await page.evaluate(() => window.__ftTapLog);
+        const ev = second.events?.ev ?? [];
+        const up1 = ev.find((e) => e.t === 'pointerup');
+        const down2 = ev.filter((e) => e.t === 'pointerdown')[1];
+        second.eventGapMs = up1 && down2 ? down2.at - up1.at : null;
+        if (process.env.E2E_DIAG) log(`[diag] ${label} double-tap: gap sent ${second.gapMs} ms, event gap seen (up1 → down2) ${second.eventGapMs} ms; ${JSON.stringify(second)}`);
+      }
       const how = `${page.__touch ? (double ? 'double-tap' : 'tap') : 'click'} at (${Math.round(sp.x)}, ${Math.round(sp.y)})`;
       assert(inHut(s.local), `${label} left the shop after a ${how}: (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) from (${before.x.toFixed(2)}, ${before.z.toFixed(2)}); taps after the first ${JSON.stringify(taps)}; walk ${JSON.stringify(route)?.slice(0, 300)}; board read spot ${JSON.stringify(it.position)}; second tap ${JSON.stringify(second)}`);
       assert(!(await jumped(page, sid)), `${label} jumped after a ${how}`);

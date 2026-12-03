@@ -8,7 +8,7 @@
  * against the camera the player sees). Every action is a real input.
  */
 import { CONFIG, getInteractable, getInterior, groundHeight, interiorAt, isWalkable } from '@elsewhere/shared';
-import { assert, boardsAim, keyboardRoute, onCanvas, query, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
+import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, roofDoorway, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
 
 const ELEVATION = (37 * Math.PI) / 180;
 
@@ -76,6 +76,26 @@ export async function closePanel(page) {
   await waitSnap(page, (s) => !s.ui?.panel, 'panel closed', 10_000).catch(() => undefined);
 }
 
+/**
+ * Where the phone's round action button is drawn while a prompt is up (TouchControls.tsx actionBtn: 96 px,
+ * --ew-touch-side from the right, --ew-touch-bottom + 14 px from the bottom), with a 12 px margin. It comes and
+ * goes with the prompt, so a point clear of it when checked can be under it a moment later. Brief FT: in the
+ * e2e:glaze failures a hop tap landed on it while it offered "Say hi" to A (A works ~2.1 m from the kiln),
+ * which opened A's player card on the pointer down; the same touch's click then pressed the card's Whisper
+ * button, and the chat sheet covered the kiln from then on.
+ */
+async function actionZone(page) {
+  return page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const px = (name, d) => parseFloat(cs.getPropertyValue(name)) || d;
+    const side = px('--ew-touch-side', 22);
+    const bottom = px('--ew-touch-bottom', 92) + 14;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    return { left: W - side - 96 - 12, right: W - side + 12, top: H - bottom - 96 - 12, bottom: H - bottom + 12 };
+  });
+}
+
 /** Click/tap-to-move in hops towards a target (the camera follows) until within `near` (or `reached`). */
 export async function hop(page, target, near = 1.2, timeout = 180_000, reached = null) {
   const vp = page.viewportSize();
@@ -106,12 +126,25 @@ export async function hop(page, target, near = 1.2, timeout = 180_000, reached =
       stuck = 0;
       continue;
     }
-    if (!(await onCanvas(page, x, y))) y -= 40;
+    // Only a point on the canvas, and on a phone not where the round action button shows up (see
+    // actionZone): a hop tap that lands on the button presses whatever prompt is up at that moment.
+    const zone = page.__touch ? await actionZone(page) : null;
+    const free = async (px, py) => !(zone && px > zone.left && px < zone.right && py > zone.top && py < zone.bottom) && (await onCanvas(page, px, py));
+    for (let k = 0; k < 5 && !(await free(x, y)); k++) y -= 40;
+    // Beside a person or thing (a tap would use it), and off a closed roof (Brief QL: that tap walks to the
+    // building's door, so every retry would).
     for (let k = 0; k < 6; k++) {
-      const pk = await query(page, 'pick', x, y, page.__touch ? 'touch' : 'mouse');
+      const pk = (await query(page, 'pick', x, y, page.__touch ? 'touch' : 'mouse')) ?? (await roofAt(page, x, y));
       if (!pk) break;
       x += (k % 2 ? -1 : 1) * (40 + k * 25);
       y -= 15;
+    }
+    // Still on a roof after the nudges: the target is under it (Brief QL; see roofDoorway).
+    if ((await roofAt(page, x, y)) && (await roofDoorway(page, s, x, y, target))) continue;
+    if (!(await free(x, y))) {
+      if (process.env.E2E_DIAG) console.log(`[diag] hop: no free point to tap near (${x.toFixed(0)}, ${y.toFixed(0)}); walking with the keys`);
+      await keyboardRoute(page, [target], { timeout: 90_000 }).catch(() => undefined);
+      continue;
     }
     await tapOrClick(page, x, y);
     await sleep(300);
@@ -142,6 +175,7 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
   assert(it, `no interactable ${id}`);
   const interior = it.interiorId ? getInterior(it.interiorId) : null;
   // close enough to tap it (a tap on it walks the rest of the way, as a player's would)
+  if (process.env.E2E_DIAG) await uiLog(page);
   await hopInto(page, approach ?? it.position, near, 300_000, panel);
   const t0 = Date.now();
   let lastErr = '';
@@ -149,6 +183,16 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     if (panel && (await page.$(`[data-testid=${panel}]`))) return;
     // Standing at it with the interaction prompt on it: E (keyboard) or the round action button (touch).
     const s = await snap(page);
+    if (process.env.E2E_DIAG) {
+      const btn = page.__touch
+        ? await page.evaluate(() => {
+            const b = document.querySelector('[data-testid=touch-action]');
+            const r = b?.getBoundingClientRect();
+            return b ? `${b.textContent} at ${Math.round(r.left)}-${Math.round(r.right)} x ${Math.round(r.top)}-${Math.round(r.bottom)}` : 'none';
+          })
+        : null;
+      console.log(`[diag] useThing ${id} try: target ${JSON.stringify(s.target)} at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})${btn ? `; action button ${btn}` : ''}`);
+    }
     if (s.target?.id === id) {
       if (page.__touch) await page.locator('[data-testid=touch-action]').tap().catch(() => undefined);
       else await page.keyboard.press('KeyE');
@@ -158,6 +202,7 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     // the ground) or the ground itself — not y 0, which on the island's hills is under the ground.
     const y = (interior?.floorY ?? (await boardsAim(page, it.position.x, it.position.z)).y ?? groundHeight(it.position.x, it.position.z)) + 0.7;
     const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
+    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id} aim: ${JSON.stringify(await screenDiag(page, p))}`);
     if (p && (await onCanvas(page, p.x, p.y))) {
       const pick = await query(page, 'pick', p.x, p.y, page.__touch ? 'touch' : 'mouse');
       if (pick?.id === id) {
@@ -169,11 +214,82 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
           lastErr = `panel ${panel} did not open`;
         }
       } else lastErr = `pick ${JSON.stringify(pick)}`;
-    } else lastErr = 'not on screen';
+    } else lastErr = `not on screen ${JSON.stringify(await screenDiag(page, p))}`;
+    if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id}: ${lastErr}`);
     await sleep(600);
   }
   const s = await snap(page);
   throw new Error(`could not use ${id}: ${lastErr}; at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(s.target)}, interior ${JSON.stringify(s.interior)}`);
+}
+
+/** E2E_DIAG: a page-side log of the last pointer downs / clicks (the element each landed on) and of the chat sheet opening or closing. */
+async function uiLog(page) {
+  await page
+    .evaluate(() => {
+      if (window.__ftUi) return;
+      const log = (window.__ftUi = []);
+      const push = (e) => {
+        log.push(e);
+        if (log.length > 30) log.shift();
+      };
+      const desc = (el) => {
+        if (!el?.getAttribute) return null;
+        const up = el.closest('[data-testid]');
+        return `${el.tagName}.${String(el.className?.baseVal ?? el.className ?? '').slice(0, 30)}${up ? `<${up.getAttribute('data-testid')}>` : ''}`;
+      };
+      const t = () => Math.round(performance.now());
+      window.addEventListener('keydown', (e) => push({ t: t(), type: 'keydown', key: e.key, el: desc(e.target) }), true);
+      for (const type of ['pointerdown', 'click']) window.addEventListener(type, (e) => push({ t: t(), type, x: Math.round(e.clientX), y: Math.round(e.clientY), pt: e.pointerType, el: desc(e.target) }), true);
+      // each change of the chat sheet, with the taps just before it (kept apart: the tap log rolls over)
+      const changes = (window.__ftUiChanges = []);
+      let was = '';
+      setInterval(() => {
+        const c = document.querySelector('[data-testid=chat]');
+        const now = c ? `chat open${c.querySelector('.whispers') ? ' (whispers list)' : ''}` : 'chat closed';
+        if (now !== was) {
+          push({ t: t(), type: now });
+          if (was) changes.push({ t: t(), type: now, before: log.slice(-7, -1) });
+          if (changes.length > 6) changes.shift();
+        }
+        was = now;
+      }, 100);
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * What is at a screen point and around the player, for a failure message: the point, the element there
+ * (tag, test id, its nearest test-id ancestor), the prompt target, the player's spot, the open panel, the
+ * toasts on screen and the camera (focus, zoom, the phone sheet's focus shift and its target).
+ */
+export async function screenDiag(page, p) {
+  const s = await snap(page).catch(() => null);
+  const ui = await page.evaluate(() => (window.__ftUi ?? []).slice(-14)).catch(() => null);
+  const uiChanges = await page.evaluate(() => window.__ftUiChanges ?? []).catch(() => null);
+  const el = p
+    ? await page.evaluate(([x, y]) => {
+        const e = document.elementFromPoint(x, y);
+        if (!e) return null;
+        const up = e.closest('[data-testid]');
+        return { tag: e.tagName, testid: e.getAttribute('data-testid'), cls: String(e.className?.baseVal ?? e.className ?? '').slice(0, 60), within: up?.getAttribute('data-testid') ?? null };
+      }, [p.x, p.y])
+    : null;
+  const toasts = await page.evaluate(() => [...document.querySelectorAll('.toast, [data-testid*=toast]')].map((e) => (e.getAttribute('data-testid') ?? e.className) + ':' + (e.textContent ?? '').trim().slice(0, 40))).catch(() => []);
+  const r = (v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v);
+  return {
+    at: p ? { x: r(p.x), y: r(p.y) } : null,
+    vp: page.viewportSize(),
+    el,
+    target: s?.target ?? null,
+    me: s ? { x: r(s.local.x), z: r(s.local.z) } : null,
+    panel: s?.ui?.panel ?? null,
+    toasts,
+    camera: s?.camera ? { focus: { x: r(s.camera.focus.x), z: r(s.camera.focus.z) }, zoom: r(s.camera.zoom), yaw: r(s.camera.yaw) } : null,
+    shift: s?.cameraShift ? { shift: s.cameraShift.shift, target: s.cameraShift.target } : null,
+    chatOpen: s?.ui?.chatOpen ?? null,
+    ...(ui?.length ? { ui } : {}),
+    ...(uiChanges?.length ? { uiChanges } : {}),
+  };
 }
 
 /** A CDP session per page (touch input). */
@@ -193,6 +309,30 @@ export async function touchDrag(page, x, y, dx, dy, steps = 8) {
     await sleep(30);
   }
   await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/**
+ * A double-tap by one finger on a touch page: tap 1 at (x, y), tap 2 at (x + dx, y + dy). All four touch
+ * events go out back to back on one CDP session, each stamped with the moment its finger came down or
+ * lifted (`hold` ms down per tap, `gap` ms from the first lift to the second touch), so the page sees the
+ * event times of a person's double-tap. Two `touchscreen.tap` calls cannot promise that: each waits for the
+ * page to handle its events, and on a loaded machine the second touch then reaches the browser 0.3-1.5 s
+ * after the first lift (measured in e2e:menu check 5), which is no double-tap at all.
+ * Returns the event times sent (ms since the epoch).
+ */
+export async function touchDoubleTap(page, x, y, { dx = 0, dy = 0, hold = 60, gap = 120 } = {}) {
+  const c = await cdp(page);
+  // Stamped a little in the past: the page takes an event time later than its own clock for a bad one.
+  const t0 = Date.now() - (2 * hold + gap + 50);
+  const at = [t0, t0 + hold, t0 + hold + gap, t0 + 2 * hold + gap];
+  const pt = (px, py) => [{ x: px, y: py, id: 1, radiusX: 4, radiusY: 4, force: 1 }];
+  await Promise.all([
+    c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(x, y), timestamp: at[0] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: at[1] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt(x + dx, y + dy), timestamp: at[2] / 1000 }),
+    c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: at[3] / 1000 }),
+  ]);
+  return at;
 }
 
 /**
