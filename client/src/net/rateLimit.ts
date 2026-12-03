@@ -46,6 +46,7 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.jump]: 'jump',
   [C2S.menuOrder]: 'activity', // Brief MN: the server's activity bucket
   [C2S.timeSync]: null, // server-time sync: a handful after a join, then one per 30 s (the server answers at most one per 500 ms)
+  [C2S.mod]: 'mod', // Brief MO: the server's per-profile mod bucket
 };
 
 interface Bucket {

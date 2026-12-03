@@ -100,6 +100,23 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
   };
 }
 
+/**
+ * Brief MO: MODERATOR_PROFILES — comma-separated profile ids (pure; unit tested). Items are trimmed; empty
+ * items, duplicates and anything that cannot be a profile id (over 80 chars, or characters outside
+ * letters, digits, `_`, `-`, `:` and `.`) are dropped. Unset or empty = no moderators. Whether each id is a
+ * stored registered profile is checked at boot (warned and ignored if not) and again on every action.
+ */
+export function parseModeratorProfiles(raw: string | undefined): readonly string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const item of raw.split(',')) {
+    const id = item.trim();
+    if (!id || id.length > 80 || !/^[A-Za-z0-9_.:-]+$/.test(id) || out.includes(id)) continue;
+    out.push(id);
+  }
+  return out;
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
@@ -173,6 +190,8 @@ export const ENV = {
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
   /** Cycle 08w (Brief WS): seasons and weather switches (see weatherEnvFrom and .env.example). */
   weather: weatherEnvFrom(process.env),
+  /** Brief MO: profile ids that may moderate from inside the game (each must be a registered profile). */
+  moderatorProfiles: parseModeratorProfiles(process.env.MODERATOR_PROFILES),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

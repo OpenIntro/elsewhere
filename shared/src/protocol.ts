@@ -18,6 +18,7 @@ import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
 import type { Season, WeatherKind, WeatherSample } from './weather.js';
+import type { ModActionPayload, ModReportsPayload, ModResultPayload, ModStatusPayload } from './modTools.js';
 
 export const ROOM_NAME = 'world';
 
@@ -249,6 +250,8 @@ export const C2S = {
   menuOrder: 'menu_order',
   /** Server-time sync: ask for the server's clock (answered with S2C.timeSync; changes nothing). */
   timeSync: 'time_sync',
+  /** Brief MO: a moderator action (server checks the session's profile against MODERATOR_PROFILES every time). */
+  mod: 'mod',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -428,6 +431,7 @@ export interface C2SPayloads {
   [C2S.jump]: JumpPayload;
   [C2S.menuOrder]: MenuOrderPayload;
   [C2S.timeSync]: TimeSyncRequest;
+  [C2S.mod]: ModActionPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -518,6 +522,12 @@ export const S2C = {
   weather: 'weather',
   /** Server-time sync: the answer to the requester's C2S.timeSync (the requester only). */
   timeSync: 'time_sync',
+  /** Brief MO: sent only to moderator sessions, right after join: { moderator: true }. Non-moderators get nothing. */
+  modStatus: 'mod_status',
+  /** Brief MO: the answer to one C2S.mod. */
+  modResult: 'mod_result',
+  /** Brief MO: open reports / active sanctions, answer to listReports (moderator sessions only). */
+  modReports: 'mod_reports',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -877,6 +887,9 @@ export interface S2CPayloads {
   [S2C.menuTally]: MenuTallyPayload;
   [S2C.weather]: WeatherPayload;
   [S2C.timeSync]: TimeSyncPayload;
+  [S2C.modStatus]: ModStatusPayload;
+  [S2C.modResult]: ModResultPayload;
+  [S2C.modReports]: ModReportsPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,6 +1062,8 @@ export const API = {
   /** Cycle 08w: GET the weather state and override; POST {weather?, cover?, season?, festive?} sets a
    *  memory-only override (null clears one field, {} clears none, {"reset":true} clears all). */
   adminWeather: '/api/admin/weather',
+  /** Brief MO: admin GET — the moderator list (with validity) and the recent moderator audit. */
+  adminModerators: '/api/admin/moderators',
 } as const;
 
 /** GET API.relations */

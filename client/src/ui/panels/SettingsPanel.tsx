@@ -1,6 +1,6 @@
 /** Settings: sound, display, controls, camera, account, character, privacy & safety. */
 import { useEffect, useId, useState } from 'react';
-import { API, C2S, type RelationsResponse } from '@elsewhere/shared';
+import { API, C2S, MOD_NOTE_MAX, type ModReportWire, type ModSanctionWire, type RelationsResponse } from '@elsewhere/shared';
 import { net } from '../../net/index.js';
 import { STORAGE_KEYS, safeStorage } from '../../state/storage.js';
 import { cameraControls, useCameraStore } from '../../player/index.js';
@@ -14,6 +14,9 @@ import { CREDENTIAL_ERRORS, FlowError, logout, upgradeGuest, validateCredentials
 import { formatMonthYear } from '../lib/format.js';
 import { frameReadout } from '../../game/perf.js';
 import { useGfxTier, type GfxTier, type GfxTierChoice } from '../../game/gfxTier.js';
+import { CONFIRM_IDLE, closeModeration, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../../net/moderation.js';
+import { REPORT_REASONS } from './PlayerCard.js';
+import { toasts } from '../toasts.js';
 
 function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
   return (
@@ -297,6 +300,7 @@ function AccountSection() {
           Edit character
         </button>
       </div>
+      {profile?.profileId ? <IslandId id={profile.profileId} /> : null}
       {created ? <p className="success-note">Your account is ready. You’ll keep this character on any device.</p> : null}
       {guest && !created ? (
         creating ? (
@@ -337,6 +341,39 @@ function AccountSection() {
         </button>
       )}
     </Section>
+  );
+}
+
+/** Brief MO: your own profile id (not a secret), with a Copy button — what MODERATOR_PROFILES lists. */
+function IslandId({ id }: { id: string }) {
+  const copy = () => {
+    const done = () => toasts.push({ level: 'success', text: 'Island id copied.', ttlMs: 2500 });
+    const fallback = () => {
+      const el = document.querySelector<HTMLElement>('[data-testid=island-id]');
+      const sel = window.getSelection();
+      if (el && sel) {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      toasts.push({ level: 'info', text: 'Selected — copy it from there.', ttlMs: 3000 });
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(id).then(done, fallback);
+    else fallback();
+  };
+  return (
+    <div className="row-control">
+      <span className="row-control__label">
+        <span>Your island id</span>
+        <small data-testid="island-id" style={{ userSelect: 'all', wordBreak: 'break-all' }}>
+          {id}
+        </small>
+      </span>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={copy} data-testid="island-id-copy">
+        Copy
+      </button>
+    </div>
   );
 }
 
@@ -411,6 +448,136 @@ function PrivacySection() {
   );
 }
 
+const when = (ts: number) => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const KIND_TEXT: Record<ModSanctionWire['kind'], string> = { chat_mute: 'Chat mute', ban: 'Ban', build_ban: 'Building ban' };
+
+function useConfirm(): { armed(key: string): boolean; tap(key: string, run: () => void): void } {
+  const [c, setC] = useState<ConfirmState>(CONFIRM_IDLE);
+  return {
+    armed: (key) => isArmed(c, key, Date.now()),
+    tap: (key, run) => {
+      const r = confirmStep(c, { type: 'tap', key, now: Date.now() });
+      setC(r.state);
+      if (r.fire) run();
+    },
+  };
+}
+
+function ModReport({ r, two }: { r: ModReportWire; two: ReturnType<typeof useConfirm> }) {
+  const [note, setNote] = useState('');
+  const key = `close:${r.id}`;
+  return (
+    <li className="people__row" data-testid="mod-report" data-id={r.id} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+      <span>
+        <strong>{r.targetName || 'Someone'}</strong> · {REPORT_REASONS[r.reason as keyof typeof REPORT_REASONS] ?? r.reason}
+        <span className="muted">
+          {' '}
+          · by {r.reporterName || 'someone'} · {when(r.ts)}
+        </span>
+      </span>
+      {r.details ? <small data-testid="mod-report-details">“{r.details}”</small> : null}
+      {r.evidence.length ? (
+        <pre className="muted small" data-testid="mod-report-evidence" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 160, overflow: 'auto', margin: 0 }}>
+          {r.evidence.join('\n')}
+        </pre>
+      ) : (
+        <small className="muted">No chat lines were recorded.</small>
+      )}
+      <span style={{ display: 'flex', gap: 6 }}>
+        <input className="input" placeholder="Note (optional)" maxLength={MOD_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} data-testid="mod-report-note" aria-label="Note" />
+        <button type="button" className={`btn btn--ghost btn--sm${two.armed(key) ? ' is-on' : ''}`} onClick={() => two.tap(key, () => modActions.resolveReport(r.id, note.trim() || undefined))} data-testid="mod-report-close" data-armed={two.armed(key) ? 'yes' : undefined}>
+          {two.armed(key) ? 'Tap again: Close' : 'Close'}
+        </button>
+      </span>
+    </li>
+  );
+}
+
+/** Brief MO: open reports and active sanctions (moderator sessions only; dropped when this closes). */
+function ModerationSection() {
+  const moderator = useModStore((s) => s.moderator);
+  const reports = useModStore((s) => s.reports);
+  const sanctions = useModStore((s) => s.sanctions);
+  const [open, setOpen] = useState(false);
+  const two = useConfirm();
+  useEffect(() => () => closeModeration(), []);
+  if (!moderator) return null;
+  const show = () => {
+    setOpen(true);
+    modActions.listReports();
+  };
+  const hide = () => {
+    setOpen(false);
+    closeModeration();
+  };
+  return (
+    <Section title="Moderation" id="set-moderation">
+      <div data-testid="mod-section" data-open={open ? 'yes' : 'no'}>
+        <div className="row-control">
+          <span className="row-control__label">
+            <span>Reports and sanctions</span>
+            <small>Only you see these. Every action is logged.</small>
+          </span>
+          {open ? (
+            <span style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => modActions.listReports()} data-testid="mod-refresh">
+                Refresh
+              </button>
+              <button type="button" className="btn btn--quiet btn--sm" onClick={hide} data-testid="mod-hide">
+                Hide
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={show} data-testid="mod-open">
+              Show
+            </button>
+          )}
+        </div>
+        {open ? (
+          reports === null || sanctions === null ? (
+            <Spinner />
+          ) : (
+            <>
+              <h4 className="subhead">Reports</h4>
+              {reports.length ? (
+                <ul className="people" data-testid="mod-reports">
+                  {reports.map((r) => (
+                    <ModReport key={r.id} r={r} two={two} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted small">No open reports.</p>
+              )}
+              <h4 className="subhead">Active sanctions</h4>
+              {sanctions.length ? (
+                <ul className="people" data-testid="mod-sanctions">
+                  {sanctions.map((x) => {
+                    const key = `lift:${x.id}`;
+                    return (
+                      <li key={x.id} className="people__row" data-testid="mod-sanction" data-id={x.id} data-kind={x.kind} data-profile={x.profileId}>
+                        <span>
+                          <strong>{x.name || 'Someone'}</strong> · {KIND_TEXT[x.kind] ?? x.kind}
+                          <span className="muted"> · {x.expiresAt === null ? 'for good' : `until ${when(x.expiresAt)}`}</span>
+                          {x.reason ? <small className="muted"> · {x.reason}</small> : null}
+                        </span>
+                        <button type="button" className={`btn btn--quiet btn--sm${two.armed(key) ? ' is-on' : ''}`} onClick={() => two.tap(key, () => modActions.lift(x.id))} data-testid="mod-sanction-lift" data-armed={two.armed(key) ? 'yes' : undefined}>
+                          {two.armed(key) ? 'Tap again: Lift' : 'Lift'}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="muted small">No active sanctions.</p>
+              )}
+            </>
+          )
+        ) : null}
+      </div>
+    </Section>
+  );
+}
+
 export function SettingsPanel({ onClose }: { onClose(): void }) {
   return (
     <Sheet title="Settings" icon="gear" onClose={onClose} testId="panel-settings">
@@ -419,6 +586,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
       <DisplaySection />
       <ControlsSection />
       <PrivacySection />
+      <ModerationSection />
     </Sheet>
   );
 }
