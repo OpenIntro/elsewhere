@@ -43,6 +43,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, PieceIndex, ROOM_NAME, createCollisionWorld, footprintOf, groundHeight, pieceColliders, planJump } from '@elsewhere/shared';
 import { assert, hopToward, onCanvas, query, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { touchDoubleTap } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -285,9 +286,8 @@ try {
       assert(Math.hypot(after.x - before.x, after.z - before.z) < 0.05 && after.anim !== 'jump', `A moved on Space: ${JSON.stringify({ before, after })}`);
       const sb = await snap(b);
       const vp = b.viewportSize();
-      await b.touchscreen.tap(vp.width / 2 + 60, vp.height / 2 - 40);
-      await sleep(120);
-      await b.touchscreen.tap(vp.width / 2 + 62, vp.height / 2 - 40);
+      // a real double-tap (event times 120 ms apart), so "nobody hops" is not two plain walks
+      await touchDoubleTap(b, vp.width / 2 + 60, vp.height / 2 - 40, { dx: 2, dy: 0, hold: 60, gap: 120 });
       await sleep(1500);
       const taps = (await snap(b)).taps;
       assert(!taps.some((t) => t.route === 'jump'), `a double-tap jumped: ${JSON.stringify(taps)}`);
@@ -370,8 +370,10 @@ try {
     });
 
     await check('3. B (phone) double-taps toward a table: the first tap starts a walk, the second jumps, B lands on it; a single tap afterwards still walks; a tap on a bench still sits', async () => {
-      // A double-tap on the table top. Under a loaded machine the two taps can arrive more than 300 ms
-      // apart (then they are two walks, correctly): walk back and try again, up to three times.
+      // A double-tap on the table top, sent as one touch sequence with a person's event times (60 ms
+      // presses, 120 ms apart: scripts/lib/phone.mjs touchDoubleTap), so the page sees a double-tap however
+      // slowly the machine delivers it (two Playwright taps could arrive > 300 ms apart and walk twice).
+      // A miss still walks back and tries again, up to three times.
       let up = null;
       let lastTwo = [];
       const tries = [];
@@ -383,8 +385,7 @@ try {
         assert(sp && (await onCanvas(b, sp.x, sp.y)), `the table top is not on screen: ${JSON.stringify(sp)}`);
         assert(!(await query(b, 'pick', sp.x, sp.y, 'touch')), 'the table top picks something');
         const from = (await snap(b)).local;
-        await b.touchscreen.tap(sp.x, sp.y);
-        await b.touchscreen.tap(sp.x + 3, sp.y + 2);
+        await touchDoubleTap(b, sp.x, sp.y, { dx: 3, dy: 2, hold: 60, gap: 120 });
         await sleep(150);
         if (attempt === 0) await shot(b, 'jump-midarc-phone');
         up = await waitServer(b, sidB, (p) => Math.abs(p.y - tableTop) < 0.02, 'B on the table (server y)', 8_000).catch(() => null);
@@ -500,8 +501,7 @@ try {
           const log = (window.__qaTaps = []);
           for (const type of ['pointerdown', 'pointerup']) document.addEventListener(type, (e) => log.push({ type, t: Math.round(e.timeStamp), seen: Math.round(performance.now()) }), { capture: true });
         });
-        await b.touchscreen.tap(sp.x, sp.y);
-        await b.touchscreen.tap(sp.x + 3, sp.y + 2);
+        await touchDoubleTap(b, sp.x, sp.y, { dx: 3, dy: 2, hold: 60, gap: 120 });
         const events = await b.evaluate(() => window.__qaTaps.splice(0));
         const ups = events.filter((e) => e.type === 'pointerup');
         const downs = events.filter((e) => e.type === 'pointerdown');

@@ -8,7 +8,7 @@
  * against the camera the player sees). Every action is a real input.
  */
 import { CONFIG, getInteractable, getInterior, groundHeight, interiorAt, isWalkable } from '@elsewhere/shared';
-import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, roofDoorway, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
+import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, roofDetour, roofDoorway, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
 
 const ELEVATION = (37 * Math.PI) / 180;
 
@@ -139,8 +139,14 @@ export async function hop(page, target, near = 1.2, timeout = 180_000, reached =
       x += (k % 2 ? -1 : 1) * (40 + k * 25);
       y -= 15;
     }
-    // Still on a roof after the nudges: the target is under it (Brief QL; see roofDoorway).
-    if ((await roofAt(page, x, y)) && (await roofDoorway(page, s, x, y, target))) continue;
+    // Still on a roof after the nudges: round it (roofDetour), or in through its door if the target is under it.
+    if (await roofAt(page, x, y)) {
+      const d = await roofDetour(page, s, target);
+      if (d) {
+        x = d.x;
+        y = d.y;
+      } else if (await roofDoorway(page, s, x, y, target)) continue;
+    }
     if (!(await free(x, y))) {
       if (process.env.E2E_DIAG) console.log(`[diag] hop: no free point to tap near (${x.toFixed(0)}, ${y.toFixed(0)}); walking with the keys`);
       await keyboardRoute(page, [target], { timeout: 90_000 }).catch(() => undefined);

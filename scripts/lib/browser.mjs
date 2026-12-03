@@ -141,7 +141,16 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     if (nudge) {
       x += nudge.dx;
       y += nudge.dy;
-    } else if (await roofDoorway(page, s, x, y, target)) continue;
+    } else if (await roofAt(page, x, y)) {
+      // Brief QL: the target is behind (or under) a closed roof from here. Go round it: the free screen point
+      // whose walk ends nearest the target, if that is nearer than where the player stands; only when there
+      // is none (the target is under the roof) in through the building's door.
+      const d = await roofDetour(page, s, target, kind);
+      if (d) {
+        x = d.x;
+        y = d.y;
+      } else if (await roofDoorway(page, s, x, y, target)) continue;
+    }
     // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
     // in the room (cycle 07 indoor clicks: player/indoorClick.ts), so it never leads out towards a target
     // beyond that wall. Tap instead where the plain walk applies (out through the door / a cut-away wall,
@@ -193,6 +202,32 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
   }
   const s = await snap(page);
   throw new Error(`could not hop to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}); at ${JSON.stringify(s?.local)} ${s?.connection} motion ${JSON.stringify(s?.motion)} zoom ${s?.view?.zoom?.toFixed(1)} build ${s?.build?.mode} panel ${JSON.stringify(s?.ui?.panel ?? null)}; last ${JSON.stringify(last)}`);
+}
+
+/**
+ * Brief QL: with the target hidden behind a closed roof (a tap there would walk to that building's door),
+ * the screen point, on a coarse grid, that is on the canvas, off any roof, picks nothing and whose ground
+ * is walkable and nearest the target — if that is at least 0.5 m nearer than the player is now. Else null.
+ */
+export async function roofDetour(page, s, target, kind = page.__touch ? 'touch' : 'mouse') {
+  const vp = page.viewportSize();
+  const here = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+  const step = Math.max(32, Math.round(vp.width / 24));
+  let best = null;
+  for (let py = vp.height * 0.15; py <= vp.height * 0.85; py += step) {
+    for (let px = vp.width * 0.08; px <= vp.width * 0.92; px += step) {
+      const sg = await query(page, 'storeyFromScreen', px, py);
+      const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', px, py);
+      if (!g) continue;
+      const d = Math.hypot(g.x - target.x, g.z - target.z);
+      if (d > here - 0.5 || (best && d >= best.d)) continue;
+      if (!(await query(page, 'isWalkable', g.x, g.z))) continue;
+      if ((await roofAt(page, px, py)) || (await query(page, 'pick', px, py, kind)) || !(await onCanvas(page, px, py))) continue;
+      best = { x: px, y: py, d };
+    }
+  }
+  if (best && process.env.E2E_DIAG) console.log(`[diag] hop: (${target.x.toFixed(1)}, ${target.z.toFixed(1)}) is behind a roof from here; round it via (${best.x.toFixed(0)}, ${best.y.toFixed(0)}), ${best.d.toFixed(1)} m from it`);
+  return best;
 }
 
 /**
