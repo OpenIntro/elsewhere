@@ -193,7 +193,7 @@ export function CustomizationScreen({
     // squeezing the options into what is left of a peek-height sheet.
     <div className={`customize customize--${layout}${inWorld ? ' customize--in-world' : ''}`} data-testid="customize" style={inWorld ? { flexShrink: 0 } : undefined}>
       {inWorld ? (
-        <div className="customize__worldbar" data-testid="customize-in-world" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div className="customize__worldbar" data-testid="customize-in-world" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, alignSelf: 'start' }}>
           <span className="field__hint">Your character shows the look. Turn the view with ↺ ↻.</span>
           {/* The HUD's camera buttons hide while a sheet is open: the same turns, here. */}
           <span style={{ display: 'flex', gap: 6 }}>

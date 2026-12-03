@@ -26,6 +26,10 @@
  *  5. House 4: A stands in the back-garden pocket (walked in with the keys) and taps the gravel path: the
  *     route is exact and A gets there (before Brief QL the route resolved to a spot inside the pocket);
  *     zero console / page errors on every page
+ *  6. Phone landscape (863x360, 844x390; QL follow-up): joystick, action button, jump button, every camera
+ *     button, the build strip, the in-world Edit character's ↺ ↻ and the bottom nav overlap nothing and each
+ *     is what elementFromPoint hits at its centre; the jump button keeps its slot 12 px left of the action
+ *     button; the portrait layout does not move
  *
  * Screenshots (LEFTOVERS_SHOTS, default docs/screenshots/leftovers; 0 = none): Edit character on Pixel 7
  * (the in-world preview), the player card on Pixel 7 (flat portrait), the roof-tap stop outside the Café.
@@ -37,7 +41,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { BUILDINGS, CLOTHING_COLORS, CONFIG, INTERIORS, interiorAt, rotateOffset, terrainHeight } from '@elsewhere/shared';
+import { BUILDINGS, CLOTHING_COLORS, CONFIG, INTERACTABLES, INTERIORS, interiorAt, rotateOffset, terrainHeight } from '@elsewhere/shared';
 import { assert, cameraSettled, hopToward, keyboardRoute, keyboardWalk, onCanvas, press, query, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
 import { closePanel, hop } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
@@ -208,6 +212,56 @@ const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 // ---------------------------------------------------------------------------
 // Scene
 // ---------------------------------------------------------------------------
+/** Check 6: the fountain (the action button shows beside it). */
+const FOUNTAIN = INTERACTABLES.find((i) => i.id === 'fountain').position;
+/** Check 6: the touch controls' rects by group, each with whether elementFromPoint at its centre is inside it. */
+async function controlRects(page) {
+  return page.evaluate(() => {
+    const groups = {
+      joystick: '[data-testid=joystick]',
+      action: '[data-testid=touch-action]',
+      jump: '[data-testid=touch-jump]',
+      camera: '[data-testid=camera-buttons] > button',
+      nav: 'nav.nav',
+      buildStrip: '[data-testid=build-dock] > *',
+      turn: '[data-testid=customize-turn-left], [data-testid=customize-turn-right]',
+    };
+    const out = {};
+    for (const [k, sel] of Object.entries(groups)) {
+      out[k] = [...document.querySelectorAll(sel)]
+        .map((el) => {
+          const b = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          if (b.width < 1 || b.height < 1 || cs.display === 'none' || cs.visibility === 'hidden') return null;
+          const hitEl = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+          const r = { x: Math.round(b.left * 10) / 10, y: Math.round(b.top * 10) / 10, r: Math.round(b.right * 10) / 10, b: Math.round(b.bottom * 10) / 10 };
+          const name = el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? String(el.className);
+          const hitWhat = hitEl ? `${hitEl.tagName.toLowerCase()}[${hitEl.getAttribute('data-testid') ?? hitEl.getAttribute('aria-label') ?? ''}]` : null;
+          return { r, hit: !!hitEl && el.contains(hitEl), hitWhat, name };
+        })
+        .filter(Boolean);
+    }
+    return out;
+  });
+}
+const box = (r) => `${r.x},${r.y}–${r.r},${r.b}`;
+/** Check 6: no two controls of different groups overlap, and each is what a tap at its centre hits. */
+function assertApart(label, L, keys) {
+  const all = keys.flatMap((k) => (L[k] ?? []).map((c) => ({ ...c, k })));
+  const bad = [];
+  for (let i = 0; i < all.length; i++)
+    for (let j = i + 1; j < all.length; j++) {
+      const p = all[i];
+      const q = all[j];
+      if (p.k === q.k) continue;
+      const ox = Math.min(p.r.r, q.r.r) - Math.max(p.r.x, q.r.x);
+      const oy = Math.min(p.r.b, q.r.b) - Math.max(p.r.y, q.r.y);
+      if (ox > 0 && oy > 0) bad.push(`${p.k} ${p.name} ${box(p.r)} × ${q.k} ${q.name} ${box(q.r)} (${ox.toFixed(0)} x ${oy.toFixed(0)} px)`);
+    }
+  assert(!bad.length, `${label}: overlaps ${bad.join('; ')}`);
+  const missed = all.filter((c) => !c.hit).map((c) => `${c.k} ${c.name} ${box(c.r)} → ${c.hitWhat}`);
+  assert(!missed.length, `${label}: elementFromPoint at the centre is not the control: ${missed.join('; ')}`);
+}
 const CAFE = BUILDINGS.find((b) => b.id === 'cafe');
 const CAFE_DOOR = INTERIORS.find((i) => i.buildingId === 'cafe').doors[0];
 /** The Café's roof as the renderer draws it (client/src/player/picking.ts TOWN_ROOFS.cafe): ridge along local X. */
@@ -927,6 +981,69 @@ try {
     assert(dist(at, goal) < 0.6, `ended ${dist(at, goal).toFixed(2)} m from the path point ${fmt(goal)} (at ${fmt(at)})`);
     assert(!pageErrors.length, `console / page errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     return `in the pocket at ${fmt(inPocket)}; route exact to ${fmt(path0.goal)} via ${path0.points.length} points; ended at ${fmt(at)} (${dist(at, goal).toFixed(2)} m from ${fmt(goal)}); 0 console errors`;
+  });
+
+  await check('6. Phone landscape (863x360, 844x390): joystick, action, jump, every camera button, the build strip, the sheet’s ↺ ↻ and the bottom nav overlap nothing, and each is what a tap at its centre hits; portrait unmoved', async () => {
+    // Follow-up to QL (cycle 08): the action button overlapped the zoom-out camera button at 863x360.
+    await closePanel(b);
+    // Beside the fountain: the action button shows ("Touch the water").
+    await hop(b, { x: FOUNTAIN.x + 4, z: FOUNTAIN.z + 0.5 }, 0.9);
+    await b.locator('[data-testid=touch-action]').waitFor({ timeout: 30_000 });
+    const rows = [];
+    const portrait0 = await controlRects(b);
+    for (const [w, h] of [
+      [863, 360],
+      [844, 390],
+    ]) {
+      const label = `${w}x${h}`;
+      await b.setViewportSize({ width: w, height: h });
+      await sleep(900);
+      await b.locator('[data-testid=touch-action]').waitFor({ timeout: 30_000 });
+      const L = await controlRects(b);
+      for (const k of ['joystick', 'action', 'jump', 'nav']) assert(L[k].length === 1, `${label}: ${k} ×${L[k].length}`);
+      assert(L.camera.length >= 4, `${label}: ${L.camera.length} camera buttons`);
+      assertApart(label, L, ['joystick', 'action', 'jump', 'camera', 'nav']);
+      // JB's slot: 12 px left of the action button, centred on it.
+      const act = L.action[0].r;
+      const jmp = L.jump[0].r;
+      assert(Math.abs(act.x - jmp.r - 12) < 0.6 && Math.abs((act.y + act.b) / 2 - (jmp.y + jmp.b) / 2) < 0.6, `${label}: jump ${JSON.stringify(jmp)} not 12 px left of the action button ${JSON.stringify(act)}, centred`);
+      rows.push(`${label}: action ${box(act)}, jump ${box(jmp)}, camera ${L.camera.map((c) => box(c.r)).join(' ')}, joystick ${box(L.joystick[0].r)}, nav ${box(L.nav[0].r)}`);
+      // Build mode: the strip against the joystick and the camera buttons.
+      await b.locator('[data-testid=nav-build]').tap();
+      await waitSnap(b, (s) => s.build?.mode !== 'off', 'build mode on', 15_000);
+      await b.locator('[data-testid=build-dock]').waitFor({ timeout: 15_000 });
+      await sleep(600);
+      const LB = await controlRects(b);
+      assert(LB.buildStrip.length > 0, `${label}: no build strip`);
+      assertApart(`${label} build mode`, LB, ['joystick', 'action', 'jump', 'camera', 'buildStrip']);
+      rows.push(`${label} build: strip ${LB.buildStrip.length} parts clear, camera ${LB.camera.map((c) => box(c.r)).join(' ')}`);
+      await b.locator('[data-testid=build-done]').tap();
+      await waitSnap(b, (s) => s.build?.mode === 'off', 'build mode off', 15_000);
+      // Edit character (in-world, peek): the sheet's own ↺ ↻ against the joystick and the nav.
+      await press(b, '[data-testid=nav-settings]');
+      await b.waitForSelector('[data-testid=edit-character]', { timeout: 30_000 });
+      await press(b, '[data-testid=edit-character]');
+      await b.waitForSelector('[data-testid=customize-turn-right]', { timeout: 30_000 });
+      await sleep(600);
+      const LC = await controlRects(b);
+      assert(LC.turn.length === 2, `${label}: ${LC.turn.length} sheet turn buttons`);
+      for (const t of LC.turn) assert(t.r.y >= 0 && t.r.b <= h && t.r.x >= 0 && t.r.r <= w, `${label}: ${t.name} ${box(t.r)} is off the ${label} screen`);
+      // Every sheet covers the joystick and the nav it opens over (as in portrait): those under the sheet are not
+      // tappable and are left out; every control still on top must be clear of the ↺ ↻.
+      const under = ['joystick', 'action', 'jump', 'camera', 'nav'].flatMap((k) => LC[k].filter((c) => !c.hit).map(() => k));
+      const onTop = Object.fromEntries(['joystick', 'action', 'jump', 'camera', 'nav'].map((k) => [k, LC[k].filter((c) => c.hit)]));
+      assertApart(`${label} Edit character`, { ...onTop, turn: LC.turn }, ['joystick', 'action', 'jump', 'camera', 'nav', 'turn']);
+      rows.push(`${label} Edit character: ↺ ↻ ${LC.turn.map((c) => box(c.r)).join(' ')} (under the sheet: ${under.join(', ') || 'none'})`);
+      await b.locator('[data-testid=panel-customize] .customize__actions .btn--quiet').tap();
+      await waitSnap(b, (s) => !s.ui?.panel, 'Edit character closed', 30_000);
+    }
+    // Portrait: nothing moved (the fix is landscape-only).
+    await b.setViewportSize(PIXEL.viewport);
+    await sleep(900);
+    await b.locator('[data-testid=touch-action]').waitFor({ timeout: 30_000 });
+    const portrait1 = await controlRects(b);
+    for (const k of ['joystick', 'action', 'jump', 'camera', 'nav']) assert(JSON.stringify(portrait0[k].map((c) => c.r)) === JSON.stringify(portrait1[k].map((c) => c.r)), `portrait ${k} moved: ${JSON.stringify(portrait0[k])} → ${JSON.stringify(portrait1[k])}`);
+    return `${rows.join('; ')}; portrait ${PIXEL.viewport.width}x${PIXEL.viewport.height} unchanged (action ${box(portrait1.action[0].r)}, camera ${portrait1.camera.map((c) => box(c.r)).join(' ')})`;
   });
 } catch (err) {
   record('script', false, String(err?.stack ?? err));
