@@ -87,7 +87,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `DATABASE_URL` | (unset) | Postgres / Supabase connection string. Unset: embedded PGlite. |
 | `DATA_DIR` | `server/data` | Local persistence directory; PGlite lives in `$DATA_DIR/pglite`. Relative paths resolve against the server's working directory. |
 | `CLIENT_DIST` | `client/dist` | Built client directory to serve. |
-| `TRUST_PROXY` | (unset) | `1`/`true`: trust `X-Forwarded-For` (per-IP rate limits behind a reverse proxy). |
+| `TRUST_PROXY` | (unset) | `1`/`true`: per-IP rate limits use `Fly-Client-IP`, else the last `X-Forwarded-For` entry. Only behind a proxy that sets them. |
 | `SUPABASE_JWT_SECRET` | (unset) | Accept Supabase access tokens signed with this HS256 secret. |
 | `SUPABASE_URL` | (unset) | Accept Supabase RS256/ES256 tokens via the project's JWKS; also enables the `iss` check. |
 | `DAY_LENGTH_MINUTES` | `48` | Real minutes per in-world day. The clock epoch is persisted. |
@@ -192,7 +192,7 @@ The server is a single process on a single port.
   Without either, the world is lost when the container is replaced.
 - **Reverse proxy.** Forward all paths (including `/matchmake/*` and websocket upgrades) to the
   one port; enable websocket upgrade (`Upgrade`/`Connection` headers) and generous read timeouts.
-  Set `TRUST_PROXY=1` so per-IP rate limits use `X-Forwarded-For`. Terminate TLS at the proxy;
+  Set `TRUST_PROXY=1` so per-IP rate limits use the address the proxy appends to `X-Forwarded-For` (the last entry). Terminate TLS at the proxy;
   the production client connects to the page's own origin, so no client configuration is needed.
 - **Secrets.** Set `SESSION_SECRET` (32+ random chars) and, if you want admin tools,
   `ADMIN_TOKEN` (16+ chars). Never put them in the client build; nothing in `client/` reads them.

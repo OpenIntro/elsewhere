@@ -187,7 +187,11 @@ The full list is in `.env.example` and the README's "Environment variables" sect
 - Port 2567 inside the container, HTTPS forced outside.
 - Machines are never stopped automatically, so connected players are not dropped.
 - A health check on `/api/health`.
-- `TRUST_PROXY=1`, so per-visitor rate limits use the visitor's real address.
+- `TRUST_PROXY=1`, so per-visitor rate limits use the visitor's real address: the `Fly-Client-IP`
+  header Fly's edge sets, or else the last `X-Forwarded-For` entry (the one the proxy added), never
+  an address the visitor wrote themselves. Without `TRUST_PROXY` the server uses the connection's
+  own address and ignores those headers; only turn it on behind a proxy that sets them, or anyone
+  can choose their own address.
 
 ## Known limits
 
@@ -209,7 +213,9 @@ docker run -d --restart unless-stopped -p 2567:2567 \
   -v elsewhere-data:/data elsewhere
 ```
 
-Then put a reverse proxy with HTTPS and websocket support in front of port 2567. With Caddy, the
+Then put a reverse proxy with HTTPS and websocket support in front of port 2567. `TRUST_PROXY=1` above
+assumes that proxy is the only way in and adds the visitor's address to `X-Forwarded-For` (Caddy
+does); if port 2567 is reachable directly, leave `TRUST_PROXY` unset. With Caddy, the
 whole configuration is:
 
 ```
