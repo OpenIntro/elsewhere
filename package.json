@@ -51,6 +51,7 @@
     "e2e:snow": "node scripts/e2e-snow.mjs",
     "e2e:winterlights": "node scripts/e2e-winterlights.mjs",
     "e2e:festive-build": "node scripts/e2e-festive-build.mjs",
+    "e2e:jumpbutton": "node scripts/e2e-jumpbutton.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

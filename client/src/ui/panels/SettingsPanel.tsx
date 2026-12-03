@@ -174,6 +174,7 @@ function ControlsSection() {
         />
       </div>
       <Toggle label="Run by default" hint="Hold Shift to walk instead." checked={controls.runByDefault} onChange={(v) => setControls({ runByDefault: v })} />
+      <Toggle label="Jump button" hint="On touch screens." checked={controls.showJumpButton !== false} onChange={(v) => setControls({ showJumpButton: v })} testId="jump-button-toggle" />
       <div className="row-control">
         <span className="row-control__label">
           <span>Stuck somewhere?</span>
