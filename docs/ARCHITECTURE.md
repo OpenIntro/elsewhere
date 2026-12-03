@@ -426,8 +426,8 @@ in the stored row, with a live registered session (re-read per action, never cac
 per-profile `mod` bucket → moderator → payload → rules (no self, no other moderator, `MOD_DURATIONS`, reasons) →
 the existing admin paths (`moderation.sanction` / `revokeSanction`, `ctx.kick` over `roomRegistry`,
 `building.adminRemove` / `adminRemoveProfile`, `activities.adminRemoveNote`; report closing is one `UPDATE reports`
-through `persistence.sql`). Each action is audited to a log line and a 20 × 50 `world_kv` ring (`mod:audit:<n>`),
-never a world event. Reports/sanctions go only to the asking session (`S2C.modReports`); `S2C.modStatus` only shows
+through `persistence.sql`). Each action a valid moderator attempts is audited to a log line and a 20 × 50 `world_kv` ring (`mod:audit:<n>`),
+never a world event; a non-moderator's refusal is a bounded log line only (one per profile per 10 s, no DB write). Reports/sanctions go only to the asking session (`S2C.modReports`); `S2C.modStatus` only shows
 the client's UI (`client/src/net/moderation.ts`, the card row, the remove-tool button, Settings → Moderation).
 
 ## Client

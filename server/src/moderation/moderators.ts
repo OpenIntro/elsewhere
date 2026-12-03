@@ -12,10 +12,12 @@
  * a joined player → the per-profile `mod` rate limit → moderator → a valid payload → the action's own rules
  * (no self-targeting, no moderator-on-moderator, durations from MOD_DURATIONS, reasons) → the existing admin
  * code path (moderation.sanction / revokeSanction, ctx.kick over roomRegistry, building.adminRemove /
- * adminRemoveProfile, activities.adminRemoveNote). Every action, refused ones included, is audited: one log
- * line and one entry in a `world_kv` ring (`mod:audit:<0..19>`, 50 entries each = the last 1,000; when it wraps, the oldest bucket of 50 is
- * started again, so it holds the newest 951-1,000). Never a
- * world event. Reports and sanctions go only to the asking moderator session (ctx.send) and are not kept here.
+ * adminRemoveProfile, activities.adminRemoveNote). Every action a VALID moderator attempts, refused ones included
+ * (self, other_moderator, rate_limited, ...), is audited: one log line and one entry in a `world_kv` ring
+ * (`mod:audit:<0..19>`, 50 entries each = the last 1,000; when it wraps, the oldest bucket of 50 is started again, so it
+ * holds the newest 951-1,000). A refusal of anyone else (not_moderator, or a rate-limited non-moderator) is a log line
+ * only — at most one per profile per 10 s — and never touches the ring or the database, so a guest flood cannot push
+ * real moderator actions out of it. Never a world event. Reports and sanctions go only to the asking moderator session (ctx.send) and are not kept here.
  */
 import { matchMaker } from '@colyseus/core';
 import { C2S, MOD_DURATIONS, MOD_NOTE_MAX, MOD_REASON_MAX, S2C, type ModActionPayload, type ModRefusal, type ModReportWire, type ModResultPayload, type ModSanctionKind, type ModSanctionWire } from '@elsewhere/shared';
@@ -85,8 +87,11 @@ const auditKey = (n: number) => `mod:audit:${n}`;
 export const MOD_REMOVE_PIECES_MAX = 2000;
 /** Open reports sent per listReports. */
 export const MOD_REPORTS_MAX = 50;
-/** A rate-limited flood is audited at most once per profile this often (the rest are dropped silently). */
+/** A moderator's rate-limited flood is audited at most once per profile this often; a non-moderator's refusals are
+ * logged (never audited) at most once per profile this often. The rest are dropped silently. */
 const RATE_AUDIT_EVERY_MS = 10_000;
+/** Profiles remembered for the bounded refusal log before old entries are pruned. */
+const QUIET_LOG_KEEP = 5000;
 const REASON_MIN = 3;
 
 interface Bucket {
@@ -115,10 +120,27 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
   let head = 0;
   let writes: Promise<unknown> = Promise.resolve();
   const lastRateAudit = new Map<string, number>();
+  /** Last log line per non-moderator profile (refusals that never reach the ring). */
+  const lastQuietLog = new Map<string, number>();
   const routed = new WeakSet<RoomContext>();
 
+  const line = (e: ModAuditEntry) => `[mod] ${safe(e.moderatorId) || '-'} ${e.action} ${safe(e.target) || '-'} ${e.ok ? 'ok' : e.reason ?? 'refused'}`;
+
+  /** A refusal of someone who is not a valid moderator: a log line at most once per profile per 10 s; no ring, no DB. */
+  function logQuiet(e: ModAuditEntry): void {
+    const last = lastQuietLog.get(e.moderatorId);
+    if (last !== undefined && e.at - last < RATE_AUDIT_EVERY_MS) return;
+    if (lastQuietLog.size >= QUIET_LOG_KEEP) {
+      for (const [k, t] of lastQuietLog) if (e.at - t >= RATE_AUDIT_EVERY_MS) lastQuietLog.delete(k);
+      if (lastQuietLog.size >= QUIET_LOG_KEEP) lastQuietLog.clear();
+    }
+    lastQuietLog.set(e.moderatorId, e.at);
+    log(line(e));
+  }
+
+  /** An action a valid moderator attempted: the log line and the ring. */
   function record(e: ModAuditEntry): void {
-    log(`[mod] ${safe(e.moderatorId) || '-'} ${e.action} ${safe(e.target) || '-'} ${e.ok ? 'ok' : e.reason ?? 'refused'}`);
+    log(line(e));
     const seq = head++;
     const n = Math.floor(seq / AUDIT_BUCKET_SIZE) % AUDIT_BUCKETS;
     const b = buckets[n]!;
@@ -174,7 +196,7 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
   const refuse = (reason: ModRefusal, text: string, target?: string): Outcome => ({ ok: false, reason, text, ...(target !== undefined ? { target } : {}) });
   /**
    * No self-targeting, no moderator-on-moderator: a listed id whose stored profile is registered (read now).
-   * A listed GUEST id is not a moderator (it is ignored at boot), so it gets no protection either.
+   * A listed GUEST id is not a moderator (not active until it registers), so it gets no protection either.
    */
   async function guard(meId: string, targetProfileId: string, target: string): Promise<Outcome | null> {
     if (targetProfileId === meId) return refuse('self', 'You can’t do that to yourself.', target);
@@ -190,7 +212,8 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
         if (!profileId || !kind) return refuse('bad_request', 'That request wasn’t understood.', safe(p.profileId));
         const minutes = p.minutes;
         if (!(minutes === null || typeof minutes === 'number') || !MOD_DURATIONS[kind].includes(minutes)) return refuse('bad_request', 'That duration isn’t one of the choices.', profileId);
-        const reason = sanitizeText(p.reason).slice(0, MOD_REASON_MAX);
+        const reason = sanitizeText(p.reason);
+        if ([...reason].length > MOD_REASON_MAX) return refuse('reason_required', `Keep the reason to ${MOD_REASON_MAX} characters.`, profileId);
         if (kind !== 'chat_mute' && [...reason].length < REASON_MIN) return refuse('reason_required', 'Give a reason (at least 3 characters).', profileId);
         const g = await guard(me.id, profileId, profileId);
         if (g) return g;
@@ -217,7 +240,8 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
         if (!profileId) return refuse('bad_request', 'That request wasn’t understood.', safe(p.profileId));
         const g = await guard(me.id, profileId, profileId);
         if (g) return g;
-        const reason = sanitizeText(p.reason).slice(0, MOD_REASON_MAX);
+        const reason = sanitizeText(p.reason);
+        if ([...reason].length > MOD_REASON_MAX) return refuse('reason_required', `Keep the reason to ${MOD_REASON_MAX} characters.`, profileId);
         let kicked = 0;
         let name = '';
         for (const c of roomRegistry) {
@@ -320,19 +344,23 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
     const rawTarget = safe(p.profileId ?? p.pieceId ?? p.noteId ?? p.sanctionId ?? p.reportId ?? '');
     if (!profile || !ctx.getPlayer(sid)) return { action: wireAction, ok: false, reason: 'not_moderator', text: 'Not joined.' };
 
-    // The per-profile bucket first, for everyone: a flood is cheap to refuse (and only sampled into the audit).
+    // The per-profile bucket first, for everyone: a flood is cheap to refuse. Only a valid moderator's flood is
+    // sampled into the audit ring (and only a listed id is ever looked up); anyone else's is a bounded log line.
     const wait = moderation.rateLimiter.take(`mod:${profile.id}`, 'mod');
     if (wait > 0) {
       moderation.noteRateLimited(ctx, sid, C2S.mod);
       const t = now();
-      if (t - (lastRateAudit.get(profile.id) ?? -Infinity) >= RATE_AUDIT_EVERY_MS) {
+      const e: ModAuditEntry = { at: t, moderatorId: who, action, target: rawTarget, ok: false, reason: 'rate_limited' };
+      if (!listed.has(profile.id)) logQuiet(e);
+      else if (t - (lastRateAudit.get(profile.id) ?? -Infinity) >= RATE_AUDIT_EVERY_MS) {
         lastRateAudit.set(profile.id, t);
-        record({ at: t, moderatorId: who, action, target: rawTarget, ok: false, reason: 'rate_limited' });
+        if (await sessionIsModerator(ctx, sid)) record(e);
+        else logQuiet(e);
       }
       return answer({ action: wireAction, ok: false, reason: 'rate_limited', text: 'Too quick — wait a moment.' });
     }
     if (!(await sessionIsModerator(ctx, sid))) {
-      record({ at: now(), moderatorId: who, action, target: rawTarget, ok: false, reason: 'not_moderator' });
+      logQuiet({ at: now(), moderatorId: who, action, target: rawTarget, ok: false, reason: 'not_moderator' });
       return answer({ action: wireAction, ok: false, reason: 'not_moderator', text: 'Only moderators can do that.' });
     }
     if (action === 'invalid') {
@@ -379,8 +407,8 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
       head = Math.max(0, ...buckets.map((b) => (b.entries.length ? b.start + b.entries.length : 0)));
       for (const id of listed) {
         const p = await storedProfile(id);
-        if (!p) warn(`[mod] MODERATOR_PROFILES: ${id} ignored (no such profile)`);
-        else if (p.kind !== 'registered') warn(`[mod] MODERATOR_PROFILES: ${id} ignored (a guest profile; moderators need a registered account)`);
+        if (!p) warn(`[mod] MODERATOR_PROFILES: ${id} not active (no such profile yet; it becomes a moderator once that profile exists and is registered)`);
+        else if (p.kind !== 'registered') warn(`[mod] MODERATOR_PROFILES: ${id} not active until that profile registers (a guest profile; moderators need a registered account)`);
         else known.add(id);
       }
       log(`[mod] ${known.size} valid moderator${known.size === 1 ? '' : 's'}${listed.size ? ` (${listed.size} listed)` : ''}`);
@@ -411,6 +439,7 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
     onPlayerLeave(ctx, sid) {
       const p = ctx.getProfile(sid);
       if (p) lastRateAudit.delete(p.id);
+      // lastQuietLog is kept across a leave (rejoining must not reset the log bound); it is pruned by size.
     },
   };
 }

@@ -168,7 +168,10 @@ describe('MODERATOR_PROFILES parsing', { timeout: 60_000 }, () => {
 
   it('boot: one warning per missing or guest id, one info line with the valid count', async () => {
     const s = await setup(['g_nobody']);
-    expect(s.warns).toEqual([`[mod] MODERATOR_PROFILES: ${s.cP.id} ignored (a guest profile; moderators need a registered account)`, '[mod] MODERATOR_PROFILES: g_nobody ignored (no such profile)']);
+    expect(s.warns).toEqual([
+      `[mod] MODERATOR_PROFILES: ${s.cP.id} not active until that profile registers (a guest profile; moderators need a registered account)`,
+      '[mod] MODERATOR_PROFILES: g_nobody not active (no such profile yet; it becomes a moderator once that profile exists and is registered)',
+    ]);
     expect(s.logs).toContain('[mod] 2 valid moderators (4 listed)');
     expect(s.tools.isModerator(s.modP.id)).toBe(true);
     expect(s.tools.isModerator(s.cP.id)).toBe(false);
@@ -190,7 +193,7 @@ describe('who is a moderator (server, per action, from the session)', { timeout:
     expect(status.every((x) => JSON.stringify(x.payload) === '{"moderator":true}')).toBe(true);
   });
 
-  it('a registered non-moderator and a listed guest: every forged action refused not_moderator, nothing changes, each audited', async () => {
+  it('a registered non-moderator and a listed guest: every forged action refused not_moderator, nothing changes, logged (bounded), never in the ring', async () => {
     const s = await setup();
     const st = await stage(s);
     const before = await stateOf(s);
@@ -202,14 +205,15 @@ describe('who is a moderator (server, per action, from the session)', { timeout:
         const r = await act(s, sid, p);
         expect(r).toMatchObject({ ok: false, reason: 'not_moderator' });
       }
-      const audit = s.tools.audit(100).filter((e) => e.moderatorId === pid);
-      expect(audit.length).toBe(15);
-      expect(audit.every((e) => !e.ok && e.reason === 'not_moderator')).toBe(true);
+      // Not a valid moderator: nothing goes into the audit ring.
+      expect(s.tools.audit(1000).filter((e) => e.moderatorId === pid)).toEqual([]);
     }
+    expect(s.tools.audit(1000)).toEqual([]);
     expect(await stateOf(s)).toBe(before);
     // Nothing private reached them.
     expect(s.w.sent.some((x) => x.type === 'mod_reports')).toBe(false);
-    expect(s.logs.filter((l) => l.startsWith(`[mod] ${s.bP.id} `)).length).toBe(15);
+    // Log lines: at most one per profile per 10 s (act() steps the clock 5.1 s: 15 refusals → 8 lines).
+    expect(s.logs.filter((l) => l.startsWith(`[mod] ${s.bP.id} `)).length).toBe(8);
     expect(s.logs.some((l) => l.startsWith(`[mod] ${s.bP.id} sanction ${s.bP.id} not_moderator`))).toBe(true);
   });
 
@@ -293,9 +297,11 @@ describe('moderator actions', { timeout: 120_000 }, () => {
     const onSelf = await s.w.moderation.sanction({ profileId: s.modP.id, kind: 'build_ban', minutes: 60, reason: 'admin', createdBy: 'admin' });
     expect(await act(s, A, { action: 'lift', sanctionId: onMod2.id })).toMatchObject({ ok: false, reason: 'other_moderator' });
     expect(await act(s, A, { action: 'lift', sanctionId: onSelf.id })).toMatchObject({ ok: false, reason: 'self' });
-    // Build ban 7 days with a reason (capped at 200 chars, sanitized).
+    // Build ban 7 days with a reason (3-200 chars after sanitizing: over 200 is refused, not truncated).
     const long = `Griefing‮ the square ${'x'.repeat(400)}`;
-    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'build_ban', minutes: 10080, reason: long })).toMatchObject({ ok: true, text: 'Birch can’t build for 7 days.' });
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'build_ban', minutes: 10080, reason: long })).toMatchObject({ ok: false, reason: 'reason_required' });
+    const exact = `Griefing‮ the square ${'x'.repeat(200 - 'Griefing the square '.length)}`;
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'build_ban', minutes: 10080, reason: exact })).toMatchObject({ ok: true, text: 'Birch can’t build for 7 days.' });
     const bb = (await s.w.persistence.sanctions.active(s.w.clock.t, target)).find((x) => x.kind === 'build_ban')!;
     expect(bb.reason.length).toBe(200);
     expect(bb.reason.startsWith('Griefing the square')).toBe(true);
@@ -306,6 +312,37 @@ describe('moderator actions', { timeout: 120_000 }, () => {
     expect(await s.w.moderation.isBanned(target)).toBe(true);
     const audit = s.tools.audit(1000);
     expect(audit[0]).toMatchObject({ moderatorId: s.modP.id, action: 'sanction', target, ok: true, detail: 'ban permanent' });
+  });
+
+  it('reason length: 201 refused, 200 accepted, 3 accepted, 2 refused (ban, build ban, mute, kick)', async () => {
+    const s = await setup();
+    const A = s.mod;
+    const target = s.bP.id;
+    const clear = async () => {
+      for (const x of await s.w.persistence.sanctions.active(s.w.clock.t, target)) await s.w.moderation.revokeSanction(x.id);
+    };
+    for (const kind of ['build_ban', 'ban'] as const) {
+      expect(await act(s, A, { action: 'sanction', profileId: target, kind, minutes: 1440, reason: 'r'.repeat(201) })).toMatchObject({ ok: false, reason: 'reason_required' });
+      expect(await act(s, A, { action: 'sanction', profileId: target, kind, minutes: 1440, reason: 'ab' })).toMatchObject({ ok: false, reason: 'reason_required' });
+      expect(await s.w.persistence.sanctions.active(s.w.clock.t, target)).toEqual([]);
+      for (const reason of ['r'.repeat(200), 'abc']) {
+        expect(await act(s, A, { action: 'sanction', profileId: target, kind, minutes: 1440, reason })).toMatchObject({ ok: true });
+        const got = (await s.w.persistence.sanctions.active(s.w.clock.t, target)).find((x) => x.kind === kind)!;
+        expect(got.reason).toBe(reason);
+        await clear();
+      }
+    }
+    // A mute's reason is optional but capped the same way; so is a kick's.
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'chat_mute', minutes: 60, reason: 'm'.repeat(201) })).toMatchObject({ ok: false, reason: 'reason_required' });
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'chat_mute', minutes: 60, reason: 'm'.repeat(200) })).toMatchObject({ ok: true });
+    await clear();
+    // 200 code points that are 400 UTF-16 units (the client's maxLength counts units, so it never sends more).
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'build_ban', minutes: 1440, reason: '😀'.repeat(200) })).toMatchObject({ ok: true });
+    await clear();
+    expect(await act(s, A, { action: 'sanction', profileId: target, kind: 'build_ban', minutes: 1440, reason: '😀'.repeat(201) })).toMatchObject({ ok: false, reason: 'reason_required' });
+    const kickedBefore = s.w.kicked.length;
+    expect(await act(s, A, { action: 'kick', profileId: target, reason: 'k'.repeat(201) })).toMatchObject({ ok: false, reason: 'reason_required' });
+    expect(s.w.kicked.length).toBe(kickedBefore);
   });
 
   it('kick, removePiece, removePieces (with its cap), removeNote, listReports, resolveReport', async () => {
@@ -396,6 +433,51 @@ describe('moderator actions', { timeout: 120_000 }, () => {
     expect((await s.tools.handle(s.w.ctx, s.b, { action: 'kick', profileId: s.cP.id })).reason).toBe('rate_limited');
     s.w.clock.advance(1000 / CONFIG.rateLimits.mod.refillPerSecond + 10);
     expect((await s.tools.handle(s.w.ctx, s.mod, { action: 'listReports' })).ok).toBe(true);
+  });
+
+  it('a flood of refusals from profiles that are not moderators: 0 world_kv writes, the ring keeps the moderator’s actions', async () => {
+    const s = await setup();
+    // The moderator acts first (success + a refusal of their own).
+    expect(await act(s, s.mod, { action: 'listReports' })).toMatchObject({ ok: true });
+    expect(await act(s, s.mod, { action: 'kick', profileId: s.modP.id })).toMatchObject({ ok: false, reason: 'self' });
+    await s.tools.flushAudit();
+    const ringBefore = s.tools.audit(1000);
+    expect(ringBefore.length).toBe(2);
+    const kvBefore = JSON.stringify(await s.w.persistence.sql.query('SELECT * FROM world_kv ORDER BY key'));
+    const ws = s.w.persistence.worldState;
+    const setKv = vi.spyOn(ws, 'setKv');
+    const sqlWrite = vi.spyOn(s.w.persistence.sql, 'write');
+    // 40 fresh guests × 8 listReports (6 refused not_moderator, then rate-limited), with no clock step.
+    const guests: string[] = [];
+    for (let i = 0; i < 40; i++) guests.push(await s.w.join(`Flood${i}`, STAND.x, STAND.z));
+    s.logs.length = 0;
+    for (let round = 0; round < 8; round++) {
+      for (const g of guests) {
+        const r = await s.tools.handle(s.w.ctx, g, { action: 'listReports' });
+        expect(r.ok).toBe(false);
+        expect(r.reason).toBe(round < CONFIG.rateLimits.mod.capacity ? 'not_moderator' : 'rate_limited');
+      }
+    }
+    // The registered non-moderator and the listed guest: 1,200 refusals, the clock stepping past the bucket each time.
+    for (let i = 0; i < 600; i++) {
+      s.w.clock.advance(5_100);
+      for (const sid of [s.b, s.c]) expect((await s.tools.handle(s.w.ctx, sid, { action: 'kick', profileId: s.bP.id })).reason).toBe('not_moderator');
+    }
+    await s.tools.flushAudit();
+    expect(setKv).not.toHaveBeenCalled();
+    expect(sqlWrite.mock.calls.filter(([q]) => /world_kv/i.test(String(q)))).toEqual([]);
+    expect(JSON.stringify(await s.w.persistence.sql.query('SELECT * FROM world_kv ORDER BY key'))).toBe(kvBefore);
+    expect(s.tools.audit(1000)).toEqual(ringBefore);
+    // Log lines stay bounded: one per guest (all within 10 s), one per 10 s for B and C (600 × 5.1 s ≈ 306 each).
+    for (const g of guests) expect(s.logs.filter((l) => l.startsWith(`[mod] ${s.w.ctx.getProfile(g)!.id} `)).length).toBe(1);
+    expect(s.logs.filter((l) => l.startsWith(`[mod] ${s.bP.id} `)).length).toBeLessThanOrEqual(310);
+    setKv.mockRestore();
+    sqlWrite.mockRestore();
+    // The moderator's next action still lands after the two kept.
+    expect(await act(s, s.mod, { action: 'listReports' })).toMatchObject({ ok: true });
+    const ring = s.tools.audit(1000);
+    expect(ring.length).toBe(3);
+    expect(ring.slice(1)).toEqual(ringBefore);
   });
 
   it('audit ring: log line + world_kv ring of 20 × 50, wraps at 1,000, survives a restart', async () => {
