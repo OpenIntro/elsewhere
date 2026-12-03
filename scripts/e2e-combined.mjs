@@ -86,6 +86,7 @@ import {
   zoneContains,
 } from '@elsewhere/shared';
 import { keyboardRoute, route } from './lib/browser.mjs';
+import { pickSpot, screenDiag } from './lib/phone.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -311,7 +312,13 @@ async function useThing(page, id, { panel = null, approach = null, done = null, 
   while (Date.now() - t0 < timeout) {
     if (panel && (await page.$(`[data-testid=${panel}]`))) return;
     const y = (interior?.floorY ?? 0) + 0.7;
-    const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
+    let p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
+    if (p && !(await onCanvas(page, p.x, p.y))) {
+      // Covered by the HUD (e.g. the phone readings prompt): another point that is on the canvas and picks it.
+      const alt = await pickSpot(page, id, it.position, y);
+      console.log(`[combined] useThing ${id}: aim point covered ${JSON.stringify(await screenDiag(page, p))}; ${alt ? `using (${alt.x.toFixed(0)}, ${alt.y.toFixed(0)})` : 'no other point picks it'}`);
+      if (alt) p = alt;
+    }
     if (p && (await onCanvas(page, p.x, p.y))) {
       const pick = await query(page, 'pick', p.x, p.y, page.__touch ? 'touch' : 'mouse');
       if (pick?.id === id) {
@@ -333,7 +340,7 @@ async function useThing(page, id, { panel = null, approach = null, done = null, 
           lastErr = `panel ${panel} did not open`;
         }
       } else lastErr = `pick ${JSON.stringify(pick)}`;
-    } else lastErr = 'not on screen';
+    } else lastErr = `not on screen ${JSON.stringify(await screenDiag(page, p))}`;
     await sleep(600);
   }
   throw new Error(`could not use ${id}: ${lastErr}`);

@@ -5,7 +5,7 @@
  * aiming by hover or tap, Place / Rotate buttons). Every action is a real input
  * in a real page; nothing here talks to the server directly.
  */
-import { CONFIG, PIECES, isWalkable } from '@elsewhere/shared';
+import { BUILDINGS, CONFIG, PIECES, isWalkable, zoneContains } from '@elsewhere/shared';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const snap = (page) => page.evaluate(() => window.__ELSEWHERE__?.snapshot() ?? null);
@@ -141,7 +141,17 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     if (nudge) {
       x += nudge.dx;
       y += nudge.dy;
-    } else if (await roofDoorway(page, s, x, y, target)) continue;
+    } else if (await roofAt(page, x, y)) {
+      // Brief QL: the target is behind (or under) a closed roof from here. Go round it: the free screen point
+      // whose walk ends nearest the target, if that is nearer than where the player stands; only when there
+      // is none (the target is under the roof) in through the building's door.
+      if (await roofRoute(page, s, x, y, target, kind)) continue;
+      const d = await roofDetour(page, s, target, kind);
+      if (d) {
+        x = d.x;
+        y = d.y;
+      }
+    }
     // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
     // in the room (cycle 07 indoor clicks: player/indoorClick.ts), so it never leads out towards a target
     // beyond that wall. Tap instead where the plain walk applies (out through the door / a cut-away wall,
@@ -193,6 +203,61 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
   }
   const s = await snap(page);
   throw new Error(`could not hop to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}); at ${JSON.stringify(s?.local)} ${s?.connection} motion ${JSON.stringify(s?.motion)} zoom ${s?.view?.zoom?.toFixed(1)} build ${s?.build?.mode} panel ${JSON.stringify(s?.ui?.panel ?? null)}; last ${JSON.stringify(last)}`);
+}
+
+/**
+ * Whether the closed roof `r` (roofFromScreen) is over the target: a town building's footprint (+0.3 m eaves)
+ * holds it, or, for a built roof (whose pieces the page does not list), its door is within 4 m (the rooms
+ * built in these suites are a few metres across). Otherwise the roof only hides the target from this view.
+ */
+export function roofCovers(r, target) {
+  if (r.kind === 'town') {
+    const b = BUILDINGS.find((q) => q.id === r.id);
+    return !!b && zoneContains({ center: b.position, halfWidth: b.width / 2, halfDepth: b.depth / 2, yaw: b.yaw }, target, 0.3);
+  }
+  return !!r.approach && Math.hypot(r.approach.x - target.x, r.approach.z - target.z) < 4;
+}
+
+/**
+ * Brief QL, a tap point (x, y) on a closed roof: a target under that roof is reached through its door
+ * (roofDoorway); one the roof only hides is walked round — via the free point roofDetour finds, else with
+ * the keys. True when it moved the player itself (the caller re-plans); false when the caller should tap
+ * roofDetour's point.
+ */
+export async function roofRoute(page, s, x, y, target, kind) {
+  const r = await roofAt(page, x, y);
+  if (!r) return false;
+  if (roofCovers(r, target)) return roofDoorway(page, s, x, y, target);
+  if (await roofDetour(page, s, target, kind)) return false;
+  if (process.env.E2E_DIAG) console.log(`[diag] hop: (${target.x.toFixed(1)}, ${target.z.toFixed(1)}) is behind the ${r.kind} roof ${r.id} and no free point is nearer it; walking with the keys`);
+  await keyboardRoute(page, [target], { timeout: 90_000 }).catch(() => undefined);
+  return true;
+}
+
+/**
+ * Brief QL: with the target hidden behind a closed roof (a tap there would walk to that building's door),
+ * the screen point, on a coarse grid, that is on the canvas, off any roof, picks nothing and whose ground
+ * is walkable and nearest the target — if that is at least 0.5 m nearer than the player is now. Else null.
+ */
+export async function roofDetour(page, s, target, kind = page.__touch ? 'touch' : 'mouse') {
+  const vp = page.viewportSize();
+  const here = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+  const step = Math.max(32, Math.round(vp.width / 24));
+  let best = null;
+  for (let py = vp.height * 0.15; py <= vp.height * 0.85; py += step) {
+    for (let px = vp.width * 0.08; px <= vp.width * 0.92; px += step) {
+      const sg = await query(page, 'storeyFromScreen', px, py);
+      const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', px, py);
+      if (!g) continue;
+      const d = Math.hypot(g.x - target.x, g.z - target.z);
+      if (d > here - 0.5 || (best && d >= best.d)) continue;
+      if (!(await query(page, 'isWalkable', g.x, g.z))) continue;
+      if ((await roofAt(page, px, py)) || (await query(page, 'pick', px, py, kind)) || !(await onCanvas(page, px, py))) continue;
+      best = { x: px, y: py, d };
+    }
+  }
+  if (best && process.env.E2E_DIAG) console.log(`[diag] hop: (${target.x.toFixed(1)}, ${target.z.toFixed(1)}) is behind a roof from here; round it via (${best.x.toFixed(0)}, ${best.y.toFixed(0)}), ${best.d.toFixed(1)} m from it`);
+  return best;
 }
 
 /**
