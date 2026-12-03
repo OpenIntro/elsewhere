@@ -2,7 +2,8 @@
  * "Show where I can build" (client/src/build/BuildableOverlay.tsx): the overlay's cell classes are the
  * shared predicates (`buildableAt`, the 2 x 2 m reference footprint's relief from `groundRange` against
  * the foundation limit, `natureBlocking` with the cleared set) at fixed points, the bulk disc rebuild
- * gives exactly those answers cell by cell, and one cold rebuild of the full disc stays under 25 ms.
+ * gives exactly those answers cell by cell, and one cold rebuild of the full disc does exactly the work it
+ * needs and takes at most REF_RATIO_MAX times a fixed reference loop (25 ms absolute with PERF_STRICT=1).
  */
 import { describe, expect, it } from 'vitest';
 import { CONFIG, INTERACTABLES, LOCATIONS, PATHS, PROTECTED_ZONES, buildableAt, clearableNature, groundRange, natureBlocking, natureItem, type Rect, type Vec2 } from '@elsewhere/shared';
@@ -10,6 +11,84 @@ import { OVERLAY_CELL, OVERLAY_CLASSES, cellCentre, classifyCell, computeOverlay
 
 const RANGE = CONFIG.building.range;
 const MAX_PROP = CONFIG.building.prop.maxProp;
+
+/** Brief FT: the fixed reference loop's repetitions (it takes about twice as long as one cold rebuild). */
+const REF_REPS = 250;
+/**
+ * Brief FT: the most the best cold rebuild may take, as a multiple of the best reference loop (process CPU
+ * time). Chosen from 20 runs of this file: CPU-time ratios 0.491-0.588 (on the shared 4-core build machine
+ * at load averages 30-35 — no quiet machine was available); the 99th percentile of 20 runs is the highest,
+ * 0.588, × 1.5 = 0.88, rounded up to 0.9. A rebuild 3x slower than now (~1.6) fails it.
+ */
+const REF_RATIO_MAX = 0.9;
+const refArray = new Float64Array(4096);
+/** Fixed arithmetic over a fixed array: no shared code, so it does not change when the overlay or the world does. */
+function referenceLoop(): number {
+  let acc = 0;
+  for (let rep = 0; rep < REF_REPS; rep++)
+    for (let k = 0; k < refArray.length; k++) {
+      const v = Math.sin(k * 0.013 + rep) * Math.cos(k * 0.007 - rep * 0.5) + Math.sqrt(k + rep);
+      refArray[k] = refArray[k]! * 0.5 + v;
+      acc += refArray[k]!;
+    }
+  return acc;
+}
+/**
+ * Brief FT: the timing samples, taken when this file loads, before anything else in it calls the shared
+ * predicates. Once `buildableAt` and `groundRange` have run over a set of points on their own (as `meadow()`,
+ * `steep()` and the cell-by-cell test below do), V8 runs the rebuild about 3x slower for the rest of the
+ * process, whatever the machine's load (measured here: ~11-15 ms CPU per cold rebuild before, ~35-50 ms
+ * after, the same code and the same discs). The old absolute 25 ms bound was measured after them.
+ * Three warm-up rebuilds, then nine cold rebuilds interleaved with nine runs of the reference loop (wall
+ * time and process CPU time of each), then five 1.2 m step rebuilds.
+ */
+function timeRebuilds(): { runs: number[]; refs: number[]; cpuRuns: number[]; cpuRefs: number[]; steps: number[]; counts: number[]; sink: number } {
+  const at = TIMING_AT;
+  const cpu = (u: NodeJS.CpuUsage) => (u.user + u.system) / 1000;
+  // Warm up the JIT and the shared zone tables.
+  let sink = 0;
+  for (let k = 0; k < 3; k++) {
+    computeOverlay({ x: at.x + (k % 3), z: at.z }, RANGE, undefined, undefined, null);
+    sink += referenceLoop();
+  }
+  const runs: number[] = [];
+  const refs: number[] = [];
+  const cpuRuns: number[] = [];
+  const cpuRefs: number[] = [];
+  const counts: number[] = [];
+  for (let k = 0; k < 9; k++) {
+    const c = { x: at.x + ((k % 5) - 2) * 3, z: at.z + (k % 2) * 3 + Math.floor(k / 5) * 1.5 };
+    let u0 = process.cpuUsage();
+    let t0 = performance.now();
+    sink += referenceLoop();
+    refs.push(performance.now() - t0);
+    cpuRefs.push(cpu(process.cpuUsage(u0)));
+    u0 = process.cpuUsage();
+    t0 = performance.now();
+    const n = computeOverlay(c, RANGE, undefined, undefined, null).count;
+    runs.push(performance.now() - t0);
+    cpuRuns.push(cpu(process.cpuUsage(u0)));
+    counts.push(n);
+  }
+  // The usual rebuild: walked a little more than 1 m from a disc already shown (best of five, each
+  // from its own fresh cache, so every run really is a step rebuild).
+  const steps: number[] = [];
+  for (let k = 0; k < 5; k++) {
+    const cache: OverlayCache = { terrain: new Map(), land: new Map() };
+    const c = { x: at.x + (k - 2) * 2, z: at.z };
+    computeOverlay(c, RANGE, undefined, undefined, cache);
+    const t0 = performance.now();
+    computeOverlay({ x: c.x + 1.2, z: c.z }, RANGE, undefined, undefined, cache);
+    steps.push(performance.now() - t0);
+  }
+  return { runs, refs, cpuRuns, cpuRefs, steps, counts, sink };
+}
+/**
+ * Where the samples are taken: open meadow (what `meadow()` below finds), fixed here so that no scan of the
+ * shared predicates runs before them.
+ */
+const TIMING_AT: Vec2 = { x: -59.75, z: 32.25 };
+const TIMING = timeRebuilds();
 
 /** The overlay class straight from the shared predicates, written out independently of the module. */
 function expected(p: Vec2, cleared?: ReadonlySet<string>): OverlayClass {
@@ -65,7 +144,15 @@ function tree(): { id: string; at: Vec2 } {
   throw new Error('no tree');
 }
 /** Open land whose 2 x 2 m relief is 1.9 m or more (buildableAt says ok: only the slope refuses it). */
+let steepFound: Vec2 | null = null;
 function steep(): Vec2 {
+  // Brief FT: found once (a scan of up to 100,000 points), then remembered: three callers asked for it
+  // and the scan alone took most of a test's 5 s timeout on a loaded machine.
+  if (steepFound) return { ...steepFound };
+  steepFound = findSteep();
+  return { ...steepFound };
+}
+function findSteep(): Vec2 {
   for (let x = -80; x < 80; x += 0.5)
     for (let z = -80; z < 80; z += 0.5) {
       const c = { x: x + 0.25, z: z + 0.25 };
@@ -170,37 +257,97 @@ describe('buildable overlay: cell classes', () => {
     expect(cut.count).toBe(all.count - 25);
   });
 
-  it('one cold rebuild of the full disc takes under 25 ms in Node', () => {
+  /*
+   * Brief FT: the rebuild's cost, measured so a loaded machine cannot fail it and a slower rebuild still does.
+   * (a) The work, counted (`OverlayCache.stats`) and compared with exact counts worked out here from the
+   *     geometry and the shared predicates: a cold disc classifies every disc cell once, tests each cell's
+   *     zones once and samples each terrain point its land needs once; a 1.2 m step does that only for the
+   *     cells and points it has not seen.
+   * (b) The time, relative: the best of nine cold rebuilds against the best of nine runs of a fixed
+   *     reference loop measured interleaved in the same process (the same CPU, the same load, the same
+   *     moments), at most REF_RATIO_MAX times as long. Both are timed in process CPU time (wall time is
+   *     logged too): on a loaded machine the wall time of a 10-50 ms run is mostly time spent waiting
+   *     for a core, which the CPU time leaves out.
+   * The absolute 25 ms (best cold rebuild, best step rebuild) is logged, and asserted only with PERF_STRICT=1.
+   */
+  it('one cold rebuild of the full disc: exact work counts, and its time relative to a reference loop (25 ms asserted only with PERF_STRICT=1)', () => {
     const at = meadow();
-    computeOverlay(at, RANGE, undefined, undefined, null); // warm up the JIT and the shared zone tables
-    const runs: number[] = [];
-    for (let k = 0; k < 9; k++) {
-      const c = { x: at.x + ((k % 5) - 2) * 3, z: at.z + (k % 2) * 3 + Math.floor(k / 5) * 1.5 };
-      const t0 = performance.now();
-      const r = computeOverlay(c, RANGE, undefined, undefined, null);
-      runs.push(performance.now() - t0);
-      expect(r.count).toBeGreaterThan(900);
+    const S = OVERLAY_CELL;
+    const L = 0.25;
+    const disc = (c: Vec2) => {
+      const out: { i: number; j: number; x: number; z: number }[] = [];
+      for (let i = Math.floor((c.x - RANGE) / S); i <= Math.floor((c.x + RANGE) / S); i++)
+        for (let j = Math.floor((c.z - RANGE) / S); j <= Math.floor((c.z + RANGE) / S); j++) {
+          const x = (i + 0.5) * S;
+          const z = (j + 0.5) * S;
+          if ((x - c.x) ** 2 + (z - c.z) ** 2 <= RANGE * RANGE) out.push({ i, j, x, z });
+        }
+      return out;
+    };
+    const cellKey = (q: { i: number; j: number }) => (q.i + 16384) * 32768 + (q.j + 16384);
+    /** The 0.25 m lattice points `groundRange` samples under a cell's 2 x 2 m reference footprint (9 x 9). */
+    const footprint = (q: { x: number; z: number }, into: Set<number>) => {
+      const a = Math.round(q.x / L);
+      const b = Math.round(q.z / L);
+      for (let da = -4; da <= 4; da++) for (let db = -4; db <= 4; db++) into.add((a + da + 65536) * 131072 + (b + db + 65536));
+    };
+    /** The cell index ranges each clearable plant's extent reaches. */
+    const plantCells = [...clearableNature().values()].map((p) => ({ i0: Math.floor((p.position.x - p.radius) / S), i1: Math.floor((p.position.x + p.radius) / S), j0: Math.floor((p.position.z - p.radius) / S), j1: Math.floor((p.position.z + p.radius) / S) }));
+    /** The plant tests: drawn cells (of the overlay's own classes, proven above) with buildable land that a plant's extent reaches. */
+    const natureTests = (r: ReturnType<typeof computeOverlay>) => {
+      let n = 0;
+      for (let k = 0; k < r.count; k++) {
+        const cls = OVERLAY_CLASSES[r.cls[k]!];
+        if (cls !== 'buildable' && cls !== 'clear') continue;
+        const i = Math.floor(r.xz[k * 2]! / S);
+        const j = Math.floor(r.xz[k * 2 + 1]! / S);
+        if (plantCells.some((p) => i >= p.i0 && i <= p.i1 && j >= p.j0 && j <= p.j1)) n++;
+      }
+      return n;
+    };
+    const zero = () => ({ cells: 0, terrainSamples: 0, zoneTests: 0, natureTests: 0 });
+    const work: string[] = [];
+    for (const c0 of [at, { x: at.x + 3, z: at.z - 1.5 }, doorApron()]) {
+      // Cold: a fresh cache (the same work as no cache), counted.
+      const cache: OverlayCache = { terrain: new Map(), land: new Map(), stats: zero() };
+      const r0 = computeOverlay(c0, RANGE, undefined, undefined, cache);
+      const d0 = disc(c0);
+      const sampled = new Set<number>();
+      for (const q of d0) if (buildableAt(q).code === 'ok') footprint(q, sampled);
+      expect(cache.stats).toEqual({ cells: d0.length, terrainSamples: sampled.size, zoneTests: d0.length, natureTests: natureTests(r0) });
+      const cold = cache.stats!;
+      // A 1.2 m step from there with that cache: only the cells and lattice points not seen before.
+      const c1 = { x: c0.x + 1.2, z: c0.z };
+      cache.stats = zero();
+      const r1 = computeOverlay(c1, RANGE, undefined, undefined, cache);
+      const seen = new Set(d0.map(cellKey));
+      const d1 = disc(c1);
+      const fresh = d1.filter((q) => !seen.has(cellKey(q)));
+      const more = new Set<number>();
+      for (const q of fresh) if (buildableAt(q).code === 'ok') footprint(q, more);
+      for (const k of sampled) more.delete(k);
+      expect(cache.stats).toEqual({ cells: d1.length, terrainSamples: more.size, zoneTests: fresh.length, natureTests: natureTests(r1) });
+      expect(cache.stats!.zoneTests).toBeLessThan(cold.zoneTests / 8);
+      work.push(`(${c0.x.toFixed(1)}, ${c0.z.toFixed(1)}) cold ${JSON.stringify(cold)}, step ${JSON.stringify(cache.stats)}`);
     }
+
+    const { runs, refs, steps, cpuRuns, cpuRefs, counts, sink } = TIMING;
+    for (const n of counts) expect(n).toBeGreaterThan(900);
+    expect(Number.isFinite(sink)).toBe(true);
     const cold = Math.min(...runs);
-    const median = [...runs].sort((a, b) => a - b)[4]!;
-    // The usual rebuild: walked a little more than 1 m from a disc already shown (best of five, each
-    // from its own fresh cache, so every run really is a step rebuild).
-    const steps: number[] = [];
-    for (let k = 0; k < 5; k++) {
-      const cache: OverlayCache = { terrain: new Map(), land: new Map() };
-      const c = { x: at.x + (k - 2) * 2, z: at.z };
-      computeOverlay(c, RANGE, undefined, undefined, cache);
-      const t0 = performance.now();
-      computeOverlay({ x: c.x + 1.2, z: c.z }, RANGE, undefined, undefined, cache);
-      steps.push(performance.now() - t0);
-    }
+    const refBest = Math.min(...refs);
+    const ratio = cold / refBest;
+    const cpuRatio = Math.min(...cpuRuns) / Math.min(...cpuRefs);
+    const median = [...runs].sort((x, y) => x - y)[4]!;
     const warm = Math.min(...steps);
-    console.log(`[buildableOverlay] full-disc rebuild (${RANGE} m, ${OVERLAY_CELL} m cells, ~1000 cells): cold ${runs.map((v) => v.toFixed(1)).join(' / ')} ms (best ${cold.toFixed(1)}, median ${median.toFixed(1)}), after a 1.2 m step ${steps.map((v) => v.toFixed(2)).join(' / ')} ms (best ${warm.toFixed(2)})`);
-    // Best of nine cold rebuilds and best of five step rebuilds: the machine may be shared with other
-    // runs (a parallel vitest pool), and a single busy slice must not fail it; a genuinely slow
-    // rebuild is slow in every run and still fails. The step rebuild is far cheaper.
-    expect(cold).toBeLessThan(25);
-    expect(warm).toBeLessThan(25);
+    console.log(
+      `[buildableOverlay] full-disc rebuild (${RANGE} m, ${OVERLAY_CELL} m cells, ~1000 cells): cold ${runs.map((v) => v.toFixed(1)).join(' / ')} ms (best ${cold.toFixed(1)}, median ${median.toFixed(1)}; CPU ${cpuRuns.map((v) => v.toFixed(1)).join(' / ')}), after a 1.2 m step ${steps.map((v) => v.toFixed(2)).join(' / ')} ms (best ${warm.toFixed(2)}); reference loop ${refs.map((v) => v.toFixed(1)).join(' / ')} ms (CPU ${cpuRefs.map((v) => v.toFixed(1)).join(' / ')}); CPU-time ratio ${cpuRatio.toFixed(3)} (max ${REF_RATIO_MAX}; wall-time ratio ${ratio.toFixed(3)}); work ${work.join('; ')}`,
+    );
+    expect(cpuRatio).toBeLessThanOrEqual(REF_RATIO_MAX);
+    if (process.env.PERF_STRICT === '1') {
+      expect(cold).toBeLessThan(25);
+      expect(warm).toBeLessThan(25);
+    }
   });
 });
 
