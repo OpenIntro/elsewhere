@@ -1,12 +1,16 @@
 /**
  * Player card: public profile + contextual actions (wave, dance together,
  * greet, whisper, write a letter (the card route: same room, nearby), mute,
- * block with confirmation, report with reason + note).
+ * block with confirmation, report with reason + note). Brief MO: for a moderator session, a Moderator row
+ * (mute, remove from the island, stop building, ban, remove their pieces), every action on two taps; the
+ * server checks every action, the row is only shown from S2C.modStatus.
  */
 import { useEffect, useId, useState } from 'react';
-import { LOCATIONS, type ReportReason } from '@elsewhere/shared';
+import { LOCATIONS, MOD_DURATIONS, MOD_REASON_MAX, type ModSanctionKind, type ReportReason } from '@elsewhere/shared';
 import { CharacterPreview } from '../../characters/index.js';
 import { actions } from '../../net/index.js';
+import { CONFIRM_IDLE, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../../net/moderation.js';
+import { pieces } from '../../build/store.js';
 import { useGameStore } from '../../state/gameStore.js';
 import { useUiStore } from '../../state/uiStore.js';
 import { useChatUi, useSocialUi } from '../localState.js';
@@ -114,12 +118,132 @@ function ReportForm({ sessionId, profileId, name, onBack }: { sessionId: string;
   );
 }
 
+const MOD_DURATION_LABEL = (m: number | null) => (m === null ? 'For good' : m >= 1440 ? (m === 1440 ? '24 h' : `${m / 1440} days`) : `${m / 60} h`);
+
+/** Brief MO: two-tap button (the first tap arms it, the second within a few seconds acts). */
+function useTwoTap(): { armed(key: string): boolean; tap(key: string, run: () => void): void } {
+  const [c, setC] = useState<ConfirmState>(CONFIRM_IDLE);
+  const [, force] = useState(0);
+  useEffect(() => {
+    if (!c.armed) return;
+    const t = setTimeout(() => force((n) => n + 1), 6100);
+    return () => clearTimeout(t);
+  }, [c]);
+  return {
+    armed: (key) => isArmed(c, key, Date.now()),
+    tap: (key, run) => {
+      const r = confirmStep(c, { type: 'tap', key, now: Date.now() });
+      setC(r.state);
+      if (r.fire) run();
+    },
+  };
+}
+
+/** Brief MO: the Moderator row on someone else's card (moderator sessions only). */
+function ModeratorRow({ profileId, name, onReason }: { profileId: string; name: string; onReason(kind: 'ban' | 'build_ban'): void }) {
+  const two = useTwoTap();
+  useBuildVersion();
+  const count = pieces.index.countFor(profileId);
+  const btn = (key: string, label: string, run: () => void, tone?: 'danger') => (
+    <button type="button" className={`btn btn--sm ${tone === 'danger' ? 'btn--danger' : 'btn--ghost'}${two.armed(key) ? ' is-on' : ''}`} onClick={() => two.tap(key, run)} data-testid={`pc-mod-${key}`} data-armed={two.armed(key) ? 'yes' : undefined}>
+      {two.armed(key) ? `Tap again: ${label}` : label}
+    </button>
+  );
+  return (
+    <div className="mod-row" role="group" aria-label="Moderator" data-testid="pc-mod">
+      <h4 className="subhead">Moderator</h4>
+      <div className="mod-row__buttons" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {btn('mute60', 'Mute 1 h', () => modActions.sanction(profileId, 'chat_mute', 60))}
+        {btn('mute1440', 'Mute 24 h', () => modActions.sanction(profileId, 'chat_mute', 1440))}
+        {btn('kick', 'Remove from the island', () => modActions.kick(profileId), 'danger')}
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => onReason('build_ban')} data-testid="pc-mod-build">
+          Stop building…
+        </button>
+        <button type="button" className="btn btn--danger btn--sm" onClick={() => onReason('ban')} data-testid="pc-mod-ban">
+          Ban…
+        </button>
+        {count > 0 ? btn('pieces', `Remove their ${count} piece${count === 1 ? '' : 's'}`, () => modActions.removePieces(profileId), 'danger') : null}
+      </div>
+      <small className="muted">Every action is logged. {name} isn’t told who did it.</small>
+    </div>
+  );
+}
+
+function useBuildVersion(): void {
+  const [, force] = useState(0);
+  useEffect(() => {
+    let v = pieces.version;
+    const t = setInterval(() => {
+      if (pieces.version !== v) {
+        v = pieces.version;
+        force((n) => n + 1);
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+}
+
+/** Brief MO: a ban or a building ban: the duration and a reason (3-200 characters) first, then two taps. */
+function ModReasonForm({ profileId, name, kind, onBack }: { profileId: string; name: string; kind: 'ban' | 'build_ban'; onBack(): void }) {
+  const options = MOD_DURATIONS[kind];
+  const [minutes, setMinutes] = useState<number | null>(options[0] ?? null);
+  const [reason, setReason] = useState('');
+  const two = useTwoTap();
+  const id = useId();
+  const ok = reason.trim().length >= 3;
+  const verb = kind === 'ban' ? 'Ban' : 'Stop building';
+  return (
+    <div className="report" data-testid="pc-mod-reason-form" data-kind={kind}>
+      <p>
+        <strong>
+          {verb} {name}
+        </strong>
+        {kind === 'ban' ? ' — they are disconnected and cannot come back until it ends.' : ' — they can still play and chat.'}
+      </p>
+      <div className="row-control" role="radiogroup" aria-label="How long">
+        {options.map((m) => (
+          <button key={String(m)} type="button" className={`btn btn--sm ${minutes === m ? 'btn--primary' : 'btn--ghost'}`} aria-pressed={minutes === m} onClick={() => setMinutes(m)} data-testid={`pc-mod-dur-${m ?? 'forever'}`}>
+            {MOD_DURATION_LABEL(m)}
+          </button>
+        ))}
+      </div>
+      <div className="field">
+        <label className="field__label" htmlFor={`${id}-r`}>
+          Reason <span className="muted">(required)</span>
+        </label>
+        <input id={`${id}-r`} className="input" maxLength={MOD_REASON_MAX} value={reason} onChange={(e) => setReason(e.target.value)} data-testid="pc-mod-reason" />
+      </div>
+      <div className="confirm__row">
+        <button type="button" className="btn btn--quiet btn--sm" onClick={onBack}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn--danger btn--sm"
+          disabled={!ok}
+          data-testid="pc-mod-submit"
+          data-armed={two.armed(kind) ? 'yes' : undefined}
+          onClick={() =>
+            two.tap(kind, () => {
+              modActions.sanction(profileId, kind as ModSanctionKind, minutes, reason.trim());
+              onBack();
+            })
+          }
+        >
+          {two.armed(kind) ? `Tap again: ${verb} ${MOD_DURATION_LABEL(minutes).toLowerCase()}` : `${verb} ${MOD_DURATION_LABEL(minutes).toLowerCase()}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function PlayerCard({ sessionId, startWithReport = false, onClose }: { sessionId: string; startWithReport?: boolean; onClose(): void }) {
   const player = useGameStore((s) => s.players[sessionId]);
   const myProfile = useGameStore((s) => s.profile);
   const muted = useGameStore((s) => (player ? s.muted.includes(player.profileId) : false));
   const blocked = useGameStore((s) => (player ? s.blocked.includes(player.profileId) : false));
-  const [view, setView] = useState<'main' | 'block' | 'report' | 'letter'>(startWithReport ? 'report' : 'main');
+  const [view, setView] = useState<'main' | 'block' | 'report' | 'letter' | 'modBan' | 'modBuild'>(startWithReport ? 'report' : 'main');
+  const moderator = useModStore((s) => s.moderator);
   const [lastName, setLastName] = useState(player?.name ?? '');
 
   useEffect(() => {
@@ -204,9 +328,12 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
                 <Action icon="block" label={blocked ? 'Unblock' : 'Block'} pressed={blocked} tone="danger" onClick={() => (blocked ? actions.unblock(sessionId) : setView('block'))} />
                 <Action icon="flag" label="Report" tone="danger" onClick={() => setView('report')} testId="pc-report" />
               </div>
+              {moderator ? <ModeratorRow profileId={player.profileId} name={player.name} onReason={(k) => setView(k === 'ban' ? 'modBan' : 'modBuild')} /> : null}
             </>
           )}
         </>
+      ) : (view === 'modBan' || view === 'modBuild') && moderator ? (
+        <ModReasonForm profileId={player.profileId} name={player.name} kind={view === 'modBan' ? 'ban' : 'build_ban'} onBack={() => setView('main')} />
       ) : view === 'letter' ? (
         <LetterComposer to={player.profileId} name={player.name} via="card" onDone={() => setView('main')} />
       ) : view === 'block' ? (

@@ -146,6 +146,19 @@ Raise it with `fly scale memory 2048`.
 **Moderation.** With `ADMIN_TOKEN` set, the admin tools are at `/api/admin/*`; send the token as
 `Authorization: Bearer <ADMIN_TOKEN>`. See "Moderation and admin" in the README.
 
+**Becoming a moderator (moderate from inside the game).** Log in with your registered account (a guest
+cannot be a moderator), open Settings → You → *Your island id* and tap Copy. Then:
+
+```sh
+fly secrets set MODERATOR_PROFILES=<your island id>   # several: comma-separated, no spaces needed
+```
+
+The server restarts (players see a few seconds' disconnect). Check the boot log (`fly logs`) for
+`[mod] 1 valid moderator`; a listed id that is missing or a guest is ignored with a warning line. Rejoin:
+other players' cards now have a Moderator row and Settings has a Moderation section. To stop being one,
+set the list without your id. `GET /api/admin/moderators` (with `ADMIN_TOKEN`) lists the ids with their
+validity and the latest moderator actions.
+
 **Useful switches.** Set any of these with `fly secrets set NAME=value` (the server restarts):
 
 | Variable | Effect |

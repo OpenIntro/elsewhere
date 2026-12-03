@@ -109,6 +109,8 @@ export const CONFIG = {
     homeHelper: { capacity: 6, refillPerSecond: 0.25 },
     /** Brief JP: jumping (C2S.jump). */
     jump: { capacity: 2, refillPerSecond: 1.5 },
+    /** Brief MO: moderator actions (C2S.mod; server keys it per PROFILE). */
+    mod: { capacity: 6, refillPerSecond: 0.2 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */

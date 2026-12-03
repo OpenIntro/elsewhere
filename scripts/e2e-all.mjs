@@ -73,6 +73,7 @@ const SUITES = [
   { name: 'winterlights', script: 'scripts/e2e-winterlights.mjs', port: ['WINTERLIGHTS_PORT', 2705], shots: 'WINTERLIGHTS_SHOTS', ifExists: true },
   { name: 'festive-build', script: 'scripts/e2e-festive-build.mjs', port: ['FESTIVE_BUILD_PORT', 2706], shots: 'FESTIVE_BUILD_SHOTS', ifExists: true },
   { name: 'resync', script: 'scripts/e2e-resync.mjs', port: ['RESYNC_PORT', 2714], ifExists: true },
+  { name: 'moderate', script: 'scripts/e2e-moderate.mjs', port: ['MODERATE_PORT', 2709], shots: 'MODERATE_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

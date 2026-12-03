@@ -58,6 +58,7 @@ import { BuildOverlayToggle } from './BuildableOverlay.js';
 import { helperNameOf } from '../ui/panels/HomeHelpers.js';
 import { projectData, useActivity } from '../activities/model.js';
 import { MenuEditor, menuDraft, menuText } from './MenuEditor.js';
+import { CONFIRM_IDLE, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../net/moderation.js';
 import { useFestive, useSeason, useSnowOnGround, useWeatherStore } from '../net/weather.js';
 
 /**
@@ -572,7 +573,31 @@ function SelectionCardBody({ p, mine, hosted = false, draft, setDraft, editing }
           <Icon name="flag" size={16} /> Report
         </button>
       ) : null}
+      {!mine && !hosted ? <ModRemoveButton pieceId={p.id} /> : null}
     </div>
+  );
+}
+
+/** Brief MO: "Remove (moderator)" on someone else's piece, two taps; shown to moderator sessions only (the server decides). */
+function ModRemoveButton({ pieceId }: { pieceId: string }) {
+  const moderator = useModStore((s) => s.moderator);
+  const [c, setC] = useState<ConfirmState>(CONFIRM_IDLE);
+  if (!moderator) return null;
+  const armed = isArmed(c, pieceId, Date.now());
+  return (
+    <button
+      type="button"
+      className={`btn btn--danger btn--sm${armed ? ' is-on' : ''}`}
+      onClick={() => {
+        const r = confirmStep(c, { type: 'tap', key: pieceId, now: Date.now() });
+        setC(r.state);
+        if (r.fire) modActions.removePiece(pieceId);
+      }}
+      data-testid="build-mod-remove"
+      data-armed={armed ? 'yes' : undefined}
+    >
+      {armed ? 'Tap again: Remove (moderator)' : 'Remove (moderator)'}
+    </button>
   );
 }
 

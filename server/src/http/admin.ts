@@ -21,6 +21,7 @@
  *   GET    /api/admin/letters?profile=             one profile's letters + receive switch (read-only)
  *   GET    /api/admin/weather                      weather payload now + env and admin overrides
  *   POST   /api/admin/weather  { weather?, cover?, season?, festive? } | { reset: true }  memory-only override
+ *   GET    /api/admin/moderators                  MODERATOR_PROFILES with validity + the newest 200 audit entries (Brief MO)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -230,6 +231,15 @@ export function createAdminRouter(): Router {
       const w = services().weather;
       w.setAdminOverride(parseWeatherAdminBody(req.body));
       return w.adminState();
+    }),
+  );
+
+  // Brief MO: who may moderate in-game (env MODERATOR_PROFILES, each checked) and what they did.
+  r.get(
+    API.adminModerators,
+    route(async () => {
+      const m = services().moderators;
+      return { moderators: await m.list(), audit: m.audit(200) };
     }),
   );
 

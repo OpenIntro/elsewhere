@@ -15,6 +15,7 @@ import { createInteractions, type InteractionService } from './interactions/inde
 import { createLetters, type LetterLimits, type LettersService } from './letters/index.js';
 import { createMemory, type MemoryService } from './memory/index.js';
 import { createModeration, type ModerationService } from './moderation/index.js';
+import { createModeratorTools, type ModeratorTools } from './moderation/moderators.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
 import { createWeather, type WeatherService } from './weather/index.js';
@@ -34,6 +35,8 @@ export interface ServerServices {
   letters: LettersService;
   /** Cycle 08w (Brief WS): season, winter-lights period, weather and snow cover (S2C.weather). */
   weather: WeatherService;
+  /** Brief MO: moderating from inside the game (C2S.mod; MODERATOR_PROFILES, checked per action). */
+  moderators: ModeratorTools;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -97,7 +100,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
     }
     building.resendMenuState(ctx, sid).catch((err: unknown) => console.error('[resync] menu tallies failed', err));
   });
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather] };
+  // Brief MO: moderator actions reuse the admin code paths above; the list is env only (checked per action).
+  const moderators = createModeratorTools({ persistence, moderation, building, activities, moderatorIds: ENV.moderatorProfiles });
+  await moderators.load();
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators] };
   return current;
 }
 

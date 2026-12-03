@@ -400,6 +400,17 @@ Server env: see "Running" above (the full list, parsed in `server/src/env.ts`) a
 
 Server checks: `npx vitest run server`; `npx tsx --conditions=source scripts/server-integration.mjs [url] [--save f | --verify-restart f | --position-save f | --position-verify f]` against a running server (header lists the env it expects; it refuses to run if its world-layout fingerprint differs from `GET /api/world`'s `worldDataHash`).
 
+**Moderating in-game (Brief MO).** `server/src/moderation/moderators.ts` routes `C2S.mod` from its own room hook
+(the menu-order pattern; WorldRoom is not edited) and decides every action on the server from the acting
+session's own profile: listed in `MODERATOR_PROFILES` (`ENV.moderatorProfiles`), registered in the room's copy and
+in the stored row, with a live registered session (re-read per action, never cached). Order: joined → the
+per-profile `mod` bucket → moderator → payload → rules (no self, no other moderator, `MOD_DURATIONS`, reasons) →
+the existing admin paths (`moderation.sanction` / `revokeSanction`, `ctx.kick` over `roomRegistry`,
+`building.adminRemove` / `adminRemoveProfile`, `activities.adminRemoveNote`; report closing is one `UPDATE reports`
+through `persistence.sql`). Each action is audited to a log line and a 20 × 50 `world_kv` ring (`mod:audit:<n>`),
+never a world event. Reports/sanctions go only to the asking session (`S2C.modReports`); `S2C.modStatus` only shows
+the client's UI (`client/src/net/moderation.ts`, the card row, the remove-tool button, Settings → Moderation).
+
 ## Client
 
 - **Stores** (`state/`): `useGameStore` (connection, session/profile, roster `players` *without positions*, `objects`, `clock`, collective `world`, block/mute lists), `useUiStore` (phase, open `panel`, interaction `prompt`, notifications, `textInputFocused`, chat log), `useSettingsStore` (master + music/sfx/ambience volumes, graphics, controls; persisted to localStorage via try/catch storage).
