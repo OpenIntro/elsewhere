@@ -287,10 +287,18 @@ try {
       const sb = await snap(b);
       const vp = b.viewportSize();
       // a real double-tap (event times 120 ms apart), so "nobody hops" is not two plain walks
-      await touchDoubleTap(b, vp.width / 2 + 60, vp.height / 2 - 40, { dx: 2, dy: 0, hold: 60, gap: 120 });
+      await b.evaluate(() => {
+        const log = (window.__offTaps = []);
+        for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend']) document.addEventListener(type, (e) => log.push(`${type}@${Math.round(e.timeStamp)}/${Math.round(performance.now())}:${e.target?.tagName}`), { capture: true });
+      });
+      const sent = await touchDoubleTap(b, vp.width / 2 + 60, vp.height / 2 - 40, { dx: 2, dy: 0, hold: 60, gap: 120 });
       await sleep(1500);
       const taps = (await snap(b)).taps;
+      const seen = await b.evaluate(() => window.__offTaps);
+      if (process.env.E2E_DIAG) console.log(`[diag] off double-tap sent ${JSON.stringify(sent)}; page saw ${JSON.stringify(seen)}; taps ${JSON.stringify(taps)}`);
       assert(!taps.some((t) => t.route === 'jump'), `a double-tap jumped: ${JSON.stringify(taps)}`);
+      // both taps reached the world-tap handler (as walks), or "nobody hops" proves nothing
+      assert(taps.filter((t) => t.route === 'walk').length >= 2, `the double-tap was not handled as two walks: taps ${JSON.stringify(taps)}; page saw ${JSON.stringify(seen)}`);
       const meB = await serverOf(a, sidB);
       assert(meB.anim !== 'jump', 'B jumped');
       assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);

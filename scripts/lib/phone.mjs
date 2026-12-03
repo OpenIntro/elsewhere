@@ -8,7 +8,7 @@
  * against the camera the player sees). Every action is a real input.
  */
 import { CONFIG, getInteractable, getInterior, groundHeight, interiorAt, isWalkable } from '@elsewhere/shared';
-import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, roofDetour, roofDoorway, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
+import { assert, boardsAim, keyboardRoute, onCanvas, query, roofAt, roofDetour, roofRoute, sleep, snap, tapOrClick, waitSnap } from './browser.mjs';
 
 const ELEVATION = (37 * Math.PI) / 180;
 
@@ -139,13 +139,14 @@ export async function hop(page, target, near = 1.2, timeout = 180_000, reached =
       x += (k % 2 ? -1 : 1) * (40 + k * 25);
       y -= 15;
     }
-    // Still on a roof after the nudges: round it (roofDetour), or in through its door if the target is under it.
+    // Still on a roof after the nudges: in through its door if the target is under it, else round it (roofRoute).
     if (await roofAt(page, x, y)) {
+      if (await roofRoute(page, s, x, y, target, page.__touch ? 'touch' : 'mouse')) continue;
       const d = await roofDetour(page, s, target);
       if (d) {
         x = d.x;
         y = d.y;
-      } else if (await roofDoorway(page, s, x, y, target)) continue;
+      }
     }
     if (!(await free(x, y))) {
       if (process.env.E2E_DIAG) console.log(`[diag] hop: no free point to tap near (${x.toFixed(0)}, ${y.toFixed(0)}); walking with the keys`);
@@ -207,8 +208,18 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
     // A town interior's floor; outdoors the boards of a built floor there (a propped house stands above
     // the ground) or the ground itself — not y 0, which on the island's hills is under the ground.
     const y = (interior?.floorY ?? (await boardsAim(page, it.position.x, it.position.z)).y ?? groundHeight(it.position.x, it.position.z)) + 0.7;
-    const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
+    let p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
     if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id} aim: ${JSON.stringify(await screenDiag(page, p))}`);
+    if (p && !(await onCanvas(page, p.x, p.y))) {
+      // Covered by the HUD (a toast such as the phone readings prompt, the action button, a sheet's edge):
+      // another point of the thing that is on the canvas and really picks it, as a player would aim beside
+      // the toast — other heights on its anchor, then a ring of screen points around it.
+      const alt = await pickSpot(page, id, it.position, y);
+      if (alt) {
+        if (process.env.E2E_DIAG) console.log(`[diag] useThing ${id}: aim point covered; using (${alt.x.toFixed(0)}, ${alt.y.toFixed(0)}), which picks it`);
+        p = alt;
+      } else if (await answerPerfPrompt(page, p)) continue;
+    }
     if (p && (await onCanvas(page, p.x, p.y))) {
       const pick = await query(page, 'pick', p.x, p.y, page.__touch ? 'touch' : 'mouse');
       if (pick?.id === id) {
@@ -226,6 +237,42 @@ export async function useThing(page, id, { panel, approach = null, near = 1.3, t
   }
   const s = await snap(page);
   throw new Error(`could not use ${id}: ${lastErr}; at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}) in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(s.target)}, interior ${JSON.stringify(s.interior)}`);
+}
+
+/**
+ * Brief PR (main): after about five minutes of play a phone shows the readings prompt, a toast that stays
+ * until answered. In landscape (915 x 412) it can cover the very thing a suite came to tap, with no other
+ * point of it on the canvas. When it covers (x, y), answer it "No thanks", as a player would; logged.
+ * (e2e:readings tests the prompt itself.) True when it did.
+ */
+export async function answerPerfPrompt(page, at) {
+  const covered = at && (await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-testid=perf-prompt]'), [at.x, at.y]).catch(() => false));
+  if (!covered) return false;
+  console.log(`[phone] the readings prompt covers (${at.x.toFixed(0)}, ${at.y.toFixed(0)}): answering it "No thanks"`);
+  const no = page.locator('[data-testid=perf-prompt-no]');
+  if (page.__touch) await no.tap().catch(() => undefined);
+  else await no.click().catch(() => undefined);
+  await page.waitForSelector('[data-testid=perf-prompt]', { state: 'detached', timeout: 10_000 }).catch(() => undefined);
+  return true;
+}
+
+/** A screen point on the canvas whose pick is the interactable `id`: its anchor at other heights, then rings around it. */
+export async function pickSpot(page, id, pos, y) {
+  const kind = page.__touch ? 'touch' : 'mouse';
+  const ok = async (q) => q && (await onCanvas(page, q.x, q.y)) && (await query(page, 'pick', q.x, q.y, kind))?.id === id;
+  for (const dy of [-0.3, 0.3, -0.5, 0.6, 0.9]) {
+    const q = await query(page, 'worldToScreen', pos.x, pos.z, y + dy);
+    if (await ok(q)) return q;
+  }
+  const c = await query(page, 'worldToScreen', pos.x, pos.z, y);
+  if (!c) return null;
+  for (const r of [14, 24, 36]) {
+    for (let k = 0; k < 12; k++) {
+      const q = { x: c.x + Math.cos((k * Math.PI) / 6) * r, y: c.y + Math.sin((k * Math.PI) / 6) * r };
+      if (await ok(q)) return q;
+    }
+  }
+  return null;
 }
 
 /** E2E_DIAG: a page-side log of the last pointer downs / clicks (the element each landed on) and of the chat sheet opening or closing. */
