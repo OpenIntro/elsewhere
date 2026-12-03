@@ -154,7 +154,8 @@ fly secrets set MODERATOR_PROFILES=<your island id>   # several: comma-separated
 ```
 
 The server restarts (players see a few seconds' disconnect). Check the boot log (`fly logs`) for
-`[mod] 1 valid moderator`; a listed id that is missing or a guest is ignored with a warning line. Rejoin:
+`[mod] 1 valid moderator`; a listed id that is missing or still a guest gets a warning line and is not
+active until that profile is registered (then it becomes a moderator on its next action, no restart). Rejoin:
 other players' cards now have a Moderator row and Settings has a Moderation section. To stop being one,
 set the list without your id. `GET /api/admin/moderators` (with `ADMIN_TOKEN`) lists the ids with their
 validity and the latest moderator actions.

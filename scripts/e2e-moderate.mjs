@@ -7,7 +7,7 @@
  * Own production server (scripts/lib/server.mjs; port $MODERATE_PORT or 2709, fresh temp DATA_DIR). Staged
  * through the real server path first, on a staging server with no moderators (and BUILD_RANGE opened for the
  * protocol client): A registers an account through the REST API, B and C take guest sessions, B places a
- * sign. Then the server restarts with MODERATOR_PROFILES=<A's id>,<C's id> (C is a guest: ignored) and a
+ * sign. Then the server restarts with MODERATOR_PROFILES=<A's id>,<C's id> (C is a guest: not active until it registers) and a
  * random ADMIN_TOKEN, same data dir and session secret. Desktop A (1440x900, mouse: the moderator), phone B
  * (Pixel 7, touch), desktop C; later A again on a Pixel 7 page (logged in again). Low graphics. Every client
  * launches through scripts/lib/gfx.mjs `launchBrowser`. Every HTTP response body and WebSocket frame the
@@ -258,7 +258,7 @@ try {
   await server.start();
   const boot = server.logs().filter((l) => l.includes('[mod]'));
   log(`server ${BASE}; boot: ${boot.join(' / ')}`);
-  assert(boot.some((l) => l.includes(`${S.C.id} ignored (a guest profile`)), `no guest warning for C: ${boot.join(' | ')}`);
+  assert(boot.some((l) => l.includes(`${S.C.id} not active until that profile registers`)), `no guest warning for C: ${boot.join(' | ')}`);
   assert(boot.some((l) => l.includes('[mod] 1 valid moderator (2 listed)')), `boot count: ${boot.join(' | ')}`);
 
   const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -335,9 +335,12 @@ try {
     assert(JSON.stringify(after) === JSON.stringify(before), `changed: ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
     for (const p of [a, b, c]) assert((await snap(p)).connection === 'connected', 'someone was disconnected');
     const audit = (await admin('/api/admin/moderators')).body.audit;
-    const refusals = audit.filter((e) => e.moderatorId === S.B.id && e.reason === 'not_moderator');
-    assert(refusals.length === acts.length, `audit refusals ${refusals.length}`);
-    return `A's row: ${buttons.join(', ')}; C and B: no row; ${answers.length} forged actions → not_moderator, nothing changed, ${refusals.length} audited`;
+    // A non-moderator's refusals never reach the audit ring; they are log lines, at most one per profile per 10 s.
+    const inRing = audit.filter((e) => e.moderatorId === S.B.id);
+    assert(inRing.length === 0, `B's refusals in the audit ring: ${inRing.length}`);
+    const lines = server.logs().filter((l) => l.includes(`[mod] ${S.B.id} `) && l.includes('not_moderator'));
+    assert(lines.length >= 1 && lines.length < acts.length, `B's refusal log lines: ${lines.length}`);
+    return `A's row: ${buttons.join(', ')}; C and B: no row; ${answers.length} forged actions → not_moderator, nothing changed, 0 in the audit ring, ${lines.length} log lines`;
   });
 
   await check('2. A mutes B for 1 h → B’s chat is refused with the mute text; A lifts it from Settings → Moderation → B chats again', async () => {
