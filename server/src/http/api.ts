@@ -23,6 +23,7 @@ import { ENV } from '../env.js';
 import { RateLimiter } from '../moderation/rateLimit.js';
 import { services } from '../services.js';
 import { createAdminRouter } from './admin.js';
+import { clientIp, rateLimitKey } from './clientIp.js';
 import { ApiFailure } from './errors.js';
 import { perfReadingsFor } from './perfReadings.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
@@ -77,19 +78,10 @@ async function requireProfile(req: Request) {
   return profile;
 }
 
-/** Client IP for per-IP rate limits (X-Forwarded-For only when TRUST_PROXY is set). */
-export function clientIp(req: Request): string {
-  if (ENV.trustProxy) {
-    const xf = req.headers['x-forwarded-for'];
-    const first = (Array.isArray(xf) ? xf[0] : xf)?.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return req.socket.remoteAddress ?? 'unknown';
-}
-
 const ipLimiter = new RateLimiter();
 const limit = (action: 'rest' | 'auth') => (req: Request, res: Response, next: NextFunction) => {
-  const wait = ipLimiter.take(clientIp(req), action);
+  // Client address rules (TRUST_PROXY, Fly-Client-IP, last X-Forwarded-For hop) live in clientIp.ts.
+  const wait = ipLimiter.take(rateLimitKey(clientIp(req, ENV.trustProxy)), action);
   if (wait > 0) {
     res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
     res.status(429).json(new ApiFailure('rate_limited', 'Too many requests').toBody());

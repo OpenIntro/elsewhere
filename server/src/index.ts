@@ -25,7 +25,9 @@ async function main(): Promise<void> {
     greet: false,
     express: (app) => {
       app.disable('x-powered-by');
-      if (ENV.trustProxy) app.set('trust proxy', true);
+      // One trusted hop (never `true`, which makes req.ip the client-supplied first X-Forwarded-For
+      // entry). Rate limits do not use req.ip; they use http/clientIp.ts.
+      if (ENV.trustProxy) app.set('trust proxy', 1);
       app.use(createApiRouter());
 
       const indexHtml = path.join(ENV.clientDist, 'index.html');

@@ -166,7 +166,7 @@ export const ENV = {
   /** Optional Supabase auth: HS256 JWT secret and/or project URL (for JWKS asymmetric keys). */
   supabaseJwtSecret: str('SUPABASE_JWT_SECRET'),
   supabaseUrl: str('SUPABASE_URL'),
-  /** Trust X-Forwarded-For (behind a reverse proxy) for per-IP rate limits. */
+  /** Behind one trusted reverse proxy: per-IP rate limits read Fly-Client-IP / the last X-Forwarded-For entry (http/clientIp.ts). */
   trustProxy: process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true',
   gazetteIntervalMs: num('GAZETTE_INTERVAL_MINUTES', CONFIG.gazette.issueIntervalMs / 60_000) * 60_000,
   gazetteEarlyEvents: Math.max(1, Math.round(num('GAZETTE_EARLY_EVENTS', CONFIG.gazette.earlyIssueSignificantEvents))),

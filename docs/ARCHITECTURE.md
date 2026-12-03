@@ -413,7 +413,7 @@ Seams (all implemented; each file's header documents its rules):
 - `memory/` — attributed, time-sortable World Memory; `announce` broadcasts `S2C.worldEvent`.
 - `gazette/` — issues compiled on a cadence from real events via `templates.ts` (no events → no issue); persisted cursor. Young world: the first issue is compiled `earlyIssueDelayMs` after `earlyIssueSignificantEvents` significant events.
 - `activities/` — building activities and keepers (see "Building activities").
-- `http/api.ts` (+ `admin.ts`) — REST incl. `GET /api/world` and admin tools under `/api/admin/*` (Bearer `ADMIN_TOKEN`; 404 when unset; incl. `/api/admin/notes`); per-IP rate limits.
+- `http/api.ts` (+ `admin.ts`) — REST incl. `GET /api/world` and admin tools under `/api/admin/*` (Bearer `ADMIN_TOKEN`; 404 when unset; incl. `/api/admin/notes`); per-IP rate limits keyed by `http/clientIp.ts` (socket address; with `TRUST_PROXY` on, `Fly-Client-IP`, else the last `X-Forwarded-For` entry, validated, IPv4-mapped unwrapped; IPv6 bucketed by /64). The websocket join path takes no client address and has no per-IP limit.
 
 Server env: see "Running" above (the full list, parsed in `server/src/env.ts`) and README "Environment variables" (defaults and meaning).
 
