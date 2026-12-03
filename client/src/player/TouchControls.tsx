@@ -250,6 +250,7 @@ function JumpButton() {
     <button
       type="button"
       data-testid="touch-jump"
+      className="ew-touch-jump"
       data-slot={landscape ? 'beside' : 'above'}
       aria-label="Jump"
       onPointerDown={(e) => {

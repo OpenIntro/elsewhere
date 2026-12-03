@@ -1315,6 +1315,9 @@ kbd {
   .kb-open .chat { bottom: var(--kb); padding-bottom: 0; height: min(52dvh, calc(100dvh - var(--kb) - var(--safe-t) - 20px)); border-radius: 22px 22px 0 0; }
   .chat-peek { left: calc(var(--safe-l) + 12px); right: calc(var(--safe-r) + 12px); max-width: none; bottom: calc(var(--hud-bottom) + 66px); }
   @media (pointer: coarse) { .chat-peek { bottom: calc(var(--ew-touch-bottom) + var(--safe-b) + 140px); } }
+  /* Cycle 08 (Brief JB): while the touch jump button shows (its top is --ew-touch-bottom + 178px), the
+     preview sits 12 px above it instead of over it. Landscape keeps the preview at the top left. */
+  @media (pointer: coarse) and (orientation: portrait) { :root:has(.ew-touch-jump) .chat-peek { bottom: calc(var(--ew-touch-bottom) + var(--safe-b) + 190px); } }
 
   .onboard, .loading { padding-left: calc(var(--safe-l) + 14px); padding-right: calc(var(--safe-r) + 14px); }
   .card { padding: 22px 18px; border-radius: 22px; }

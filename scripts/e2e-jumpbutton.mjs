@@ -19,7 +19,9 @@
  *     `elementFromPoint` at its centre is the button, it sits in its slot (portrait: 12 px above the action
  *     button on its column; landscape phone: 12 px left of it, centred on it), its rectangle intersects
  *     none of the joystick, the action button (showing), the camera buttons, the toasts (a whisper is
- *     showing), the bottom nav; the chat peek is measured and reported, not asserted; in landscape the collapsed build strip and with a peek sheet open the button is
+ *     showing), the bottom nav; with a live chat preview on screen (a whisper) `elementFromPoint` at its centre is
+ *     still the button and the preview overlaps neither it nor any of those controls, and a tap on the
+ *     button then jumps (jumps +1); in landscape the collapsed build strip and with a peek sheet open the button is
  *     gone (so it cannot overlap them); the desktop page has no button
  *  2. B faces a crate within reach: one tap on the button → the server's jump (the synced anim 'jump',
  *     `snapshot().jump.jumps` up by one) and B lands on the crate top (server y); on open ground one tap
@@ -190,6 +192,19 @@ async function layout(page) {
     return { W: innerWidth, H: innerHeight, jump: jr, centreHit, found };
   }, JUMP);
 }
+/** Wait until a chat preview is on screen and faded in. */
+async function waitPeek(page) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 10_000) {
+    const ok = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid=chat-peek]');
+      return !!el && Number(getComputedStyle(el).opacity) > 0.5;
+    });
+    if (ok) return;
+    await sleep(80);
+  }
+  throw new Error('no chat preview showed');
+}
 const overlaps = (p, q) => Math.min(p.r, q.r) - Math.max(p.x, q.x) > 0 && Math.min(p.b, q.b) - Math.max(p.y, q.y) > 0;
 
 /** B's crate: on the grid 1-1.3 m ahead of B along B's facing, where the shared rule lands B on it. */
@@ -277,7 +292,7 @@ try {
   const [aframeId, benchId] = await placeAll(tokenA, [AFRAME, BENCH]);
   await waitSnap(b, (s) => s.build.pieces?.some((p) => p.id === benchId), 'B sees the yard', 20_000);
 
-  await check('1. Layout: Pixel 7 portrait and landscape (and 390x844 / 844x390): the button is visible in its slot, elementFromPoint at its centre is the button, and it overlaps no joystick, action button, camera button, toast or bottom nav (the chat peek is measured and reported); the build strip (landscape) and a peek sheet hide it; the desktop page has none', async () => {
+  await check('1. Layout: Pixel 7 portrait and landscape (and 390x844 / 844x390): the button is visible in its slot, elementFromPoint at its centre is the button, and it overlaps no joystick, action button, camera button, toast or bottom nav; with a live chat preview the centre is still the button, the preview overlaps none of them, and a tap jumps; the build strip (landscape) and a peek sheet hide it; the desktop page has none', async () => {
     const desk = await hasJump(a);
     assert(!desk, 'the desktop page shows a jump button');
     assert((await a.locator('[data-testid=joystick]').count()) === 0, 'the desktop page shows a joystick (setting Auto)');
@@ -291,7 +306,6 @@ try {
       ['844x390', 844, 390],
     ];
     const rows = [];
-    const peekHits = [];
     const st = await stager(BASE, tokenA);
     try {
       for (const [label, w, h] of sizes) {
@@ -306,20 +320,25 @@ try {
         if (label === 'Pixel 7 landscape') await shot(b, 'jumpbutton-phone-landscape');
         // A whisper from A: a real toast (and a chat peek) on B's screen.
         st.whisper(sidB, `Over here (${label})`);
-        await b.locator('[data-testid=chat-peek]').waitFor({ timeout: 8_000 }).catch(() => undefined);
+        await waitPeek(b);
         await b.locator('[data-testid=toast]').first().waitFor({ timeout: 8_000 }).catch(() => undefined);
-        await sleep(400);
+        await sleep(300);
         const L = await layout(b);
         assert(L.jump, `${label}: no jump button with a toast showing`);
+        // With a live chat preview: the button is still what a tap at its centre hits, and the preview
+        // overlaps neither it nor any listed control.
+        assert(L.found.chatPeek.length === 1, `${label}: no chat preview on screen (${L.found.chatPeek.length})`);
+        assert(L.centreHit === 'touch-jump', `${label}: with the chat preview showing, elementFromPoint at the button's centre is ${L.centreHit}`);
+        const peekR = L.found.chatPeek[0];
+        const peekHitsHere = [];
+        for (const k of ['joystick', 'action', 'camera', 'toasts', 'nav']) for (const r of L.found[k]) if (overlaps(peekR, r)) peekHitsHere.push({ k, r });
+        if (overlaps(peekR, L.jump)) peekHitsHere.push({ k: 'jump', r: L.jump });
+        assert(!peekHitsHere.length, `${label}: the chat preview ${JSON.stringify(peekR)} overlaps ${JSON.stringify(peekHitsHere)}`);
         assert(L.found.action.length === 1, `${label}: the action button is not showing (${L.found.action.length})`);
         assert(L.found.joystick.length === 1 && L.found.nav.length === 1 && L.found.camera.length >= 2, `${label}: missing controls ${JSON.stringify({ j: L.found.joystick.length, n: L.found.nav.length, c: L.found.camera.length })}`);
         assert(L.found.toasts.length >= 1, `${label}: no toast showing to check against`);
         const hits = [];
         for (const k of ['joystick', 'action', 'camera', 'toasts', 'nav']) for (const r of L.found[k]) if (overlaps(L.jump, r)) hits.push({ k, r });
-        // The chat peek (a 6 s preview of a chat line, not one of the brief's listed controls) is measured and
-        // reported, not asserted: in portrait its fixed place (ui.css) is where the ruled slot is.
-        const peekOver = L.found.chatPeek.some((r) => overlaps(L.jump, r));
-        if (peekOver) peekHits.push(label);
         assert(!hits.length, `${label}: the button ${JSON.stringify(L.jump)} overlaps ${JSON.stringify(hits)}`);
         // The slot. Portrait: centred on the action button's column, 12 px above it. Landscape phone (the
         // touch camera column comes down the right edge to the action button's top): 12 px left of it,
@@ -335,8 +354,13 @@ try {
           const d = L.found[k].map((r) => Math.max(r.x - L.jump.r, L.jump.x - r.r, r.y - L.jump.b, L.jump.y - r.b));
           return d.length ? Math.round(Math.min(...d)) : null;
         };
-        rows.push(`${label} ${L.W}x${L.H}: button ${L.jump.x},${L.jump.y}–${L.jump.r},${L.jump.b}, centre=button, slot ${slotAttr}, gap to action ${gap.toFixed(1)} px${actCam ? ` (NOTE: the action button itself overlaps ${actCam} camera button(s) here, as before this brief)` : ''}; clearance px joystick ${near('joystick')} action ${near('action')} camera ${near('camera')} toasts ${near('toasts')}(${L.found.toasts.length}) nav ${near('nav')}; chat peek ${L.found.chatPeek.length ? (peekOver ? 'OVERLAPS (reported)' : `clear by ${near('chatPeek')}`) : 'not showing'}`);
-        if (label === 'Pixel 7 portrait' && peekOver) await shot(b, 'jumpbutton-phone-portrait-chatpeek');
+        rows.push(`${label} ${L.W}x${L.H}: button ${L.jump.x},${L.jump.y}–${L.jump.r},${L.jump.b}, centre=button, slot ${slotAttr}, gap to action ${gap.toFixed(1)} px${actCam ? ` (NOTE: the action button itself overlaps ${actCam} camera button(s) here, as before this brief)` : ''}; clearance px joystick ${near('joystick')} action ${near('action')} camera ${near('camera')} toasts ${near('toasts')}(${L.found.toasts.length}) nav ${near('nav')}; chat preview ${peekR.x},${peekR.y}–${peekR.r},${peekR.b} clear of the button by ${near('chatPeek')} px, centre=button with it showing`);
+        if (label === 'Pixel 7 portrait') await shot(b, 'jumpbutton-phone-portrait-chatpeek');
+        if (label === 'Pixel 7 landscape') {
+          // Recorded for routing (not this brief's): the action button against the camera buttons here.
+          const ac = L.found.camera.filter((r) => overlaps(act, r)).map((r) => ({ cam: r, ox: +(Math.min(act.r, r.r) - Math.max(act.x, r.x)).toFixed(1), oy: +(Math.min(act.b, r.b) - Math.max(act.y, r.y)).toFixed(1) }));
+          if (ac.length) rows.push(`${label}: action button ${act.x},${act.y}–${act.r},${act.b} overlaps camera ${JSON.stringify(ac)}`);
+        }
         // Landscape: the collapsed build strip replaces the nav; the button goes with build mode.
         if (w > h) {
           const slot = L.jump;
@@ -359,7 +383,8 @@ try {
       await sleep(700);
       await b.locator('[data-testid=touch-action]').tap();
       await waitSnap(b, (s) => s.ui?.panel === 'menu', 'the A-frame menu opens', 15_000);
-      await b.locator('.sheet').first().waitFor({ timeout: 10_000 });
+      // The panel's code loads lazily: a "loading" sheet shows first, then the menu's peek sheet.
+      await b.locator('.sheet--peek').first().waitFor({ timeout: 30_000 }).catch(() => undefined);
       await sleep(500);
       const peek = await b.evaluate(() => [...document.querySelectorAll('.sheet')].map((e) => e.className));
       const LP = await layout(b);
@@ -368,11 +393,24 @@ try {
       rows.push(`peek sheet (${peek.find((c) => c.includes('peek'))}) open: button gone`);
       await closeSheet(b);
       await b.locator(JUMP).waitFor({ timeout: 10_000 });
+      // A tap on the button while a chat preview shows still jumps (Pixel 7 portrait, on open ground).
+      await hopToward(b, OPEN, 0.8, 180_000);
+      await sleep(900);
+      const jumps0 = (await snap(b)).jump.jumps;
+      await b.locator('[data-testid=chat-peek]').waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
+      st.whisper(sidB, 'Jump now');
+      await waitPeek(b);
+      const anims = await tapJumpSampling(b, sidB);
+      const stillPeek = await b.evaluate(() => !!document.querySelector('[data-testid=chat-peek]'));
+      const sj = await waitSnap(b, (q) => q.jump.jumps > jumps0 && !q.jump.jumping, 'the jump with the preview showing', 15_000);
+      assert(stillPeek, 'the chat preview was gone by the tap');
+      assert(sj.jump.jumps === jumps0 + 1 && anims.includes('jump'), `jumps ${jumps0} → ${sj.jump.jumps}, anims ${[...new Set(anims)].join(',')}`);
+      rows.push(`tap with the chat preview showing: jumps ${jumps0}→${sj.jump.jumps}, synced anim ${[...new Set(anims)].join('→')}`);
     } finally {
       await st.leave();
       await b.setViewportSize({ width: 412, height: 839 }).catch(() => undefined);
     }
-    return `desktop: no button, no joystick; ${rows.join('; ')}${peekHits.length ? `; NOTE the chat peek covers the button at ${peekHits.join(', ')}` : ''}`;
+    return `desktop: no button, no joystick; ${rows.join('; ')}`;
   });
 
   await check('2. Facing a crate within reach, one tap on the button: the server jump (synced anim "jump", jumps +1) lands B on the crate top; on open ground one tap hops B forward along the facing', async () => {
