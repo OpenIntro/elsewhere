@@ -201,7 +201,9 @@ async function meadowWalk(page, label) {
   await sleep(800);
   const c0 = counters[label].corrections;
   await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
-  await hopToward(page, WALK_STAGE, 0.1, 60_000);
+  // The run-up spot for the last tap (a staging step, not a measurement: a tap lands within ~0.1-0.2 m on a
+  // loaded machine, so 0.25 m; the ±0.05 m comparison below is on where the walk ends).
+  await hopToward(page, WALK_STAGE, 0.25, 60_000);
   await sleep(600);
   await hopToward(page, WALK_TO, 0.1, 60_000);
   await sleep(1500);
