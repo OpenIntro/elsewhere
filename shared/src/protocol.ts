@@ -18,7 +18,7 @@ import type { GatheringPayload, GatheringResultPayload, GatheringStartingPayload
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
-import type { Season, WeatherKind, WeatherSample } from './weather.js';
+import type { Season, SeasonPhase, WeatherKind, WeatherSample } from './weather.js';
 import type { ModActionPayload, ModReportsPayload, ModResultPayload, ModStatusPayload } from './modTools.js';
 
 export const ROOM_NAME = 'world';
@@ -941,6 +941,12 @@ export interface WeatherPayload {
   forced: boolean;
   /** WEATHER_PHONE_PARTICLES (default true): phone/safe clients may draw falling snow. */
   particlesOnPhones: boolean;
+  /** Cycle 09 (Brief TW): the land's phase (server date, SEASON_PHASE_FORCE or admin). Old clients ignore it. */
+  phase?: SeasonPhase;
+  /** Cycle 09 (Brief TW): 0..1 inside the phase, rounded to 1/16. */
+  phaseProgress?: number;
+  /** Cycle 09 (Brief RA): 0..1 how wet the ground is (rounded to CONFIG.weather.wet.quantum); 0 or absent before RA. */
+  wetness?: number;
 }
 
 // ---------------------------------------------------------------------------

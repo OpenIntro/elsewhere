@@ -5,11 +5,11 @@
  */
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONFIG, S2C, festiveAt, seasonAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
+import { CONFIG, S2C, festiveAt, seasonAt, seasonPhaseAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
 import { weatherEnvFrom } from '../src/env.js';
 import { parseWeatherAdminBody } from '../src/http/admin.js';
 import type { RoomContext } from '../src/rooms/RoomContext.js';
-import { NO_OVERRIDE, createWeather, weatherChangeKey, type WeatherOptions, type WeatherService } from '../src/weather/index.js';
+import { NO_OVERRIDE, createWeather, resolvePhase, weatherChangeKey, type WeatherOptions, type WeatherService } from '../src/weather/index.js';
 import { FakeClock } from './helpers.js';
 
 const W = CONFIG.weather;
@@ -73,7 +73,9 @@ function modelFor(t: number, seed = 'test-seed') {
   const p = { seed, slotMs: SLOT, slotsPerFront: W.slotsPerFront, rain: W.rainEnabled };
   const w = weatherAt(t, p);
   const q = W.cover.quantum;
-  return { season: seasonAt(t), festive: festiveAt(t), kind: w.kind, intensity: Math.round(w.intensity * 100) / 100, snowCover: Number((Math.round(snowCoverAt(t, p) / q) * q).toFixed(4)), nextChangeAt: w.slotEnd, since: w.slotStart };
+  // Brief TW: the land's phase by the date, progress rounded to 1/16.
+  const ph = seasonPhaseAt(t);
+  return { season: seasonAt(t), festive: festiveAt(t), kind: w.kind, intensity: Math.round(w.intensity * 100) / 100, snowCover: Number((Math.round(snowCoverAt(t, p) / q) * q).toFixed(4)), nextChangeAt: w.slotEnd, since: w.slotStart, phase: ph.phase, phaseProgress: Math.round(ph.progress * 16) / 16 };
 }
 
 describe('weather service: delivery', () => {
@@ -276,9 +278,116 @@ describe('weather service: switches and precedence', () => {
     const base = service(clockAt(DEC)).current();
     const k = weatherChangeKey(base);
     expect(weatherChangeKey({ ...base, since: base.since + 1, from: { kind: 'snow', intensity: 1 } })).toBe(k);
-    for (const patch of [{ season: 'spring' }, { festive: !base.festive }, { kind: base.kind === 'snow' ? 'clear' : 'snow' }, { intensity: base.intensity + 0.01 }, { snowCover: base.snowCover + W.cover.quantum }, { forced: !base.forced }, { particlesOnPhones: !base.particlesOnPhones }] as Partial<WeatherPayload>[]) {
+    for (const patch of [{ season: 'spring' }, { festive: !base.festive }, { kind: base.kind === 'snow' ? 'clear' : 'snow' }, { intensity: base.intensity + 0.01 }, { snowCover: base.snowCover + W.cover.quantum }, { forced: !base.forced }, { particlesOnPhones: !base.particlesOnPhones }, { phase: base.phase === 'summer' ? 'autumn' : 'summer' }, { phaseProgress: (base.phaseProgress ?? 0) + 1 / 16 }] as Partial<WeatherPayload>[]) {
       expect(weatherChangeKey({ ...base, ...patch }), JSON.stringify(patch)).not.toBe(k);
     }
+  });
+});
+
+describe('Brief TW: the season phase on the server', () => {
+  const quiet = () => undefined;
+
+  it('by date: phase and progress (rounded to 1/16) follow seasonPhaseAt; WEATHER_ENABLED=0 does not change them', () => {
+    for (const t of [DEC, Date.UTC(2027, 1, 20, 6), Date.UTC(2027, 2, 9), Date.UTC(2027, 4, 30, 23), Date.UTC(2027, 6, 4), Date.UTC(2027, 9, 17)]) {
+      const s = seasonPhaseAt(t);
+      const p = service(clockAt(t)).current();
+      expect(p.phase).toBe(s.phase);
+      expect(p.phaseProgress).toBe(Math.round(s.progress * 16) / 16);
+      expect((p.phaseProgress! * 16) % 1).toBe(0);
+      expect(p.forced).toBe(false);
+      expect(service(clockAt(t), { enabled: false }).current()).toMatchObject({ phase: p.phase, phaseProgress: p.phaseProgress, season: p.season });
+    }
+  });
+
+  it('SEASON_FORCE alone: the season\'s middle phase at 0.5; SEASON_PHASE_FORCE: the phase, its season, forced', () => {
+    const clock = clockAt(DEC);
+    expect(service(clock, {}, { season: 'winter' }).current()).toMatchObject({ season: 'winter', phase: 'deep_winter', phaseProgress: 0.5, forced: true });
+    expect(service(clock, {}, { season: 'spring' }).current()).toMatchObject({ season: 'spring', phase: 'spring', phaseProgress: 0.5 });
+    expect(service(clock, {}, { phase: 'early_spring' }).current()).toMatchObject({ season: 'spring', phase: 'early_spring', phaseProgress: 0.5, forced: true });
+    expect(service(clock, {}, { phase: 'summer' }).current()).toMatchObject({ season: 'summer', phase: 'summer', festive: true });
+    // A phase beats a contradicting season (R7), and forces the weather model's season too (no snow in summer).
+    expect(service(clock, {}, { season: 'winter', phase: 'autumn' }).current()).toMatchObject({ season: 'autumn', phase: 'autumn' });
+    for (let i = 0; i < 100; i++) {
+      const c = clockAt(DEC + i * SLOT * W.slotsPerFront);
+      expect(service(c, {}, { phase: 'summer' }).current().kind).not.toBe('snow');
+    }
+    expect(resolvePhase(DEC, NO_OVERRIDE, NO_OVERRIDE)).toEqual({ ...seasonPhaseAt(DEC), season: 'winter', forced: false });
+  });
+
+  it('admin beats env (phase over phase, phase over season); null clears back to env; reset clears it', () => {
+    const svc = service(clockAt(DEC), {}, { phase: 'late_winter' });
+    expect(svc.current().phase).toBe('late_winter');
+    svc.setAdminOverride({ phase: 'spring' });
+    expect(svc.current()).toMatchObject({ phase: 'spring', season: 'spring', forced: true });
+    expect(svc.adminState().admin.phase).toBe('spring');
+    svc.setAdminOverride({ festive: false }); // other fields leave the phase alone
+    expect(svc.current().phase).toBe('spring');
+    svc.setAdminOverride({ phase: null });
+    expect(svc.current()).toMatchObject({ phase: 'late_winter', season: 'winter' });
+    expect(svc.adminState().admin.phase ?? null).toBeNull();
+    const env = service(clockAt(DEC), {}, { season: 'summer' });
+    env.setAdminOverride({ phase: 'deep_winter' });
+    expect(env.current()).toMatchObject({ phase: 'deep_winter', season: 'winter' });
+    env.setAdminOverride({ reset: true });
+    expect(env.current()).toMatchObject({ phase: 'summer', season: 'summer' });
+    const plain = service(clockAt(DEC));
+    plain.setAdminOverride({ phase: 'autumn' });
+    expect(plain.current().forced).toBe(true);
+    plain.setAdminOverride({ phase: null });
+    expect(plain.current()).toMatchObject({ phase: 'deep_winter', forced: false });
+  });
+
+  it('an admin phase change re-sends to rooms (the change key includes it)', async () => {
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const room = fakeRoom(svc, clock, 'r1');
+    const sid = await room.join();
+    svc.setAdminOverride({ phase: 'early_spring' });
+    room.tick();
+    expect(room.weather(sid).at(-1)).toMatchObject({ phase: 'early_spring', phaseProgress: 0.5 });
+  });
+
+  it('SEASON_PHASE_FORCE: parsed (any case), junk warned and ignored, a contradicting SEASON_FORCE warned (phase wins)', () => {
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: ' Early_Spring ' }, quiet).override).toEqual({ ...NO_OVERRIDE, phase: 'early_spring' });
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: '' }, quiet).override).toEqual(NO_OVERRIDE);
+    const w: string[] = [];
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: 'monsoon' }, (m) => w.push(m)).override).toEqual(NO_OVERRIDE);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/SEASON_PHASE_FORCE=monsoon ignored/);
+    const c: string[] = [];
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: 'summer', SEASON_FORCE: 'winter' }, (m) => c.push(m)).override).toMatchObject({ season: 'winter', phase: 'summer' });
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatch(/contradicts SEASON_FORCE=winter; the phase wins/);
+    const ok: string[] = [];
+    weatherEnvFrom({ SEASON_PHASE_FORCE: 'late_winter', SEASON_FORCE: 'winter' }, (m) => ok.push(m));
+    expect(ok).toEqual([]);
+  });
+
+  it('admin body: phase is a phase name or null', () => {
+    expect(parseWeatherAdminBody({ phase: 'autumn' })).toEqual({ phase: 'autumn' });
+    expect(parseWeatherAdminBody({ phase: ' DEEP_WINTER ' })).toEqual({ phase: 'deep_winter' });
+    expect(parseWeatherAdminBody({ phase: null })).toEqual({ phase: null });
+    for (const bad of [{ phase: 'winter' }, { phase: 3 }, { phase: '' }, { phase: true }]) expect(() => parseWeatherAdminBody(bad), JSON.stringify(bad)).toThrow();
+  });
+
+  it('the e2e harness pins SEASON_PHASE_FORCE=summer unless a phase or season is forced (R8)', async () => {
+    // @ts-expect-error plain ESM script without types
+    const { weatherDefaults } = (await import('../../scripts/lib/server.mjs')) as { weatherDefaults: (e: Record<string, string>, o?: Record<string, string | undefined>) => Record<string, string> };
+    expect(weatherDefaults({}, {})).toEqual({ WEATHER_ENABLED: '0', FESTIVE_FORCE: 'off', SEASON_PHASE_FORCE: 'summer' });
+    expect(weatherDefaults({ SEASON_FORCE: 'winter' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
+    expect(weatherDefaults({ SEASON_PHASE_FORCE: 'autumn' }, {}).SEASON_PHASE_FORCE).toBe('autumn');
+    // A key the suite sets, even to '', is its choice (e2e:weather and e2e:resync set SEASON_FORCE='' for the date).
+    expect(weatherDefaults({ SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
+    expect(weatherDefaults({ SEASON_PHASE_FORCE: '', SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBe('');
+    expect(weatherDefaults({ WEATHER_ENABLED: '1' }, {}).SEASON_PHASE_FORCE).toBe('summer');
+    expect(weatherDefaults({}, { E2E_WEATHER: 'on' })).toEqual({});
+  });
+
+  it('the boot line shows the phase', () => {
+    const lines: string[] = [];
+    service(clockAt(DEC), { log: (l) => lines.push(l) }, { phase: 'spring' });
+    expect(lines[0]).toMatch(/phase=spring:0\.5 /);
+    expect(lines[0]).toMatch(/env overrides: phase=spring/);
   });
 });
 

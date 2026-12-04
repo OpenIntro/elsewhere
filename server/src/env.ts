@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG, DEFAULT_PORT, SEASONS, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
+import { CONFIG, DEFAULT_PORT, SEASONS, SEASON_PHASES, parseSeasonPhase, parseWeatherForce, phaseSeason, type Season, type WeatherOverride } from '@elsewhere/shared';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -76,6 +76,18 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
   if (season !== undefined) {
     if ((SEASONS as readonly string[]).includes(season)) override.season = season as Season;
     else warn(`[weather] SEASON_FORCE=${e.SEASON_FORCE} ignored (expected ${SEASONS.join(', ')})`);
+  }
+  // Brief TW: SEASON_PHASE_FORCE holds the land's look (and implies its season; it beats SEASON_FORCE).
+  const phase = get('SEASON_PHASE_FORCE');
+  if (phase !== undefined) {
+    const parsed = parseSeasonPhase(phase);
+    // Set only when valid (absent = not forced), so the override stays equal to NO_OVERRIDE without it.
+    if (!parsed) warn(`[weather] SEASON_PHASE_FORCE=${phase} ignored (expected ${SEASON_PHASES.join(', ')})`);
+    else {
+      override.phase = parsed;
+      if (override.season && override.season !== phaseSeason(parsed))
+        warn(`[weather] SEASON_PHASE_FORCE=${parsed} contradicts SEASON_FORCE=${override.season}; the phase wins (season ${phaseSeason(parsed)})`);
+    }
   }
   const festive = get('FESTIVE_FORCE');
   if (festive !== undefined) {

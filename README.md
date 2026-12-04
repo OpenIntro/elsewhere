@@ -125,6 +125,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
 | `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
 | `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
+| `SEASON_PHASE_FORCE` | (unset) | One of the six phases (`deep_winter`, `late_winter`, `early_spring`, `spring`, `summer`, `autumn`): hold the land's look (and the season it implies). Beats `SEASON_FORCE` (a contradicting pair logs a warning; the phase wins). |
 | `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
@@ -1469,7 +1470,23 @@ nothing: there is no real-world weather service and nothing is stored.
 - **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
   as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
 
-**Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
+**The land through the year** (cycle 09). After the lights come down the island changes with the real
+calendar, the same for everyone. The server sends the land's phase with the weather (UTC, northern
+hemisphere): **deep winter** (1 Dec – 14 Feb: no wildflowers, straw-tinted grass and tufts, oaks, birches and
+fruit trees dull and brownish, pines unchanged), **late winter** (15 Feb – end Feb: a few white snowdrop
+clumps), **early spring** (March: yellow and purple clumps, the grass greening week by week, a light fresh
+green on the trees), **spring** (April – May: the wildflowers back, fruit trees in pink and white blossom in
+April, then leaf green), **summer** (June – August: exactly as before) and **autumn** (September – November:
+oaks rust and gold, birches yellow, fruit trees orange, by the week; fewer flowers, purple asters). It is all
+done by recolouring existing models' vertex colours on the CPU, drawing fewer of the existing flowers and
+tinting the ground: no new instances, shader programs, draw calls or triangles, the same on every graphics
+tier, and nothing changes before the first weather message. Walking, building and collision never read it.
+`SEASON_PHASE_FORCE` (or the admin `phase`) holds a phase (at its middle); `SEASON_FORCE` alone stands for
+that season's middle phase (`winter` → deep winter); `WEATHER_ENABLED=0` does not change the phase. Browser
+suites and `perf:baseline` run with `SEASON_PHASE_FORCE=summer` (`perf:baseline -- --phase <name>` measures
+another phase); `npm run e2e:seasons` (port `SEASONS_PORT`, 2718) checks the looks.
+
+**Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
 period, weather, cover, the env overrides). Precedence, per field: the admin override beats an env force,
@@ -1491,7 +1508,8 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: applicati
 ```
 
 Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
-`festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
+`festive` (true / false), `phase` (cycle 09: one of the six phases below, or null; implies its season and beats
+`season`), e.g. `-d '{"phase":"spring"}'`. Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
 what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
 
 **Tests.** Every browser suite's server runs with `WEATHER_ENABLED=0 FESTIVE_FORCE=off` (`scripts/lib/server.mjs`),

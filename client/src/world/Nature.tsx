@@ -3,7 +3,8 @@
  * match collision), plus non-solid ground cover (grass tufts, wildflowers,
  * extra ferns). Everything is instanced: one InstancedMesh per template.
  */
-import { useMemo } from 'react';
+import { useFrame } from '@react-three/fiber';
+import { useMemo, useRef } from 'react';
 import { BufferAttribute, Color, InstancedMesh, LatheGeometry, Matrix4, SphereGeometry, Vector2, Vector3, type BufferGeometry, type Material } from 'three';
 import {
   BUSHES,
@@ -28,6 +29,9 @@ import { MEADOW_DRIFTS, MeadowDecor, registerDriftSlot, resetDriftSlots } from '
 import { registerNatureSlot, resetNatureSlots } from './natureMask.js';
 import { barkMaterial, foliageMaterial, plantMaterial } from './materials.js';
 import { fbm, groundColor, vnoise } from './Terrain.js';
+import { env } from './env.js';
+import { registerDebugSection } from '../net/index.js';
+import { MASK, registerFlowerMesh, registerSeasonTemplate, resetSeasonTemplates, seasonLookFrame, seasonLookSnapshot, type TemplateKind } from './seasonLook.js';
 
 // ---------------------------------------------------------------------------
 // Templates
@@ -86,8 +90,60 @@ function softTier(key: string, r: number, h: number, seed: number): BufferGeomet
   return g;
 }
 
-function buildTree(kind: TreeKind, variant: number): BufferGeometry {
-  const B = new GeoBuilder(77 + variant * 13);
+// ---------------------------------------------------------------------------
+// Cycle 09 (Brief TW): season masks. While a template is built, each part's vertex count, class (canopy,
+// fruit, petal) and base colour are recorded; after the merge (parts are concatenated in order) this gives
+// each vertex's class and its shade (brightness relative to its part's base colour). Colours are never
+// changed here: seasonLook.ts recolours from the baked array.
+// ---------------------------------------------------------------------------
+
+interface PartMarks {
+  parts: { n: number; cls: number; base: Color }[];
+}
+/** A template geometry and its season mask. */
+export interface MarkedTemplate {
+  geo: BufferGeometry;
+  mask: Uint8Array;
+  shade: Float32Array;
+}
+const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+/** Record one part about to be added (its vertex count, class and base colour). */
+function mark(m: PartMarks, geo: BufferGeometry, cls: number, color: Color | string): BufferGeometry {
+  m.parts.push({ n: (geo.attributes.position as BufferAttribute).count, cls, base: new Color(color) });
+  return geo;
+}
+/** The mask and shades of a merged template; an empty mask if the parts do not add up (nothing recoloured). */
+export function templateMask(geo: BufferGeometry, m: PartMarks): MarkedTemplate {
+  const n = (geo.attributes.position as BufferAttribute).count;
+  const mask = new Uint8Array(n);
+  const shade = new Float32Array(n);
+  const total = m.parts.reduce((s, p) => s + p.n, 0);
+  if (total !== n) {
+    if (import.meta.env?.DEV) console.warn(`[seasonLook] template parts ${total} ≠ vertices ${n}: not recoloured`);
+    return { geo, mask, shade };
+  }
+  const col = (geo.attributes.color as BufferAttribute).array as Float32Array;
+  let i = 0;
+  for (const p of m.parts) {
+    const bl = Math.max(1e-6, lum(p.base.r, p.base.g, p.base.b));
+    for (let k = 0; k < p.n; k++, i++) {
+      mask[i] = p.cls;
+      if (p.cls !== MASK.none) shade[i] = lum(col[i * 3]!, col[i * 3 + 1]!, col[i * 3 + 2]!) / bl;
+    }
+  }
+  return { geo, mask, shade };
+}
+
+export function buildTree(kind: TreeKind, variant: number): MarkedTemplate {
+  const m: PartMarks = { parts: [] };
+  const N = MASK.none;
+  const C = MASK.canopy;
+  const B = {
+    g: new GeoBuilder(77 + variant * 13),
+    add(bucket: string, geo: BufferGeometry, color: Color | string, local?: Matrix4, opts?: Parameters<GeoBuilder['add']>[4], cls: number = N) {
+      this.g.add(bucket, mark(m, geo, cls, color), color, local, opts);
+    },
+  };
   const no = { ao: false };
   const bark = '#6e5242';
   if (kind === 'pine') {
@@ -110,7 +166,7 @@ function buildTree(kind: TreeKind, variant: number): BufferGeometry {
     ];
     const col = new Color('#7d9258');
     blobs.forEach(([x, y, z, r], k) => {
-      B.add('t', blob(r, k + variant * 7, 0.1, 12, 8), col, T(x, y, z, k), { ...no, jitter: 0, radialFrom: [0, 3.0, 0], radialBlend: 0.78, underside: 0.34 });
+      B.add('t', blob(r, k + variant * 7, 0.1, 12, 8), col, T(x, y, z, k), { ...no, jitter: 0, radialFrom: [0, 3.0, 0], radialBlend: 0.78, underside: 0.34 }, C);
     });
   } else if (kind === 'birch') {
     B.add('t', cyl(0.1, 0.15, 3.4, 8), '#e9e4d8', T(0, 1.7, 0, 0, 0.03, 0.02), no);
@@ -118,23 +174,23 @@ function buildTree(kind: TreeKind, variant: number): BufferGeometry {
     const blobs: [number, number, number, number][] = [[0, 3.6, 0, 0.95], [0.45, 3.1, 0.2, 0.75], [-0.4, 3.2, -0.15, 0.78], [0.05, 4.25, 0.05, 0.7]];
     const bcol = new Color('#a6ab6c');
     blobs.forEach(([x, y, z, r], k) => {
-      B.add('t', blob(r, 20 + k + variant * 5, 0.1, 11, 8), bcol, T(x, y, z, k, 0, 0, 1, 1.25, 1), { ...no, jitter: 0, radialFrom: [0, 3.5, 0], radialBlend: 0.78, underside: 0.32 });
+      B.add('t', blob(r, 20 + k + variant * 5, 0.1, 11, 8), bcol, T(x, y, z, k, 0, 0, 1, 1.25, 1), { ...no, jitter: 0, radialFrom: [0, 3.5, 0], radialBlend: 0.78, underside: 0.32 }, C);
     });
   } else {
     B.add('t', cyl(0.14, 0.24, 1.5, 8), bark, T(0, 0.75, 0, 0, 0.05, 0), { ...no, grad: 0.3 });
     const fr = { ...no, jitter: 0, radialFrom: [0, 2.2, 0] as [number, number, number], radialBlend: 0.78, underside: 0.32 };
-    B.add('t', blob(1.3, 40 + variant, 0.1, 12, 8), '#83995b', T(0, 2.3, 0), fr);
-    B.add('t', blob(0.8, 41 + variant, 0.1, 10, 7), '#83995b', T(0.7, 2.0, 0.3), fr);
-    B.add('t', blob(0.75, 42 + variant, 0.1, 10, 7), '#83995b', T(-0.6, 2.1, -0.4), fr);
+    B.add('t', blob(1.3, 40 + variant, 0.1, 12, 8), '#83995b', T(0, 2.3, 0), fr, C);
+    B.add('t', blob(0.8, 41 + variant, 0.1, 10, 7), '#83995b', T(0.7, 2.0, 0.3), fr, C);
+    B.add('t', blob(0.75, 42 + variant, 0.1, 10, 7), '#83995b', T(-0.6, 2.1, -0.4), fr, C);
     const rnd = mulberry32(99 + variant);
     for (let k = 0; k < 8; k++) {
       const a = rnd() * Math.PI * 2;
       const y = 1.7 + rnd() * 1.4;
       const rr = Math.sqrt(Math.max(0, 1.3 * 1.3 - (y - 2.3) ** 2)) * 0.98;
-      B.add('t', cyl(0.12, 0.12, 0.2, 5), k % 4 ? '#c0473a' : '#d9a03f', T(Math.cos(a) * rr, y, Math.sin(a) * rr, 0, 0, 0, 1, 0.9, 1), no);
+      B.add('t', cyl(0.12, 0.12, 0.2, 5), k % 4 ? '#c0473a' : '#d9a03f', T(Math.cos(a) * rr, y, Math.sin(a) * rr, 0, 0, 0, 1, 0.9, 1), no, MASK.fruit);
     }
   }
-  return B.build().get('t')!;
+  return templateMask(B.g.build().get('t')!, m);
 }
 
 function rockGeometry(seed: number): BufferGeometry {
@@ -168,8 +224,16 @@ function rockGeometry(seed: number): BufferGeometry {
   return g;
 }
 
-function bushGeometry(kind: 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft', variant = 0): BufferGeometry {
-  const B = new GeoBuilder(200 + variant);
+/** A bush template and its season mask (flowers: petals A / B; other kinds: unmasked). */
+export function bushTemplate(kind: 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft', variant = 0): MarkedTemplate {
+  const m: PartMarks = { parts: [] };
+  const N = MASK.none;
+  const B = {
+    g: new GeoBuilder(200 + variant),
+    add(bucket: string, geo: BufferGeometry, color: Color | string, local?: Matrix4, opts?: Parameters<GeoBuilder['add']>[4], cls: number = N) {
+      this.g.add(bucket, mark(m, geo, cls, color), color, local, opts);
+    },
+  };
   const no = { ao: false };
   if (kind === 'shrub') {
     const pts: [number, number, number, number][] = [[0, 0.45, 0, 0.6], [0.45, 0.35, 0.15, 0.42], [-0.4, 0.33, -0.1, 0.45], [0.1, 0.32, -0.45, 0.4]];
@@ -191,7 +255,7 @@ function bushGeometry(kind: 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft', var
       const r = rnd() * 0.32;
       const h = 0.25 + rnd() * 0.25;
       B.add('t', cyl(0.014, 0.016, h, 3, true), '#6f8f4d', T(Math.cos(a) * r, h / 2, Math.sin(a) * r), no);
-      B.add('t', blob(0.08, 110 + k, 0.1, 5, 4), pal[k % 2]!, T(Math.cos(a) * r, h, Math.sin(a) * r, 0, 0, 0, 1, 0.6, 1), no);
+      B.add('t', blob(0.08, 110 + k, 0.1, 5, 4), pal[k % 2]!, T(Math.cos(a) * r, h, Math.sin(a) * r, 0, 0, 0, 1, 0.6, 1), no, k % 2 ? MASK.petalB : MASK.petalA);
     }
   } else if (kind === 'reeds') {
     const rnd = mulberry32(400 + variant);
@@ -211,7 +275,7 @@ function bushGeometry(kind: 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft', var
       B.add('t', cone(0.08, h, 3), new Color(1, 1, 1).multiplyScalar(0.92 + 0.2 * (h / 0.32)), T(Math.cos(a) * 0.07, h / 2 - 0.02, Math.sin(a) * 0.07, a, Math.sin(a) * 0.3, Math.cos(a) * 0.3, 1, 1, 0.55), { ...no, jitter: 0, radialFrom: [0, -0.4, 0], radialBlend: 0.85 });
     }
   }
-  return B.build().get('t')!;
+  return templateMask(B.g.build().get('t')!, m);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,10 +338,20 @@ function pathDist(x: number, z: number): number {
   return d;
 }
 
+/** Register a template for the season looks (one per template geometry; shared by its cell meshes). */
+function seasonTemplate(key: string, kind: TemplateKind | 'pine', variant: number, t: MarkedTemplate): void {
+  const attr = t.geo.attributes.color as BufferAttribute;
+  const colour = attr.array as Float32Array;
+  registerSeasonTemplate({ key, kind, variant, colour, baked: colour.slice(), mask: t.mask, shade: t.shade, upload: () => void (attr.needsUpdate = true) });
+}
+
+registerDebugSection('seasonLook', seasonLookSnapshot);
+
 export function Nature({ shadows, density }: { shadows: boolean; density: number }) {
   const meshes = useMemo(() => {
     resetNatureSlots();
     resetDriftSlots();
+    resetSeasonTemplates();
     const out: InstancedMesh[] = [];
     const rnd = mulberry32(0xa11ce);
     // Trees: 2 variants per kind.
@@ -295,7 +369,9 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
         });
         // Canopies cast but do not receive shadow-map shadows: low-poly self-shadowing
         // shows up as faceted dark patches; sculpted normals + baked AO give the form.
-        out.push(...makeInstanced(buildTree(kind, v), foliageMaterial, list, shadows, false));
+        const tpl = buildTree(kind, v);
+        seasonTemplate(`${kind}${v}`, kind, v, tpl);
+        out.push(...makeInstanced(tpl.geo, foliageMaterial, list, shadows, false));
       }
     }
     // Rocks.
@@ -470,11 +546,27 @@ export function Nature({ shadows, density }: { shadows: boolean; density: number
       const kind = key.replace(/\d+$/, '') as 'shrub' | 'fern' | 'flowers' | 'reeds' | 'tuft';
       const variant = Number(key.match(/\d+$/)?.[0] ?? 0);
       const mat = kind === 'shrub' ? foliageMaterial : plantMaterial;
-      out.push(...makeInstanced(bushGeometry(kind, variant), mat, list, shadows && kind === 'shrub', kind !== 'shrub' && kind !== 'fern'));
+      const tpl = bushTemplate(kind, variant);
+      // Brief TW: wildflowers (petals, share) and grass tufts (straw) follow the season; other bushes never.
+      if (kind === 'flowers' || kind === 'tuft') seasonTemplate(key, kind, variant, tpl);
+      const made = makeInstanced(tpl.geo, mat, list, shadows && kind === 'shrub', kind !== 'shrub' && kind !== 'fern');
+      if (kind === 'flowers') for (const mesh of made) registerFlowerMesh(mesh, mesh.count);
+      out.push(...made);
     }
     void DECKS;
     return out;
   }, [shadows, density]);
+
+  // Brief TW: the season look (seasonLook.ts), after the first payload with a phase and never in the world's
+  // first frame; a rebuilt set of templates (resetSeasonTemplates) is re-applied on the next frame.
+  const frames = useRef(0);
+  useFrame(() => {
+    if (frames.current < 2) {
+      frames.current++;
+      return;
+    }
+    seasonLookFrame(env.seasonPhase, env.seasonPhaseProgress);
+  });
 
   return (
     <group name="nature">

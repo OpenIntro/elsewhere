@@ -17,6 +17,7 @@ import {
   seasonalGate,
   type SeasonalGate,
   type Season,
+  type SeasonPhase,
   type WeatherKind,
   type WeatherPayload,
   type WeatherSample,
@@ -73,13 +74,21 @@ export interface RenderedWeather {
   /** 0..1 snow on the ground (eased towards the payload over ~30 s). */
   snowCover: number;
   particlesOnPhones: boolean;
+  /** Brief TW: the payload's phase; null until a payload with a phase arrives (nothing seasonal is applied until then). */
+  phase: SeasonPhase | null;
+  phaseProgress: number; // 0 until known
+  /** Brief RA: 0..1 rain falling now, fade included (rain intensity blended from→to, as snowfall). */
+  rainfall: number;
+  /** Brief RA: 0..1 wet ground, eased towards the payload at most 1/60 000 per ms (full range in ~60 s), as snowCover. */
+  wetness: number;
 }
 
 function blankRendered(): RenderedWeather {
-  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false };
+  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false, phase: null, phaseProgress: 0, rainfall: 0, wetness: 0 };
 }
 
 const snowOf = (s: WeatherSample): number => (s.kind === 'snow' ? clamp(s.intensity, 0, 1) : 0);
+const rainOf = (s: WeatherSample): number => (s.kind === 'rain' ? clamp(s.intensity, 0, 1) : 0);
 /** Overcast, snow (and, once built, rain) all dim the sky by their intensity. */
 const overcastOf = (s: WeatherSample): number => (s.kind === 'clear' ? 0 : clamp(s.intensity, 0, 1));
 
@@ -101,13 +110,20 @@ export function renderWeather(p: WeatherPayload | null, serverNowMs: number, out
   out.overcast = overcastOf(p.from) + (overcastOf(to) - overcastOf(p.from)) * mix;
   out.snowCover = clamp(p.snowCover, 0, 1);
   out.particlesOnPhones = p.particlesOnPhones;
+  out.phase = p.phase ?? null;
+  out.phaseProgress = clamp(p.phaseProgress ?? 0, 0, 1);
+  out.rainfall = rainOf(p.from) + (rainOf(to) - rainOf(p.from)) * mix;
+  out.wetness = clamp(p.wetness ?? 0, 0, 1);
   return out;
 }
 
 /** Snow on the ground moves towards the payload at most this fast (full range in ~30 s). */
 const COVER_EASE_PER_MS = 1 / 30_000;
+/** Brief RA: wet ground moves towards the payload at most this fast (full range in ~60 s). */
+const WET_EASE_PER_MS = 1 / 60_000;
 const rendered = blankRendered();
 let easedCover: number | null = null;
+let easedWet: number | null = null;
 let easedAt = 0;
 
 /** What to draw this frame (non-React; reuses one object; dev overrides applied). */
@@ -121,8 +137,15 @@ export function weatherNow(): RenderedWeather {
     const step = Math.max(0, t - easedAt) * COVER_EASE_PER_MS;
     easedCover = easedCover < target ? Math.min(target, easedCover + step) : Math.max(target, easedCover - step);
   }
+  const wetTarget = rendered.wetness;
+  if (easedWet === null || !rendered.known) easedWet = wetTarget;
+  else {
+    const step = Math.max(0, t - easedAt) * WET_EASE_PER_MS;
+    easedWet = easedWet < wetTarget ? Math.min(wetTarget, easedWet + step) : Math.max(wetTarget, easedWet - step);
+  }
   easedAt = t;
   rendered.snowCover = easedCover;
+  rendered.wetness = easedWet;
   if (weatherDevOverrides.festive !== null) rendered.festive = weatherDevOverrides.festive;
   return rendered;
 }
@@ -134,6 +157,8 @@ export const weatherSelectors = {
   festive: (s: WeatherStoreState): boolean => weatherDevOverrides.festive ?? s.payload?.festive ?? false,
   kind: (s: WeatherStoreState): WeatherKind => s.payload?.kind ?? 'clear',
   /** Server truth only (a rule, not a look): no dev override. */
+  /** Brief TW: the land's phase (null until a payload with a phase arrives). */
+  phase: (s: WeatherStoreState): SeasonPhase | null => s.payload?.phase ?? null,
   snowOnGround: (s: WeatherStoreState): boolean => (s.payload ? s.payload.snowCover >= CONFIG.weather.snowmanMinCover : false),
 };
 
@@ -146,6 +171,10 @@ export function useFestive(): boolean {
 }
 export function useWeatherKind(): WeatherKind {
   return useWeatherStore(weatherSelectors.kind);
+}
+/** Brief TW: the land's phase (null until known). */
+export function usePhase(): SeasonPhase | null {
+  return useWeatherStore(weatherSelectors.phase);
 }
 /** BL palette: payload.snowCover ≥ CONFIG.weather.snowmanMinCover. */
 export function useSnowOnGround(): boolean {
@@ -186,6 +215,7 @@ net.onLifecycle((e) => {
   if (e === 'joined') {
     received = 0;
     easedCover = null;
+    easedWet = null;
     useWeatherStore.getState().set(null);
   }
 });

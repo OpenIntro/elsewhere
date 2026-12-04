@@ -48,6 +48,8 @@
  *   --cover 0.6          WEATHER_FORCE_COVER    --tier high|phone|safe   localStorage elsewhere.gfxTier.v1 {choice}
  * With any of them the run only measures (never compares, never writes the reference) and writes
  * e2e-results/perf-<label>.json (label from the options, e.g. `town_square-festive-snow1-cover0.6-phone`;
+ * Cycle 09 (Brief TW, R8): the land's look is pinned to SEASON_PHASE_FORCE=summer (the reference's look);
+ * `--phase deep_winter|late_winter|early_spring|spring|summer|autumn` is a measuring option like the ones above.
  * `--label x` or `--out` to choose). Every view also records `programs` (`__ELSEWHERE_WORLD__.info()`).
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -81,13 +83,15 @@ const FESTIVE = arg('festive', '');
 const WEATHER = arg('weather', '');
 const COVER = arg('cover', '');
 const TIER = arg('tier', '');
+const PHASE = arg('phase', '');
+if (PHASE && !['deep_winter', 'late_winter', 'early_spring', 'spring', 'summer', 'autumn'].includes(PHASE)) throw new Error('--phase deep_winter|late_winter|early_spring|spring|summer|autumn');
 if (FESTIVE && !['on', 'off'].includes(FESTIVE)) throw new Error('--festive on|off');
 if (TIER && !['high', 'phone', 'safe'].includes(TIER)) throw new Error('--tier high|phone|safe');
 if (COVER && !(Number(COVER) >= 0 && Number(COVER) <= 1)) throw new Error('--cover 0..1');
-const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER);
+const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER || PHASE);
 const LABEL =
   arg('label', '') ||
-  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER]
+  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER, PHASE]
     .filter(Boolean)
     .join('-');
 const COMPARE = !args.includes('--no-compare') && !DIAG && !MEASURE_FLAGS;
@@ -96,7 +100,7 @@ const SERVER_PORT = Number(process.env.PERF_SERVER_PORT ?? 2672);
 const VITE_PORT = Number(process.env.PERF_VITE_PORT ?? 2673);
 const REF_REL = 'docs/perf/baseline.json';
 const OUT = path.resolve(ROOT, arg('out', MEASURE_FLAGS ? `e2e-results/perf-${LABEL}.json` : DIAG ? 'e2e-results/perf-views.json' : process.env.PERF_OUT_DIR ? path.join(process.env.PERF_OUT_DIR, 'baseline.json') : REF_REL));
-if (MEASURE_FLAGS && OUT === path.resolve(ROOT, REF_REL)) throw new Error('a run with --festive/--weather/--cover/--tier never writes the reference');
+if (MEASURE_FLAGS && OUT === path.resolve(ROOT, REF_REL)) throw new Error('a run with --festive/--weather/--cover/--tier never writes the reference (nor --phase)');
 const SEEDERS = 8;
 /** Fixed time, quality and world state (weather, doors, fountain, portal, runes follow the server otherwise). */
 // Brief WS: with a server weather force the dev `weather=clear` override would hide it, so it is dropped then.
@@ -190,6 +194,8 @@ async function startServer() {
       ...(WEATHER ? { WEATHER_FORCE: WEATHER } : { WEATHER_FORCE: '' }),
       ...(COVER ? { WEATHER_FORCE_COVER: COVER } : { WEATHER_FORCE_COVER: '' }),
       SEASON_FORCE: '',
+      // Brief TW (R8): summer unless --phase (a measuring option).
+      SEASON_PHASE_FORCE: PHASE || 'summer',
     },
   });
   await waitHttp(`http://localhost:${SERVER_PORT}/api/health`, 90_000);
@@ -509,7 +515,7 @@ try {
   const busiest = Object.entries(views).sort((a, b) => b[1].build.visible.pieces - a[1].build.visible.pieces)[0][0];
   const result = {
     measuredAt: new Date().toISOString(),
-    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto' } : {}) },
+    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto', phase: PHASE || 'summer' } : {}) },
     note: 'Counts are what is compared; frame times on a software renderer say nothing about real devices.',
     busiest,
     views,
