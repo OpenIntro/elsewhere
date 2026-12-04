@@ -377,6 +377,24 @@ moments, not state.
 | `S2C.activityEvent` `drink_done` (activities) | your drink or order runs out | **no**: the line is lost; `held` itself is schema state and comes back |
 | `S2C.correction` (`ctx.teleport`, helped down / put down after a removal) | the server moves you | **no**: the message is lost; the server position is schema state (not verified whether the local prediction then lags) |
 | `S2C.timeSync`, `S2C.*Result`, `S2C.interactResult`, `S2C.letters`, `S2C.mail`, `S2C.discovery`, `S2C.profile`, `S2C.rateLimited` | answers to your own requests | not applicable |
+### After a deploy: the update pill and the protocol stop (cycle 09, Brief VR)
+
+`client/vite.config.ts` hashes the client and shared sources at build time (sha256 over the sorted repo-relative
+paths and contents of `client/src`, `client/index.html`, `client/public`, `client/package.json`,
+`client/vite.config.ts`, `shared/src`; 12 hex characters), defines `__BUILD_ID__` (`'dev'` under `vite` dev) and
+emits `client/dist/build-id.txt`. The server reads it once at boot (`server/src/env.ts` `readBuildId`; the
+`BUILD_ID` env beats it, for tests; invalid values are ignored; `'dev'` when nothing is valid) and reports it as
+`HealthResponse.buildId`. `client/src/net/update.ts` asks `/api/health` once after every fresh join (a new
+session id, i.e. lifecycle `'joined'`; a `'resumed'` reconnect keeps its session id and is never checked). The
+first join of a page only records the server's id; after a later one the pure `updateDecision` shows the pill
+(`ui/UpdatePill.tsx`, in `TopBar`) when both ids are real (`!== 'dev'`) and differ and the player has not dismissed
+that id; it waits while building or typing. In `net/connection.ts` `doConnect`'s catch, `classifyConnectError`
+turns `protocol_mismatch` (first connect or rejoin) into `useUpdateStore.outdated` (`ui/OutdatedCard.tsx`,
+mounted in `App.tsx`, errors.css look), connection `'error'` and no further join; on a rejoin the other
+non-transient refusals (unauthorized, forbidden, banned) stop with `'error'` too; transient failures keep the
+`REJOIN_BACKOFF` schedule and the health probe unchanged. `CONFIG.protocolVersion` and `WelcomePayload` are
+unchanged. Debug: `snapshot().update = { clientBuild, serverBuild, pill, outdated, checks }`.
+
 ## Phone readings (cycle 08, Brief PR)
 
 **Shared** `shared/src/perfReading.ts`: `PerfReadingPayload` (the exact fields) and `cleanPerfReading(raw)` — the server's authority: plain object, `v: 1`, every number finite and clamped, enums checked, unknown keys dropped, the optional `gpu` cleaned of control characters and capped at 120; null refuses. **Client** `client/src/ui/perfReport.ts` (`browserOf(ua)`, `readingFrom` / `buildReading(includeGpu)` reading `frameReadout()`, `useGfxTier().current` and `diagnosticsOf('world')` — nothing is measured twice; the prompt rule `promptDue`, `claimPrompt` writing `offered:<n>:<ms>` to `elsewhere.perfPrompt.v1` when shown (at most two offers), `answerPrompt` writing `answered:<ms>` on either button, `PromptSession` for the 30 s auto-close and the 600 ms press guard; `sendReading`, same-origin only) and `client/src/ui/PerfPrompt.tsx` (`PerfSendControl` / `PerfPreview` in Settings → Display, `PerfPrompt` rendered into the HUD root as a compact top-left card clear of the screen centre and the controls (`promptMaxWidth`), phones only, through `client/src/ui/promptSlot.ts` at the lowest priority). `snapshot().perfReading` = preview / prompt state and play time (no values). **Server** `server/src/http/perfReadings.ts`: `createPerfReadings({ kv, version })` — in-memory daily caps (3 per profile, 300 in all, per UTC day), a `world_kv` ring of 20 × 100 under `perf:readings:<n>` with `perf:readings:head`, 90-day expiry on every write and read, writes serialised; `summarize` (count and medians by device × tier × browser). Routes: `GET/POST API.perfReading` in `http/api.ts` (session, `rest` limit, ≤ 2 KB → 413, `cleanPerfReading` → 400, caps → 429 + `Retry-After`; GET only says whether readings are on), `GET/DELETE API.adminPerf` in `http/admin.ts`. `ENV.perfReadings.enabled` (`PERF_READINGS_ENABLED`). Stored: the payload + `hour` + `version`, nothing identifying. No migration, no service in `services.ts`. Tests: `shared/test/perfReading.test.ts`, `client/test/perfReport.test.ts`, `server/test/perfReadings.test.ts`, `e2e:readings`.

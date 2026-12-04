@@ -24,14 +24,21 @@
  *   GET    /api/admin/moderators                  MODERATOR_PROFILES with validity + the newest 200 audit entries (Brief MO)
  *   GET    /api/admin/perf?since=<ms>&limit=<n ≤ 2000>   opt-in performance readings (newest first) + medians
  *   DELETE /api/admin/perf                     wipe every stored performance reading
+ *   GET    /api/admin/disk?prune=dry            disk, database and table sizes + one readable line; prune=dry: what
+ *                                               the next nightly tidy-up would delete (counts only). 1 per 10 s (Brief DW)
+ *   GET    /api/admin/backup                    download elsewhere-<date>.tar.gz, the whole world (PGlite only; one at a
+ *                                               time, 1 per 10 min; restore with scripts/restore-backup.mjs) (Brief DW)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { API, CONFIG, SEASONS, SEASON_PHASES, parseSeasonPhase, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 import { ENV } from '../env.js';
+import { isBackupRefusal } from '../housekeeping/index.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
 import { services } from '../services.js';
+import { addressKey } from './addressLimits.js';
 import { ApiFailure } from './errors.js';
 import { perfReadingsFor } from './perfReadings.js';
 
@@ -53,6 +60,10 @@ const route = (fn: Handler) => (req: Request, res: Response, next: NextFunction)
     if (!res.headersSent) res.json(body);
   }, next);
 };
+
+/** Brief DW: the disk report is a dozen COUNT(*)s and a directory walk: at most one per 10 s per process. */
+const DISK_EVERY_MS = 10_000;
+let diskAt = 0;
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
 
@@ -257,6 +268,47 @@ export function createAdminRouter(): Router {
   r.delete(
     API.adminPerf,
     route(async () => ({ ok: true, removed: await perfReadingsFor(services().persistence.worldState, ENV.version).wipe() })),
+  );
+
+  // Brief DW: disk watch (the owner's one line + the numbers) and what the nightly tidy-up would delete now.
+  r.get(
+    API.adminDisk,
+    route(async (_req, res) => {
+      const t = Date.now();
+      if (t - diskAt < DISK_EVERY_MS) {
+        res.setHeader('Retry-After', String(Math.ceil((DISK_EVERY_MS - (t - diskAt)) / 1000)));
+        throw new ApiFailure('rate_limited', 'At most one disk report per 10 seconds');
+      }
+      diskAt = t;
+      const h = services().housekeeping;
+      const report = await h.disk();
+      return _req.query.prune === 'dry' ? { ...report, prune: await h.pruneDryRun() } : report;
+    }),
+  );
+
+  // Brief DW: download the whole world (PGlite only). Never linked from the client; the token is never logged.
+  r.get(
+    API.adminBackup,
+    route(async (req, res) => {
+      const out = await services().housekeeping.backup(addressKey(req, ENV.trustProxy));
+      if (isBackupRefusal(out)) {
+        if (out.retryAfterSeconds) res.setHeader('Retry-After', String(out.retryAfterSeconds));
+        throw new ApiFailure(out.code, out.message, out.status);
+      }
+      res.status(200);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Length', String(out.bytes));
+      res.setHeader('Content-Disposition', `attachment; filename="elsewhere-${new Date().toISOString().slice(0, 10)}.tar.gz"`);
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        await pipeline(out.stream, res);
+      } catch (err) {
+        out.stream.destroy();
+        if (!res.headersSent) throw new ApiFailure('internal', 'The backup could not be sent');
+        console.warn(`[backup] download interrupted: ${String((err as Error)?.message ?? err)}`);
+      }
+      return undefined;
+    }),
   );
 
   return r;

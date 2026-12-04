@@ -44,6 +44,7 @@ import { ServerEvents } from './events.js';
 import { ensureRemote, pushInto, removeRemote } from './interpolation.js';
 import { ClientRateLimiter } from './rateLimit.js';
 import { RestError, rest, setAuthToken } from './rest.js';
+import { classifyConnectError, useUpdateStore } from './update.js';
 
 export interface ConnectOptions {
   name?: string;
@@ -173,12 +174,30 @@ export class NetClient {
       useGameStore.setState({ reconnectAttempt: 0, kicked: null });
       this.emitLifecycle('joined');
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Brief VR: a protocol change stops here (the "Elsewhere was updated" card), never retried; on a rejoin any
+      // other refusal (unauthorized / forbidden / banned) stops too ("Connection lost · Rejoin"). Transient
+      // failures keep the backoff below exactly.
+      const verdict = classifyConnectError(message, isTransient(err));
+      if (verdict === 'outdated') {
+        console.warn(`[net] this page is older than the server (${message}); not joining again`);
+        this.rejoinAttempt = 0;
+        useUpdateStore.getState().setOutdated();
+        store.setConnection('error', message);
+        if (isRejoin) return;
+        throw err;
+      }
       if (isRejoin) {
+        if (verdict === 'stop') {
+          console.warn(`[net] rejoin refused (${message}); not retrying`);
+          this.rejoinAttempt = 0;
+          store.setConnection('error', message);
+          return;
+        }
         console.warn('[net] rejoin failed', err instanceof Error ? err.message : err);
         this.scheduleRejoin();
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
       // A handful of quick retries (~15 s) before reporting the error to the UI (which offers "Try again").
       if (isTransient(err) && !this.intentionalLeave && this.rejoinAttempt < 5) {
         // Server not reachable yet (starting / restarting / offline): keep trying; connect() resolves once in.

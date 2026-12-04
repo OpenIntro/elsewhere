@@ -157,6 +157,86 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
   };
 }
 
+/** Brief VR: a build id is 1-40 of letters, digits, `.`, `_`, `-` (anything else is ignored). */
+const BUILD_ID_RE = /^[A-Za-z0-9._-]{1,40}$/;
+
+/**
+ * Brief VR: the client build this server serves. `BUILD_ID` (tests only) if valid, else the trimmed contents of
+ * `${distDir}/build-id.txt` (written by `vite build`) if valid, else `'dev'`. When `log` is given, the result is
+ * logged through it once.
+ */
+export function readBuildId(e: Record<string, string | undefined>, distDir: string, log?: (msg: string) => void): string {
+  let id = 'dev';
+  let from = 'none';
+  const env = e.BUILD_ID;
+  if (env && BUILD_ID_RE.test(env)) {
+    id = env;
+    from = 'BUILD_ID';
+  } else {
+    let file: string | null = null;
+    try {
+      file = fs.readFileSync(path.join(distDir, 'build-id.txt'), 'utf8').trim();
+    } catch {
+      file = null;
+    }
+    if (file && BUILD_ID_RE.test(file)) {
+      id = file;
+      from = 'build-id.txt';
+    }
+  }
+  log?.(`[elsewhere] client build: ${id} (${from})`);
+  return id;
+}
+
+/** Brief DW: disk watch, nightly tidy-up and the backup download, parsed (pure; unit tested). Bad values warn once and fall back. */
+export interface HousekeepingEnv {
+  /** DISK_WARN_PCT (default 70, 1..99): one `[disk]` warning a day above this; a second, louder one above 85 (fixed). */
+  warnPct: number;
+  /** PRUNE_TRIVIA_DAYS (unset = off; at least 14): delete significance-0 world events older than this, nightly. */
+  pruneTriviaDays: number | null;
+  /** PRUNE_SESSIONS (default on): delete sessions that expired or were revoked more than 30 days ago. */
+  pruneSessions: boolean;
+  /** BACKUP_MAX_MB (default 300): the backup route refuses when the PGlite directory is larger. */
+  backupMaxMb: number;
+}
+
+export const PRUNE_TRIVIA_MIN_DAYS = 14;
+
+export function housekeepingEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): HousekeepingEnv {
+  const get = (k: string) => {
+    const v = e[k]?.trim();
+    return v === undefined || v === '' ? undefined : v;
+  };
+  let warnPct = 70;
+  const pct = get('DISK_WARN_PCT');
+  if (pct !== undefined) {
+    const n = Number(pct);
+    if (Number.isFinite(n) && n >= 1 && n <= 99) warnPct = n;
+    else warn(`[housekeeping] DISK_WARN_PCT=${pct} ignored (expected 1..99); using 70`);
+  }
+  let pruneTriviaDays: number | null = null;
+  const days = get('PRUNE_TRIVIA_DAYS');
+  if (days !== undefined) {
+    const n = Number(days);
+    if (Number.isInteger(n) && n >= PRUNE_TRIVIA_MIN_DAYS) pruneTriviaDays = n;
+    else warn(`[housekeeping] PRUNE_TRIVIA_DAYS=${days} refused (a whole number of days, minimum ${PRUNE_TRIVIA_MIN_DAYS}); trivia pruning stays off`);
+  }
+  let pruneSessions = true;
+  const sess = get('PRUNE_SESSIONS')?.toLowerCase();
+  if (sess !== undefined) {
+    if (sess === '0' || sess === 'false' || sess === 'off' || sess === 'no') pruneSessions = false;
+    else if (!(sess === '1' || sess === 'true' || sess === 'on' || sess === 'yes')) warn(`[housekeeping] PRUNE_SESSIONS=${e.PRUNE_SESSIONS} is not on/off; using on`);
+  }
+  let backupMaxMb = 300;
+  const max = get('BACKUP_MAX_MB');
+  if (max !== undefined) {
+    const n = Number(max);
+    if (Number.isFinite(n) && n > 0) backupMaxMb = n;
+    else warn(`[housekeeping] BACKUP_MAX_MB=${max} ignored (expected a positive number of MB); using 300`);
+  }
+  return { warnPct, pruneTriviaDays, pruneSessions, backupMaxMb };
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
@@ -222,6 +302,8 @@ export const ENV = {
     netSections: Math.max(1, Math.round(num('NET_SECTIONS', CONFIG.activities.netSections))),
   },
   version: process.env.npm_package_version ?? '0.1.0',
+  /** Brief VR: the client build served (BUILD_ID, else client/dist/build-id.txt, else 'dev'); in /api/health. */
+  buildId: readBuildId(process.env, path.resolve(str('CLIENT_DIST') ?? path.join(here, '..', '..', 'client', 'dist')), process.env.VITEST ? undefined : (m) => console.log(m)),
   /** Brief SE / ST: stairs you can build and climb. On by default; `0` / `false` turns it off (stairs refused, existing ones not climbable, everyone on the ground). */
   buildUpstairs: process.env.BUILD_UPSTAIRS !== '0' && process.env.BUILD_UPSTAIRS !== 'false',
   /** Brief JP: jumping (Space / a double-tap). On by default; `0` / `false` turns it off (the server refuses jumps, clients do nothing). */
@@ -239,6 +321,8 @@ export const ENV = {
   },
   /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
   gatherings: gatheringsEnvFrom(process.env),
+  /** Brief DW: disk watch, nightly tidy-up, backup download (see housekeepingEnvFrom and .env.example). */
+  housekeeping: housekeepingEnvFrom(process.env),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];
