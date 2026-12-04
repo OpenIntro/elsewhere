@@ -376,7 +376,10 @@ describe('Brief TW: the season phase on the server', () => {
     expect(weatherDefaults({}, {})).toEqual({ WEATHER_ENABLED: '0', FESTIVE_FORCE: 'off', SEASON_PHASE_FORCE: 'summer' });
     expect(weatherDefaults({ SEASON_FORCE: 'winter' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
     expect(weatherDefaults({ SEASON_PHASE_FORCE: 'autumn' }, {}).SEASON_PHASE_FORCE).toBe('autumn');
-    expect(weatherDefaults({ SEASON_PHASE_FORCE: '', SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBe('summer'); // empty = unset
+    // A key the suite sets, even to '', is its choice (e2e:weather and e2e:resync set SEASON_FORCE='' for the date).
+    expect(weatherDefaults({ SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
+    expect(weatherDefaults({ SEASON_PHASE_FORCE: '', SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBe('');
+    expect(weatherDefaults({ WEATHER_ENABLED: '1' }, {}).SEASON_PHASE_FORCE).toBe('summer');
     expect(weatherDefaults({}, { E2E_WEATHER: 'on' })).toEqual({});
   });
 

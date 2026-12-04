@@ -146,8 +146,9 @@ export function weatherDefaults(env, outer = process.env) {
   if (outer.E2E_WEATHER === 'on') return out;
   if (!('WEATHER_ENABLED' in out)) out.WEATHER_ENABLED = '0';
   if (!('FESTIVE_FORCE' in out)) out.FESTIVE_FORCE = 'off';
-  // Cycle 09 (Brief TW, R8): the land's look is pinned to summer unless the suite forces a phase or a season.
-  if (!out.SEASON_PHASE_FORCE && !out.SEASON_FORCE) out.SEASON_PHASE_FORCE = 'summer';
+  // Cycle 09 (Brief TW, R8): the land's look is pinned to summer unless the suite sets a phase or a season. A key
+  // the suite sets, even to '' (e2e:weather, e2e:resync: "the date, no pin"), is its own choice, as for the two above.
+  if (!('SEASON_PHASE_FORCE' in out) && !('SEASON_FORCE' in out)) out.SEASON_PHASE_FORCE = 'summer';
   return out;
 }
 
