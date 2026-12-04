@@ -34,6 +34,7 @@ import { foundationStats } from './Foundations.js';
 import { runtime } from '../state/runtime.js';
 import { natureVisible, resetNatureHidden, setNatureHidden } from '../world/natureMask.js';
 import { markDirty, pieces, useBuildStore } from './store.js';
+import { onTakeDownResult } from './takeDown.js';
 import { clientStairs, setUpstairsEnabled, upstairsEnabled } from './stairsState.js';
 import { applyHomeChanged, applyHomeResult, applyHomes, registerHomesDebug, resetHomes } from './homes.js';
 import { installHomeHelpers } from '../ui/panels/HomeHelpers.js';
@@ -261,6 +262,7 @@ export function installBuildSync(): () => void {
     // Help build my home: your helpers, the homes you help with, invitations (ui/panels/HomeHelpers.tsx).
     installHomeHelpers(),
     net.on(S2C.buildResult, (r) => {
+      if (r.action === 'takeDown') return onTakeDownResult(r); // Brief TD: not a tool request (no pending, no ghost refusal)
       const st = useBuildStore.getState();
       const pending = Math.max(0, st.pending - 1);
       if (r.ok) {

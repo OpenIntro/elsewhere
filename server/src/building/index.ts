@@ -76,6 +76,7 @@ import {
   type Interactable,
   type BuildRefusal,
   type BuildRemovePayload,
+  type BuildTakeDownSeasonalPayload,
   type BuildResultPayload,
   type BuildSnapshotPayload,
   type CollisionWorld,
@@ -206,6 +207,13 @@ export interface BuildingService extends RoomHooks {
   load(): Promise<void>;
   place(ctx: RoomContext, sessionId: string, payload: BuildPlacePayload): Promise<void>;
   remove(ctx: RoomContext, sessionId: string, payload: BuildRemovePayload): Promise<void>;
+  /**
+   * Brief TD: take down the caller's OWN festive pieces (wreaths, holiday trees), oldest first, at most
+   * TAKE_DOWN_MAX per call. Anything another piece rests on, or that someone sits on, is skipped (never a
+   * cascade); nobody else's piece is ever removed. One `build` token and one S2C.buildRemoved per call;
+   * answered with S2C.buildResult { action: 'takeDown', removed, skipped }. Works all year, also when banned.
+   */
+  takeDownSeasonal(ctx: RoomContext, sessionId: string, payload: BuildTakeDownSeasonalPayload): Promise<void>;
   /** Teleport the player to the Town Square (rate limiting is done by the caller). */
   unstuck(ctx: RoomContext, sessionId: string): void;
   /** The homes a profile helps with (server/src/homes/helpers.ts); read fresh at every placement. */
@@ -298,6 +306,8 @@ interface MenuTallyRow {
 const MENU_TALLY_INDEX = 'menu:tally:index';
 /** Brief RS: the most menus one resync resends tallies for (a profile has no menu cap of its own; this bounds the burst). */
 export const MENU_RESYNC_MAX = 20;
+/** Brief TD: the most holiday pieces one take-down call removes (the rest go on the next call). */
+export const TAKE_DOWN_MAX = 40;
 /** Brief RS: a note sent this recently goes again on a resync (it may have been lost in the drop window). */
 export const MENU_NOTE_REPLAY_MS = (CONFIG.network.reconnectGraceSeconds + 5) * 1000;
 const menuTallyKey = (pieceId: string, day: number) => `menu:tally:${pieceId}:${day}`;
@@ -749,6 +759,16 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
         ctx.error(sid, 'internal', 'Something went wrong', C2S.menuOrder);
       });
     });
+    // Brief TD: same guards; the build limiter is taken inside takeDownSeasonal (once per call).
+    room.onMessage(C2S.buildTakeDownSeasonal, (client: { sessionId: string }, raw: unknown) => {
+      const sid = client.sessionId;
+      if (!ctx.getPlayer(sid)) return;
+      const payload = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as BuildTakeDownSeasonalPayload;
+      service.takeDownSeasonal(ctx, sid, payload).catch((err: unknown) => {
+        console.error('[building] build_take_down_seasonal handler failed', err);
+        ctx.error(sid, 'internal', 'Something went wrong', C2S.buildTakeDownSeasonal);
+      });
+    });
   }
 
   const service: BuildingService = {
@@ -1106,6 +1126,49 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       service.relocateStranded(gone);
       service.dropPerched(gone);
       await dropMenuTallies(gone); // Brief MN
+    },
+
+    async takeDownSeasonal(ctx, sid, m) {
+      const reqId = typeof m.reqId === 'number' && Number.isFinite(m.reqId) ? m.reqId : 0;
+      const profile = ctx.getProfile(sid);
+      if (!profile || !ctx.getPlayer(sid)) return;
+      if (limiter.take(profile.id, 'build') > 0) {
+        // Not through WorldRoom's per-session limiter (routed here): repeated refusals still count towards the auto-mute.
+        moderation.noteRateLimited(ctx, sid, C2S.buildTakeDownSeasonal);
+        return result(ctx, sid, reqId, 'takeDown', 'rate_limited');
+      }
+      // Only the caller's own pieces (the server's index decides), festive kinds only, oldest first.
+      const candidates = index
+        .ownedBy(profile.id)
+        .filter((p) => p.ownerId === profile.id && PIECES[p.kind]?.seasonal === 'festive')
+        .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, TAKE_DOWN_MAX);
+      const gone: PieceRecord[] = [];
+      let skipped = 0;
+      for (const p of candidates) {
+        const plan = removalPlan(index, profile.id, p.id);
+        // Exactly the piece itself: anything resting on it (anyone's) or anyone seated on it keeps it up.
+        if (plan.ok && plan.ids.length === 1 && plan.ids[0] === p.id && !seatedOn(p.id).length) gone.push(p);
+        else skipped++;
+      }
+      const answer = (removed: number) => ctx.send(sid, S2C.buildResult, { reqId, action: 'takeDown', ok: true, removed, skipped } satisfies BuildResultPayload);
+      if (!gone.length) return answer(0);
+      const ids = gone.map((q) => q.id);
+      for (const q of gone) removeLive(q.id);
+      try {
+        await repo.remove(ids);
+      } catch (err) {
+        for (const q of gone) addLive(q);
+        console.error('[building] take-down delete failed', err);
+        ctx.error(sid, 'internal', 'Could not take those pieces down', C2S.buildTakeDownSeasonal);
+        return;
+      }
+      broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids, by: 'owner' }));
+      answer(ids.length);
+      changed({ removed: gone });
+      service.relocateStranded(gone);
+      service.dropPerched(gone);
+      await dropMenuTallies(gone); // Brief MN (festive kinds are never menus; kept for parity with remove)
     },
 
     dropPerched(removed = []) {

@@ -52,6 +52,7 @@ import {
 import { dragShape, roomApplies, type DragMode } from './dragPlan.js';
 import { floorRoomNow, setRoomFloors } from './actions.js';
 import { STRIP_QUERY, dockEvent, pieces, useBuildStore, variantFor } from './store.js';
+import { confirmText, myHolidayPieces, takeDownSeasonal, useTakeDown } from './takeDown.js';
 import { homeActions, homeNear, houseOfPiece, insideCount, useHomesStore } from './homes.js';
 import './build.css';
 import { BuildOverlayToggle } from './BuildableOverlay.js';
@@ -462,6 +463,43 @@ function SelectionCard() {
   return <SelectionCardBody key={p.id} p={p} mine={mine} hosted={hosted} draft={draft} setDraft={setDraft} editing={editing} />;
 }
 
+/**
+ * Brief TD: in the Remove tool, all year, "Take down my holiday pieces (N)" — only while I own at least one
+ * wreath or holiday tree; asks once more before anything goes (the server takes only my own pieces).
+ */
+function TakeDownButton() {
+  useBuildStore((s) => s.version);
+  const me = useGameStore((s) => s.profile?.profileId);
+  const pending = useTakeDown((s) => s.pending);
+  const [asking, setAsking] = useState(false);
+  const n = myHolidayPieces(pieces.index.all(), me).length;
+  useEffect(() => {
+    if (!n) setAsking(false);
+  }, [n]);
+  if (!n) return null;
+  return (
+    <div className="build-card" data-testid="take-down" data-count={n} style={{ flexWrap: 'wrap' }}>
+      {asking ? (
+        <>
+          <span className="build-card__text" data-testid="take-down-confirm-text">
+            {confirmText(n)}
+          </span>
+          <button type="button" className="btn btn--primary btn--sm" disabled={pending} onClick={() => takeDownSeasonal() && setAsking(false)} data-testid="take-down-yes">
+            Yes
+          </button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAsking(false)} data-testid="take-down-cancel">
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button type="button" className="btn btn--ghost btn--sm" disabled={pending} onClick={() => setAsking(true)} data-testid="take-down-button">
+          Take down my holiday pieces ({n})
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Homes on the selection card: Make this my home / This is your home + Stop calling this home, and the server's answer. */
 function HomeControls({ pieceId }: { pieceId: string }) {
   const me = useGameStore((s) => s.profile?.profileId);
@@ -699,6 +737,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
     <div className={`build-dock${touch ? ' is-touch' : ''}`} ref={dockRef} data-testid="build-dock" data-mode={mode}>
       <StatusLine touch={touch} />
       {mode === 'remove' ? <SelectionCard /> : null}
+      {mode === 'remove' ? <TakeDownButton /> : null}
       {mode === 'remove' || mode === 'clear' ? <NatureCard /> : null}
       <div className="build-panel">
         {mode === 'place' ? <Palette /> : null}
@@ -811,6 +850,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
     <div className="build-dock build-dock--strip is-touch" ref={dockRef} data-testid="build-dock" data-mode={mode} data-layout={palette ? 'strip-palette' : 'strip'} data-camera-cover="">
       <StatusLine touch={touch} />
       {mode === 'remove' ? <SelectionCard /> : null}
+      {mode === 'remove' ? <TakeDownButton /> : null}
       {mode === 'remove' || mode === 'clear' ? <NatureCard /> : null}
       {palette ? (
         <div className="build-panel build-overlay" data-testid="build-palette-overlay">

@@ -17,10 +17,15 @@ import {
   S2C,
   clamp,
   festiveAt,
+  phaseSeason,
   seasonAt,
+  seasonPhaseAt,
+  SEASON_MID_PHASE,
   seasonalGate,
   snowCoverAt,
   weatherAt,
+  type Season,
+  type SeasonPhaseSample,
   wetnessAt,
   type SeasonalGate,
   type WeatherOverride,
@@ -68,9 +73,25 @@ export interface WeatherService extends RoomHooks {
   timeSyncHandler(ctx: RoomContext): (sessionId: string, raw: unknown) => boolean;
 }
 
+/** No override. `phase` (Brief TW) is optional and absent here: code reads it as `o.phase ?? null`. */
 export const NO_OVERRIDE: WeatherOverride = Object.freeze({ weather: null, cover: null, season: null, festive: null });
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
+/** Brief TW: phase progress as sent (1/16 steps). */
+const round16 = (v: number) => Math.round(clamp(v, 0, 1) * 16) / 16;
+
+/**
+ * Brief TW (R7): the land's phase and season at `t`. A forced phase (admin beats env) implies its season;
+ * a forced season alone stands for its middle phase; otherwise the server's UTC date. Progress 0.5 when forced.
+ */
+export function resolvePhase(t: number, env: WeatherOverride, admin: WeatherOverride): SeasonPhaseSample & { season: Season; forced: boolean } {
+  const phaseForced = admin.phase ?? env.phase ?? null;
+  const seasonForced = admin.season ?? env.season ?? null;
+  if (phaseForced) return { phase: phaseForced, progress: 0.5, season: phaseSeason(phaseForced), forced: true };
+  if (seasonForced) return { phase: SEASON_MID_PHASE[seasonForced], progress: 0.5, season: seasonForced, forced: true };
+  const s = seasonPhaseAt(t);
+  return { ...s, season: seasonAt(t), forced: false };
+}
 /** The model's cover on the CONFIG.weather.cover.quantum grid (so every client holds the same value between sends). */
 function quantizeCover(c: number): number {
   const q = CONFIG.weather.cover.quantum;
@@ -89,7 +110,19 @@ function quantizeWet(w: number): number {
  */
 export function weatherChangeKey(p: WeatherPayload): string {
   const q = CONFIG.weather.cover.quantum;
-  return [p.season, p.festive ? 1 : 0, p.kind, round2(p.intensity).toFixed(2), Math.round(p.snowCover / q), p.forced ? 1 : 0, p.particlesOnPhones ? 1 : 0, p.nextChangeAt, Math.round((p.wetness ?? 0) / CONFIG.weather.wet.quantum)].join('|');
+  return [
+    p.season,
+    p.festive ? 1 : 0,
+    p.kind,
+    round2(p.intensity).toFixed(2),
+    Math.round(p.snowCover / q),
+    p.forced ? 1 : 0,
+    p.particlesOnPhones ? 1 : 0,
+    p.nextChangeAt,
+    // Brief TW: the land's phase and its progress (1/16).
+    p.phase ?? '-',
+    Math.round((p.phaseProgress ?? 0) * 16),
+  ].join('|');
 }
 
 const sameSample = (a: WeatherSample, b: WeatherSample) => a.kind === b.kind && round2(a.intensity) === round2(b.intensity);
@@ -100,6 +133,7 @@ const describe = (o: WeatherOverride): string => {
   if (o.cover !== null) parts.push(`cover=${o.cover}`);
   if (o.season) parts.push(`season=${o.season}`);
   if (o.festive !== null) parts.push(`festive=${o.festive ? 'on' : 'off'}`);
+  if (o.phase) parts.push(`phase=${o.phase}`);
   return parts.length ? parts.join(' ') : 'none';
 };
 
@@ -115,7 +149,9 @@ export function createWeather(opts: WeatherOptions): WeatherService {
   const roomKeys = new Map<string, string>();
 
   function evaluate(t: number): WeatherPayload {
-    const forcedSeason = admin.season ?? env.season;
+    // Brief TW (R7): a forced phase forces its season too (the weather model and the land agree).
+    const land = resolvePhase(t, env, admin);
+    const forcedSeason: Season | null = (admin.phase ?? env.phase ?? null) ? land.season : (admin.season ?? env.season);
     const seasonOf = forcedSeason ? () => forcedSeason : seasonAt;
     const params: WeatherParams = { seed: opts.seed, slotMs: opts.slotMs, slotsPerFront: CONFIG.weather.slotsPerFront, rain: rainOn, seasonOf, showers: true };
     const model = weatherAt(t, params);
@@ -127,9 +163,9 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     const forcedCover = admin.cover ?? env.cover;
     const snowCover = forcedCover !== null ? clamp(forcedCover, 0, 1) : opts.enabled ? quantizeCover(snowCoverAt(t, params)) : 0;
     const festive = admin.festive ?? env.festive ?? festiveAt(t);
+    const forced = [admin, env].some((o) => o.weather !== null || o.cover !== null || o.season !== null || o.festive !== null || (o.phase ?? null) !== null);
     // Brief RA: wet ground. Under a weather force: rain → its intensity, else dry; otherwise the model (rain on).
     const wetness = !rainOn ? 0 : forcedWeather ? (sample.kind === 'rain' ? quantizeWet(sample.intensity) : 0) : opts.enabled ? quantizeWet(wetnessAt(t, params)) : 0;
-    const forced = [admin, env].some((o) => o.weather !== null || o.cover !== null || o.season !== null || o.festive !== null);
     const prev = cache?.payload;
     const changed = !prev || !sameSample(prev, sample);
     return {
@@ -145,6 +181,8 @@ export function createWeather(opts: WeatherOptions): WeatherService {
       nextChangeAt: model.slotEnd,
       forced,
       particlesOnPhones: opts.particlesOnPhones,
+      phase: land.phase,
+      phaseProgress: round16(land.progress),
       wetness,
     };
   }
@@ -161,7 +199,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
 
   const first = current();
   (opts.log ?? console.log)(
-    `[weather] season=${first.season} festive=${first.festive ? 'on' : 'off'} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} rain=${rainOn ? 'on' : 'off'} wet=${first.wetness ?? 0} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
+    `[weather] season=${first.season} festive=${first.festive ? 'on' : 'off'} phase=${first.phase}:${first.phaseProgress} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} rain=${rainOn ? 'on' : 'off'} wet=${first.wetness ?? 0} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
   );
 
   /** Send the current payload to a room if its key moved; true when sent. */
@@ -197,11 +235,14 @@ export function createWeather(opts: WeatherOptions): WeatherService {
       if ('reset' in o && o.reset === true) admin = { ...NO_OVERRIDE };
       else {
         const patch = o as Partial<WeatherOverride>;
+        // Brief TW: `phase` is kept only while set (an absent member = not forced).
+        const phase = patch.phase !== undefined ? patch.phase : (admin.phase ?? null);
         admin = {
           weather: patch.weather !== undefined ? patch.weather : admin.weather,
           cover: patch.cover !== undefined ? (patch.cover === null ? null : clamp(patch.cover, 0, 1)) : admin.cover,
           season: patch.season !== undefined ? patch.season : admin.season,
           festive: patch.festive !== undefined ? patch.festive : admin.festive,
+          ...(phase ? { phase } : {}),
         };
       }
       // Re-evaluate at once (rooms pick it up on their next tick).
