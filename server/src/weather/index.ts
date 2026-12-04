@@ -122,6 +122,8 @@ export function weatherChangeKey(p: WeatherPayload): string {
     // Brief TW: the land's phase and its progress (1/16).
     p.phase ?? '-',
     Math.round((p.phaseProgress ?? 0) * 16),
+    // Brief RA: wet ground (on its 0.05 grid).
+    Math.round((p.wetness ?? 0) / CONFIG.weather.wet.quantum),
   ].join('|');
 }
 
