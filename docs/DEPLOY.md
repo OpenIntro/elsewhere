@@ -129,6 +129,14 @@ fly deploy
 Database changes apply themselves when the server starts. Players are disconnected for the few
 seconds of the restart and reconnect on their own.
 
+**After a deploy.** Open tabs reconnect as before. If the deploy changed the game's own page (anything under
+`client/` or `shared/`), each open tab then shows a small **"Elsewhere was updated · Reload"** pill in its top
+bar; players reload when it suits them (nothing reloads by itself, and the pill waits while someone is building or
+typing). A server-only change shows nothing. If the deploy changed how the game talks to the server (the protocol
+version), old tabs show a full-screen "Elsewhere was updated. Reload to keep playing." card instead of
+reconnecting for ever. To see which client build the server is serving: `curl https://<your-app>.fly.dev/api/health`
+(`buildId`; the boot log has `[elsewhere] client build: …`).
+
 **Backups.** The disk is the world. Fly takes daily snapshots of volumes; list them with
 `fly volumes snapshots list <volume-id>` (find the id with `fly volumes list`). Never delete the
 volume unless you mean to erase the world.
