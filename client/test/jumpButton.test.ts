@@ -145,3 +145,65 @@ describe('the follow-up click of a touch control press is swallowed', () => {
     expect(s.pageClicks).toHaveLength(1);
   });
 });
+
+/**
+ * QA (cycle 08): a world tap acts on the lift (a player card, an interactable's panel opens under the finger);
+ * that touch's follow-up `click` then pressed a button on it ("Dance together"). The world-tap handler swallows it.
+ */
+describe('the follow-up click of a world tap is swallowed (touch / pen only)', () => {
+  const { swallowWorldTapClick, swallowClickAfterLift, FOLLOW_UP_CLICK_MS } = TC;
+  const ev = (type: string, pointerId?: number) => {
+    const e = new Event(type, { cancelable: true });
+    if (pointerId !== undefined) Object.defineProperty(e, 'pointerId', { value: pointerId });
+    return e;
+  };
+  const page = () => {
+    let t = 5000;
+    const target = new EventTarget();
+    const pageClicks: Event[] = [];
+    return { target, pageClicks, now: () => t, advance: (ms: number) => (t += ms), listen: () => target.addEventListener('click', (e) => pageClicks.push(e)) };
+  };
+
+  it('touch: the card / panel opened on the lift does not get the click (the panel button under the finger is not pressed)', () => {
+    const p = page();
+    expect(swallowWorldTapClick('touch', 7, p.target, p.now)).not.toBeNull();
+    p.listen();
+    p.advance(30);
+    const click = ev('click', 7);
+    p.target.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(p.pageClicks).toHaveLength(0);
+    // A real second tap on the card button afterwards works.
+    p.advance(400);
+    p.target.dispatchEvent(ev('click', 8));
+    expect(p.pageClicks).toHaveLength(1);
+  });
+
+  it('pen too; an unknown pointer id swallows the next click from any pointer within the window', () => {
+    const p = page();
+    swallowWorldTapClick('pen', undefined, p.target, p.now);
+    p.listen();
+    p.target.dispatchEvent(ev('click', 12));
+    expect(p.pageClicks).toHaveLength(0);
+  });
+
+  it('mouse: nothing is installed (a desktop click and an immediate second click behave as before)', () => {
+    const p = page();
+    expect(swallowWorldTapClick('mouse', 1, p.target, p.now)).toBeNull();
+    p.listen();
+    p.target.dispatchEvent(ev('click', 1));
+    p.target.dispatchEvent(ev('click', 1));
+    expect(p.pageClicks).toHaveLength(2);
+  });
+
+  it('another finger passes; the trap expires FOLLOW_UP_CLICK_MS after the lift', () => {
+    const p = page();
+    swallowClickAfterLift(7, p.target, p.now);
+    p.listen();
+    p.target.dispatchEvent(ev('click', 9));
+    expect(p.pageClicks).toHaveLength(1);
+    p.advance(FOLLOW_UP_CLICK_MS + 1);
+    p.target.dispatchEvent(ev('click', 7));
+    expect(p.pageClicks).toHaveLength(2);
+  });
+});

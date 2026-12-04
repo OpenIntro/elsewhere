@@ -1410,9 +1410,10 @@ kbd {
   .camctl { top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; }
   /* Touch: from the top, so the column ends above the round action button (bottom right). */
   @media (pointer: coarse) { .camctl { top: calc(var(--hud-top) + 4px); transform: none; gap: 6px; } }
-  /* Under 390 px tall the column of four reaches the action button (Pixel 7 landscape, 360 px): two to a row
-     there (turn, then zoom), ending well above it (cycle 08 QL follow-up). */
-  @media (pointer: coarse) and (max-height: 389.98px) { .camctl { display: grid; grid-template-columns: repeat(2, auto); } }
+  /* Under 400 px tall the column of four reaches the action button (Pixel 7 landscape, 360 px; at 390 px it
+     ends exactly on its top): two to a row there (turn, then zoom), ending well above it (cycle 08 QL / JB
+     follow-ups). */
+  @media (pointer: coarse) and (max-height: 399.98px) { .camctl { display: grid; grid-template-columns: repeat(2, auto); } }
 }
 
 /* Reduced motion: keep fades, drop movement. */

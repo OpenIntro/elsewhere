@@ -17,6 +17,7 @@ import { DOUBLE_TAP_MS, DoubleTapDetector, UsedTapGuard, installInput, installPo
 import { jumpEnabled, noteTap, requestJump, tapLog } from './jumpState.js';
 import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
 import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
+import { swallowWorldTapClick } from './followUpClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
 import { cancelPath, navGrid, prebuildNavGrid, walkTo, walkToPlayer } from './navigation.js';
 import { groundFromScreen, pickAt, roofFromScreen, standTopFromScreen, storeyFromScreen, view3d, worldToScreen } from './picking.js';
@@ -59,8 +60,11 @@ export function PlayerSystems() {
     // Cycle 07 QA, D3: the second tap of a double-tap on something a tap just used is dropped.
     const usedTap = new UsedTapGuard();
     const offPointer = installPointer(el, {
-      tap(x, y, type, timing) {
+      tap(x, y, type, timing, pointerId) {
         const now = performance.now();
+        // A world tap acts on the lift and may open UI right under the finger (a player card, a panel, a build
+        // piece's card): the same touch's follow-up click must not press it too. A mouse click is unchanged.
+        swallowWorldTapClick(type, pointerId);
         indoorUse.cancel(); // a newer tap (the jump's second one included) replaces a waiting indoor use
         const worldTap = { x, y, downAt: timing?.downAt ?? now, upAt: timing?.upAt ?? now };
         // Build mode owns taps/clicks on the world (aim / place / select).

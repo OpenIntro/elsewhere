@@ -244,7 +244,7 @@ export interface TapTiming {
 
 export interface PointerHandlers {
   /** Click / tap at client coordinates (`timing`: Brief JP, appended). */
-  tap(clientX: number, clientY: number, pointerType: string, timing?: TapTiming): void;
+  tap(clientX: number, clientY: number, pointerType: string, timing?: TapTiming, pointerId?: number): void;
   /** Drag pan in pixels (screen delta since the last call). */
   pan(dxPx: number, dyPx: number): void;
   /** Pointer hover (mouse only) for cursor feedback. */
@@ -522,7 +522,7 @@ export function installPointer(el: HTMLElement, h: PointerHandlers): () => void 
     }
     if (pointers.size < 2) endTwist();
     if (e.type === 'pointerup' && !dragging && !multi && pointers.size === 0 && isTapDuration(p.t, pointerEventTime(e, performance.now())) && !(p.type === 'mouse' && e.button === 2)) {
-      h.tap(e.clientX, e.clientY, p.type, { downAt: p.t, upAt: pointerEventTime(e, performance.now()) });
+      h.tap(e.clientX, e.clientY, p.type, { downAt: p.t, upAt: pointerEventTime(e, performance.now()) }, e.pointerId);
     }
     if (pointers.size === 0) {
       dragging = false;
