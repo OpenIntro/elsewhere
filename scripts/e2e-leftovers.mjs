@@ -21,7 +21,8 @@
  *  4. Pixel 7 (tier phone): B opens its own card, A's card and Edit character, tries three looks and
  *     cancels: `snapshot().contexts` is ['world'] throughout, the renderer's program count is unchanged,
  *     the cards show the flat portrait (no reason line, no "Try 3D again"), B's character in the world wore
- *     each look and is back to the saved look after Cancel. Desktop (A): the 3D preview canvases still
+ *     each look (three top colours on a draft with a Round body, no neck piece and a T-shirt, each one far
+ *     from the colour before it: the shirt's colour shift beyond the measured noise) and is back to the saved look after Cancel. Desktop (A): the 3D preview canvases still
  *     mount on a card and in Edit character
  *  5. House 4: A stands in the back-garden pocket (walked in with the keys) and taps the gravel path: the
  *     route is exact and A gets there (before Brief QL the route resolved to a spot inside the pocket);
@@ -188,12 +189,12 @@ async function charShot(page) {
   const w = Math.max(10, Math.round(h * 0.6));
   return decodePng(await page.screenshot({ clip: { x: Math.round(feet.x - w / 2), y: Math.round(head.y), width: w, height: h }, scale: 'css', type: 'png' }));
 }
-/** Mean colour of a shot's torso band (the shirt: below the big head, above the legs; the middle half of the width). */
+/** Mean colour of a shot's torso band (a Round body's shirt: below the big head, above the legs; the middle 40% of the width, clear of the arms and of hair hanging at the sides). */
 function bandColour(img) {
   const sum = [0, 0, 0];
   let n = 0;
-  for (let y = Math.floor(img.h * 0.5); y < Math.floor(img.h * 0.85); y++)
-    for (let x = Math.floor(img.w * 0.25); x < Math.floor(img.w * 0.75); x++, n++) for (let k = 0; k < 3; k++) sum[k] += img.px[(y * img.w + x) * img.bpp + k];
+  for (let y = Math.floor(img.h * 0.56); y < Math.floor(img.h * 0.75); y++)
+    for (let x = Math.floor(img.w * 0.3); x < Math.floor(img.w * 0.7); x++, n++) for (let k = 0; k < 3; k++) sum[k] += img.px[(y * img.w + x) * img.bpp + k];
   return sum.map((v) => v / Math.max(1, n));
 }
 /** The character's torso colour: the band mean of `n` shots ~0.3 s apart, averaged (the idle sway at a few fps). */
@@ -787,17 +788,31 @@ try {
     assert(!(await b.$('[data-testid=panel-customize] canvas')), 'a canvas in Edit character');
     const view = await b.getAttribute('[data-testid=panel-customize]', 'data-view');
     assert(view === 'peek', `the Customize sheet opened ${view}, expected peek`);
+    // The sampled band is where a T-shirt covers a Round body's chest. A body's shape moves its torso up or down
+    // the frame (a Small body's is under its big head, a Tall one's above its long legs), overalls cover the chest
+    // with the bottoms' colour, a jacket opens over it, a scarf or pendant lies on it: so the draft first wears a
+    // Round body, no neck piece and a T-shirt, whatever the profile was given, and every look below changes only
+    // the top colour, over the whole band.
+    const tab = (name) => b.locator('[data-testid=panel-customize] [role=tab]', { hasText: name }).tap();
+    const draft = async (tabName, legend, label, slot, id) => {
+      await tab(tabName);
+      const chip = b.locator(`[data-testid=panel-customize] fieldset:has(legend span:text-is("${legend}")) .chip:text-is("${label}")`);
+      if ((await chip.getAttribute('aria-checked')) === 'true') return;
+      const shown0 = (await snap(b)).previewLook?.shown ?? 0;
+      await chip.tap();
+      await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown > shown0 && slot(JSON.parse(q.previewLook.look)) === id, `the draft with ${legend} ${label}`, 30_000);
+    };
+    await draft('Body', 'Shape', 'Round', (l) => l.body, 'round');
+    await draft('Extras', 'Neck', 'None', (l) => l.accessories?.neck, 'none');
+    await draft('Outfit', 'Top', 'T-shirt', (l) => l.shirtStyle, 'tee');
     await cameraSettled(b);
     await sleep(1200);
     const peek0 = await torso(b);
+    // Sampling noise: the same look a moment later, twice (idle sway, the camera settling); the larger.
     await sleep(700);
-    // Sampling noise: the same look a moment later (idle sway, the camera settling).
-    const noise = changed(peek0, await torso(b));
-    await b
-      .locator('[data-testid=panel-customize] [role=tab]', {
-        hasText: 'Outfit',
-      })
-      .tap();
+    const peek1 = await torso(b);
+    await sleep(700);
+    const noise = Math.max(changed(peek0, peek1), changed(peek1, await torso(b)));
     step('Edit character: swatches');
     if (process.env.LEFTOVERS_VERBOSE)
       log(
@@ -826,26 +841,25 @@ try {
     const n = await swatches.count();
     assert(n >= 4, `only ${n} top colours`);
     const looks = [];
-    // Three colours far from the saved shirt and from each other, each compared with the look before it.
+    // Three colours, each compared with the look before it, so each one far from the colour before it (the
+    // saved one first): of the colours not used yet, the farthest from the last. (Farthest from all used ones
+    // could pick two close warm colours in a row, mustard then rust, which the lit shirt barely tells apart.)
     const s0Look = JSON.parse((await waitSnap(b, (q) => q.previewLook?.active, 'the draft look on B', 30_000)).previewLook.look);
     let prev = peek0;
+    let lastId = s0Look.shirtColor;
     const used = new Set([s0Look.shirtColor]);
+    const rgbOf = (id) => hexRgb(CLOTHING_COLORS.find((x) => x.id === id)?.hex ?? '#808080');
     while (looks.length < 3) {
-      // The colour farthest from the saved one and every draft so far (so the drafts are told apart from the saved look).
-      const far = (c) =>
-        Math.min(
-          ...[...used].map((id) => {
-            const a = hexRgb(c.hex);
-            const b2 = hexRgb(CLOTHING_COLORS.find((x) => x.id === id)?.hex ?? '#808080');
-            return Math.hypot(a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]);
-          }),
-        );
+      const from = rgbOf(lastId);
+      const far = (c) => changed(hexRgb(c.hex), from);
       const pickC = CLOTHING_COLORS.filter((c) => !used.has(c.id)).sort((x, y) => far(y) - far(x))[0];
       used.add(pickC.id);
+      lastId = pickC.id;
       const i = CLOTHING_COLORS.indexOf(pickC);
       const label = await swatches.nth(i).getAttribute('aria-label');
+      const shownBefore = (await snap(b)).previewLook.shown;
       await swatches.nth(i).tap();
-      const ps = await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown >= looks.length + 2, `look ${looks.length + 1} shown`, 30_000);
+      const ps = await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown > shownBefore && JSON.parse(q.previewLook.look).shirtColor === pickC.id, `look ${looks.length + 1} shown`, 30_000);
       await sleep(900);
       let c = await torso(b);
       // A reading under the bar on a loaded machine (the camera still easing, a frame late): look again, longer, once.

@@ -82,6 +82,7 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
   const vp = page.viewportSize();
   const t0 = Date.now();
   let last = null;
+  let stuck = 0;
   // A panel the caller left open is theirs; one that opens during the walk was opened by a hop tap.
   const panel0 = (await snap(page))?.ui?.panel ?? null;
   while (Date.now() - t0 < timeout) {
@@ -138,14 +139,31 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
         if (dx === 0 && dy === 0) break;
       }
     }
+    // With the target's own spot on a closed roof, a free spot beside it that walks no nearer the target than
+    // where the player already stands is no way there (e2e:roofs: every spot round the target was under
+    // House 1's roof but the player's own, so the hop tapped the player's own spot again and again until the
+    // timeout): go round the roof instead.
+    const roofed = await roofAt(page, x, y);
+    if (nudge && roofed && nudge.d > Math.hypot(s.local.x - target.x, s.local.z - target.z) - 0.25) nudge = null;
     if (nudge) {
       x += nudge.dx;
       y += nudge.dy;
-    } else if (await roofAt(page, x, y)) {
+    } else if (roofed) {
       // Brief QL: the target is behind (or under) a closed roof from here. Go round it: the free screen point
       // whose walk ends nearest the target, if that is nearer than where the player stands; only when there
       // is none (the target is under the roof) in through the building's door.
-      if (await roofRoute(page, s, x, y, target, kind)) continue;
+      if (await roofRoute(page, s, x, y, target, kind)) {
+        // The route moved the player itself (the keys, or a tap on the roof to its door). If it made no
+        // progress twice running (the keys stop 0.9 m short, and no free point is nearer), every retry would
+        // be the same and nothing would ever be tapped: fail now, saying so, instead of looping to the timeout.
+        const q = await snap(page);
+        if (Math.hypot(q.local.x - s.local.x, q.local.z - s.local.z) >= 0.2) stuck = 0;
+        else if (++stuck >= 2) {
+          const r = await roofAt(page, x, y);
+          throw new Error(`could not hop to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}): a tap there meets the ${r?.kind} roof ${r?.id} (it would walk to that building's door), no free screen point is 0.5 m nearer the target and the keys made no progress; at (${q.local.x.toFixed(2)}, ${q.local.z.toFixed(2)}), ${Math.hypot(q.local.x - target.x, q.local.z - target.z).toFixed(2)} m from it, zoom ${q.view?.zoom?.toFixed(1)}, rotation ${q.camera?.rotation}`);
+        }
+        continue;
+      }
       const d = await roofDetour(page, s, target, kind);
       if (d) {
         x = d.x;

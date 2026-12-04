@@ -45,7 +45,7 @@ import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, ROOM_NAME, TREES, clearableNature, defaultCollisionWorld, natureItem, pieceColliders, terrainHeight } from '@elsewhere/shared';
 import { BUSH_WALL, HOUSE, twoStoreyHouse } from './lib/plans2.mjs';
-import { aimGhost, assert, buildState, choosePiece, hopToward, keyboardRoute, openBuild, placeHere, press, query, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
+import { aimGhost, assert, buildState, cameraSettled, choosePiece, hopToward, keyboardRoute, openBuild, placeHere, press, query, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
 import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -523,11 +523,37 @@ try {
     await a.click('[data-testid=build-done]');
     // A steps back out of B's way (from B's camera A would stand right in front of the spot).
     await hopToward(a, { x: -27.6, z: 0.1 }, 1.0, 120_000);
-    // B walks onto the rock's spot (impossible before: it was a collider).
+    // On B's own client too the spot is free ground now (the collider is off).
+    assert(await query(b, 'isWalkable', rock.position.x, rock.position.z), `B's client still finds the cleared spot unwalkable`);
+    // B walks onto the rock's spot (impossible before: it was a collider). From the phone's default view the spot
+    // is drawn behind House 1's roof, and a tap on a closed roof walks to that house's door (Brief QL): B first
+    // walks near, then turns the view (the on-screen turn button) until no roof is in front of the spot, as a
+    // player would, taps it, and turns the view back.
+    await hopToward(b, rock.position, 1.2, 300_000);
+    const rot0 = (await snap(b)).camera.rotation;
+    const roofOver = async () => {
+      const p = await query(b, 'worldToScreen', rock.position.x, rock.position.z);
+      return p ? query(b, 'roofFromScreen', p.x, p.y) : null;
+    };
+    let turns = 0;
+    for (; turns < 4 && (await roofOver()); turns++) {
+      const r = (await snap(b)).camera.rotation;
+      await b.locator('[data-testid=cam-rotate-right]').tap();
+      await waitSnap(b, (q) => q.camera.rotation !== r, 'B: view turned', 10_000);
+      await cameraSettled(b);
+    }
+    const over = await roofOver();
+    assert(!over, `the rock's spot is behind the ${over?.kind} roof ${over?.id} at every view`);
     await hopToward(b, rock.position, 0.3, 300_000);
+    for (let i = 0; i < 4 && (await snap(b)).camera.rotation !== rot0; i++) {
+      const r = (await snap(b)).camera.rotation;
+      await b.locator('[data-testid=cam-rotate-right]').tap();
+      await waitSnap(b, (q) => q.camera.rotation !== r, 'B: view turned back', 10_000);
+    }
+    await cameraSettled(b);
     const sa = await waitSnap(a, (s) => posOf(s, idB) && Math.hypot(posOf(s, idB).x - rock.position.x, posOf(s, idB).z - rock.position.z) < 0.35, "A's room state has B on the rock's spot", 20_000);
     const q = posOf(sa, idB);
-    return `rock ${ROCK} (r ${rock.radius.toFixed(2)}) cleared; B at server (${q.x.toFixed(2)}, ${q.z.toFixed(2)}), ${Math.hypot(q.x - rock.position.x, q.z - rock.position.z).toFixed(2)} m from its centre`;
+    return `rock ${ROCK} (r ${rock.radius.toFixed(2)}) cleared; B turned the view ${turns}× to see the spot; B at server (${q.x.toFixed(2)}, ${q.z.toFixed(2)}), ${Math.hypot(q.x - rock.position.x, q.z - rock.position.z).toFixed(2)} m from its centre`;
   });
 
   await check('13. B by touch: a little hut, a wall stacked on it, and a roof from the roof tool; A sees them', async () => {

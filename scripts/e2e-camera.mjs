@@ -42,8 +42,13 @@ const PORT = Number(process.env.CAMERA_PORT ?? 2644);
 const SHOTS = shotsDir(process.env.CAMERA_SHOTS, 'docs/screenshots/camera', ROOT);
 const BASE_YAW = Math.PI / 4;
 const Q = Math.PI / 2;
-/** Open, walkable ground (nothing solid within 3.5 m) for the movement checks. */
-const OPEN = { x: -14, z: -6 };
+/**
+ * Open, walkable ground (nothing solid within 3.5 m) for the movement checks, and clear of every roof on
+ * screen at all four rotations (Brief QL: a click whose ray meets a closed roof walks to that building's
+ * door). The old spot (-14, -6) is drawn under the General Store's roof at rotation 2; here the nearest
+ * town building's bounding circle is ~11 m away.
+ */
+const OPEN = { x: -6, z: -9 };
 /** Buildable meadow for the build-mode check. */
 const BUILD_AT = { x: -10, z: 14 };
 
@@ -107,6 +112,9 @@ async function wGoesUp(page, id) {
 async function clickToMove(page, id, world) {
   const p = await query(page, 'worldToScreen', world.x, world.z);
   assert(p, 'no screen point');
+  // The fixture must be plain ground from this view: a roof in front of it would (rightly) walk to a door.
+  const roof = await query(page, 'roofFromScreen', p.x, p.y);
+  assert(!roof, `the clicked spot (${world.x}, ${world.z}) is under the ${roof?.kind} roof ${roof?.id} at rotation ${(await snap(page)).camera?.rotation}`);
   if (page.__touch) await page.touchscreen.tap(p.x, p.y);
   else await page.mouse.click(p.x, p.y);
   const g = await query(page, 'groundFromScreen', p.x, p.y);

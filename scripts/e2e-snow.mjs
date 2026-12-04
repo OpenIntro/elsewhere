@@ -38,7 +38,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '@elsewhere/shared';
-import { assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, hopToward, keyboardWalk, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -160,10 +160,14 @@ function sameSnowPrograms(before, after, label) {
   return `${label} ${before.programs} → ${after.programs} (names ${before.programNames.length} → ${after.programNames.length}; snow ${after.snowPrograms} unchanged; new, not snow: ${added.map((n) => n || '(unnamed)').join(', ') || '-'}${left.length ? `; gone: ${left.join(', ')}` : ''})`;
 }
 const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
-/** 12 m of open grass east of the Town Square (no path, no plaza, no terrace within 0.8 m). */
-const WALK_FROM = { x: 14, z: 5 };
-const WALK_TO = { x: 26, z: 5 };
-const WALK_STAGE = { x: 24, z: 5 };
+/**
+ * 12 m of open grass east of the Town Square (no path, no plaza, no terrace within 0.8 m). It ends 3 m short
+ * of where it used to (26, 5): from the default view the Workshop's roof is drawn over x ≥ 25.5 there, and a
+ * click on a closed roof walks to that building's door (Brief QL), so the end point could not be clicked.
+ */
+const WALK_FROM = { x: 11, z: 5 };
+const WALK_TO = { x: 23, z: 5 };
+const WALK_STAGE = { x: 21, z: 5 };
 async function grassWalk(page, label) {
   await hopToward(page, WALK_FROM, 0.6, 240_000);
   await sleep(800);
@@ -173,6 +177,10 @@ async function grassWalk(page, label) {
   // then a click on it (click-to-move stops within a few centimetres; from the same side, at the same place).
   await hopToward(page, WALK_STAGE, 0.1, 60_000);
   await sleep(600);
+  // The click on the end point must be a plain walk there, not a click on a roof (which walks to a door).
+  const endAt = await query(page, 'worldToScreen', WALK_TO.x, WALK_TO.z);
+  const end = endAt && (await query(page, 'roofFromScreen', endAt.x, endAt.y));
+  assert(!end, `${label}: the end point (${WALK_TO.x}, ${WALK_TO.z}) is under the ${end?.kind} roof ${end?.id} on screen`);
   await hopToward(page, WALK_TO, 0.1, 60_000);
   await sleep(1500);
   const s = await snap(page);
