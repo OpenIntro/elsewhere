@@ -202,6 +202,20 @@ describe('Brief TD: take down my holiday pieces (server)', { timeout: 120_000 },
     expect(await takeDown(w, a, { reqId: 1e300 })).toMatchObject({ reqId: 1e300 });
   });
 
+  it('refusals count towards the auto-mute (moderation.noteRateLimited), like every other rate-limited message', async () => {
+    const { w } = await world({ building: { rate: { capacity: 1, refillPerSecond: 0.000001 } } });
+    const a = await w.join('Ash', STAND.x, STAND.z);
+    const noted = vi.spyOn(w.moderation, 'noteRateLimited');
+    expect(await takeDown(w, a)).toMatchObject({ ok: true, removed: 0 });
+    expect(noted).not.toHaveBeenCalled();
+    for (let i = 0; i < CONFIG.moderation.abuseStrikes; i++) expect(await takeDown(w, a)).toMatchObject({ ok: false, reason: 'rate_limited' });
+    expect(noted).toHaveBeenCalledTimes(CONFIG.moderation.abuseStrikes);
+    expect(noted).toHaveBeenLastCalledWith(w.ctx, a, 'build_take_down_seasonal');
+    // The strikes reach the existing auto-mute.
+    await vi.waitFor(() => expect(w.moderation.chatMutedFor(w.ctx.getProfile(a)!.id)).toBeGreaterThan(0));
+    noted.mockRestore();
+  });
+
   it('a session without a joined player gets nothing and nothing changes', async () => {
     const { w } = await world();
     const a = await w.join('Ash', STAND.x, STAND.z);

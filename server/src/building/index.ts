@@ -1132,7 +1132,11 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const reqId = typeof m.reqId === 'number' && Number.isFinite(m.reqId) ? m.reqId : 0;
       const profile = ctx.getProfile(sid);
       if (!profile || !ctx.getPlayer(sid)) return;
-      if (limiter.take(profile.id, 'build') > 0) return result(ctx, sid, reqId, 'takeDown', 'rate_limited');
+      if (limiter.take(profile.id, 'build') > 0) {
+        // Not through WorldRoom's per-session limiter (routed here): repeated refusals still count towards the auto-mute.
+        moderation.noteRateLimited(ctx, sid, C2S.buildTakeDownSeasonal);
+        return result(ctx, sid, reqId, 'takeDown', 'rate_limited');
+      }
       // Only the caller's own pieces (the server's index decides), festive kinds only, oldest first.
       const candidates = index
         .ownedBy(profile.id)
