@@ -160,10 +160,12 @@ function sameSnowPrograms(before, after, label) {
   return `${label} ${before.programs} → ${after.programs} (names ${before.programNames.length} → ${after.programNames.length}; snow ${after.snowPrograms} unchanged; new, not snow: ${added.map((n) => n || '(unnamed)').join(', ') || '-'}${left.length ? `; gone: ${left.join(', ')}` : ''})`;
 }
 const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
-/** 12 m of open grass east of the Town Square (no path, no plaza, no terrace within 0.8 m). */
-const WALK_FROM = { x: 14, z: 5 };
-const WALK_TO = { x: 26, z: 5 };
-const WALK_STAGE = { x: 24, z: 5 };
+/** 12 m of open grass east of the Town Square (no path, no plaza, no terrace within 0.8 m). Cycle 08 QA: one
+ * metre west of the first line, whose end (26, 5) is drawn over the Workshop's roof from the default view, so
+ * under Brief QL's roof rule a click on it walks to the Workshop's door and the reference walk never arrived. */
+const WALK_FROM = { x: 13, z: 5 };
+const WALK_TO = { x: 25, z: 5 };
+const WALK_STAGE = { x: 23, z: 5 };
 async function grassWalk(page, label) {
   await hopToward(page, WALK_FROM, 0.6, 240_000);
   await sleep(800);
