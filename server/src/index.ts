@@ -54,6 +54,7 @@ async function main(): Promise<void> {
   const shutdown = async () => {
     // Rooms have already been disposed (profiles saved in onLeave/onDispose).
     svc.gazette.stop();
+    svc.housekeeping.stop();
     await svc.collective.save().catch((err) => console.error('[elsewhere] saving world facts failed', err));
     await svc.persistence.close();
     console.log('[elsewhere] state flushed, bye');
