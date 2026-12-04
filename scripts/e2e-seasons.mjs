@@ -135,15 +135,17 @@ async function waitPhase(page, phase, label, timeout = SWITCH_MS) {
  */
 async function frameStats(page, n = 12) {
   const reads = [];
+  let names = [];
   for (let i = 0; i < n; i++) {
     const q = await snap(page);
+    if ((q.snow.programNames ?? []).length >= names.length) names = q.snow.programNames ?? [];
     const keepers = Object.entries(q.activities?.keepers ?? {}).filter(([, k]) => k.drawn).map(([id]) => id);
     const remotes = (q.remotes ?? []).filter((r) => r.visible).map((r) => r.id);
     reads.push({ calls: q.frame.calls, triangles: q.frame.triangles, programs: q.snow.programs, sig: [...keepers, ...remotes].sort().join(',') });
     await sleep(250);
   }
   const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
-  return { programs: Math.max(...reads.map((r) => r.programs)), calls: med(reads.map((r) => r.calls)), triangles: med(reads.map((r) => r.triangles)), reads };
+  return { names, programs: Math.max(...reads.map((r) => r.programs)), calls: med(reads.map((r) => r.calls)), triangles: med(reads.map((r) => r.triangles)), reads };
 }
 /**
  * `after` not above `before` for calls and triangles, compared on reads with the same characters drawn (medians per
@@ -176,12 +178,15 @@ const templatesOf = (s) => Object.fromEntries(Object.entries(s.seasonLook.templa
 const LANE = { x: -42.3, z: 19.4 };
 /** The way into the meadow (scripts/e2e-meadow2.mjs): between the gateposts, then where the trail reaches the meadow. */
 const GATE = { x: -44.47, z: 20.81 };
+/** On the trail's centreline between lanterns 1 and 2 (MEADOW_DECOR): a short hop, so the tap lands on screen, not on the Post Office south of the trail. */
+const TRAIL_MID = { x: -49, z: 20.5 };
 const TIP = { x: -56.75, z: 19.75 };
 const TRAIL_END = { x: -58.2, z: 26 };
-/** Lane → gateposts → the meadow's north tip → trail's end, as e2e:meadow2 walks it (each hop short, so a loaded machine's slow taps still get there). */
+/** Lane → gateposts → along the trail → the meadow's north tip → trail's end, as e2e:meadow2 walks it (each hop short, so a loaded machine's slow taps still get there). */
 async function toMeadow(page, timeout) {
   await hopToward(page, LANE, 1.2, timeout);
   await hopToward(page, GATE, 0.6, timeout);
+  await hopToward(page, TRAIL_MID, 1.0, timeout);
   await hopToward(page, TIP, 1.0, timeout);
   await hopToward(page, TRAIL_END, 1.2, timeout);
 }
@@ -280,7 +285,8 @@ try {
     const ms = Date.now() - t0;
     await sleep(1500);
     const [ea, eb] = [await frameStats(a), await frameStats(b)];
-    assert(ea.programs <= summerA.programs && eb.programs <= summerB.programs, `programs: A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}`);
+    const added = (from, to) => to.names.filter((x, i) => to.names.indexOf(x) === i && to.names.filter((y) => y === x).length > from.names.filter((y) => y === x).length);
+    assert(ea.programs <= summerA.programs && eb.programs <= summerB.programs, `programs: A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}; new programs A [${added(summerA, ea).join(', ')}], B [${added(summerB, eb).join(', ')}]`);
     const lineA = notAbove(summerA, ea, 'A');
     const lineB = notAbove(summerB, eb, 'B');
     const sb = await snap(b);
