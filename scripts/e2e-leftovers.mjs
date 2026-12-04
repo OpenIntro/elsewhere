@@ -30,7 +30,7 @@
  *  6. Phone landscape (863x360, 844x390; QL follow-up): joystick, action button, jump button, every camera
  *     button, the build strip, the in-world Edit character's ↺ ↻ and the bottom nav overlap nothing and each
  *     is what elementFromPoint hits at its centre; the jump button keeps its slot 12 px left of the action
- *     button; the portrait layout does not move
+ *     button, tops level; the portrait layout does not move
  *
  * Screenshots (LEFTOVERS_SHOTS, default docs/screenshots/leftovers; 0 = none): Edit character on Pixel 7
  * (the in-world preview), the player card on Pixel 7 (flat portrait), the roof-tap stop outside the Café.
@@ -1017,10 +1017,10 @@ try {
       for (const k of ['joystick', 'action', 'jump', 'nav']) assert(L[k].length === 1, `${label}: ${k} ×${L[k].length}`);
       assert(L.camera.length >= 4, `${label}: ${L.camera.length} camera buttons`);
       assertApart(label, L, ['joystick', 'action', 'jump', 'camera', 'nav']);
-      // JB's slot: 12 px left of the action button, centred on it.
+      // JB's slot: 12 px left of the action button, tops level (JB follow-up 2: top-aligned, clear of the nav).
       const act = L.action[0].r;
       const jmp = L.jump[0].r;
-      assert(Math.abs(act.x - jmp.r - 12) < 0.6 && Math.abs((act.y + act.b) / 2 - (jmp.y + jmp.b) / 2) < 0.6, `${label}: jump ${JSON.stringify(jmp)} not 12 px left of the action button ${JSON.stringify(act)}, centred`);
+      assert(Math.abs(act.x - jmp.r - 12) < 0.6 && Math.abs(act.y - jmp.y) < 0.6, `${label}: jump ${JSON.stringify(jmp)} not 12 px left of the action button ${JSON.stringify(act)} with its top level`);
       rows.push(`${label}: action ${box(act)}, jump ${box(jmp)}, camera ${L.camera.map((c) => box(c.r)).join(' ')}, joystick ${box(L.joystick[0].r)}, nav ${box(L.nav[0].r)}`);
       // Build mode: the strip against the joystick and the camera buttons.
       await b.locator('[data-testid=nav-build]').tap();
