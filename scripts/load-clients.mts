@@ -6,7 +6,13 @@
  * frame-time stats via window.__ELSEWHERE__.snapshot().frame.
  *
  *   npx tsx --conditions=source scripts/load-clients.mts [--clients 40] [--seconds 30]
- *       [--server http://localhost:2604] [--browser http://localhost:5184]
+ *       [--server http://localhost:2604] [--browser http://localhost:5184] [--spread-addresses]
+ *
+ * The bots join without a session token, so each one makes a new guest profile. Since cycle 08 (per-address
+ * join limits) a server takes at most 10 such joins from one address (then 1 per 5 s): more than 10 bots
+ * need --spread-addresses, which gives every bot its own X-Forwarded-For address, and a TEST server run
+ * with TRUST_PROXY=1 (it then believes the last X-Forwarded-For entry; never use that without a real proxy
+ * in front). Without the flag, a refused join is reported with this hint.
  *
  * Prints JSON with per-phase numbers. Exit code 0 unless the bots fail to join.
  */
@@ -23,6 +29,9 @@ const N = Number(arg('clients', '40'));
 const SECONDS = Number(arg('seconds', '30'));
 const SERVER = arg('server', 'http://localhost:2604');
 const BROWSER_URL = arg('browser', '');
+const SPREAD = args.includes('--spread-addresses');
+/** Bot i's own address (198.18.0.0/15, the benchmarking range), sent as X-Forwarded-For with --spread-addresses. */
+const botAddress = (i: number) => `198.18.${Math.floor(i / 250) % 256}.${(i % 250) + 1}`;
 
 interface Bot {
   room: Room;
@@ -40,8 +49,15 @@ interface Bot {
 const log = (...a: unknown[]) => console.log('[load]', ...a);
 
 async function joinBot(i: number): Promise<Bot> {
-  const client = new Client(SERVER);
-  const room = await client.joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}` });
+  const client = new Client(SERVER, SPREAD ? { headers: { 'x-forwarded-for': botAddress(i) } } : undefined);
+  let room: Room;
+  try {
+    room = await client.joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}` });
+  } catch (err) {
+    const msg = String((err as Error)?.message ?? err);
+    if (/rate_limited|429/.test(msg) && !SPREAD) throw new Error(`bot ${i + 1}: ${msg} — the server limits new guests per address; use --spread-addresses against a test server with TRUST_PROXY=1`);
+    throw err;
+  }
   const bot: Bot = { room, x: 0, z: 0, dirX: 1, dirZ: 0, turnAt: 0, seq: 0, speed: Math.random() < 0.3 ? CONFIG.movement.runSpeed : CONFIG.movement.walkSpeed, corrections: 0, sent: 0 };
   for (const t of Object.values(S2C)) room.onMessage(t, () => undefined);
   room.onMessage(S2C.correction, (c: CorrectionPayload) => {
