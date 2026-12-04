@@ -286,6 +286,14 @@ async function centreTapWalks(page) {
     if (!g || !(await query(page, 'isWalkable', g.x, g.z))) continue;
     const near = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [cx + dx, cy + dy]);
     if (near !== 'CANVAS') continue;
+    // Cycle 08 QA: nor a spot a touch tap picks (a lamp post, a bench, a person): that tap uses or opens it and
+    // is no walk (at 800x360 the first candidate, centre + 110 px, picked something in 5 runs of 5 on a quiet
+    // machine; under load the character had moved on and it did not).
+    const pk = await query(page, 'pick', cx + dx, cy + dy, 'touch');
+    if (pk) {
+      if (process.env.E2E_DIAG) console.log(`[diag] centre tap: (${Math.round(cx + dx)}, ${Math.round(cy + dy)}) picks ${pk.kind} ${pk.id ?? pk.target?.id ?? pk.sessionId ?? ''}`);
+      continue;
+    }
     return worldTap(page, cx + dx, cy + dy, { mustMove: true });
   }
   throw new Error('no open walkable ground near the centre to tap');
