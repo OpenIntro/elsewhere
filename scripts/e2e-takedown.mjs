@@ -350,7 +350,9 @@ try {
       assert(answers.length === 4, `${answers.length} answers to 4 calls`);
       const removedCounts = answers.map((m) => m.removed);
       assert(answers.every((m) => m.ok) && removedCounts.filter((n) => n === 1).length === 1 && removedCounts.reduce((x, y) => x + y, 0) === 1, `answers ${JSON.stringify(answers)}`);
-      assert(answers[3].reqId === 7 && answers[0].reqId === 0 && answers[2].reqId === 0, `reqIds ${answers.map((m) => m.reqId)}`);
+      // Answers may arrive out of order (the call that removes waits for the database; the others answer at once).
+      const reqIds = answers.map((m) => m.reqId).sort((x, y) => x - y);
+      assert(JSON.stringify(reqIds) === '[0,0,0,7]', `reqIds ${answers.map((m) => m.reqId)}`);
       // The burst.
       await sleep(4_500);
       answers.length = 0;
