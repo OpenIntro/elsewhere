@@ -9,6 +9,8 @@ import { useWeatherStore, weatherNow } from '../src/net/weather.js';
 import { EMPTY_DIAGNOSTICS, type GfxDiagnostics } from '../src/game/gfxDiagnostics.js';
 import { readingFrom, readingRows, type ReadingInputs } from '../src/ui/perfReport.js';
 import { applyWeather, env, weatherLook } from '../src/world/env.js';
+import { NO_TINT, WET_COOL, WET_DARKEN, groundColour, groundLookKey } from '../src/world/snowCover.js';
+import { groundTint } from '../src/world/seasonLook.js';
 import { RAIN_EASE_S, easeRain, precipMode, precipNow, rainTarget } from '../src/world/Snowfall.js';
 
 describe('the sky in rain (CPU only)', () => {
@@ -149,5 +151,30 @@ describe('wet ground across a reconnect', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('wet ground on a season-tinted ground (Brief TW tints × Brief RA wetness)', () => {
+  it('in every phase rain can fall, wetness darkens and cools the tinted colour, the tint unchanged underneath', () => {
+    const base: [number, number, number] = [0.42, 0.55, 0.21];
+    const tintOnly: [number, number, number] = [0, 0, 0];
+    const both: [number, number, number] = [0, 0, 0];
+    let tinted = 0;
+    for (const phase of ['late_winter', 'early_spring', 'spring', 'summer', 'autumn'] as const)
+      for (const progress of [0, 0.3, 0.5, 0.9])
+        for (const [tw, ww, wet] of [[1, 1, 1], [1, 0.6, 0.5], [0.4, 1, 0.75], [0, 1, 1]] as const) {
+          const tint = groundTint(phase, progress);
+          if (tint !== NO_TINT && tw > 0) tinted++;
+          groundColour(base, tw, ww, { cover: 0, tint, wetness: 0 }, tintOnly);
+          groundColour(base, tw, ww, { cover: 0, tint, wetness: wet }, both);
+          const w = (Math.round(wet * 16) / 16) * ww;
+          expect(both[0], `${phase} ${progress}`).toBeCloseTo(tintOnly[0] * (1 - WET_DARKEN * w) - (WET_COOL / 2) * w, 12);
+          expect(both[1], `${phase} ${progress}`).toBeCloseTo(tintOnly[1] * (1 - WET_DARKEN * w), 12);
+          expect(both[2], `${phase} ${progress}`).toBeCloseTo(tintOnly[2] * (1 - WET_DARKEN * w) + WET_COOL * w, 12);
+          expect(both[0] + both[1] + both[2]).toBeLessThan(tintOnly[0] + tintOnly[1] + tintOnly[2]);
+          // Both steps are in the painter's key: a tinted dry ground and a tinted wet one repaint.
+          if (tint !== NO_TINT) expect(groundLookKey({ cover: 0, tint, wetness: wet })).not.toBe(groundLookKey({ cover: 0, tint, wetness: 0 }));
+        }
+    expect(tinted).toBeGreaterThan(10); // late winter, early spring and autumn really tint
   });
 });
