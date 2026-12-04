@@ -509,13 +509,17 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
   (…)" (hidden when the browser gives no name), then **Send** / **Cancel**. Only Send sends. After
   sending: "Thank you — reading sent."
 - **On a phone only** (never on a desktop), after about five minutes of play in the page (the game
-  showing, the tab visible) and a full frame-meter window (300 frames), one quiet note asks once: "Help
+  showing, the tab visible) and a full frame-meter window (300 frames), one quiet note asks: "Help
   make Elsewhere smoother on phones like yours? Send one reading." — **Show me** (opens the preview in
-  Settings) / **No thanks**. It waits while building, while a panel is open, while the helper invite or
-  the letter note shows, and behind the other new prompts (one prompt at a time,
-  `client/src/ui/promptSlot.ts`). The browser key `elsewhere.perfPrompt.v1` is written when the note is
-  **shown**, so it never asks twice in that browser, even after a crash or reload; where the browser's
-  storage does not work it never asks.
+  Settings) / **No thanks**. It is a compact card at the top-left under the brand, clear of the screen
+  centre (where your character stands), the touch controls, camera buttons and bottom nav; it ignores
+  presses in its first 600 ms (a touch already on the screen cannot answer it). It waits while building,
+  while a panel is open, while the helper invite, the letter note or a chat line peeking at the top-left
+  shows, and behind the other new prompts (one prompt at a time, `client/src/ui/promptSlot.ts`). Left
+  unanswered it closes by itself after 30 s; that is not "No thanks": it may be offered once more in a
+  later visit, never a third time. Either button is a final answer. The browser key
+  `elsewhere.perfPrompt.v1` records each offer when it is **shown** (`offered:<n>:<ms>`, so a crash or
+  reload counts) and the answer (`answered:<ms>`); where the browser's storage does not work it never asks.
 - **Preview text (exact).** Title "Send one performance reading?"; body "This helps make Elsewhere run
   better on devices like yours. It sends the numbers below once, with nothing that says who you are. It is
   kept on the game's own server for up to 90 days and read only by the people who run Elsewhere. Nothing

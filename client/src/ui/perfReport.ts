@@ -208,28 +208,134 @@ export interface PromptStorage {
   set(key: string, value: string): void;
 }
 
-/** Has this browser been asked already? A storage that throws counts as asked (never prompt). */
+/** Offers made without an answer before the prompt stops asking (the first, and one more in a later visit). */
+export const PERF_PROMPT_MAX_OFFERS = 2;
+/** An unanswered prompt closes by itself after this long. */
+export const PERF_PROMPT_AUTOCLOSE_MS = 30_000;
+/** Presses in the first this-many ms after the prompt appears are ignored (a tap already on its way). */
+export const PERF_PROMPT_GUARD_MS = 600;
+
+export interface PromptRecord {
+  /** Either button was pressed (final: never asked again). */
+  answered: boolean;
+  /** Times it was shown without an answer. */
+  offers: number;
+}
+
+/**
+ * The stored record (`elsewhere.perfPrompt.v1`): `offered:<n>:<ms>` (shown n times, unanswered) or
+ * `answered:<ms>`. An older or unknown value counts as answered (never asks again). Null: nothing stored.
+ */
+export function parsePromptRecord(raw: string | null): PromptRecord | null {
+  if (raw === null) return null;
+  const m = /^offered:(\d+):/.exec(raw);
+  if (m) return { answered: false, offers: Math.max(0, Number.parseInt(m[1]!, 10) || 0) };
+  return { answered: true, offers: 0 };
+}
+
+/** Is this browser done being asked? After an answer, or PERF_PROMPT_MAX_OFFERS offers; a storage that throws: yes (never prompt). */
 export function promptAsked(storage: PromptStorage): boolean {
   try {
-    return storage.get(PERF_PROMPT_KEY) !== null;
+    const r = parsePromptRecord(storage.get(PERF_PROMPT_KEY));
+    return !!r && (r.answered || r.offers >= PERF_PROMPT_MAX_OFFERS);
   } catch {
     return true;
   }
 }
 
 /**
- * Claim the one prompt: write the key (when SHOWN, so a crash or a reload cannot make it ask twice) and
- * read it back. False — do not show — when it was there already or the storage did not keep it.
+ * Claim one offer: write the key (when SHOWN, so a crash or a reload counts as an offer) and read it back.
+ * False — do not show — when it was answered, offered twice already, or the storage did not keep it.
  */
 export function claimPrompt(storage: PromptStorage, now = Date.now()): boolean {
   try {
-    if (storage.get(PERF_PROMPT_KEY) !== null) return false;
-    const stamp = `shown:${now}`;
+    const r = parsePromptRecord(storage.get(PERF_PROMPT_KEY));
+    if (r && (r.answered || r.offers >= PERF_PROMPT_MAX_OFFERS)) return false;
+    const stamp = `offered:${(r?.offers ?? 0) + 1}:${now}`;
     storage.set(PERF_PROMPT_KEY, stamp);
     return storage.get(PERF_PROMPT_KEY) === stamp;
   } catch {
     return false;
   }
+}
+
+/** Either button: final, never asked again in this browser. */
+export function answerPrompt(storage: PromptStorage, now = Date.now()): void {
+  try {
+    storage.set(PERF_PROMPT_KEY, `answered:${now}`);
+  } catch {
+    /* nothing to keep (claimPrompt never shows where the storage fails) */
+  }
+}
+
+export type PromptPhase = 'idle' | 'shown' | 'expired' | 'answered';
+
+/**
+ * One page's prompt: shown at most once per page (`show`), closes by itself after `closeMs` unanswered
+ * (`expired`: it may be offered again in a later visit, see claimPrompt), and takes an answer only from a
+ * press that is not a touch already on its way when it appeared: nothing within PERF_PROMPT_GUARD_MS of
+ * it appearing (again), and for a pointer press its pointerdown must come after it appeared.
+ */
+export class PromptSession {
+  phase: PromptPhase = 'idle';
+  private appearedAt = 0;
+  private downAt = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  constructor(
+    private readonly storage: PromptStorage,
+    private readonly closeMs = PERF_PROMPT_AUTOCLOSE_MS,
+    private readonly onChange: (phase: PromptPhase) => void = () => undefined,
+  ) {}
+  private set(p: PromptPhase): void {
+    this.phase = p;
+    this.onChange(p);
+  }
+  /** Show it (claims an offer). False when it may not show. */
+  show(): boolean {
+    if (this.phase !== 'idle' || !claimPrompt(this.storage, Date.now())) return false;
+    this.appeared();
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.phase === 'shown') this.set('expired');
+    }, this.closeMs);
+    this.set('shown');
+    return true;
+  }
+  /** It came (back) on screen: the guard starts again. */
+  appeared(): void {
+    this.appearedAt = Date.now();
+  }
+  /** A pointer went down on one of its buttons. */
+  pointerDown(): void {
+    this.downAt = Date.now();
+  }
+  /** Would a press now count? `keyboard`: no pointer involved. */
+  canPress(keyboard = false): boolean {
+    if (this.phase !== 'shown') return false;
+    if (Date.now() - this.appearedAt < PERF_PROMPT_GUARD_MS) return false;
+    return keyboard || this.downAt >= this.appearedAt;
+  }
+  /** A button press: true when taken (the answer is final and stored). */
+  answer(keyboard = false): boolean {
+    if (!this.canPress(keyboard)) return false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    answerPrompt(this.storage, Date.now());
+    this.set('answered');
+    return true;
+  }
+  dispose(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+/** Under `?gfx=test` only, `&perfPromptCloseMs=<ms>` (1 s to 1 h) replaces the 30 s auto-close (headless suites). */
+export function promptCloseMs(search: string, testProfile: boolean): number {
+  if (!testProfile) return PERF_PROMPT_AUTOCLOSE_MS;
+  const raw = new URLSearchParams(search).get('perfPromptCloseMs');
+  const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
+  return Number.isFinite(n) ? Math.min(3_600_000, Math.max(1000, n)) : PERF_PROMPT_AUTOCLOSE_MS;
 }
 
 /** Ms of play in this page: advanced by PerfPrompt once a second while playing in a visible tab. */
@@ -242,6 +348,7 @@ export const playClock = {
 };
 
 export const pagePromptPlayMs = (): number => promptPlayMs(typeof window === 'undefined' ? '' : window.location.search, !!gfxProfile);
+export const pagePromptCloseMs = (): number => promptCloseMs(typeof window === 'undefined' ? '' : window.location.search, !!gfxProfile);
 
 // ---------------------------------------------------------------------------
 // The preview's state and the send
@@ -257,8 +364,8 @@ interface PerfReportState {
   message: string;
   /** Readings this page sent (for the suite's snapshot). */
   sent: number;
-  /** The prompt was shown in this page / answered how. */
-  prompt: 'none' | 'shown' | 'showMe' | 'noThanks';
+  /** The prompt in this page: not shown, showing, closed by itself unanswered, or answered how. */
+  prompt: 'none' | 'shown' | 'expired' | 'showMe' | 'noThanks';
   openPreview(): void;
   closePreview(): void;
   setIncludeGpu(v: boolean): void;

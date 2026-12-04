@@ -4,14 +4,19 @@
  *   PerfPreview   Settings → Display, under the Performance line: "Send this reading" opens a preview
  *                 listing exactly what will be sent with the real values, the unticked graphics-chip box
  *                 (hidden when the browser gives no name) and Send / Cancel. Only Send sends.
- *   PerfPrompt    phones only, once per browser, after about five minutes of play: "Help make Elsewhere
- *                 smoother on phones like yours? Send one reading." — Show me (opens the preview) / No
- *                 thanks. It takes the prompt slot (promptSlot.ts) at the lowest priority and waits while
- *                 the helper invite or the letter note shows, while building or with a panel open.
+ *   PerfPrompt    phones only, after about five minutes of play: "Help make Elsewhere smoother on phones
+ *                 like yours? Send one reading." — Show me (opens the preview) / No thanks. Either answer
+ *                 is final. Unanswered it closes by itself after 30 s and may be offered once more in a
+ *                 later visit, never a third time. A compact card at the top-left (clear of the screen
+ *                 centre in landscape, where the player stands, and of every control); presses in its
+ *                 first 600 ms, or from a touch that began before it appeared, are ignored. It takes the
+ *                 prompt slot (promptSlot.ts) at the lowest priority and waits while the helper invite,
+ *                 the letter note or a chat peek shows, while building or with a panel open.
  *
  * The rule, the payload and the send live in perfReport.ts.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PerfReadingPayload } from '@elsewhere/shared';
 import { registerDebugSection } from '../net/index.js';
 import { useBuildStore } from '../build/index.js';
@@ -22,11 +27,11 @@ import { safeStorage } from '../state/storage.js';
 import { useHelpersStore } from './panels/HomeHelpers.js';
 import { useLetterNote } from './letterNotice.js';
 import { slotTurn, usePromptSlot } from './promptSlot.js';
-import { Icon } from './icons.js';
 import {
+  PromptSession,
   buildReading,
-  claimPrompt,
   pageGpuName,
+  pagePromptCloseMs,
   pagePromptPlayMs,
   playClock,
   promptAsked,
@@ -157,9 +162,36 @@ export function PerfPreview() {
   );
 }
 
-/** The one-time phone prompt (in the HUD's toast stack). Desktop: renders nothing, ever. */
+/** The phone prompt (mounted in the HUD's toast stack, drawn at the HUD's top-left). Desktop: renders nothing, ever. */
 export function PerfPrompt() {
   return isPhone ? <PhonePrompt /> : null;
+}
+
+/** This page's prompt (module-level: it survives a remount of the HUD). */
+let session: PromptSession | null = null;
+function pageSession(): PromptSession {
+  session ??= new PromptSession(safeStorage, pagePromptCloseMs(), (phase) => {
+    if (phase === 'shown') usePerfReport.setState({ prompt: 'shown' });
+    else if (phase === 'expired') usePerfReport.setState({ prompt: 'expired' });
+  });
+  return session;
+}
+
+/** Left / top inset of the prompt from the HUD's edges (px; the safe areas are added in CSS). */
+const PROMPT_LEFT = 12;
+/** Room kept between the prompt and the screen's centre column (the player stands there) in landscape. */
+const CENTRE_GAP = 64;
+
+/**
+ * Where the prompt may stand: top-left, under the brand. In landscape it ends well left of the screen centre
+ * (the player's own character is drawn there); everywhere it ends before the camera buttons' column when
+ * that column reaches its height. Returns the max width (px).
+ */
+export function promptMaxWidth(view: { w: number; h: number }, left: number, cam: { left: number; top: number } | null, top: number): number {
+  let w = 340;
+  if (view.w > view.h) w = Math.min(w, view.w / 2 - CENTRE_GAP - left);
+  if (cam && cam.top < top + 140) w = Math.min(w, cam.left - 8 - left);
+  return Math.max(200, Math.floor(w));
 }
 
 function PhonePrompt() {
@@ -173,6 +205,7 @@ function PhonePrompt() {
   const prompt = usePerfReport((s) => s.prompt);
   const [due, setDue] = useState(false);
   const [asked] = useState(() => promptAsked(safeStorage));
+  const [peek, setPeek] = useState(false);
   const busy = building || panel !== null;
 
   // Count play (phase 'playing', visible tab) and re-check the rule once a second.
@@ -199,36 +232,43 @@ function PhonePrompt() {
   promptDueNow = due;
 
   const shown = prompt === 'shown';
-  // Want the slot while due (or showing); give it back once answered.
+  // Want the slot while due (or showing); give it back once answered or closed by itself.
   useEffect(() => {
     want('perfReading', (due && prompt === 'none') || shown);
     return () => want('perfReading', false);
   }, [due, prompt, shown, want]);
 
-  const myTurn = slotTurn(wanting, 'perfReading') && !invite && !letter && phase === 'playing' && !busy;
-  // Show it: the key is written NOW (a crash or reload cannot make it ask twice); a storage that does not keep it: never.
+  // A chat line peeking at the top-left (landscape) has the same corner: the prompt waits while it shows.
+  useEffect(() => {
+    if (!due && !shown) return;
+    const t = window.setInterval(() => setPeek(!!document.querySelector('[data-testid=chat-peek]')), 300);
+    return () => window.clearInterval(t);
+  }, [due, shown]);
+
+  const myTurn = slotTurn(wanting, 'perfReading') && !invite && !letter && phase === 'playing' && !busy && !peek;
+  // Show it: the offer is written NOW (a crash or reload counts); a storage that does not keep it: never.
   useEffect(() => {
     if (!due || prompt !== 'none' || !myTurn) return;
-    if (claimPrompt(safeStorage)) usePerfReport.setState({ prompt: 'shown' });
-    else setDue(false);
+    if (!pageSession().show()) setDue(false);
   }, [due, prompt, myTurn]);
 
-  // Keep clear of the camera buttons (on narrow phones their column stands at the right edge, level with the toast stack).
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [maxW, setMaxW] = useState<number | null>(null);
   const visible = shown && myTurn;
+  // Each time it comes on screen the press guard starts again.
+  useEffect(() => {
+    if (visible) pageSession().appeared();
+  }, [visible]);
+
+  // Top-left, clear of the screen centre (landscape) and of the camera buttons.
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [maxW, setMaxW] = useState(280);
   useLayoutEffect(() => {
     if (!visible) return;
     const fit = () => {
       const el = ref.current;
-      const cam = document.querySelector('[data-testid=camera-buttons]');
-      const stack = el?.parentElement;
-      if (!el || !stack) return;
-      const s = stack.getBoundingClientRect();
-      const c = cam?.getBoundingClientRect();
-      // Only when the camera column overlaps the stack's height band and width.
-      const clash = c && c.width > 0 && c.left < s.right && c.right > s.left && c.top < s.top + 220 && c.bottom > s.top;
-      setMaxW(clash ? Math.max(180, Math.floor(c.left - 8 - s.left)) : null);
+      if (!el) return;
+      const b = el.getBoundingClientRect();
+      const c = document.querySelector('[data-testid=camera-buttons]')?.getBoundingClientRect();
+      setMaxW(promptMaxWidth({ w: window.innerWidth, h: window.innerHeight }, b.left, c && c.width > 0 ? c : null, b.top));
     };
     fit();
     window.addEventListener('resize', fit);
@@ -239,7 +279,12 @@ function PhonePrompt() {
     };
   }, [visible]);
 
-  if (!visible) return null;
+  const host = typeof document === 'undefined' ? null : (document.querySelector('[data-testid=hud]') ?? document.body);
+  if (!visible || !host) return null;
+  const press = (e: React.MouseEvent, then: () => void) => {
+    if (!pageSession().answer(e.detail === 0)) return;
+    then();
+  };
   const showMe = () => {
     usePerfReport.setState({ prompt: 'showMe' });
     const ui = useUiStore.getState();
@@ -249,18 +294,38 @@ function PhonePrompt() {
     setTimeout(() => document.querySelector('[data-testid=perf-preview]')?.scrollIntoView({ block: 'center' }), 120);
   };
   const noThanks = () => usePerfReport.setState({ prompt: 'noThanks' });
-  return (
-    <div ref={ref} className="toast toast--info" role="status" data-testid="perf-prompt" style={{ pointerEvents: 'auto', alignItems: 'center', flexWrap: 'wrap', ...(maxW !== null ? { alignSelf: 'flex-start', maxWidth: maxW } : {}) }}>
-      <Icon name="sparkle" size={18} className="toast__icon" />
-      <div className="toast__body" style={{ flex: '1 1 160px' }}>
-        <p className="toast__text">{PROMPT_TEXT}</p>
+  const down = () => pageSession().pointerDown();
+  // Rendered into the HUD, not the centred toast column: a compact card at the top-left corner.
+  return createPortal(
+    <div
+      ref={ref}
+      className="toast toast--info"
+      role="status"
+      data-testid="perf-prompt"
+      style={{
+        position: 'absolute',
+        top: 'calc(var(--hud-top) + 4px)',
+        left: `calc(var(--safe-l) + ${PROMPT_LEFT}px)`,
+        maxWidth: maxW,
+        pointerEvents: 'auto',
+        alignItems: 'center',
+        gap: 8,
+        padding: '8px 8px 8px 12px',
+        borderRadius: 14,
+      }}
+    >
+      <p className="toast__text" style={{ flex: '1 1 auto', fontSize: 13, lineHeight: 1.3, minWidth: 0 }}>
+        {PROMPT_TEXT}
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: '0 0 auto' }}>
+        <button type="button" className="btn btn--primary btn--xs" onPointerDown={down} onClick={(e) => press(e, showMe)} data-testid="perf-prompt-show">
+          Show me
+        </button>
+        <button type="button" className="btn btn--ghost btn--xs" onPointerDown={down} onClick={(e) => press(e, noThanks)} data-testid="perf-prompt-no">
+          No thanks
+        </button>
       </div>
-      <button type="button" className="btn btn--primary btn--xs toast__action" onClick={showMe} data-testid="perf-prompt-show">
-        Show me
-      </button>
-      <button type="button" className="btn btn--ghost btn--xs toast__action" onClick={noThanks} data-testid="perf-prompt-no">
-        No thanks
-      </button>
-    </div>
+    </div>,
+    host,
   );
 }
