@@ -53,6 +53,9 @@ const env = {
   FESTIVE_FORCE: 'on',
   WEATHER_FORCE: 'clear',
   WEATHER_FORCE_COVER: '0',
+  // Cycle 09 QA: the snowman is offered only in winter. Since Brief TW (R8) the harness pins every server to
+  // SEASON_PHASE_FORCE=summer unless the suite names a season, so this suite names winter (as e2e:snow does).
+  SEASON_FORCE: 'winter',
   WEATHER_SEED: 'e2e-festive-build',
   DAY_LENGTH_MINUTES: '4',
   ADMIN_TOKEN,
