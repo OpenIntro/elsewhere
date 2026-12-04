@@ -188,10 +188,11 @@ describe('the painter with a look', () => {
   });
 });
 
-describe('seasonLook (SW-0 seam)', () => {
-  it('groundTint is NO_TINT for every phase until Brief TW fills the table', () => {
-    for (const p of [null, 'deep_winter', 'late_winter', 'early_spring', 'spring', 'summer', 'autumn'] as const) {
+describe('seasonLook ground tint through the painter', () => {
+  it('groundTint is NO_TINT before a phase and in spring and summer (the table: client/test/seasonLook.test.ts)', () => {
+    for (const p of [null, 'spring', 'summer'] as const) {
       for (const progress of [0, 0.5, 1]) expect(groundTint(p, progress)).toEqual(NO_TINT);
     }
+    expect(groundLookKey(look(0.5, groundTint('deep_winter', 0.5)))).not.toBe(groundLookKey(look(0.5)));
   });
 });
