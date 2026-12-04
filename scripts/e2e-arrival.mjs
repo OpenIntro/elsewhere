@@ -251,9 +251,9 @@ async function geometry(page) {
   });
 }
 const overlaps = (p, q) => Math.min(p.r, q.r) - Math.max(p.x, q.x) > 0 && Math.min(p.b, q.b) - Math.max(p.y, q.y) > 0;
-/** The action button's fixed slot, from the jump button's (TouchControls.tsx): below it (portrait) or right of it (landscape). */
+/** The action button's fixed slot, from the jump button's (TouchControls.tsx): below it (portrait) or right of it, tops level (landscape). */
 function actionSlot(jump, landscape) {
-  return landscape ? { x: jump.r + 12, r: jump.r + 12 + 96, y: jump.y - 20, b: jump.b + 20 } : { x: jump.x - 20, r: jump.r + 20, y: jump.b + 12, b: jump.b + 12 + 96 };
+  return landscape ? { x: jump.r + 12, r: jump.r + 12 + 96, y: jump.y, b: jump.y + 96 } : { x: jump.x - 20, r: jump.r + 20, y: jump.b + 12, b: jump.b + 12 + 96 };
 }
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
