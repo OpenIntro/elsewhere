@@ -26,7 +26,7 @@
  *     stored title) is in the admin reports; admin DELETE of a third gathering removes it from both within
  *     35 s; zero console errors
  *  6. Brief MO: A (a moderator) sees "Remove (moderator)" on another player's gathering and B does not; B's
- *     forged `mod removeNote` (protocol client, B's own token) is refused `not_moderator` and audited; A
+ *     forged `mod removeNote` (protocol client, B's own token) is refused `not_moderator` and logged (never in the audit ring, MO rework); A
  *     removes it and it leaves A's and B's lists within 35 s; the audit has A's removal; zero console errors
  *
  * Env: GATHERINGS_PORT, GATHERINGS_SHOTS (screenshot dir, default docs/screenshots/gatherings; 0 = none),
@@ -590,7 +590,7 @@ try {
     return `B sees "${shown}"; report ${rep.id}: "${rep.details}"; admin DELETE gone from A and B in ${(took / 1000).toFixed(1)} s; no console errors`;
   });
 
-  await check('6. A moderator removes a gathering and it leaves everyone’s list; a non-moderator’s forged removal is refused and audited', async () => {
+  await check('6. A moderator removes a gathering and it leaves everyone’s list; a non-moderator’s forged removal is refused and logged (not in the audit ring)', async () => {
     const t = Math.ceil((Date.now() + 10 * MIN) / STEP) * STEP;
     const pg = await protocolClient('Gale');
     const rg = await pg.ask({ action: 'post', title: 'Kite flying', place: 'waterfront', startsAt: t });
@@ -632,10 +632,14 @@ try {
     await closeSheets(a);
     const { audit } = await admin('GET', '/api/admin/moderators');
     const mine = audit.find((e) => e.moderatorId === pidA && e.action === 'removeNote' && e.target === rg.id && e.ok === true);
-    const theirs = audit.find((e) => e.moderatorId === pidB && e.action === 'removeNote' && e.ok === false && e.reason === 'not_moderator');
-    assert(mine && theirs, `audit ${JSON.stringify(audit.slice(0, 6))}`);
+    // Brief MO rework (eb6cc1a, merged after this check was written): a non-moderator's refusal never reaches the
+    // audit ring; it is one server log line (at most one per profile per 10 s).
+    const theirs = audit.filter((e) => e.moderatorId === pidB);
+    assert(mine && theirs.length === 0, `audit ${JSON.stringify(audit.slice(0, 6))}`);
+    const lines = server.logs().filter((l) => l.includes(`[mod] ${pidB} removeNote`) && l.includes('not_moderator'));
+    assert(lines.length >= 1, `B's refusal log lines: ${lines.length}`);
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
-    return `B forged removeNote → ${forged.reason} ("${forged.text}"), still listed; A removed it, gone from A and B in ${(took / 1000).toFixed(1)} s; audit: A ok, B not_moderator; no console errors`;
+    return `B forged removeNote → ${forged.reason} ("${forged.text}"), still listed; A removed it, gone from A and B in ${(took / 1000).toFixed(1)} s; audit: A ok, B none (${lines.length} log line(s), not_moderator); no console errors`;
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });
