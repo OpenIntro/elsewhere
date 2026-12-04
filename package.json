@@ -58,6 +58,7 @@
     "e2e:gatherings": "node scripts/e2e-gatherings.mjs",
     "e2e:arrival": "node scripts/e2e-arrival.mjs",
     "e2e:leftovers": "node scripts/e2e-leftovers.mjs",
+    "e2e:takedown": "node scripts/e2e-takedown.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },
