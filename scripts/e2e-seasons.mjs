@@ -176,14 +176,16 @@ const templatesOf = (s) => Object.fromEntries(Object.entries(s.seasonLook.templa
 const LANE = { x: -42.3, z: 19.4 };
 /** The way into the meadow (scripts/e2e-meadow2.mjs): between the gateposts, then where the trail reaches the meadow. */
 const GATE = { x: -44.47, z: 20.81 };
+const TIP = { x: -56.75, z: 19.75 };
 const TRAIL_END = { x: -58.2, z: 26 };
-/** Lane → gateposts → trail's end (each hop short, so a loaded machine's slow taps still get there). */
+/** Lane → gateposts → the meadow's north tip → trail's end, as e2e:meadow2 walks it (each hop short, so a loaded machine's slow taps still get there). */
 async function toMeadow(page, timeout) {
   await hopToward(page, LANE, 1.2, timeout);
   await hopToward(page, GATE, 0.6, timeout);
-  await hopToward(page, TRAIL_END, 1.0, timeout);
+  await hopToward(page, TIP, 1.0, timeout);
+  await hopToward(page, TRAIL_END, 1.2, timeout);
 }
-const WALK_FROM = { x: -60.5, z: 27 };
+const WALK_FROM = { x: -60.5, z: 31.7 }; // where e2e:meadow2 stands on the first drift (reached from the trail end)
 const WALK_TO = { x: -60, z: 40 };
 const WALK_STAGE = { x: -60.1, z: 38 };
 async function meadowWalk(page, label) {
