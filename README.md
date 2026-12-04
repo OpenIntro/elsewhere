@@ -1670,7 +1670,9 @@ These were not checked, or were checked only in a limited way:
   hosted Postgres (`DATABASE_URL`) is untested. PGlite builds the whole backup in memory: during a backup the
   server's memory grows by up to about the database directory's size (measured here: 2–35 MB for a 39 MB
   directory whose download is 4.4 MB), and static file requests may wait a few hundred ms (the event loop itself
-  stalled at most ~70 ms here).
+  stalled at most ~70 ms here). A backup needs roughly twice the database directory's size in free memory; on the 1 GB Fly
+  machine the guard may refuse it (413) when the server is already near the limit, and the owner then retries at a
+  quiet moment or uses a Fly volume snapshot. This has not been tried on the live machine.
 - **Moderating in-game (Brief MO):** the Fly secret flow (`fly secrets set MODERATOR_PROFILES=…` restarting the
   machine) and a moderator acting from the owner's real phone on the live world; the report-closing SQL on a hosted
   Postgres (`DATABASE_URL`; run only on PGlite here); WebKit / iPhone Safari layout of the Moderator row and the

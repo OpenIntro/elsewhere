@@ -178,6 +178,9 @@ hashes) and every letter; it does not hold `ADMIN_TOKEN` or `SESSION_SECRET` (th
 backup at a time, at most one every 10 minutes. The backup is built in the server's memory: it is refused when
 the database directory is larger than `BACKUP_MAX_MB` (300 MB) or the machine's memory would not fit it; then
 rely on Fly's snapshots. With a hosted database (`DATABASE_URL`) the route answers 501: use `pg_dump`.
+A backup needs roughly twice the database directory's size in free memory; on the 1 GB machine the guard may
+refuse it (413) when the server is already near that limit. Then retry at a quiet moment, or rely on a Fly volume
+snapshot. This has not been tried on the live machine.
 
 *Checking a backup on your computer* (from a checkout of this repository, after `npm ci`):
 
