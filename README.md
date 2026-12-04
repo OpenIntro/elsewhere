@@ -1546,8 +1546,8 @@ tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:wint
 - **Sky:** rain dims like overcast, with a cooler, darker sky and a slightly denser haze. CPU only.
 - **Wet ground:** the paths and the plaza darken and turn a little cooler while it rains (open ground less;
   nothing under water), through the same CPU recolour as the snow cover (1/16 steps, no shader, no draw call).
-  The server replays the last 6 hours: about 30 minutes of moderate rain soaks the ground, and it dries over
-  about 90 minutes. The payload carries `wetness` (0..1 on a 0.05 grid); clients ease towards it over about 60 s.
+  The server replays the last 6 hours: about 40 minutes of steady rain (intensity 0.75; 30 at full
+  strength) soaks the ground, and it dries over about 90 minutes. The payload carries `wetness` (0..1 on a 0.05 grid); clients ease towards it over about 60 s.
 - **Sound:** a soft rain bed (filtered noise with a slow swell and sparse droplet ticks) on the ambience
   volume, muffled indoors; birds and insects go quieter while it rains.
 - **Visual and audible only:** walking, jumping, building and snowmen never read it (`e2e:rain` check 5; the
