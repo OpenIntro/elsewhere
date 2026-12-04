@@ -244,27 +244,53 @@ async function promptClear(page, char) {
   }, char);
 }
 
+/** What a touch tap at (x, y) would do, by the page's own queries: what it picks, a closed roof, the ground. */
+async function tapTarget(page, x, y) {
+  const onCanvas = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', [x, y]);
+  const pick = await query(page, 'pick', x, y, 'touch');
+  const roof = !!(await query(page, 'roofFromScreen', x, y));
+  const ground = await query(page, 'groundFromScreen', x, y);
+  const walkable = !!ground && !!(await query(page, 'isWalkable', ground.x, ground.z));
+  return { onCanvas, pick, roof, ground, walkable };
+}
+
+/** Wait until the camera has stopped: the character idle and its feet still on screen (< 1 px) over three samples. */
+async function cameraSettled(page, timeout = 8000) {
+  const t0 = Date.now();
+  let last = null;
+  let still = 0;
+  while (Date.now() - t0 < timeout) {
+    const s = await snap(page);
+    const p = await query(page, 'worldToScreen', s.local.x, s.local.z);
+    const idle = !(s.local.speed > 0.01) && !/walk|run/i.test(s.local.anim ?? '');
+    still = p && last && idle && Math.hypot(p.x - last.x, p.y - last.y) < 1 ? still + 1 : 0;
+    if (still >= 2) return true;
+    last = p;
+    await sleep(200);
+  }
+  return false;
+}
+
 /** One touch tap on the world while the prompt shows: it is taken as a walk, the prompt stays, nothing opens. */
 async function worldTap(page, x, y, { mustMove }) {
   const s0 = await snap(page);
   const taps0 = (s0.taps ?? []).length ? s0.taps[s0.taps.length - 1].at : -1;
+  const before = await tapTarget(page, x, y);
   await page.touchscreen.tap(Math.round(x), Math.round(y));
   const t0 = Date.now();
   let s = s0;
   let walked = null;
-  let moving = false;
   let moved = 0;
-  while (Date.now() - t0 < 6000) {
+  while (Date.now() - t0 < 8000) {
     await sleep(150);
     s = await snap(page);
     walked ??= (s.taps ?? []).find((t) => t.at > taps0 && t.route === 'walk' && t.ok) ?? null;
     moved = Math.hypot(s.local.x - s0.local.x, s.local.z - s0.local.z);
-    moving ||= moved > 0.05 || /walk|run/i.test(s.local.anim ?? '');
-    if (walked && (moving || !mustMove)) break;
+    if (walked && (moved >= 0.5 || !mustMove)) break;
   }
-  const at = `(${Math.round(x)}, ${Math.round(y)})`;
+  const at = `(${Math.round(x)}, ${Math.round(y)}) [before the tap: ${JSON.stringify(before)}]`;
   assert(walked, `the tap at ${at} was not taken as a walk: taps ${JSON.stringify(s.taps)}`);
-  assert(moving || !mustMove, `the tap at ${at} did not move the character: moved ${moved.toFixed(2)}, anim ${s.local.anim}`);
+  assert(moved >= 0.5 || !mustMove, `the tap at ${at} did not move the character: moved ${moved.toFixed(2)} m, anim ${s.local.anim}`);
   assert(s.ui?.panel == null, `the tap at ${at} opened ${s.ui?.panel}`);
   assert((await page.$('[data-testid=perf-prompt]')) !== null && s.perfReading.prompt === 'shown', `the prompt went away on a world tap: ${JSON.stringify(s.perfReading)}`);
   return moved;
@@ -273,22 +299,48 @@ async function worldTap(page, x, y, { mustMove }) {
 /**
  * The camera keeps the character at the screen centre, so a tap exactly there is a walk order to where it
  * already stands: it must be taken (the walk route logs it as done), not swallowed by the prompt. A second tap
- * near the centre, on open walkable ground (not a bench or other prop), then has to move the character.
+ * near the centre then has to move the character at least 0.5 m. Its point is chosen once the camera has
+ * settled, by the page's own queries: on the canvas, picking nothing (no bench or other usable thing, no
+ * player) at it and 12 px around it, under no closed roof, on walkable ground 1.5 m or more from the
+ * character. (A fixed point beside the centre could land on a square bench: a tap there uses the bench, which
+ * the walk log does not record.)
  */
 async function centreTapWalks(page) {
   const vp = page.viewportSize();
   const cx = vp.width / 2;
   const cy = vp.height / 2;
+  await cameraSettled(page);
   await worldTap(page, cx, cy, { mustMove: false });
-  const d = Math.min(110, vp.width * 0.14);
-  for (const [dx, dy] of [[d, 0], [-d, 0], [0, 50], [d, 40], [-d, 40], [d, -40], [-d, -40]]) {
-    const g = await query(page, 'groundFromScreen', cx + dx, cy + dy);
-    if (!g || !(await query(page, 'isWalkable', g.x, g.z))) continue;
-    const near = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [cx + dx, cy + dy]);
-    if (near !== 'CANVAS') continue;
-    return worldTap(page, cx + dx, cy + dy, { mustMove: true });
+  await cameraSettled(page);
+  const s = await snap(page);
+  const rejected = [];
+  for (const r of [110, 80, 140, 60]) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k * Math.PI) / 6;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r * 0.6;
+      if (x < 8 || y < 8 || x > vp.width - 8 || y > vp.height - 8) continue;
+      const t = await tapTarget(page, x, y);
+      const far = t.ground ? Math.hypot(t.ground.x - s.local.x, t.ground.z - s.local.z) : 0;
+      let why = !t.onCanvas ? 'not canvas' : t.pick ? `picks ${t.pick.kind} ${t.pick.id}` : t.roof ? 'roof' : !t.walkable ? 'not walkable' : far < 1.5 ? 'too near' : '';
+      if (!why) {
+        for (const [ox, oy] of [[12, 0], [-12, 0], [0, 12], [0, -12]]) {
+          const n = await tapTarget(page, x + ox, y + oy);
+          if (!n.onCanvas || n.pick || n.roof) {
+            why = `beside ${n.pick ? `${n.pick.kind} ${n.pick.id}` : n.roof ? 'a roof' : 'the HUD'}`;
+            break;
+          }
+        }
+      }
+      if (why) {
+        rejected.push(why);
+        continue;
+      }
+      const moved = await worldTap(page, x, y, { mustMove: true });
+      return { moved, at: { x, y }, rejected };
+    }
   }
-  throw new Error('no open walkable ground near the centre to tap');
+  throw new Error(`no free walkable ground near the centre to tap: ${rejected.join('; ')}`);
 }
 
 const ready = (s) => s?.connection === 'connected' && s.local?.ready && (s.frame?.window ?? s.frame?.n ?? 0) > 0;
@@ -389,8 +441,9 @@ try {
       // The text is not clipped: its box holds all of it.
       const clip = await b.$eval('[data-testid=perf-prompt] .toast__text', (el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
       assert(clip.sw <= clip.cw + 1 && clip.sh <= clip.ch + 1, `${w}×${h}: text clipped ${JSON.stringify(clip)}`);
-      const moved = await centreTapWalks(b);
-      layouts.push(`${w}×${h} prompt ${Math.round(c.rect.x)},${Math.round(c.rect.y)} ${Math.round(c.rect.w)}×${Math.round(c.rect.h)} vs character ${Math.round(char.x)},${Math.round(char.y)} ${Math.round(char.w)}×${Math.round(char.h)}, centre tap walked ${moved.toFixed(1)} m`);
+      const walk = await centreTapWalks(b);
+      const skipped = walk.rejected.filter((r) => /picks|beside|roof/.test(r));
+      layouts.push(`${w}×${h} prompt ${Math.round(c.rect.x)},${Math.round(c.rect.y)} ${Math.round(c.rect.w)}×${Math.round(c.rect.h)} vs character ${Math.round(char.x)},${Math.round(char.y)} ${Math.round(char.w)}×${Math.round(char.h)}, centre tap taken; tap at (${Math.round(walk.at.x)}, ${Math.round(walk.at.y)}) walked ${walk.moved.toFixed(1)} m${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}`);
     }
     const key = await b.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
     assert(/^offered:1:\d+$/.test(key ?? ''), `world taps changed the key: ${key}`);
