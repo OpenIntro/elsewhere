@@ -2,8 +2,10 @@
  * Cycle 09 (Brief RA): rain on screen — the sky mapping (env.ts weatherLook / applyWeather with rain), the
  * snowfall layer's rain uniform (easing, target, mode) and the phone reading's `precip` field and preview row.
  */
-import { describe, expect, it } from 'vitest';
-import { cleanPerfReading } from '@elsewhere/shared';
+import { describe, expect, it, vi } from 'vitest';
+import { cleanPerfReading, type WeatherPayload } from '@elsewhere/shared';
+import { net } from '../src/net/connection.js';
+import { useWeatherStore, weatherNow } from '../src/net/weather.js';
 import { EMPTY_DIAGNOSTICS, type GfxDiagnostics } from '../src/game/gfxDiagnostics.js';
 import { readingFrom, readingRows, type ReadingInputs } from '../src/ui/perfReport.js';
 import { applyWeather, env, weatherLook } from '../src/world/env.js';
@@ -111,6 +113,35 @@ describe('the phone reading: precip', () => {
       const row = rows.find((x) => x.key === 'precip')!;
       expect(row).toEqual({ key: 'precip', label: 'Snow or rain falling', value: word[precip] });
       expect(rows.findIndex((x) => x.key === 'precip')).toBeLessThan(rows.findIndex((x) => x.key === 'v'));
+    }
+  });
+});
+
+describe('wet ground across a reconnect', () => {
+  it('a rejoin (a deploy, a dropped connection) shows the ground as wet as the payload says at once, then eases', () => {
+    const p = (wetness: number): WeatherPayload => ({ season: 'spring', festive: false, kind: 'rain', intensity: 0.8, from: { kind: 'rain', intensity: 0.8 }, since: 0, rampMs: 90_000, snowCover: 0, nextChangeAt: 1e15, forced: true, particlesOnPhones: true, wetness });
+    let t = 5_000;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    const joined = () => (net as unknown as { emitLifecycle(e: string): void }).emitLifecycle('joined');
+    try {
+      joined();
+      useWeatherStore.getState().set(p(0.8));
+      expect(weatherNow().wetness).toBe(0.8);
+      // The server restarts: rejoined, and frames are drawn before its first payload arrives.
+      joined();
+      for (let i = 0; i < 30; i++) {
+        t += 16;
+        expect(weatherNow().wetness).toBe(0);
+      }
+      useWeatherStore.getState().set(p(0.8));
+      t += 16;
+      expect(weatherNow().wetness).toBe(0.8);
+      // Later changes still ease (at most 1/60 000 per ms).
+      useWeatherStore.getState().set(p(0.2));
+      t += 6_000;
+      expect(weatherNow().wetness).toBeCloseTo(0.7, 9);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

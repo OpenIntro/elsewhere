@@ -138,14 +138,16 @@ export function weatherNow(): RenderedWeather {
     easedCover = easedCover < target ? Math.min(target, easedCover + step) : Math.max(target, easedCover - step);
   }
   const wetTarget = rendered.wetness;
-  if (easedWet === null || !rendered.known) easedWet = wetTarget;
+  // Unknown (before the first payload, or while reconnecting): no wetness held; the first payload after it
+  // shows the ground as it is at once (a reconnect or a deploy never dries and re-wets the ground).
+  if (easedWet === null || !rendered.known) easedWet = rendered.known ? wetTarget : null;
   else {
     const step = Math.max(0, t - easedAt) * WET_EASE_PER_MS;
     easedWet = easedWet < wetTarget ? Math.min(wetTarget, easedWet + step) : Math.max(wetTarget, easedWet - step);
   }
   easedAt = t;
   rendered.snowCover = easedCover;
-  rendered.wetness = easedWet;
+  rendered.wetness = easedWet ?? 0;
   if (weatherDevOverrides.festive !== null) rendered.festive = weatherDevOverrides.festive;
   return rendered;
 }
