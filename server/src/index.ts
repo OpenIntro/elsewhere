@@ -9,6 +9,7 @@ import { defineRoom, defineServer } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { ROOM_NAME } from '@elsewhere/shared';
 import { ENV, assertProductionSafe } from './env.js';
+import { guardClientAddresses } from './http/addressLimits.js';
 import { createApiRouter } from './http/api.js';
 import { WorldRoom } from './rooms/WorldRoom.js';
 import { initServices } from './services.js';
@@ -19,9 +20,10 @@ async function main(): Promise<void> {
   const svc = await initServices();
   console.log(`[elsewhere] persistence: ${svc.persistence.driver}${ENV.databaseUrl ? '' : ` (${ENV.dataDir})`}`);
 
+  const transport = new WebSocketTransport({ maxPayload: 16 * 1024 });
   const server = defineServer({
     rooms: { [ROOM_NAME]: defineRoom(WorldRoom) },
-    transport: new WebSocketTransport({ maxPayload: 16 * 1024 }),
+    transport,
     greet: false,
     express: (app) => {
       app.disable('x-powered-by');
@@ -45,6 +47,8 @@ async function main(): Promise<void> {
   });
 
   await server.listen(ENV.port);
+  // After listen(): Colyseus binds its matchmake routes then. Per-address join limits + join address.
+  guardClientAddresses(transport.server!, ENV.trustProxy);
   console.log(`[elsewhere] listening on http://localhost:${ENV.port} (client: ${fs.existsSync(ENV.clientDist) ? ENV.clientDist : 'not built'})`);
 
   const shutdown = async () => {

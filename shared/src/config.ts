@@ -83,6 +83,12 @@ export const CONFIG = {
     rest: { capacity: 30, refillPerSecond: 5 },
     /** Auth endpoints (register/login/guest session), per IP. */
     auth: { capacity: 10, refillPerSecond: 0.2 },
+    /**
+     * POST /matchmake/* (joining a room), per address. One per join; a dropped socket reconnects
+     * without it. Sized for a household or school behind one address (many tabs, test runs with
+     * dozens of clients); new guest profiles from tokenless joins also take an `auth` token.
+     */
+    matchmake: { capacity: 60, refillPerSecond: 1 },
     /** Reading a mailbox / misc cheap requests. */
     mailRead: { capacity: 6, refillPerSecond: 1 },
     /** Block/mute/unblock/unmute. */

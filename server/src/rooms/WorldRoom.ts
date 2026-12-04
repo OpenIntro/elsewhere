@@ -10,7 +10,7 @@
  *  - profile lifecycle: resume at last position, first-visit / return memory,
  *    periodic autosave, save on leave and on dispose (graceful shutdown)
  */
-import { Room, type Client } from '@colyseus/core';
+import { Room, type AuthContext, type Client } from '@colyseus/core';
 import {
   C2S,
   CONFIG,
@@ -69,6 +69,7 @@ import {
 } from '@elsewhere/shared';
 import { newGuestProfile, toProfileSummary } from '../auth/index.js';
 import { ENV } from '../env.js';
+import { addressLimiter, joinAddressKey } from '../http/addressLimits.js';
 import type { StoredProfile } from '../persistence/index.js';
 import { services, type ServerServices } from '../services.js';
 import { applyEmote } from './emotes.js';
@@ -242,7 +243,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     roomRegistry.add(this.ctx);
   }
 
-  override async onAuth(_client: Client, options: Partial<JoinOptions> | undefined): Promise<ClientAuth> {
+  override async onAuth(_client: Client, options: Partial<JoinOptions> | undefined, context?: AuthContext): Promise<ClientAuth> {
     const opts = options ?? {};
     if (opts.protocolVersion !== CONFIG.protocolVersion) {
       throw new Error(`protocol_mismatch: server ${CONFIG.protocolVersion}, client ${String(opts.protocolVersion)}`);
@@ -251,6 +252,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     let profile = identity ? await this.svc.persistence.profiles.get(identity.profileId) : null;
     if (profile && (await this.svc.moderation.isBanned(profile.id))) throw new Error('forbidden: this account is suspended');
     if (!profile) {
+      // A new guest takes the same per-address `auth` token as POST /api/session/guest (shared
+      // bucket), so joining without a token is no way around that limit. The shipped client
+      // always joins with a session token, so it never gets here.
+      if (addressLimiter.take(joinAddressKey(context), 'auth') > 0) throw new Error('rate_limited: too many new guests from this address; try again shortly');
       // No/invalid token: ephemeral guest (not persisted beyond this process).
       profile = newGuestProfile(opts.name, opts.appearance);
       await this.svc.persistence.profiles.save(profile);

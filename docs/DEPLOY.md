@@ -192,6 +192,10 @@ The full list is in `.env.example` and the README's "Environment variables" sect
   an address the visitor wrote themselves. Without `TRUST_PROXY` the server uses the connection's
   own address and ignores those headers; only turn it on behind a proxy that sets them, or anyone
   can choose their own address.
+  Trusting `Fly-Client-IP` rests on Fly's documented behaviour (its edge sets the header itself,
+  replacing any copy the visitor sends, when no other proxy sits in front of Fly); it has not been
+  tested on Fly from here. Joining the world (`/matchmake`) is limited per address too: 60 at once,
+  then one a second.
 
 ## Known limits
 
