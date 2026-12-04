@@ -1557,7 +1557,9 @@ tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:wint
   compare phone frame rates with and without falling snow before 1 March (decisions R1).
 - Admin: `curl -X POST … -d '{"weather":"rain:0.8"}' https://<host>/api/admin/weather` (wet ground at 0.8
   at once in the payload); dev client only: `?weather=rain&weatherIntensity=0.8`.
-- Measured: see `docs/perf/` notes below (RA_PERF).
+- Measured (`perf:baseline --views town_square`, 1,982 pieces, software WebGL; frame calls / programs): rain:1
+  High 567 / 56, Phone 567 / 55, Safe 304 / 44; snow:1 High 567 / 56, Phone 566 / 55 — rain costs what snow
+  does. The default run (weather off) matches the committed reference exactly in all four views.
 - Tests: `shared/test/rain.test.ts`, `server/test/weather.test.ts`, `client/test/rainLook.test.ts`,
   `client/test/snow.test.ts`, `client/test/audio.test.ts`, and `npm run build && npm run e2e:rain` (port
   `RAIN_PORT`, default 2719; 5 checks, desktop and Pixel 7). Screenshots: `docs/screenshots/rain/` (`RAIN_SHOTS`).
