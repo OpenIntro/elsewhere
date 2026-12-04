@@ -127,14 +127,20 @@ describe('wet ground across a reconnect', () => {
       joined();
       useWeatherStore.getState().set(p(0.8));
       expect(weatherNow().wetness).toBe(0.8);
-      // The server restarts: rejoined, and frames are drawn before its first payload arrives.
+      // The server restarts: rejoined, and frames are drawn before its first payload arrives: the ground stays wet.
       joined();
       for (let i = 0; i < 30; i++) {
         t += 16;
-        expect(weatherNow().wetness).toBe(0);
+        expect(weatherNow().wetness).toBe(0.8);
       }
+      // The new server's first payload is shown at once (drier here: no minute-long ease after a rejoin).
+      useWeatherStore.getState().set(p(0.5));
+      t += 16;
+      expect(weatherNow().wetness).toBe(0.5);
       useWeatherStore.getState().set(p(0.8));
       t += 16;
+      expect(weatherNow().wetness).toBeCloseTo(0.5 + 16 / 60_000, 9);
+      t += 60_000;
       expect(weatherNow().wetness).toBe(0.8);
       // Later changes still ease (at most 1/60 000 per ms).
       useWeatherStore.getState().set(p(0.2));
