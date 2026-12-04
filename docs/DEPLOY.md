@@ -141,6 +141,76 @@ reconnecting for ever. To see which client build the server is serving: `curl ht
 `fly volumes snapshots list <volume-id>` (find the id with `fly volumes list`). Never delete the
 volume unless you mean to erase the world.
 
+**Disk and backups.** Fly's daily volume snapshots stay as they are; on top of them you can keep your own copy
+of the world on your computer.
+
+*Reading the disk line.* Ask the server how full things are:
+
+```sh
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" https://<your-app>.fly.dev/api/admin/disk
+```
+
+The `line` field reads like *"Volume 1.0 GB, 212 MB used (21 %). Database 168 MB (directory 180 MB). Largest:
+world_events 1.2 M rows (oldest 2026-05-02), activity_notes 9 k, sessions 40 k. Last 7 days: 3,120 events.
+Pruning: trivia off, sessions on."* The numbers behind it are in the same answer. Add `?prune=dry` to see what
+the nightly tidy-up would delete now (counts only; nothing is deleted). The log (`fly logs`) also gets one
+`[disk]` warning a day when the volume is fuller than `DISK_WARN_PCT` (70 %), a louder one above 85 %, and one
+when the last 7 days hold more than 4,000 events (the Gazette reads at most 5,000 per issue).
+
+*When the line passes 70 %.* Download a backup first. Then decide: `fly volumes extend <volume-id> --size <GB>`
+makes the disk bigger, **costs money** and is your call; or set `PRUNE_TRIVIA_DAYS` (below) to let old minor
+events go.
+
+*Tidy-up.* Every night between 02:30 and 04:30 UTC the server deletes sessions that expired or were signed out
+more than 30 days ago (`PRUNE_SESSIONS`, on; `fly secrets set PRUNE_SESSIONS=0` keeps them). Old minor events
+("trivia", significance 0) are kept unless you set `fly secrets set PRUNE_TRIVIA_DAYS=90` (any whole number of
+days, at least 14). Significant events, notes, gatherings, letters, reports and sanctions are never pruned. A run
+works in small batches for at most a minute and continues the next night; the log gets one line per run.
+
+*Downloading a backup (about once a week).*
+
+```sh
+curl -f -H "Authorization: Bearer <ADMIN_TOKEN>" -o elsewhere-$(date +%F).tar.gz https://<your-app>.fly.dev/api/admin/backup
+```
+
+It is a consistent copy of the whole world (gzip). Keep it somewhere private: it holds every account (password
+hashes) and every letter; it does not hold `ADMIN_TOKEN` or `SESSION_SECRET` (those are secrets, not data). One
+backup at a time, at most one every 10 minutes. The backup is built in the server's memory: it is refused when
+the database directory is larger than `BACKUP_MAX_MB` (300 MB) or the machine's memory would not fit it; then
+rely on Fly's snapshots. With a hosted database (`DATABASE_URL`) the route answers 501: use `pg_dump`.
+A backup needs roughly twice the database directory's size in free memory; on the 1 GB machine the guard may
+refuse it (413) when the server is already near that limit. Then retry at a quiet moment, or rely on a Fly volume
+snapshot. This has not been tried on the live machine.
+
+*Checking a backup on your computer* (from a checkout of this repository, after `npm ci`):
+
+```sh
+npm run restore-backup -- elsewhere-2026-12-04.tar.gz ./restored-world
+DATA_DIR=./restored-world npm start        # after npm run build; open http://localhost:2567
+```
+
+The script refuses a folder that is not empty, unpacks the backup into `<folder>/pglite`, opens it and prints how
+many pieces, profiles and events it holds.
+
+*Restoring the world on Fly (owner procedure — **not rehearsed on Fly**; only the local steps above have been
+tried).* The restored world is unpacked next to the live one and the server is pointed at it, so the live world
+is never overwritten and going back is one command. Everything that happened after the backup is not in it.
+
+1. Check the file on your computer first (above), so you know it is good.
+2. Make sure the disk has room for a second copy: the disk line's "used" plus the restored directory's size
+   (`du -sh ./restored-world`) must fit the volume; if not, `fly volumes extend` first (costs money).
+3. Pack the checked folder: `tar -C ./restored-world -czf restored.tar.gz pglite`.
+4. Copy it up: `fly ssh sftp shell`, then `put restored.tar.gz /data/restored.tar.gz`, then exit.
+5. Unpack it beside the live world (the server keeps running on `/data/pglite`, untouched):
+   `fly ssh console -C "sh -c 'mkdir /data/restored && tar -C /data/restored -xzf /data/restored.tar.gz && rm /data/restored.tar.gz && ls /data/restored/pglite'"`
+6. Point the server at it: `fly secrets set DATA_DIR=/data/restored` (the server restarts, a few seconds'
+   disconnect). Check `fly logs` for `persistence: pglite (/data/restored)` and look at the world in a browser.
+7. Going back to the world as it was: `fly secrets unset DATA_DIR` (restarts on `/data/pglite`).
+8. Once you are sure, free the disk: `fly ssh console -C "rm -rf /data/pglite"` **only while `DATA_DIR` points at
+   `/data/restored`**. Leave `DATA_DIR=/data/restored` set from then on.
+
+Fly's own volume snapshots (`fly volumes snapshots list <volume-id>`) remain the other way back.
+
 **Logs and status**
 
 ```sh

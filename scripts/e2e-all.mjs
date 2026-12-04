@@ -80,6 +80,7 @@ const SUITES = [
   { name: 'arrival', script: 'scripts/e2e-arrival.mjs', port: ['ARRIVAL_PORT', 2712], shots: 'ARRIVAL_SHOTS', ifExists: true },
   { name: 'leftovers', script: 'scripts/e2e-leftovers.mjs', port: ['LEFTOVERS_PORT', 2708], shots: 'LEFTOVERS_SHOTS', ifExists: true },
   { name: 'update', script: 'scripts/e2e-update.mjs', port: ['UPDATE_PORT', 2716], shots: 'UPDATE_SHOTS', ifExists: true },
+  { name: 'disk', script: 'scripts/e2e-disk.mjs', port: ['DISK_PORT', 2720], ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },
