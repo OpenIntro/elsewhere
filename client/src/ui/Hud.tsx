@@ -5,6 +5,7 @@
  * panel host.
  */
 import { Suspense, lazy, useEffect, useReducer, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { LOCATIONS, OPENING_HOURS, S2C, getInteractable, worldTimeAt } from '@elsewhere/shared';
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
@@ -32,6 +33,7 @@ import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
+import { TakeDownToast } from './TakeDownToast.js';
 import { UpdatePill, useUpdatePillShown } from './UpdatePill.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
 import { jumpButtonVisible } from '../player/TouchControls.js';
@@ -314,6 +316,7 @@ function Toasts() {
       <PerfPrompt />
       <GatheringToast />
       <KeepPlaceToast />
+      <TakeDownToast />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}
@@ -428,6 +431,9 @@ registerDebugQuery('holdControlsHint', () => {
   return holdHint !== null;
 });
 
+/** Brief TD: whether the one-time controls hint is on screen (the take-down note waits until it is gone). */
+export const useHintShowing = create<{ on: boolean }>()(() => ({ on: false }));
+
 /**
  * The one-time controls hint (first visit in this browser, from 1.6 s) with, under it, Brief AR's
  * "On the island today" card. Both go together: on the first walk, the close button, or after 16 s.
@@ -477,6 +483,10 @@ function ControlsHint() {
       clearInterval(w);
     };
   }, [seen, set]);
+  useEffect(() => {
+    useHintShowing.setState({ on: !seen && show }); // Brief TD
+    return () => useHintShowing.setState({ on: false });
+  }, [seen, show]);
   if (seen || !show || building) return null;
   const close = () => {
     hintDebug.closedBy = 'close';
