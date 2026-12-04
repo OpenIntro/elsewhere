@@ -1,12 +1,17 @@
 /** Brief PR: browser family, the reading built from the existing collectors, and the one-time prompt rule. */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanPerfReading } from '@elsewhere/shared';
 import { EMPTY_DIAGNOSTICS, type GfxDiagnostics } from '../src/game/gfxDiagnostics.js';
 import {
   PERF_PROMPT_KEY,
+  PERF_PROMPT_AUTOCLOSE_MS,
+  PERF_PROMPT_GUARD_MS,
   PERF_PROMPT_PLAY_MS,
+  PromptSession,
+  answerPrompt,
   browserOf,
   claimPrompt,
+  promptCloseMs,
   promptAsked,
   promptDue,
   promptPlayMs,
@@ -17,6 +22,7 @@ import {
   type ReadingInputs,
 } from '../src/ui/perfReport.js';
 import { slotTurn } from '../src/ui/promptSlot.js';
+import { promptMaxWidth } from '../src/ui/PerfPrompt.js';
 
 describe('browserOf (real user-agent strings)', () => {
   const table: [string, string, ReturnType<typeof browserOf>][] = [
@@ -104,16 +110,30 @@ describe('the prompt rule', () => {
     const m = new Map<string, string>();
     return { m, get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v) };
   };
-  it('the key is written when shown; a second claim (reload) fails', () => {
+  it('an offer is written when shown; two offers at most (no third)', () => {
     const s = mem();
     expect(promptAsked(s)).toBe(false);
     expect(claimPrompt(s, 5)).toBe(true);
-    expect(s.m.get(PERF_PROMPT_KEY)).toBe('shown:5');
+    expect(s.m.get(PERF_PROMPT_KEY)).toBe('offered:1:5');
+    expect(promptAsked(s)).toBe(false);
+    expect(claimPrompt(s, 6)).toBe(true);
+    expect(s.m.get(PERF_PROMPT_KEY)).toBe('offered:2:6');
     expect(promptAsked(s)).toBe(true);
     expect(claimPrompt(s)).toBe(false);
   });
-  it('a key already present: never', () => {
+  it('an answer is final', () => {
     const s = mem();
+    expect(claimPrompt(s, 5)).toBe(true);
+    answerPrompt(s, 7);
+    expect(s.m.get(PERF_PROMPT_KEY)).toBe('answered:7');
+    expect(promptAsked(s)).toBe(true);
+    expect(claimPrompt(s)).toBe(false);
+  });
+  it('an older or unknown value counts as answered: never', () => {
+    const s = mem();
+    s.m.set(PERF_PROMPT_KEY, 'shown:123');
+    expect(promptAsked(s)).toBe(true);
+    expect(claimPrompt(s)).toBe(false);
     s.m.set(PERF_PROMPT_KEY, 'x');
     expect(promptAsked(s)).toBe(true);
     expect(claimPrompt(s)).toBe(false);
@@ -132,6 +152,111 @@ describe('the prompt rule', () => {
     // safeStorage over a blocked localStorage: reads null, writes vanish.
     const blackHole: PromptStorage = { get: () => null, set: () => undefined };
     expect(claimPrompt(blackHole)).toBe(false);
+  });
+});
+
+describe('the prompt in a page (fake timers)', () => {
+  const mem = (): PromptStorage & { m: Map<string, string> } => {
+    const m = new Map<string, string>();
+    return { m, get: (k) => m.get(k) ?? null, set: (k, v) => void m.set(k, v) };
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 4, 12));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('closes by itself after 30 s unanswered', () => {
+    const phases: string[] = [];
+    const p = new PromptSession(mem(), undefined, (ph) => phases.push(ph));
+    expect(p.show()).toBe(true);
+    vi.advanceTimersByTime(PERF_PROMPT_AUTOCLOSE_MS - 1);
+    expect(p.phase).toBe('shown');
+    vi.advanceTimersByTime(1);
+    expect(p.phase).toBe('expired');
+    expect(phases).toEqual(['shown', 'expired']);
+    // Not again in this page, and no press counts any more.
+    expect(p.show()).toBe(false);
+    p.pointerDown();
+    expect(p.answer()).toBe(false);
+  });
+
+  it('unanswered: offered once more in a later visit, never a third time', () => {
+    const s = mem();
+    const visit = () => {
+      const p = new PromptSession(s);
+      const shown = p.show();
+      vi.advanceTimersByTime(PERF_PROMPT_AUTOCLOSE_MS);
+      return shown && p.phase === 'expired';
+    };
+    expect(visit()).toBe(true);
+    expect(promptAsked(s)).toBe(false);
+    expect(visit()).toBe(true);
+    expect(promptAsked(s)).toBe(true);
+    expect(visit()).toBe(false);
+    expect(new PromptSession(s).show()).toBe(false);
+  });
+
+  it('an explicit answer (either button) is final, and stops the auto-close', () => {
+    for (const keyboard of [false, true]) {
+      const s = mem();
+      const p = new PromptSession(s);
+      expect(p.show()).toBe(true);
+      vi.advanceTimersByTime(PERF_PROMPT_GUARD_MS + 10);
+      if (!keyboard) p.pointerDown();
+      expect(p.answer(keyboard)).toBe(true);
+      expect(p.phase).toBe('answered');
+      vi.advanceTimersByTime(PERF_PROMPT_AUTOCLOSE_MS * 2);
+      expect(p.phase).toBe('answered');
+      expect(s.m.get(PERF_PROMPT_KEY)).toMatch(/^answered:/);
+      expect(promptAsked(s)).toBe(true);
+      expect(new PromptSession(s).show()).toBe(false);
+    }
+  });
+
+  it('presses in the first 600 ms after it appears are ignored', () => {
+    const p = new PromptSession(mem());
+    p.show();
+    vi.advanceTimersByTime(PERF_PROMPT_GUARD_MS - 1);
+    p.pointerDown();
+    expect(p.answer()).toBe(false);
+    expect(p.answer(true)).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(p.answer(true)).toBe(true);
+  });
+
+  it('a touch that began before it appeared cannot press it, however late it lifts', () => {
+    const p = new PromptSession(mem());
+    p.pointerDown(); // the finger went down on the world first
+    vi.advanceTimersByTime(5);
+    p.show();
+    vi.advanceTimersByTime(2000);
+    expect(p.answer()).toBe(false);
+    // Hidden and shown again (a panel closed): the guard starts again.
+    p.appeared();
+    vi.advanceTimersByTime(100);
+    p.pointerDown();
+    expect(p.answer()).toBe(false);
+    vi.advanceTimersByTime(PERF_PROMPT_GUARD_MS);
+    p.pointerDown();
+    expect(p.answer()).toBe(true);
+  });
+
+  it('perfPromptCloseMs only under the test profile', () => {
+    expect(promptCloseMs('?perfPromptCloseMs=5000', false)).toBe(PERF_PROMPT_AUTOCLOSE_MS);
+    expect(promptCloseMs('?gfx=test&perfPromptCloseMs=5000', true)).toBe(5000);
+    expect(promptCloseMs('?gfx=test', true)).toBe(PERF_PROMPT_AUTOCLOSE_MS);
+  });
+});
+
+describe('promptMaxWidth (placement)', () => {
+  it('landscape: ends well left of the screen centre; portrait: before the camera column', () => {
+    for (const [w, h] of [[800, 360], [844, 390], [863, 360], [915, 412]]) {
+      const mw = promptMaxWidth({ w, h }, 12, { left: w - 60, top: 60 }, 56);
+      expect(12 + mw, `${w}x${h}`).toBeLessThanOrEqual(w / 2 - 60);
+    }
+    expect(promptMaxWidth({ w: 360, h: 800 }, 12, { left: 302, top: 116 }, 56)).toBe(282);
+    expect(promptMaxWidth({ w: 393, h: 851 }, 12, { left: 335, top: 116 }, 56)).toBe(315);
   });
 });
 

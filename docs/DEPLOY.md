@@ -160,7 +160,7 @@ other players' cards now have a Moderator row and Settings has a Moderation sect
 set the list without your id. `GET /api/admin/moderators` (with `ADMIN_TOKEN`) lists the ids with their
 validity and the latest moderator actions.
 **Reading the phone readings.** Players may send one anonymous performance reading each (Settings →
-Display → Send this reading, or the one-time note on phones). They are kept on the game's own disk for
+Display → Send this reading, or the short note on phones, offered at most twice and final once answered). They are kept on the game's own disk for
 90 days. Read them, with medians by device, graphics mode and browser:
 
 ```sh

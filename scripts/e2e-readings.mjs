@@ -8,16 +8,21 @@
  *
  * Spawns its own production server (scripts/lib/server.mjs; port $READINGS_PORT or 2710, fresh temp DATA_DIR)
  * with an ADMIN_TOKEN. Page A: desktop 1440x900. Page B: Pixel 7 emulation (touch). Both load
- * `?autojoin=1&gfx=test&perfPromptMs=20000` (the prompt's 5 minutes shortened to 20 s; the desktop gets the
- * same parameter so "never on desktop" is tested, not assumed).
+ * `?autojoin=1&gfx=test&perfPromptMs=20000&perfPromptCloseMs=600000` (the prompt's 5 minutes shortened to 20 s,
+ * its 30 s auto-close lengthened so the layout check is not raced; the desktop gets the same parameters so
+ * "never on desktop" is tested, not assumed).
  *
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
  *  1. Desktop: Settings → Send this reading → the preview lists every field with its value and the consent text
  *     verbatim, the chip-name box unticked; Send → "Thank you — reading sent."; the admin GET shows one reading,
  *     equal to the preview's values, without `gpu`
- *  2. Pixel 7: the prompt shows once (after 20 s of play and 300 frames), clear of the joystick, action button,
- *     camera buttons and bottom nav at 390×844 and 844×390 (elementFromPoint); Show me → the preview → tick the
- *     box → Send → the admin GET shows `gpu`; reload and play 30 s more → no prompt. The desktop never prompted.
+ *  2. Pixel 7: the prompt shows once (after 20 s of play and 300 frames); `offered:1:<ms>` is written when shown
+ *  2b. At 800×360, 844×390, 863×360, 915×412, 360×800 and 393×851 the prompt's box contains no screen centre,
+ *     meets neither the own character's screen box nor any control (joystick, jump / action buttons, camera
+ *     buttons, bottom nav, chat peek, HUD chips; elementFromPoint at its buttons), its text is not clipped; a
+ *     touch tap at the screen centre walks the character and leaves the prompt up (screenshot at each size)
+ *  2c. Show me → `answered:<ms>` → the preview → tick the box → Send → the admin GET shows `gpu`; reload and play
+ *     30 s more → no prompt. The desktop never prompted.
  *  3. A fourth reading from the desktop profile today → refused with the daily message (in the preview's status
  *     line); a forged oversized body → 413, a malformed body → 400, no session → 401; nothing stored for any of them
  *  4. Admin GET without the token → 401, with it → the summary; the stored JSON has no profile id, session, IP or
@@ -32,7 +37,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { PERF_READING_KEYS } from '@elsewhere/shared';
-import { assert, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { resultFile } from './lib/report.mjs';
 import { createServer } from './lib/server.mjs';
@@ -167,22 +172,60 @@ const shot = async (page, name) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }).catch(() => undefined);
 };
 
-/** Is the element's rect clear of the touch controls, and does elementFromPoint at its buttons hit them? */
-async function promptClear(page) {
-  return page.evaluate(() => {
+/** The own character's screen box (feet projected, height from the drawn model), padded a little. */
+async function characterBox(page) {
+  const s = await snap(page);
+  const feet = await query(page, 'worldToScreen', s.local.x, s.local.z);
+  const tall = await query(page, 'localScreenHeight');
+  assert(feet && tall && tall.px > 0, `no character on screen: ${JSON.stringify({ feet, tall })}`);
+  const pad = 6;
+  const w = tall.px * 0.8;
+  return { x: feet.x - w / 2 - pad, y: feet.y - tall.px - pad, w: w + 2 * pad, h: tall.px + 2 * pad };
+}
+
+/**
+ * Is the prompt clear of the screen centre, the own character (`char`) and every control (touch buttons, camera
+ * buttons, joystick zone, bottom nav, chat peek, HUD chips), and does elementFromPoint at its buttons hit them?
+ */
+async function promptClear(page, char) {
+  return page.evaluate((char) => {
+    const box = (el) => {
+      const b = el.getBoundingClientRect();
+      return b.width && b.height ? { x: b.left, y: b.top, w: b.width, h: b.height } : null;
+    };
     const r = (sel) => {
       const el = document.querySelector(sel);
-      if (!el) return null;
-      const b = el.getBoundingClientRect();
-      return b.width && b.height ? { sel, x: b.left, y: b.top, w: b.width, h: b.height } : null;
+      return el ? box(el) : null;
     };
+    const meets = (p, o) => p.x < o.x + o.w && o.x < p.x + p.w && p.y < o.y + o.h && o.y < p.y + p.h;
     const p = r('[data-testid=perf-prompt]');
     if (!p) return { ok: false, why: 'no prompt' };
     const overlaps = [];
-    for (const sel of ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=camera-buttons]', 'nav.nav', '[data-testid=controls-hint]', '[data-testid=hud-status]']) {
-      const o = r(sel);
-      if (o && p.x < o.x + o.w && o.x < p.x + p.w && p.y < o.y + o.h && o.y < p.y + p.h) overlaps.push(sel);
+    const controls = [
+      '[data-testid=joystick]',
+      '[data-testid=touch-jump]',
+      '[data-testid=touch-action]',
+      '[data-testid=camera-buttons]',
+      'nav.nav',
+      '[data-testid=chat-peek]',
+      '[data-testid=controls-hint]',
+      '[data-testid=hud-status]',
+      '.topbar > *',
+    ];
+    let measured = 0;
+    for (const sel of controls) {
+      for (const el of document.querySelectorAll(sel)) {
+        const o = box(el);
+        if (!o) continue;
+        measured++;
+        if (meets(p, o)) overlaps.push(sel);
+      }
     }
+    const cx = innerWidth / 2;
+    const cy = innerHeight / 2;
+    const centre = p.x <= cx && cx <= p.x + p.w && p.y <= cy && cy <= p.y + p.h;
+    if (centre) overlaps.push('screen centre');
+    if (char && meets(p, char)) overlaps.push('own character');
     const hits = [];
     for (const sel of ['[data-testid=perf-prompt-show]', '[data-testid=perf-prompt-no]']) {
       const b = r(sel);
@@ -197,12 +240,70 @@ async function promptClear(page) {
       hits.push({ sel, ok: !!el && !el.closest('[data-testid=perf-prompt]') });
     }
     const inside = p.x >= 0 && p.y >= 0 && p.x + p.w <= innerWidth + 0.5 && p.y + p.h <= innerHeight + 0.5;
-    return { ok: overlaps.length === 0 && hits.every((h) => h.ok) && inside, overlaps, hits, rect: p, inside };
-  });
+    return { ok: overlaps.length === 0 && hits.every((h) => h.ok) && inside, overlaps, hits, rect: p, inside, measured };
+  }, char);
+}
+
+/** One touch tap on the world while the prompt shows: it is taken as a walk, the prompt stays, nothing opens. */
+async function worldTap(page, x, y, { mustMove }) {
+  const s0 = await snap(page);
+  const taps0 = (s0.taps ?? []).length ? s0.taps[s0.taps.length - 1].at : -1;
+  await page.touchscreen.tap(Math.round(x), Math.round(y));
+  const t0 = Date.now();
+  let s = s0;
+  let walked = null;
+  let moving = false;
+  let moved = 0;
+  while (Date.now() - t0 < 6000) {
+    await sleep(150);
+    s = await snap(page);
+    walked ??= (s.taps ?? []).find((t) => t.at > taps0 && t.route === 'walk' && t.ok) ?? null;
+    moved = Math.hypot(s.local.x - s0.local.x, s.local.z - s0.local.z);
+    moving ||= moved > 0.05 || /walk|run/i.test(s.local.anim ?? '');
+    if (walked && (moving || !mustMove)) break;
+  }
+  const at = `(${Math.round(x)}, ${Math.round(y)})`;
+  assert(walked, `the tap at ${at} was not taken as a walk: taps ${JSON.stringify(s.taps)}`);
+  assert(moving || !mustMove, `the tap at ${at} did not move the character: moved ${moved.toFixed(2)}, anim ${s.local.anim}`);
+  assert(s.ui?.panel == null, `the tap at ${at} opened ${s.ui?.panel}`);
+  assert((await page.$('[data-testid=perf-prompt]')) !== null && s.perfReading.prompt === 'shown', `the prompt went away on a world tap: ${JSON.stringify(s.perfReading)}`);
+  return moved;
+}
+
+/**
+ * The camera keeps the character at the screen centre, so a tap exactly there is a walk order to where it
+ * already stands: it must be taken (the walk route logs it as done), not swallowed by the prompt. A second tap
+ * near the centre, on open walkable ground (not a bench or other prop), then has to move the character.
+ */
+async function centreTapWalks(page) {
+  const vp = page.viewportSize();
+  const cx = vp.width / 2;
+  const cy = vp.height / 2;
+  await worldTap(page, cx, cy, { mustMove: false });
+  const d = Math.min(110, vp.width * 0.14);
+  for (const [dx, dy] of [[d, 0], [-d, 0], [0, 50], [d, 40], [-d, 40], [d, -40], [-d, -40]]) {
+    const g = await query(page, 'groundFromScreen', cx + dx, cy + dy);
+    if (!g || !(await query(page, 'isWalkable', g.x, g.z))) continue;
+    const near = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [cx + dx, cy + dy]);
+    if (near !== 'CANVAS') continue;
+    return worldTap(page, cx + dx, cy + dy, { mustMove: true });
+  }
+  throw new Error('no open walkable ground near the centre to tap');
 }
 
 const ready = (s) => s?.connection === 'connected' && s.local?.ready && (s.frame?.window ?? s.frame?.n ?? 0) > 0;
-const QUERY = '?autojoin=1&perfPromptMs=20000';
+// The prompt closes by itself after 30 s unanswered; the layout check takes longer than that under load,
+// so this run gives it 10 minutes (the auto-close itself is unit-tested in client/test/perfReport.test.ts).
+const QUERY = '?autojoin=1&perfPromptMs=20000&perfPromptCloseMs=600000';
+/** The six phone sizes QA named: four landscape, two portrait. */
+const PHONE_SIZES = [
+  [800, 360],
+  [844, 390],
+  [863, 360],
+  [915, 412],
+  [360, 800],
+  [393, 851],
+];
 let browser;
 let a;
 let b;
@@ -258,27 +359,49 @@ try {
     return `${Object.keys(fields).length} fields listed (${r.fps} fps, ${r.p95Ms} ms slow, ${r.calls} calls, tier ${r.tier}/${r.tierReason}, ${r.browser} ${r.browserMajor}, WebGL${r.webgl}); box: ${label}; stored hour ${new Date(r.hour).toISOString()}, version ${r.version}`;
   });
 
-  await check('2. Pixel 7: the prompt shows once, clear of the controls; Show me → tick → Send stores gpu; after a reload and 30 s, no prompt; desktop never prompted', async () => {
+  let waited = 0;
+  let shownState = null;
+  await check('2. Pixel 7: the prompt shows once (offer 1 written when shown), one prompt, the agreed text', async () => {
     const t0 = Date.now();
     await b.waitForSelector('[data-testid=perf-prompt]', { timeout: 180_000 });
-    const waited = (Date.now() - t0) / 1000;
+    waited = (Date.now() - t0) / 1000;
     const s = (await snap(b)).perfReading;
+    shownState = s;
     assert(s.prompt === 'shown' && s.playedMs >= 20_000, `snapshot ${JSON.stringify(s)}`);
     assert((await text(b, '[data-testid=perf-prompt] .toast__text')) === PROMPT_TEXT, `prompt text "${await text(b, '[data-testid=perf-prompt] .toast__text')}"`);
     const key = await b.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
-    assert(key && key.startsWith('shown:'), `the key was not written when shown: ${key}`);
+    assert(key && /^offered:1:\d+$/.test(key), `the offer was not written when shown: ${key}`);
     assert((await b.$$('[data-testid=perf-prompt]')).length === 1, 'more than one prompt');
+    return `prompt after ${waited.toFixed(0)} s (played ${Math.round(s.playedMs / 1000)} s); key ${key.replace(/:\d+$/, ':<ms>')}`;
+  });
+
+  await check('2b. Pixel 7 at 800×360, 844×390, 863×360, 915×412, 360×800, 393×851: the prompt covers neither the screen centre nor the own character nor any control, its text is whole; a world tap at the centre walks', async () => {
+    assert(shownState, 'no prompt (check 2)');
     const layouts = [];
-    for (const [w, h] of [[390, 844], [844, 390]]) {
+    for (const [w, h] of PHONE_SIZES) {
       await b.setViewportSize({ width: w, height: h });
-      await sleep(600);
-      const c = await promptClear(b);
+      await sleep(1200);
+      const char = await characterBox(b);
+      const c = await promptClear(b, char);
       await shot(b, `phone-prompt-${w}x${h}`);
-      assert(c.ok, `${w}×${h}: ${JSON.stringify(c)}`);
-      layouts.push(`${w}×${h} prompt at ${Math.round(c.rect.x)},${Math.round(c.rect.y)} ${Math.round(c.rect.w)}×${Math.round(c.rect.h)}`);
+      assert(c.ok, `${w}×${h}: ${JSON.stringify({ ...c, char })}`);
+      assert(c.measured >= 5, `${w}×${h}: only ${c.measured} controls found to measure`);
+      // The text is not clipped: its box holds all of it.
+      const clip = await b.$eval('[data-testid=perf-prompt] .toast__text', (el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+      assert(clip.sw <= clip.cw + 1 && clip.sh <= clip.ch + 1, `${w}×${h}: text clipped ${JSON.stringify(clip)}`);
+      const moved = await centreTapWalks(b);
+      layouts.push(`${w}×${h} prompt ${Math.round(c.rect.x)},${Math.round(c.rect.y)} ${Math.round(c.rect.w)}×${Math.round(c.rect.h)} vs character ${Math.round(char.x)},${Math.round(char.y)} ${Math.round(char.w)}×${Math.round(char.h)}, centre tap walked ${moved.toFixed(1)} m`);
     }
+    const key = await b.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
+    assert(/^offered:1:\d+$/.test(key ?? ''), `world taps changed the key: ${key}`);
+    return layouts.join('; ');
+  });
+
+  await check('2c. Pixel 7: Show me → tick → Send stores gpu (answered); after a reload and 30 s, no prompt; desktop never prompted', async () => {
+    assert(shownState, 'no prompt (check 2)');
+    const s = shownState;
     await b.setViewportSize(devices['Pixel 7'].viewport);
-    await sleep(600);
+    await sleep(800);
     const stored0 = (await adminGet()).readings.length;
     assert(stored0 === 1, `the prompt stored something: ${stored0}`);
     await tap(b, '[data-testid=perf-prompt-show]');
@@ -292,6 +415,8 @@ try {
     for (const k of Object.keys(fields0)) assert(fields0[k] === fields[k], `${k} changed when ticking`);
     await shot(b, 'phone-preview-ticked');
     assert((await b.$('[data-testid=perf-prompt]')) === null, 'the prompt is still up after Show me');
+    const answered = await b.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
+    assert(/^answered:\d+$/.test(answered ?? ''), `Show me did not record an answer: ${answered}`);
     await tap(b, '[data-testid=perf-preview-send]');
     await waitText(b, '[data-testid=perf-send-status]', SENT_TEXT);
     const list = await adminGet();
@@ -313,7 +438,7 @@ try {
     const sa = (await snap(a)).perfReading;
     const akey = await a.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
     assert(sa.prompt === 'none' && akey === null && (await a.$('[data-testid=perf-prompt]')) === null, `desktop prompt state ${JSON.stringify(sa)}, key ${akey}`);
-    return `prompt after ${waited.toFixed(0)} s (played ${Math.round(s.playedMs / 1000)} s); ${layouts.join('; ')}; stored gpu "${r.gpu}"; ${r.fps} fps on ${r.tier}/${r.tierReason}; no prompt in 30 s after reload (played ${Math.round(s2.playedMs / 1000)} s); desktop played ${Math.round(sa.playedMs / 1000)} s, never prompted`;
+    return `prompt after ${waited.toFixed(0)} s (played ${Math.round(s.playedMs / 1000)} s); stored gpu "${r.gpu}"; ${r.fps} fps on ${r.tier}/${r.tierReason}; no prompt in 30 s after reload (played ${Math.round(s2.playedMs / 1000)} s); desktop played ${Math.round(sa.playedMs / 1000)} s, never prompted`;
   });
 
   await check('3. a fourth reading from one profile today is refused with the daily message; 413 / 400 / 401; nothing stored for any', async () => {
