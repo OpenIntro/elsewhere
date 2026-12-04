@@ -178,17 +178,20 @@ const templatesOf = (s) => Object.fromEntries(Object.entries(s.seasonLook.templa
 const LANE = { x: -42.3, z: 19.4 };
 /** The way into the meadow (scripts/e2e-meadow2.mjs): between the gateposts, then where the trail reaches the meadow. */
 const GATE = { x: -44.47, z: 20.81 };
-/** On the trail's centreline between lanterns 1 and 2 (MEADOW_DECOR): a short hop, so the tap lands on screen, not on the Post Office south of the trail. */
+/**
+ * Points on the Meadow Trail's centreline (≥ 0.8 m from every lantern post in MEADOW_DECOR). From the gate the
+ * suite walks the trail with the keys: a hop tap there can land behind a roof and walk in through the Post
+ * Office's door instead (seen twice on a loaded machine).
+ */
 const TRAIL_MID = { x: -49, z: 20.5 };
+const TRAIL_MID2 = { x: -53.5, z: 20.45 };
 const TIP = { x: -56.75, z: 19.75 };
 const TRAIL_END = { x: -58.2, z: 26 };
-/** Lane → gateposts → along the trail → the meadow's north tip → trail's end, as e2e:meadow2 walks it (each hop short, so a loaded machine's slow taps still get there). */
+/** Lane → gateposts (hops, as e2e:meadow2), then along the trail to the meadow's north tip and the trail's end with the keys. */
 async function toMeadow(page, timeout) {
   await hopToward(page, LANE, 1.2, timeout);
   await hopToward(page, GATE, 0.6, timeout);
-  await hopToward(page, TRAIL_MID, 1.0, timeout);
-  await hopToward(page, TIP, 1.0, timeout);
-  await hopToward(page, TRAIL_END, 1.2, timeout);
+  await keyboardWalk(page, [TRAIL_MID, TRAIL_MID2, TIP, TRAIL_END], { reach: 0.8, timeout });
 }
 const WALK_FROM = { x: -60.5, z: 31.7 }; // where e2e:meadow2 stands on the first drift (reached from the trail end)
 const WALK_TO = { x: -60, z: 40 };
