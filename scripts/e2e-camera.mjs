@@ -42,8 +42,13 @@ const PORT = Number(process.env.CAMERA_PORT ?? 2644);
 const SHOTS = shotsDir(process.env.CAMERA_SHOTS, 'docs/screenshots/camera', ROOT);
 const BASE_YAW = Math.PI / 4;
 const Q = Math.PI / 2;
-/** Open, walkable ground (nothing solid within 3.5 m) for the movement checks. */
-const OPEN = { x: -14, z: -6 };
+/**
+ * Open, walkable ground (nothing solid within 3.5 m) for the movement checks, and seen at every one of the
+ * four view rotations without a roof in front of it: since cycle 08 (Brief QL) a click whose ray meets a
+ * roof walks to that building's door. The old spot (-14, -6) is behind the General Store's roof at rotation
+ * 2, so checks 2-4 ended at the store's door, 4.7 m off (cycle 08 QA).
+ */
+const OPEN = { x: -11, z: -10 };
 /** Buildable meadow for the build-mode check. */
 const BUILD_AT = { x: -10, z: 14 };
 

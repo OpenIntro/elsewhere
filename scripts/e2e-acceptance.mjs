@@ -33,7 +33,7 @@ import { resultFile, shotsDir } from './lib/report.mjs';
 import { launchBrowser } from './lib/gfx.mjs';
 import { tempDir } from './lib/tempdir.mjs';
 import { CONFIG, interiorAt, isWalkable } from '@elsewhere/shared';
-import { route } from './lib/browser.mjs';
+import { roofAt, route } from './lib/browser.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -209,6 +209,9 @@ async function goInteract(page, id, done, tries = 40) {
     // interactable or player (tapping a lamp on the way would use the lamp instead of walking).
     const free = async (tx, ty) => {
       if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) return false;
+      // Not on a closed roof: since cycle 08 (Brief QL) a tap on a roof walks to that building's door, so a
+      // route point seen past the Town Hall's roof parked the walker at its door (cycle 08 QA: check 6, 2 of 2).
+      if (await roofAt(page, tx, ty)) return false;
       const g = await query(page, 'groundFromScreen', tx, ty);
       if (!g || !(await query(page, 'isWalkable', g.x, g.z))) return false;
       // Not a building's floor under its closed roof (the bare ground ray reaches it through the roof):

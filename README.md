@@ -273,7 +273,7 @@ Reload to keep playing.", with one Reload button, instead of retrying for ever; 
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
 | `node scripts/e2e-player.mjs` | movement, camera, click/tap-to-move, collision, remote smoothness, server restart reconnection, touch controls (spawns its own server on `E2E_SERVER_PORT`, default 2604, and a Vite dev client on `E2E_VITE_PORT`, default 5184; `E2E_CLIENT_DIST=client/dist` serves the production build from that server instead of Vite) |
 | `E2E_ADMIN_TOKEN=... node scripts/e2e-ui.mjs [url]` | full UI flow incl. panels, settings persistence, mute/block, mailbox, items, register/login, Gazette (~12-15 min) |
-| `npx tsx --conditions=source scripts/load-clients.mts --clients 40 --server <url>` | headless protocol clients random-walking (load test tool) |
+| `npx tsx --conditions=source scripts/load-clients.mts --clients 40 --server <url> [--spread-addresses]` | headless protocol clients random-walking (load test tool); since the cycle 08 address limits more than 10 clients need `--spread-addresses` (a per-bot `X-Forwarded-For`) against a test server started with `TRUST_PROXY=1` |
 
 Browser scripts need Playwright with Chromium available to `require('playwright')`.
 
@@ -466,6 +466,35 @@ built-interiors, interiors, posthouse and homedoor all green. `npm test` 1,233 p
 corrections in three runs with the switches on and three with both off; `e2e:combined` with a data dir
 written by the cycle 06 server (ea6baa8: 34 pieces, a guest) 10/10, and the current server boots on a copy
 of it with every piece loaded.
+
+**Cycle 08 tree (QL, FT, JB, RS, MO, PR, GA, AR, address limits; QA on `cycle8-qa`).** Thirty-eight suites,
+one at a time, from the merged tip 5f2c464. **Run 1, harness defaults, a heavily shared machine** (load average
+9-36, median about 15; one earlier attempt was lost to out-of-memory "Target crashed" errors from other
+processes): 27 of 38 suites green, 257/278 checks. Seven were test scripts made stale by Brief QL's roof rule
+(a tap whose ray meets a closed roof walks to that building's door) or by the MO rework, failing on every run,
+and are fixed on `cycle8-qa`: `acceptance` check 6 (a "free" spot over a roof), `camera` 2-4 (the open spot
+behind the General Store's roof), `snow` 5 (the grass walk's end drawn over the Workshop's roof), `roofs` 14
+(the hop target over House 1's roof, reproduced on an empty world), `gatherings` 6 (expected a non-moderator's
+refusal in the audit ring; the MO rework logs it instead), `leftovers` 4 (the default 48-minute day's morning
+light changed the torso colour it reads; its server now runs a 480-minute day) and, found in run 2, `readings`
+2b (its second centre tap landed on a bench). The rest were load flakes, each green in every later run: `build2`
+12 and 14 (2 of 2), `posthouse` (2 of 2), `drag` (2 of 2), `upstairs` 4 (2 of 2), `blank` 10 (2 of 2), `roofs` 5
+(4 of 4). **Run 2, `E2E_WEATHER=on WEATHER_FORCE=snow:0.8 WEATHER_FORCE_COVER=0.6 FESTIVE_FORCE=on`, after the
+fixes, a quiet machine** (load 2.5-6): 37 of 38 green, 277/278, 2h 38m of suite time; the one failure was
+`readings` 2b (6 of 6 runs, fixed; 4 of 4 green since, one of them with the snow settings). `e2e:menu` 5/5 runs
+6/6 and `e2e:glaze` 5/5 runs 3/3 in a row (load 2.5-4.6: the FT failures were seen at 9-36, so this does not
+re-test them under load). `smoke-two-clients` pass; `e2e-player` 14/14; `e2e-ui` 13/15 once, then 17/17 twice (the
+failed run could not reach the post office mailbox and the register step then timed out; not reproduced);
+server-integration (save, restart, position save, kill -9) all four phases pass. The 40-client load test with
+`--spread-addresses` (new: since the cycle 08 address limits one address gets 10 new guests, so the tool now sends
+a per-bot `X-Forwarded-For` to a test server with `TRUST_PROXY=1`; without the flag bot 18 is refused and the
+tool says why): 0 corrections in 2 runs with gatherings off (event loop p99 13.3 / 13.5 ms) and 2 with a live
+gathering and listed moderators (p99 14.1 / 13.0 ms). `perf:baseline --tier phone` / `--tier safe` (SwiftShader,
+measure only): frame p50 424 / 257 ms default view, 740 / 438 town square, 346 / 236 corner, 347 / 223 meadow;
+548 / 322 draw calls in the default view (the safe tier draws no shadows). `git diff b9debe0 -- shared/src/world
+shared/test/fixtures server/test/fixtures` is empty. `scripts/qa-probes-08.mjs` (abuse probes) and
+`scripts/qa-phone-08.mjs` (390x844 / 844x390 prompts, one WebGL context at tiers phone and safe, 12/12): see Not
+verified, Cycle 08 (QA notes). Typecheck clean; `npm test` 1,600 passed (3 skipped) in 144 files.
 
 ### If the screen goes blank on a phone
 
@@ -1816,6 +1845,46 @@ These were not checked, or were checked only in a limited way:
     a rebuild made 3x slower fails it. The full `npm test` still has tests that time out at vitest's 5 s under heavy
     load (shared terrain / meadow / margins / helpers / roof outline, `client/test/mapLabels.test.ts`); not in this
     brief.
+- **Cycle 08 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
+  in WebKit / Safari, on hosted Postgres or behind the real Fly proxy.
+  - *Abuse probes* (`node scripts/qa-probes-08.mjs [--only ip,mo,pr,ga,rl,rs,ga2]`, own production servers): every
+    one held. Address limits: 25 guest POSTs with a spoofed first `X-Forwarded-For` entry get 10 then 429 with
+    `TRUST_PROXY` on; with it off, spoofed `Fly-Client-IP` / last-hop headers are ignored (10, then 429); a junk
+    `Fly-Client-IP` falls back to the last hop; 20 tokenless joins from one address: 10, then "too many new guests
+    from this address", and the REST guest route then answers 429 too (one bucket); 70 matchmake POSTs: the
+    first 429 is #61; a forged internal address header does nothing. MO: every action from a guest, a registered
+    non-moderator, a listed guest id or a logged-out session is `not_moderator` with nothing changed and nothing
+    added to the audit ring; 9 junk payloads `bad_request` / `reason_required` (audited); on another moderator
+    `other_moderator`, on yourself `self`; a burst of 30 gives 6 then `rate_limited`; `ADMIN_TOKEN` appears in
+    neither `client/dist`, 14 response bodies nor 704 websocket frames. PR: 3 readings per profile per day, 300 a
+    day in all (200 guests x 3 stored 300); 3 KB and a 10 KB field 413, deep nesting 400, no session 401; control
+    characters stripped, unknown keys dropped, no id / IP / user agent stored, times to the hour. The 2,000-entry
+    ring and the 90-day drop were checked by unit tests only. GA: too new, muted and build-banned posters refused (a
+    banned player is kicked and cannot rejoin); titles over 48, masked-only and zero-width-only refused, zero-width
+    inside stripped; past, under 15 min ahead, past 7 days and non-numeric times refused; someone else's home
+    `no_home`; the 31st world gathering and the 201st "I'll come" `full`; a gathering hidden by a block is
+    `not_found`; a forged `gatheringStarting` from a client reaches nobody and the client is dropped. Rate limits
+    (rest, gathering, mod, report) refuse and recover; repeated gathering or mod abuse auto-mutes. RS: 60 resync
+    requests in 3.3 s gave 3 weather resends.
+  - *Phones* (`node scripts/qa-phone-08.mjs`, Pixel 7 emulation at 390x844 and 844x390, 12/12): with the arrival
+    card, the readings prompt and a gathering start note all due, at most one prompt toast shows at a time (the
+    gathering note wins, the readings prompt comes back after it) and no prompt, card or hint covers the joystick,
+    the jump button, a camera button or the bottom nav; the action button was not on screen in these states and was
+    not measured. At tier phone and at a forced safe tier, every panel, the own card and Edit character kept one
+    WebGL context and one canvas. Reviewed by eye: the arrival card covers the screen centre (the own character)
+    in portrait; in landscape the gathering note covers the upper half of the character and a name tag; with the
+    Settings sheet open in landscape the arrival card stays up beside it, cut off by the sheet; in the cycle 08
+    review shots the Edit character Cancel / Save bar overlaps the "Bottom" heading and its chips, and the map's
+    "Now:" labels overlap place names slightly. All cosmetic, not fixed.
+  - *Found, not fixed:* gathering reports share the per-session report bucket, so a reconnect starts a fresh one
+    (the same as player reports); a moderator acting quickly can be auto-muted by the general abuse rule (6 actions
+    and then strikes); each matchmake request reserves a seat without a session, bounded only by the 60 per address
+    per minute; `e2e-ui`'s own walk helper clicks the ground part-way to a target and knows nothing of the roof rule
+    (one failed run of three, not reproduced); `scripts/lib/browser.mjs`'s hop gives up with `last null` and no reason
+    when every tap near the target is on a roof (FT-owned, so not changed here).
+  - *Not run:* the full `e2e:all` with `--jobs 2`; `e2e:menu` / `e2e:glaze` under heavy load after the fixes; the
+    `COMB_LEGACY_DATA_DIR` upgrade check; `perf:baseline` compare against the committed reference (only the
+    measure-only tier runs); full-quality (`E2E_GFX=full`) runs.
 - **Cycle 07 (QA notes):** the four indoor click / tap defects QA found are fixed (client only; see
   ARCHITECTURE "Indoor clicks"): (1) a tap inside a house on a stone foundation now lands on the tapped spot
   of its floor (`pickStorey` tests ground-storey floor tiles too), and a tap on its far floor stays in the
@@ -1870,7 +1939,8 @@ These were not checked, or were checked only in a limited way:
   25-30 s joined in about 0.6 s, with 0 movement corrections; the server used about 7% of one
   core and about 465 MB RSS (mostly PGlite) with 50 clients. Clients and server shared one machine
   and one network; there was no test with 20-50 real browsers on real hardware or over a real
-  network.
+  network. Cycle 08 QA: 40 clients with `--spread-addresses` and `TRUST_PROXY=1`, 0 corrections in four runs
+  (event loop p99 13-14 ms); the address limits themselves were not load-tested from real separate addresses.
 - The Docker image was built and run once in the development sandbox, but only with build-time
   proxy/CA settings injected into a scratch copy of the Dockerfile (the sandbox's network needs
   them) and with the base image pulled from `public.ecr.aws/docker/library/node:22-bookworm-slim`

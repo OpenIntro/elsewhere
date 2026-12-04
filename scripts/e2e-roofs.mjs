@@ -411,7 +411,10 @@ try {
     const h = L_HOUSE;
     const c = centre(h);
     await leaveBuild(a).catch(() => undefined);
-    await hopToward(a, { x: c.x - 1, z: h.box.z1 + 2.4 }, 1.3, 240_000);
+    // Cycle 08 QA: (c.x - 1, z1 + 2.4) is drawn over House 1's roof from the default view as the player comes
+    // near it, so under Brief QL's roof rule every hop tap there walked towards House 1's door and the hop
+    // stopped 1.43 m short (3 runs of 3). A metre west and 0.8 m nearer the house is clear of that roof.
+    await hopToward(a, { x: c.x - 2, z: h.box.z1 + 1.6 }, 1.3, 240_000);
     await turnCameraTo(a, 0);
     await enterBuild(a);
     await choosePiece(a, 'house_roof', { category: 'roof' });
