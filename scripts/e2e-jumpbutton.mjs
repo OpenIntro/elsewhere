@@ -15,9 +15,11 @@
  * wherever B stands facing (checked first with the shared `planJump`).
  *
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
- *  1. Pixel 7 portrait (412x839) and landscape (863x360), and 390x844 / 844x390: `touch-jump` visible,
- *     `elementFromPoint` at its centre is the button, it sits in its slot (portrait: 12 px above the action
- *     button on its column; landscape phone: 12 px left of it, centred on it), its rectangle intersects
+ *  1. Pixel 7 portrait (412x839) and landscape (863x360), 390x844 / 844x390, 360x800, 393x851, 412x915,
+ *     800x360, 915x412: `touch-jump` visible, `elementFromPoint` at its centre is the button, it sits in its
+ *     slot (portrait: 12 px above the action button on its column; landscape phone: 12 px left of it, tops
+ *     level), every pair among it, the action button, each camera button, the bottom nav and the chat
+ *     preview is at least 8 px apart (all rectangles logged), its rectangle intersects
  *     none of the joystick, the action button (showing), the camera buttons, the toasts (a whisper is
  *     showing), the bottom nav; with a live chat preview on screen (a whisper) `elementFromPoint` at its centre is
  *     still the button and the preview overlaps neither it nor any of those controls, and a tap on the
@@ -33,10 +35,18 @@
  *  6. With A 1.3 m from B, one finger tap (down, 120 ms, up) on the action button's "Say hi", where the card's
  *     Whisper button appears once open, opens the player card and nothing else (chat closed, no whisper
  *     target) at 390x844 and 844x390; zero console errors
+ *  7. World taps act on the lift: B becomes a registered moderator (REST register, restart with
+ *     MODERATOR_PROFILES; one SESSION_SECRET for every start), 393x851, A 1.3 m away; 10 finger taps on A at a
+ *     point a card button covers once the (tall) card is open: the card opens every time and nothing on it is
+ *     pressed (no click reaches a sheet button, no emote / reaction / whisper / mute / block / mod message on B's
+ *     socket, anim, view, armed and pressed state unchanged, no whisper target); finger taps on the A-frame,
+ *     dragged under its menu sheet's close button, open the sheet and leave it open; desktop A clicks B → card,
+ *     an immediate real second click on Wave → A waves
  *
  * Env: JUMPBUTTON_ONLY=1,3 (run only these checks), JUMPBUTTON_PORT, JUMPBUTTON_SHOTS (screenshot dir; default none), JUMPBUTTON_CLIENT_DIST (serve another
  * client build; the static server refuses paths containing `.claude`), JUMPBUTTON_VERBOSE=1, E2E_RESULT.
  */
+import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -116,13 +126,15 @@ async function placeAll(token, plan) {
 // --- server, browsers, checks ------------------------------------------------------------------
 delete process.env.PLAYER_JUMP;
 const clientDist = process.env.JUMPBUTTON_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.JUMPBUTTON_CLIENT_DIST) } : {};
+// One session secret for every server start (the restarts keep sessions, as a real redeploy does).
+const SECRET = randomBytes(32).toString('hex');
 const serverOpts = (extra = {}) => ({
   port: PORT,
   label: 'jumpbutton',
   verbose: VERBOSE,
   tmpPrefix: 'elsewhere-jumpbutton-',
   logPrefix: '[jumpbutton] server: ',
-  env: { BUILD_RANGE: '400', BUILD_RATE_CAPACITY: '1000', BUILD_RATE_PER_SECOND: '1000', ...clientDist, ...extra },
+  env: { BUILD_RANGE: '400', BUILD_RATE_CAPACITY: '1000', BUILD_RATE_PER_SECOND: '1000', SESSION_SECRET: SECRET, ...clientDist, ...extra },
 });
 let server = createServer(serverOpts());
 let BASE = server.url;
@@ -307,8 +319,15 @@ try {
       ['Pixel 7 landscape', 863, 360],
       ['390x844', 390, 844],
       ['844x390', 844, 390],
+      ['360x800', 360, 800],
+      ['393x851', 393, 851],
+      ['412x915', 412, 915],
+      ['800x360', 800, 360],
+      ['915x412', 915, 412],
     ];
     const rows = [];
+    const gapRows = [];
+    const gapProblems = [];
     const st = await stager(BASE, tokenA);
     try {
       for (const [label, w, h] of sizes) {
@@ -344,14 +363,29 @@ try {
         for (const k of ['joystick', 'action', 'camera', 'toasts', 'nav']) for (const r of L.found[k]) if (overlaps(L.jump, r)) hits.push({ k, r });
         assert(!hits.length, `${label}: the button ${JSON.stringify(L.jump)} overlaps ${JSON.stringify(hits)}`);
         // The slot. Portrait: centred on the action button's column, 12 px above it. Landscape phone (the
-        // touch camera column comes down the right edge to the action button's top): 12 px left of it,
-        // centred on it vertically.
+        // touch camera buttons are on the right edge above the action button): 12 px left of it, its top level
+        // with the action button's top (clear of the bottom nav on a narrow one).
         const act = L.found.action[0];
         const beside = w > h;
         const slotAttr = await b.locator(JUMP).getAttribute('data-slot');
         const gap = beside ? act.x - L.jump.r : act.y - L.jump.b;
-        const dCentre = beside ? Math.abs((act.y + act.b) / 2 - (L.jump.y + L.jump.b) / 2) : Math.abs((act.x + act.r) / 2 - (L.jump.x + L.jump.r) / 2);
+        const dCentre = beside ? Math.abs(act.y - L.jump.y) : Math.abs((act.x + act.r) / 2 - (L.jump.x + L.jump.r) / 2);
         assert(slotAttr === (beside ? 'beside' : 'above') && Math.abs(gap - 12) < 0.6 && dCentre < 0.6 && Math.abs(L.jump.r - L.jump.x - 56) < 0.6, `${label}: slot ${JSON.stringify({ slotAttr, jump: L.jump, act, gap, dCentre })}`);
+        // Every pair among the jump button, the action button, each camera button, the bottom nav and the chat
+        // preview: at least GAP px apart (the clear space between the rectangles, along x or y).
+        const GAP = 8;
+        const items = [['jump', L.jump], ['action', act], ...L.found.camera.map((r, i) => [`camera${i}`, r]), ...L.found.nav.map((r) => ['nav', r]), ['chatPeek', peekR]];
+        const sep = (p, q) => Math.max(q.x - p.r, p.x - q.r, q.y - p.b, p.y - q.b);
+        const pairs = [];
+        for (let i = 0; i < items.length; i++) {
+          for (let j = i + 1; j < items.length; j++) {
+            if (items[i][0].startsWith('camera') && items[j][0].startsWith('camera')) continue;
+            const d = Math.round(sep(items[i][1], items[j][1]) * 10) / 10;
+            pairs.push(`${items[i][0]}/${items[j][0]} ${d}`);
+            if (d < GAP) gapProblems.push(`${label}: ${items[i][0]} ${JSON.stringify(items[i][1])} and ${items[j][0]} ${JSON.stringify(items[j][1])} are ${d} px apart`);
+          }
+        }
+        gapRows.push(`${label} ${L.W}x${L.H}: ${items.map(([k, r]) => `${k} ${Math.round(r.x)},${Math.round(r.y)}–${Math.round(r.r)},${Math.round(r.b)}`).join(' ')}; min gaps ${pairs.join(', ')}`);
         const actCam = L.found.camera.filter((r) => overlaps(act, r)).length;
         const near = (k) => {
           const d = L.found[k].map((r) => Math.max(r.x - L.jump.r, L.jump.x - r.r, r.y - L.jump.b, L.jump.y - r.b));
@@ -409,6 +443,8 @@ try {
       assert(stillPeek, 'the chat preview was gone by the tap');
       assert(sj.jump.jumps === jumps0 + 1 && anims.includes('jump'), `jumps ${jumps0} → ${sj.jump.jumps}, anims ${[...new Set(anims)].join(',')}`);
       rows.push(`tap with the chat preview showing: jumps ${jumps0}→${sj.jump.jumps}, synced anim ${[...new Set(anims)].join('→')}`);
+      log(`layout gaps (px; jump, action, camera buttons, nav, chat preview):\n  ${gapRows.join('\n  ')}`);
+      assert(!gapProblems.length, `closer than 8 px: ${gapProblems.join('; ')}`);
     } finally {
       await st.leave();
       await b.setViewportSize({ width: 412, height: 839 }).catch(() => undefined);
@@ -674,6 +710,301 @@ try {
     assert(!problems.length, `${problems.join('; ')} — ${rows.join('; ')}`);
     assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     return `${rows.join('; ')}; 0 console errors`;
+  });
+
+  await check('7. World taps act on the lift and never press the UI they open: B a registered moderator (tall card) at 393x851, A 1.3 m away, 10 finger taps on A where a card button lands under the finger: the card opens every time and nothing on it is pressed (anim, chat / whisper, mute / block / letter / report views, moderator buttons unchanged); a finger tap on the A-frame opens its sheet and presses nothing; desktop A clicks B → card, an immediate second click on Wave waves', async () => {
+    const notes = [];
+    // B becomes a registered moderator: register an account (REST), restart with MODERATOR_PROFILES (same data dir).
+    const reg = await fetch(`${BASE}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: `mod${Date.now().toString(36)}`, password: `pw-${Math.random().toString(36).slice(2)}x9`, displayName: 'Rowan' }) });
+    const regBody = await reg.json();
+    assert(reg.status === 200 && regBody?.profile?.profileId && regBody.token, `register: ${reg.status} ${JSON.stringify(regBody)}`);
+    const dataDir = server.dataDir;
+    const errs0 = pageErrors.length;
+    await server.stop();
+    server = createServer({ ...serverOpts({ MODERATOR_PROFILES: regBody.profile.profileId }), dataDir });
+    await server.start();
+    BASE = server.url;
+    await b.setViewportSize({ width: 393, height: 851 });
+    // From here on B's page loads with the moderator's session (the last check; set before any script runs, so
+    // the old session's reconnect cannot write its token back first).
+    await ctxB.addInitScript(`try { localStorage.setItem('elsewhere.session.v1', ${JSON.stringify(regBody.token)}); } catch {}`);
+    // Every message B's page sends from its next load (its type), to see a card button's action reach the server (Greet, Wave, Mute…).
+    const sent = [];
+    const ACTIONS = new Set(['emote', 'reaction', 'whisper', 'block', 'unblock', 'mute', 'unmute', 'report', 'mod', 'letter_send', 'letter_recipients', 'chat']);
+    b.on('websocket', (ws) => ws.on('framesent', (f) => {
+      const buf = typeof f.payload === 'string' ? Buffer.from(f.payload) : f.payload;
+      // Colyseus room data: [ROOM_DATA, msgpack fixstr type, ...]
+      if (buf.length > 2 && buf[0] === 13 && (buf[1] & 0xe0) === 0xa0) sent.push({ at: Date.now(), type: buf.subarray(2, 2 + (buf[1] & 0x1f)).toString() });
+    }));
+    sidB = await joinPhone(b);
+    await waitSnap(b, (s) => s.mod?.moderator === true, 'B is a moderator', 30_000).catch(async (e) => {
+      const tok = await b.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
+      throw new Error(`${e.message.slice(0, 80)}; stored token is the moderator's: ${tok === regBody.token}; mod ${JSON.stringify((await snap(b)).mod)}; profile ${JSON.stringify(regBody.profile).slice(0, 200)}`);
+    });
+    await waitSnap(a, (q) => q.connection === 'connected' && q.local?.ready, 'A reconnected', 60_000);
+    const during = pageErrors.splice(errs0);
+    const refused = during.filter((e) => /ERR_CONNECTION_REFUSED/.test(e));
+    pageErrors.push(...during.filter((e) => !/ERR_CONNECTION_REFUSED/.test(e)));
+    const sidA = (await snap(a)).sessionId;
+    // Meet where nothing else is: B at MEET, A 1.3 m east of B.
+    const MEET = { x: -14, z: -4.5 };
+    await hopToward(b, MEET, 0.5, 180_000);
+    const me = (await snap(b)).local;
+    await hopToward(a, { x: me.x + 1.3, z: me.z }, 0.25, 240_000);
+    await sleep(800);
+    const fingerTap = async (x, y) => {
+      const cdp = await b.context().newCDPSession(b);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 7 }] });
+      await sleep(120);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach().catch(() => undefined);
+    };
+    const closeAll = async () => {
+      if (await b.$('[data-testid=chat-close]')) await b.locator('[data-testid=chat-close]').tap().catch(() => undefined);
+      for (let i = 0; i < 4 && (await snap(b)).ui?.panel; i++) {
+        await b.locator('[data-testid=sheet-close]').first().tap().catch(() => undefined);
+        await sleep(250);
+      }
+      await waitSnap(b, (s) => !s.ui?.panel && !s.ui?.chatOpen, 'panels and chat closed', 10_000);
+      await sleep(400);
+    };
+    /** Record the open sheet's buttons in the page as soon as `ready` matches (the finger meets them after the lift). */
+    const probeButtons = (ready) => b.evaluate((ready) => {
+      window.__sheetButtons = null;
+      const t0 = performance.now();
+      const look = () => {
+        if (document.querySelector(ready)) {
+          window.__sheetButtons = [...document.querySelectorAll('.sheet button, .sheet [role=button]')].map((el) => {
+            const r = el.getBoundingClientRect();
+            return { id: el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 24), x: r.left, y: r.top, r: r.right, b: r.bottom };
+          }).filter((r) => r.r - r.x > 1 && r.b - r.y > 1);
+        } else if (performance.now() - t0 < 8000) requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+      // The probe's own follow-up click must not press anything (so the probe never changes state).
+      const eat = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+      window.addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 1500);
+    }, ready);
+    /** Screen points around a world spot where a touch pick gives `want` and the canvas is on top. */
+    const pickPoints = async (wx, wz, want) => {
+      const at = await query(b, 'worldToScreen', wx, wz);
+      assert(at, `no screen point for (${wx}, ${wz})`);
+      const pts = [];
+      for (let dy = 0; dy <= 80; dy += 6) {
+        for (let dx = -16; dx <= 16; dx += 8) {
+          const x = at.x + dx;
+          const y = at.y - dy;
+          const pk = await query(b, 'pick', x, y, 'touch');
+          if (pk && pk.kind === want.kind && pk.id === want.id && (await onCanvas(b, x, y))) pts.push({ x, y });
+        }
+      }
+      return pts;
+    };
+    const inside = (p, q) => p.x > q.x + 2 && p.x < q.r - 2 && p.y > q.y + 2 && p.y < q.b - 2;
+    /** Everything a card button could change, read from B's page. */
+    const cardState = () => b.evaluate(([sidA, sidB]) => {
+      const s = window.__ELSEWHERE__.snapshot();
+      const card = document.querySelector('[data-testid=player-card]');
+      return {
+        panel: s.ui.panel,
+        chatOpen: s.ui.chatOpen,
+        title: card?.querySelector('h2, .sheet__title')?.textContent?.trim() ?? null,
+        mainView: !!document.querySelector('[data-testid=pc-whisper]'),
+        modRow: !!document.querySelector('[data-testid=pc-mod]'),
+        armed: [...document.querySelectorAll('[data-armed=yes]')].map((el) => el.getAttribute('data-testid')),
+        pressed: [...document.querySelectorAll('.sheet [aria-pressed=true]')].map((el) => el.textContent?.trim()),
+        anim: s.jump?.players?.find((p) => p.id === sidB)?.anim ?? null,
+        mod: { pending: s.mod?.pending ?? 0, last: s.mod?.last ?? null },
+        a: s.players.find((p) => p.id === sidA)?.name ?? null,
+      };
+    }, [sidA, sidB]);
+    const sampleAnims = (ms) => b.evaluate(async ([id, ms]) => {
+      const out = new Set();
+      const t0 = performance.now();
+      while (performance.now() - t0 < ms) {
+        const p = window.__ELSEWHERE__.snapshot().jump?.players?.find((q) => q.id === id);
+        if (p) out.add(p.anim);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      return [...out];
+    }, [sidB, ms]);
+
+    // --- the player card (QA's repro) ---
+    await closeAll();
+    const aPos = (await snap(b)).players.find((p) => p.id === sidA);
+    assert(aPos, 'B does not see A');
+    const dist = Math.hypot(aPos.x - me.x, aPos.z - me.z);
+    let pts = await pickPoints(aPos.x, aPos.z, { kind: 'player', id: sidA });
+    assert(pts.length, 'no screen point on A picks A');
+    await probeButtons('[data-testid=pc-mod]');
+    await fingerTap(pts[Math.floor(pts.length / 2)].x, pts[Math.floor(pts.length / 2)].y);
+    await sleep(1500);
+    const cardButtons = await b.evaluate(() => window.__sheetButtons);
+    assert(cardButtons, `the moderator card never showed (probe); panel ${(await snap(b)).ui.panel}`);
+    await closeAll();
+    // The finger: a point on A that a card button covers once the card is open (Dance together first, as QA saw).
+    const order = (q) => (/dance/i.test(q.id) ? 0 : q.id?.startsWith('pc-mod') ? 2 : 1);
+    let pick = null;
+    for (const q of [...cardButtons].sort((p, r) => order(p) - order(r))) {
+      const p = pts.find((p) => inside(p, q));
+      if (p) { pick = { p, q }; break; }
+    }
+    assert(pick, `no point on A lies under a card button (A at ${JSON.stringify(pts.slice(0, 3))}; buttons ${JSON.stringify(cardButtons.map((q) => [q.id, Math.round(q.x), Math.round(q.y), Math.round(q.r), Math.round(q.b)]))})`);
+    const base = await cardState();
+    // Every click that reaches the page (document, capture) on a button of an open sheet.
+    await b.evaluate(() => {
+      window.__clicks = [];
+      document.addEventListener('click', (e) => {
+        const el = e.target instanceof Element ? e.target.closest('.sheet button, .sheet [role=button]') : null;
+        if (el) window.__clicks.push({ at: Date.now(), id: el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 24) });
+      }, true);
+    });
+    const problems = [];
+    let opened = 0;
+    for (let i = 0; i < 10; i++) {
+      const before = await cardState();
+      const anims = sampleAnims(1400);
+      await sleep(40);
+      const t0 = Date.now();
+      await fingerTap(pick.p.x, pick.p.y);
+      const seen = await anims;
+      await sleep(200);
+      const after = await cardState();
+      if (after.panel === 'profile' && after.title === after.a) opened++;
+      else problems.push(`tap ${i + 1}: panel ${after.panel} title ${after.title}`);
+      if (!after.mainView) problems.push(`tap ${i + 1}: the card left its main view (letter / report / block / moderator form)`);
+      if (!after.modRow) problems.push(`tap ${i + 1}: no Moderator row`);
+      if (after.chatOpen) problems.push(`tap ${i + 1}: the chat opened (Whisper)`);
+      if (after.armed.length) problems.push(`tap ${i + 1}: armed ${after.armed.join(',')}`);
+      if (after.pressed.length) problems.push(`tap ${i + 1}: pressed ${after.pressed.join(',')}`);
+      if (seen.some((x) => x !== before.anim)) problems.push(`tap ${i + 1}: B's anim ${before.anim} → ${seen.join('/')}`);
+      const clicked = (await b.evaluate((t0) => window.__clicks.filter((c) => c.at >= t0).map((c) => c.id), t0));
+      if (clicked.length) problems.push(`tap ${i + 1}: the touch's click pressed the card's ${clicked.join(',')}`);
+      const acted = sent.filter((m) => m.at >= t0 && ACTIONS.has(m.type)).map((m) => m.type);
+      if (acted.length) problems.push(`tap ${i + 1}: B sent ${acted.join(',')}`);
+      if (after.mod.pending || JSON.stringify(after.mod.last) !== JSON.stringify(base.mod.last)) problems.push(`tap ${i + 1}: moderator action ${JSON.stringify(after.mod)}`);
+      await closeAll();
+    }
+    // No whisper target either (the chat's whispers view has no peer).
+    await b.locator('[data-testid=nav-chat]').tap();
+    await b.locator('[data-testid=chat]').waitFor({ timeout: 5000 }).catch(() => undefined);
+    const peer = await b.evaluate(() => !!document.querySelector('[aria-label="All whispers"]') || document.querySelector('[data-testid=chat-tab-whispers]')?.getAttribute('aria-selected') === 'true');
+    if (peer) problems.push('a whisper target was set');
+    await closeAll();
+    assert(!problems.length, `${problems.slice(0, 6).join('; ')} (${opened}/10 opened; finger at (${Math.round(pick.p.x)}, ${Math.round(pick.p.y)}) under ${pick.q.id})`);
+    notes.push(`moderator card: A ${dist.toFixed(2)} m from B, finger at (${Math.round(pick.p.x)}, ${Math.round(pick.p.y)}) under the card's "${pick.q.id}" (${Math.round(pick.q.x)},${Math.round(pick.q.y)}–${Math.round(pick.q.r)},${Math.round(pick.q.b)}) once open: ${opened}/10 opened, nothing pressed (anim ${base.anim}, no card action sent (${[...new Set(sent.map((m) => m.type))].join(',') || 'nothing'} seen on B's socket), chat closed, no whisper target, no view change / armed / pressed, mod last ${JSON.stringify(base.mod.last)})`);
+
+    // --- an interactable that opens a sheet: the A-frame menu (its peek sheet opens at the bottom) ---
+    // B in reach of the A-frame; a finger drag moves the view so the A-frame sits under one of the sheet's
+    // buttons (the tap itself recentres the view, but the sheet opens where the finger already is).
+    await hopToward(b, AT_AFRAME, 0.6, 180_000);
+    await sleep(600);
+    await closeAll();
+    const aframePick = async () => {
+      const af = await query(b, 'worldToScreen', AFRAME.x, AFRAME.z);
+      for (const dy of [10, 20, 30, 40, 0, 50]) {
+        const pk = af ? await query(b, 'pick', af.x, af.y - dy, 'touch') : null;
+        if (pk?.kind === 'interactable' && (await onCanvas(b, af.x, af.y - dy))) return { pk, x: af.x, y: af.y - dy };
+      }
+      return null;
+    };
+    const drag = async (from, to) => {
+      const cdp = await b.context().newCDPSession(b);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y, id: 3 }] });
+      for (let i = 1; i <= 12; i++) {
+        await sleep(30);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12, id: 3 }] });
+      }
+      await sleep(60);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach().catch(() => undefined);
+      await sleep(500);
+    };
+    const first = await aframePick();
+    if (!first) notes.push('A-frame: no touch pick point on it (covered by the unit test only)');
+    else {
+      await probeButtons('.sheet button');
+      await fingerTap(first.x, first.y);
+      await sleep(1500);
+      const sheetButtons = (await b.evaluate(() => window.__sheetButtons)) ?? [];
+      const panel = (await snap(b)).ui.panel;
+      await closeAll();
+      const targets = [...sheetButtons.filter((q) => q.id === 'sheet-close'), ...sheetButtons.filter((q) => q.id !== 'sheet-close' && q.id !== 'sheet-handle')];
+      const tries = [];
+      let used = null;
+      for (const q of targets) {
+        for (let i = 0; i < 3; i++) {
+          const at = await aframePick();
+          if (!at) break;
+          const goal = { x: (q.x + q.r) / 2, y: (q.y + q.b) / 2 };
+          await drag(at, goal);
+          // A point on the A-frame (touch pick) inside the button.
+          let pt = null;
+          for (let dy = -24; dy <= 24 && !pt; dy += 6) {
+            for (let dx = -16; dx <= 16 && !pt; dx += 8) {
+              const c = { x: goal.x + dx, y: goal.y + dy };
+              if (!inside(c, q) || !(await onCanvas(b, c.x, c.y))) continue;
+              const pk = await query(b, 'pick', c.x, c.y, 'touch');
+              if (pk?.kind === 'interactable' && pk.id === first.pk.id) pt = c;
+            }
+          }
+          if (!pt) break;
+          const t0 = Date.now();
+          await fingerTap(pt.x, pt.y);
+          await sleep(1200);
+          const st = await snap(b);
+          const clicked = await b.evaluate((t0) => window.__clicks.filter((c) => c.at >= t0).map((c) => c.id), t0);
+          tries.push(`${st.ui.panel}${st.ui.chatOpen ? '+chat' : ''}${clicked.length ? `+clicked ${clicked.join('/')}` : ''}`);
+          used = { q, pt };
+          await closeAll();
+        }
+        if (tries.length) break;
+      }
+      if (!used) notes.push(`A-frame (${first.pk.id}): could not bring it under a button of its sheet (${JSON.stringify(sheetButtons.map((q) => [q.id, Math.round(q.x), Math.round(q.y), Math.round(q.r), Math.round(q.b)]))}) — covered by the unit test`);
+      else {
+        assert(tries.every((t) => t === panel), `A-frame taps with the sheet's "${used.q.id}" under the finger: ${tries.join(', ')} (want ${panel} each time: the touch's click pressed it)`);
+        notes.push(`A-frame (${first.pk.id}): ${tries.length} finger taps on it (dragged under the menu sheet's "${used.q.id}" at ${Math.round(used.q.x)},${Math.round(used.q.y)}–${Math.round(used.q.r)},${Math.round(used.q.b)}; last at (${Math.round(used.pt.x)}, ${Math.round(used.pt.y)})): ${tries.join(', ')}`);
+      }
+    }
+
+    // --- desktop mouse: a click opens the card, an immediate second real click on a card button works ---
+    await b.setViewportSize({ width: 412, height: 839 });
+    // B walks back to the meeting spot (A still stands 1.3 m from it; the A-frame and bench crowd the yard).
+    await hopToward(b, MEET, 0.5, 180_000);
+    await sleep(800);
+    const sa = await snap(a);
+    const bp = sa.players.find((p) => p.id === sidB);
+    if (Math.hypot(bp.x - sa.local.x, bp.z - sa.local.z) > 2.5) await hopToward(a, { x: bp.x + 1.3, z: bp.z }, 0.8, 240_000);
+    const bNow = (await snap(a)).players.find((p) => p.id === sidB);
+    const at = await query(a, 'worldToScreen', bNow.x, bNow.z);
+    let clickAt = null;
+    for (const dy of [30, 40, 20, 50, 12, 60]) {
+      const pk = await query(a, 'pick', at.x, at.y - dy, 'mouse');
+      if (pk?.kind === 'player' && pk.id === sidB && (await onCanvas(a, at.x, at.y - dy))) { clickAt = { x: at.x, y: at.y - dy }; break; }
+    }
+    assert(clickAt, 'no desktop click point on B');
+    const animsA = a.evaluate(async (id) => {
+      const out = new Set();
+      const t0 = performance.now();
+      while (performance.now() - t0 < 4000) {
+        const p = window.__ELSEWHERE__.snapshot().jump?.players?.find((q) => q.id === id);
+        if (p) out.add(p.anim);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+      return [...out];
+    }, sidA);
+    await a.mouse.click(clickAt.x, clickAt.y);
+    await a.locator('[data-testid=pc-wave]').waitFor({ timeout: 6000 });
+    const wave = await a.locator('[data-testid=pc-wave]').boundingBox();
+    await a.mouse.click(wave.x + wave.width / 2, wave.y + wave.height / 2);
+    const gotA = await animsA;
+    assert(gotA.includes('wave'), `desktop: the click on Wave right after the card opened did nothing (A's anims ${gotA.join('/')})`);
+    notes.push(`desktop: click on B at (${Math.round(clickAt.x)}, ${Math.round(clickAt.y)}) → card; immediate click on Wave → A waves (${gotA.join('/')})`);
+    if (await a.locator('[data-testid=sheet-close]').first().isVisible().catch(() => false)) await a.locator('[data-testid=sheet-close]').first().click();
+    assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
+    notes.push(`${refused.length} connection-refused lines during the restart set aside; 0 console errors`);
+    return notes.join('; ');
   });
 } catch (err) {
   console.error('[jumpbutton] fatal', err);

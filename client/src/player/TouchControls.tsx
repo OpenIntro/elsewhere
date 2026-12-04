@@ -4,8 +4,8 @@
  *  - Contextual action button (bottom-right, near the thumb): shown while an
  *    interaction prompt / player prompt is active, or "Stand" while seated.
  *  - Jump button (cycle 08, Brief JB): a 56 px round button in a fixed slot just above where the action
- *    button sits (whether or not it is showing; on a landscape phone 12 px left of it, clear of the camera
- *    buttons); a tap asks for a jump the way you face, as Space does
+ *    button sits (whether or not it is showing; on a landscape phone 12 px left of it, top-aligned, clear of the
+ *    camera buttons and the bottom nav); a tap asks for a jump the way you face, as Space does
  *    (`requestJump(null)`; the server's C2S.jump rules decide). Hidden per `jumpButtonVisible`.
  * Shown per settings.controls.showTouchControls ('auto' = touch devices only).
  * Layout hooks for the UI worker (CSS custom properties on :root):
@@ -18,6 +18,7 @@ import { useEffect, useReducer, useRef, useState, type CSSProperties, type Point
 import { useGameStore } from '../state/gameStore.js';
 import { useSettingsStore } from '../state/settingsStore.js';
 import { useUiStore } from '../state/uiStore.js';
+import { swallowFollowUpClick } from './followUpClick.js';
 import { pressContextual, pressInteract, setTouchMove } from './input.js';
 import { jumpEnabled, requestJump } from './jumpState.js';
 import { useBuildStore } from '../build/store.js';
@@ -134,53 +135,9 @@ function Joystick() {
   );
 }
 
-/** How long after the pointer lifts its follow-up `click` may still arrive (browsers send it right after the lift). */
-export const FOLLOW_UP_CLICK_MS = 600;
-/** Give up waiting for a lift after this long (a lost pointerup must not leave a click trap behind). */
-export const FOLLOW_UP_HOLD_MAX_MS = 10_000;
-
-/**
- * The touch controls act on pointer DOWN (responsive: sit, use, a door at once). `preventDefault` there stops
- * the touch's compatibility mouse events but NOT its `click`, which the browser sends after the lift to whatever
- * is under the finger THEN: often UI the press itself just opened (a player card's Whisper button, a menu
- * sheet's line). One press, two actions. So when a control acts on pointer down, the same pointer's
- * follow-up click (from the down until FOLLOW_UP_CLICK_MS after its lift) is swallowed in the capture phase
- * before any page handler sees it. A click from another pointer passes.
- */
-export function swallowFollowUpClick(pointerId: number, target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> = window, now: () => number = () => performance.now()): () => void {
-  const opts = { capture: true } as const;
-  let liftedAt: number | null = null;
-  const startedAt = now();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const done = () => {
-    target.removeEventListener('click', onClick, opts);
-    target.removeEventListener('pointerup', onLift, opts);
-    target.removeEventListener('pointercancel', onLift, opts);
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  };
-  const onLift = (e: Event) => {
-    if ((e as PointerEvent).pointerId !== pointerId) return;
-    liftedAt = now();
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(done, FOLLOW_UP_CLICK_MS);
-  };
-  const onClick = (e: Event) => {
-    const id = (e as PointerEvent).pointerId;
-    // `click` is a PointerEvent in current browsers (with the pointer's id); older ones give none or -1.
-    if (typeof id === 'number' && id >= 0 && id !== pointerId) return;
-    if (liftedAt !== null && now() - liftedAt > FOLLOW_UP_CLICK_MS) return done();
-    if (now() - startedAt > FOLLOW_UP_HOLD_MAX_MS) return done();
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    done();
-  };
-  target.addEventListener('click', onClick, opts);
-  target.addEventListener('pointerup', onLift, opts);
-  target.addEventListener('pointercancel', onLift, opts);
-  timer = setTimeout(done, FOLLOW_UP_HOLD_MAX_MS);
-  return done;
-}
+// The touch controls act on pointer DOWN (responsive: sit, use, a door at once); their follow-up click is
+// swallowed (see followUpClick.ts). Re-exported for the tests.
+export { FOLLOW_UP_CLICK_MS, FOLLOW_UP_HOLD_MAX_MS, swallowClickAfterLift, swallowFollowUpClick, swallowWorldTapClick } from './followUpClick.js';
 
 function ActionButton() {
   const prompt = useUiStore((s) => s.prompt);
@@ -377,7 +334,9 @@ const actionBtn: CSSProperties = {
  * Brief JB: 56 px, centred on the action button's column (96 px wide), its bottom 12 px above the action
  * button's top. Landscape phones (styles.css's `(max-height: 500px) and (orientation: landscape)`): the
  * touch camera buttons' column comes down the right edge to the action button's top, so there the button
- * sits 12 px to the LEFT of the action button, centred on it vertically (one fixed slot per orientation).
+ * sits 12 px to the LEFT of the action button, its top level with the action button's top (one fixed slot per
+ * orientation). Top-aligned rather than centred: on a narrow landscape phone (800x360) the centred button
+ * reached the bottom nav; level with the action button's top it ends 10 px above the nav's top.
  */
 const JUMP = 56;
 const LANDSCAPE_PHONE = '(max-height: 500px) and (orientation: landscape)';
@@ -387,7 +346,7 @@ const jumpAbove: CSSProperties = {
 };
 const jumpBeside: CSSProperties = {
   right: 'calc(var(--ew-touch-side, 22px) + 96px + 12px + env(safe-area-inset-right, 0px))',
-  bottom: `calc(var(--ew-touch-bottom, 92px) + 14px + ${(96 - JUMP) / 2}px + env(safe-area-inset-bottom, 0px))`,
+  bottom: `calc(var(--ew-touch-bottom, 92px) + 14px + ${96 - JUMP}px + env(safe-area-inset-bottom, 0px))`,
 };
 const jumpBtn: CSSProperties = {
   position: 'fixed',
