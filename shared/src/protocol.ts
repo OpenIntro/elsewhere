@@ -255,6 +255,8 @@ export const C2S = {
   mod: 'mod',
   /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
   gathering: 'gathering',
+  /** Brief TD: take down all of my own holiday pieces (wreaths, holiday trees) in one go. */
+  buildTakeDownSeasonal: 'build_take_down_seasonal',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -373,6 +375,10 @@ export interface BuildRemovePayload {
   reqId: number;
   id: string;
 }
+/** Brief TD: take down the sender's own festive pieces (answered with S2C.buildResult action 'takeDown'). */
+export interface BuildTakeDownSeasonalPayload {
+  reqId: number;
+}
 export type UnstuckPayload = Record<string, never>;
 
 /**
@@ -436,6 +442,7 @@ export interface C2SPayloads {
   [C2S.timeSync]: TimeSyncRequest;
   [C2S.mod]: ModActionPayload;
   [C2S.gathering]: GatheringPayload;
+  [C2S.buildTakeDownSeasonal]: BuildTakeDownSeasonalPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -817,7 +824,7 @@ export interface BuildRemovedPayload {
 }
 export interface BuildResultPayload {
   reqId: number;
-  action: 'place' | 'remove' | 'clear' | 'edit';
+  action: 'place' | 'remove' | 'clear' | 'edit' | 'takeDown';
   /** A placement blocked by a clearable bush / rock: which one (the client offers "Clear"). */
   natureId?: string;
   ok: boolean;
@@ -827,6 +834,9 @@ export interface BuildResultPayload {
   pieceId?: string;
   /** Brief MN: a refused menu names the field ("title", "line 3 item", "lines"). */
   field?: string;
+  /** Brief TD: pieces taken down / pieces left because they hold something up or someone is on them. */
+  removed?: number;
+  skipped?: number;
 }
 
 export interface ActivityResultPayload {
