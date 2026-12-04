@@ -356,6 +356,8 @@ export function seasonLookFrame(phase: SeasonPhase | null, progress: number, clo
       if (recolourTemplate(t.kind, t.variant, t.baked, t.mask, t.shade, job.look, t.colour)) differs.add(t);
       else differs.delete(t);
       t.upload();
+      const info = infoCache.get(t);
+      if (info) info.now = null;
       applied.set(t, sig);
     }
     if (clock() - t0 >= SEASON_CHUNK_MS) break;
@@ -387,6 +389,18 @@ export function colourHash(a: Float32Array): string {
   return h.toString(16).padStart(8, '0');
 }
 
+/** Per-template snapshot detail, hashed once (the current colours again only after the template is rewritten). */
+const infoCache = new WeakMap<SeasonTemplate, { kind: SeasonTemplate['kind']; vertices: number; masked: number; baked: string; now: string | null }>();
+function templateInfo(t: SeasonTemplate) {
+  let c = infoCache.get(t);
+  if (!c) {
+    c = { kind: t.kind, vertices: t.mask.length, masked: t.mask.reduce((s, m) => s + (m ? 1 : 0), 0), baked: colourHash(t.baked), now: null };
+    infoCache.set(t, c);
+  }
+  if (c.now === null) c.now = colourHash(t.colour);
+  return { ...c };
+}
+
 /** snapshot().seasonLook */
 export function seasonLookSnapshot() {
   const capacity = flowerMeshes.reduce((s, f) => s + f.capacity, 0);
@@ -403,8 +417,6 @@ export function seasonLookSnapshot() {
     steps: state.steps,
     flowerMeshes: flowerMeshes.length,
     flowerInstances: { drawn: flowerMeshes.reduce((s, f) => s + (f.mesh.visible ? f.mesh.count : 0), 0), total: capacity },
-    templates: Object.fromEntries(
-      templates.map((t) => [t.key, { kind: t.kind, vertices: t.mask.length, masked: t.mask.reduce((s, m) => s + (m ? 1 : 0), 0), baked: colourHash(t.baked), now: colourHash(t.colour) }]),
-    ),
+    templates: Object.fromEntries(templates.map((t) => [t.key, templateInfo(t)])),
   };
 }

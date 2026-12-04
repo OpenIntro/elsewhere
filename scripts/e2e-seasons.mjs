@@ -128,25 +128,61 @@ async function waitPhase(page, phase, label, timeout = SWITCH_MS) {
   }
 }
 /**
- * The renderer's numbers read a few times (production build: snapshot().frame calls / triangles, and the
- * renderer's program count as snapshot().snow.programs reports it, = info().programs). Programs: max; calls and
- * triangles: median (the keepers walk in and out of view).
+ * The renderer's numbers read a few times (production build: snapshot().frame calls / triangles of the last frame,
+ * and the renderer's program count as snapshot().snow.programs reports it, = info().programs). Each read also
+ * records which characters were drawn in that frame (keepers and other players walk in and out of view and are
+ * the only moving draws), so two phases are compared on reads with the same characters drawn.
  */
-async function frameStats(page, n = 7) {
+async function frameStats(page, n = 12) {
   const reads = [];
   for (let i = 0; i < n; i++) {
     const q = await snap(page);
-    reads.push({ calls: q.frame.calls, triangles: q.frame.triangles, programs: q.snow.programs });
-    await sleep(300);
+    const keepers = Object.entries(q.activities?.keepers ?? {}).filter(([, k]) => k.drawn).map(([id]) => id);
+    const remotes = (q.remotes ?? []).filter((r) => r.visible).map((r) => r.id);
+    reads.push({ calls: q.frame.calls, triangles: q.frame.triangles, programs: q.snow.programs, sig: [...keepers, ...remotes].sort().join(',') });
+    await sleep(250);
   }
-  const calls = reads.map((r) => r.calls).sort((x, y) => x - y);
-  return { programs: Math.max(...reads.map((r) => r.programs)), calls: calls[calls.length >> 1], callsAll: calls, triangles: reads.map((r) => r.triangles).sort((x, y) => x - y)[n >> 1] };
+  const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+  return { programs: Math.max(...reads.map((r) => r.programs)), calls: med(reads.map((r) => r.calls)), triangles: med(reads.map((r) => r.triangles)), reads };
+}
+/**
+ * `after` not above `before` for calls and triangles, compared on reads with the same characters drawn (medians per
+ * character set). Returns a summary line; throws when a common set shows an increase or there is no common set.
+ */
+function notAbove(before, after, label) {
+  const bySig = (st) => {
+    const m = new Map();
+    for (const r of st.reads) (m.get(r.sig) ?? m.set(r.sig, []).get(r.sig)).push(r);
+    return m;
+  };
+  const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+  const b = bySig(before);
+  const a = bySig(after);
+  const common = [...b.keys()].filter((k) => a.has(k));
+  assert(common.length > 0, `${label}: no frames with the same characters drawn (before ${[...b.keys()].join(' | ')}; after ${[...a.keys()].join(' | ')})`);
+  const parts = [];
+  for (const k of common) {
+    const [cb, ca] = [med(b.get(k).map((r) => r.calls)), med(a.get(k).map((r) => r.calls))];
+    const [tb, ta] = [med(b.get(k).map((r) => r.triangles)), med(a.get(k).map((r) => r.triangles))];
+    assert(ca <= cb && ta <= tb, `${label} (characters drawn: ${k || 'none'}): calls ${cb} → ${ca}, triangles ${tb} → ${ta}`);
+    parts.push(`calls ${cb} → ${ca}, triangles ${tb} → ${ta}`);
+  }
+  return `${label}: ${parts[0]}${common.length > 1 ? ` (+${common.length - 1} more character sets)` : ''}`;
 }
 const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
 const templatesOf = (s) => Object.fromEntries(Object.entries(s.seasonLook.templates).map(([k, v]) => [k, v.now]));
 
 /** The Cove Meadow walk (open grass through the wildflower drifts, collision-free). */
-const LANE = { x: -42.3, z: 18.6 };
+const LANE = { x: -42.3, z: 19.4 };
+/** The way into the meadow (scripts/e2e-meadow2.mjs): between the gateposts, then where the trail reaches the meadow. */
+const GATE = { x: -44.47, z: 20.81 };
+const TRAIL_END = { x: -58.2, z: 26 };
+/** Lane → gateposts → trail's end (each hop short, so a loaded machine's slow taps still get there). */
+async function toMeadow(page, timeout) {
+  await hopToward(page, LANE, 1.2, timeout);
+  await hopToward(page, GATE, 0.6, timeout);
+  await hopToward(page, TRAIL_END, 1.0, timeout);
+}
 const WALK_FROM = { x: -60.5, z: 27 };
 const WALK_TO = { x: -60, z: 40 };
 const WALK_STAGE = { x: -60.1, z: 38 };
@@ -213,6 +249,8 @@ try {
   await Promise.all([waitPhase(a, 'summer', 'A', 30_000), waitPhase(b, 'summer', 'B', 30_000)]);
   await sleep(1500);
   const summerSnapB = await snap(b);
+  // Shots: the Town Square (where both pages arrive) before the checks; the Cove Meadow after them.
+  if (SHOTS) await lookShots('town-square', [['desktop', a, 'A'], ['phone', b, 'B']]).catch((e) => log(`town square shots failed: ${e?.message ?? e}`));
 
   await check('1. A, admin deep_winter: applied within 15 s, flower meshes hidden, oak colours ≠ baked, pine = baked', async () => {
     const t0 = Date.now();
@@ -241,10 +279,11 @@ try {
     await sleep(1500);
     const [ea, eb] = [await frameStats(a), await frameStats(b)];
     assert(ea.programs <= summerA.programs && eb.programs <= summerB.programs, `programs: A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}`);
-    assert(ea.calls <= summerA.calls && eb.calls <= summerB.calls, `frame calls (median): A ${summerA.calls} → ${ea.calls} (${ea.callsAll}), B ${summerB.calls} → ${eb.calls} (${eb.callsAll})`);
+    const lineA = notAbove(summerA, ea, 'A');
+    const lineB = notAbove(summerB, eb, 'B');
     const sb = await snap(b);
     assert(sb.seasonLook.flowersVisible === sb.seasonLook.flowerMeshes && sb.seasonLook.flowerInstances.drawn < sb.seasonLook.flowerInstances.total, `B flowers ${JSON.stringify(sb.seasonLook.flowerInstances)}`);
-    return `both after ${(ms / 1000).toFixed(1)} s; programs A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}; calls A ${summerA.calls} → ${ea.calls}, B ${summerB.calls} → ${eb.calls}; triangles A ${summerA.triangles} → ${ea.triangles}, B ${summerB.triangles} → ${eb.triangles}; B flowers ${sb.seasonLook.flowerInstances.drawn}/${sb.seasonLook.flowerInstances.total}`;
+    return `both after ${(ms / 1000).toFixed(1)} s; programs A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}; ${lineA}; ${lineB}; B flowers ${sb.seasonLook.flowerInstances.drawn}/${sb.seasonLook.flowerInstances.total}`;
   });
 
   await check('3. B (tier phone), spring: blossom on the fruit template, flowers at full count, no context loss', async () => {
@@ -281,9 +320,10 @@ try {
     const changed = Object.entries(sc.seasonLook.templates).filter(([, v]) => v.now !== v.baked).map(([k]) => k);
     assert(changed.includes('oak0') && changed.includes('birch0') && changed.includes('fruit0'), `autumn changed only ${changed.join(', ')}`);
     // No extra instances: the flower capacity and the template set are unchanged, and nothing draws more.
-    assert(st1.triangles <= st0.triangles && st1.calls <= st0.calls && st1.programs <= st0.programs, `safe summer → autumn: ${JSON.stringify(st0)} → ${JSON.stringify(st1)}`);
+    assert(st1.programs <= st0.programs, `safe programs ${st0.programs} → ${st1.programs}`);
+    const lineC = notAbove(st0, st1, 'C summer → autumn');
     assert(sc.seasonLook.flowerInstances.total === s0.seasonLook.flowerInstances.total, 'flower capacity changed');
-    return `${Object.keys(tc).length} templates identical on safe and phone (${changed.length} recoloured); triangles ${st0.triangles} → ${st1.triangles}, calls ${st0.calls} → ${st1.calls}, programs ${st0.programs} → ${st1.programs}; flowers ${sc.seasonLook.flowerInstances.drawn}/${sc.seasonLook.flowerInstances.total}`;
+    return `${Object.keys(tc).length} templates identical on safe and phone (${changed.length} recoloured); ${lineC}, programs ${st0.programs} → ${st1.programs}; flowers ${sc.seasonLook.flowerInstances.drawn}/${sc.seasonLook.flowerInstances.total}`;
   });
   if (pages.C) {
     await pages.C.context().close();
@@ -291,7 +331,7 @@ try {
   }
 
   await check('5. Cove Meadow keyboard walk at spring ends where the summer walk did (±0.05 m); zero console errors', async () => {
-    await hopToward(a, LANE, 1.5, 480_000);
+    await toMeadow(a, 480_000);
     await admin({ phase: 'summer' });
     await waitPhase(a, 'summer', 'A');
     const walk0 = await meadowWalk(a, 'A');
@@ -305,14 +345,12 @@ try {
     return `summer end ${JSON.stringify(walk0.server)}, spring end ${JSON.stringify(walk1.server)} (${d.toFixed(3)} m); 0 corrections; 0 console errors`;
   });
   if (SHOTS) {
-    // Shots after the checks: the meadow first (A is there), then the Town Square.
+    // The Cove Meadow after the checks (A is there after check 5; B walks over).
     try {
-      await hopToward(b, LANE, 1.5, 600_000);
-      await hopToward(b, WALK_FROM, 1.0, 600_000);
+      await hopToward(a, WALK_FROM, 1.0, 900_000);
+      await toMeadow(b, 1_200_000);
+      await hopToward(b, WALK_FROM, 1.0, 900_000);
       await lookShots('cove-meadow', [['desktop', a, 'A'], ['phone', b, 'B']]);
-      const sq = { x: 0, z: 9 };
-      await Promise.all([hopToward(a, sq, 1.5, 900_000), hopToward(b, sq, 1.5, 900_000)]);
-      await lookShots('town-square', [['desktop', a, 'A'], ['phone', b, 'B']]);
     } catch (err) {
       log(`shots failed: ${err?.message ?? err}`);
     }
