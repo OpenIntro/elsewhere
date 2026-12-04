@@ -1094,6 +1094,10 @@ export const API = {
   perfReading: '/api/perf-reading',
   /** Brief PR: admin GET ?since=&limit= readings + medians; admin DELETE wipes them all. */
   adminPerf: '/api/admin/perf',
+  /** Brief DW: admin GET — disk, database and table sizes, pruning state (?prune=dry: what would be pruned now). */
+  adminDisk: '/api/admin/disk',
+  /** Brief DW: admin GET — download a compressed copy of the whole world (PGlite only). */
+  adminBackup: '/api/admin/backup',
   /** Brief AR: GET the "On the island today" aggregates (session required). */
   today: '/api/today',
 } as const;
