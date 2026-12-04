@@ -56,6 +56,10 @@ const PORT = Number(process.env.LEFTOVERS_PORT ?? 2708);
 const SHOTS = shotsDir(process.env.LEFTOVERS_SHOTS, 'docs/screenshots/leftovers', ROOT);
 const env = {
   BUILD_RANGE: '400',
+  // Cycle 08 QA: a slow world day. On the default 48-minute day a fresh world starts at 07:12 and the morning
+  // light keeps changing while check 4 reads the character's torso colour (a 10-11 RGB "noise" between two reads
+  // 0.7 s apart, so the bar for a worn look rose to ~26 and similar drafts read as unchanged).
+  DAY_LENGTH_MINUTES: '480',
   ...(process.env.LEFTOVERS_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.LEFTOVERS_CLIENT_DIST) } : {}),
 };
 const server = createServer({
