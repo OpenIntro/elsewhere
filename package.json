@@ -60,6 +60,7 @@
     "e2e:leftovers": "node scripts/e2e-leftovers.mjs",
     "e2e:seasons": "node scripts/e2e-seasons.mjs",
     "e2e:update": "node scripts/e2e-update.mjs",
+    "e2e:takedown": "node scripts/e2e-takedown.mjs",
     "e2e:disk": "node scripts/e2e-disk.mjs",
     "restore-backup": "node scripts/restore-backup.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",

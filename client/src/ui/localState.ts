@@ -18,6 +18,11 @@ export interface UiPrefs {
   mapShowOthers: boolean;
   /** Brief AR: the one-time "Keep your place" note has been shown in this browser (written when shown). */
   keepPlaceShown: boolean;
+  /**
+   * Brief TD: profile ids the one-time "take down your holiday pieces" note was shown to on this device
+   * (written when shown; newest last, at most 20 — build/takeDown.ts `withShown`).
+   */
+  takeDownShown: string[];
   set(patch: Partial<Omit<UiPrefs, 'set'>>): void;
 }
 
@@ -29,6 +34,7 @@ export const useUiPrefs = create<UiPrefs>()(
       cameraButtons: 'auto',
       mapShowOthers: true,
       keepPlaceShown: false,
+      takeDownShown: [],
       set: (patch) => set(patch),
     }),
     {
