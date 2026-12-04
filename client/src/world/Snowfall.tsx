@@ -14,7 +14,13 @@
  * Settings: no Points in the scene (none created, or the created one taken out). Reduce motion: half the
  * flakes, no sway. Caps (at intensity 1): high 2,400, phone 600, safe 0.
  *
- * Read-only `snapshot().snow` for tests.
+ * Cycle 09 (Brief RA): rain falls in the SAME layer (same Points, same ShaderMaterial, same gate and caps):
+ * the gate's density is max(snowfall, rainfall), and a uniform `uRain` (0..1, eased over 2 s towards 1 while
+ * rainfall > snowfall) turns flakes into fast, thin, grey-blue streaks. Switching snow ↔ rain changes uniforms
+ * only: it never compiles anything. With `uRain` = 0 the shader computes exactly what it did for snow alone.
+ * "Falling snow and rain" off in Settings hides both; WEATHER_PHONE_PARTICLES=0 removes both from phones.
+ *
+ * Read-only `snapshot().snow` for tests (Brief RA: + `mode` 'snow' | 'rain' | 'none' and `rain`, the uniform).
  */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
@@ -29,8 +35,10 @@ import { coverSnapshot } from './snowCover.js';
 export const SNOW_CAPS: Readonly<Record<GfxTier, number>> = { high: 2400, phone: 600, safe: 0 };
 /** Phones: not before this long after the world's first rendered frame. */
 export const PHONE_DELAY_MS = 8000;
-/** Snowfall above this creates the layer. */
+/** Snowfall (or rainfall, Brief RA) above this creates the layer. */
 export const SNOW_MIN = 0.01;
+/** Brief RA: seconds for `uRain` to go from snow (0) to rain (1) or back. */
+export const RAIN_EASE_S = 2;
 
 const clamp01 = (v: number): number => (v > 0 ? (v < 1 ? v : 1) : 0);
 
@@ -47,6 +55,8 @@ export interface SnowGateInput {
   /** Settings → Display "Falling snow". */
   enabled: boolean;
   snowfall: number;
+  /** Brief RA: 0..1 rain falling (the gate's density is max(snowfall, rainfall)). Absent = 0. */
+  rainfall?: number;
   /** ms since the world's first rendered frame (null: no frame yet; 0: this is the first frame). */
   msSinceFirstFrame: number | null;
   /** The tier memory has a loss / shader error pending (gfxTier.ts). */
@@ -60,7 +70,7 @@ export function snowGate(i: SnowGateInput): SnowGateReason {
   if (!i.enabled) return 'setting-off';
   if (i.tier === 'safe') return 'safe-tier';
   if (i.msSinceFirstFrame === null || i.msSinceFirstFrame <= 0) return 'first-frame';
-  if (!(i.snowfall > SNOW_MIN)) return 'no-snow';
+  if (!(Math.max(i.snowfall, i.rainfall ?? 0) > SNOW_MIN)) return 'no-snow';
   if (i.tier === 'phone') {
     if (!i.particlesOnPhones) return 'phone-particles-off';
     if (i.pendingTrouble) return 'gpu-trouble';
@@ -74,29 +84,57 @@ export function snowMayShow(tier: GfxTier, particlesOnPhones: boolean): boolean 
   return tier === 'high' || (tier === 'phone' && particlesOnPhones);
 }
 
+/** Brief RA: where `uRain` heads: 1 while rain is the larger share, else 0 (snow). */
+export function rainTarget(snowfall: number, rainfall: number): 0 | 1 {
+  return rainfall > snowfall ? 1 : 0;
+}
+
+/** Brief RA: one easing step of `uRain` towards `target` (full range in RAIN_EASE_S seconds). Pure. */
+export function easeRain(current: number, target: number, dtS: number): number {
+  const step = Math.max(0, dtS) / RAIN_EASE_S;
+  return current < target ? Math.min(target, current + step) : Math.max(target, current - step);
+}
+
+export type PrecipMode = 'snow' | 'rain' | 'none';
+/** Brief RA: what the layer shows: 'none' unless it is drawn with particles; else rain once `uRain` ≥ ½. Pure. */
+export function precipMode(drawn: number, uRain: number): PrecipMode {
+  if (!(drawn > 0)) return 'none';
+  return uRain >= 0.5 ? 'rain' : 'snow';
+}
+
+/** Brief RA: the layer's mode in this page, as last drawn (read by the phone reading's `precip`). */
+let pageMode: PrecipMode = 'none';
+export function precipNow(): PrecipMode {
+  return pageMode;
+}
+
 const VERT = /* glsl */ `
 uniform float uTime; uniform float uWind; uniform vec3 uCenter; uniform vec3 uBox; uniform float uSway; uniform float uSize;
+uniform float uRain;
 attribute float aRand;
 varying float vA;
 void main() {
-  float sp = 0.55 + 0.5 * aRand;
+  float sp = (0.55 + 0.5 * aRand) * (1.0 + 6.0 * uRain);
+  float sw = uSway * (1.0 - uRain);
   vec3 p = position * uBox;
   p.y -= uTime * sp;
-  p.x += uTime * (0.2 + 0.45 * uWind) + uSway * 0.32 * sin(uTime * (0.6 + aRand) + aRand * 41.0);
-  p.z += uSway * 0.32 * cos(uTime * (0.45 + 0.7 * aRand) + position.x * 29.0);
+  p.x += uTime * (0.2 + 0.45 * uWind) + sw * 0.32 * sin(uTime * (0.6 + aRand) + aRand * 41.0);
+  p.z += sw * 0.32 * cos(uTime * (0.45 + 0.7 * aRand) + position.x * 29.0);
   vec3 lo = uCenter - 0.5 * uBox;
   vec3 q = mod(p - lo, uBox);
   float fy = q.y / uBox.y;
   vA = smoothstep(0.0, 0.08, fy) * (1.0 - smoothstep(0.85, 1.0, fy));
   gl_Position = projectionMatrix * viewMatrix * vec4(lo + q, 1.0);
-  gl_PointSize = uSize * (0.65 + 0.7 * fract(aRand * 7.31));
+  gl_PointSize = uSize * (0.65 + 0.7 * fract(aRand * 7.31)) * (1.0 + 1.6 * uRain);
 }`;
 const FRAG = /* glsl */ `
-uniform vec3 uColor; uniform float uOpacity;
+uniform vec3 uColor; uniform float uOpacity; uniform float uRain;
 varying float vA;
 void main() {
   float d = length(gl_PointCoord - 0.5);
-  float a = (1.0 - smoothstep(0.22, 0.5, d)) * vA * uOpacity;
+  float flake = 1.0 - smoothstep(0.22, 0.5, d);
+  float streak = (1.0 - smoothstep(0.035, 0.07, abs(gl_PointCoord.x - 0.5))) * gl_PointCoord.y * (1.0 - smoothstep(0.9, 1.0, gl_PointCoord.y));
+  float a = mix(flake, streak, uRain) * vA * uOpacity;
   if (a < 0.01) discard;
   gl_FragColor = vec4(uColor, a);
 }`;
@@ -104,6 +142,12 @@ void main() {
 /** Flake colour by day and after dark (never brighter than the scene around it at night). */
 const DAY = new Color(0.95, 0.97, 1.0);
 const NIGHT = new Color(0.4, 0.44, 0.58);
+/** Brief RA: rain streaks, grey-blue by day and after dark (blended in by `uRain`). */
+const RAIN_DAY = new Color(0.7, 0.76, 0.86);
+const RAIN_NIGHT = new Color(0.3, 0.34, 0.44);
+/** Snow's opacity; rain's is × 0.6. */
+const OPACITY = 0.9;
+const tmpRain = new Color();
 /** Flake diameter in metres (drawn in screen pixels: × camera zoom × pixel ratio). */
 const FLAKE_M = 0.12;
 
@@ -150,7 +194,8 @@ function createLayer(cap: number): Layer {
       uSway: { value: 1 },
       uSize: { value: 3 },
       uColor: { value: DAY.clone() },
-      uOpacity: { value: 0.9 },
+      uOpacity: { value: OPACITY },
+      uRain: { value: 0 },
     },
     transparent: true,
     depthWrite: false,
@@ -173,6 +218,9 @@ interface SnowStats {
   drawRange: number;
   drawsThisFrame: number;
   drawsLastFrame: number;
+  /** Brief RA: the `uRain` value (eased). */
+  rain: number;
+  mode: PrecipMode;
 }
 
 export function Snowfall() {
@@ -182,7 +230,7 @@ export function Snowfall() {
   const camera = useThree((s) => s.camera) as OrthographicCamera;
   const group = useRef<Group>(null);
   const layer = useRef<Layer | null>(null);
-  const stats = useRef<SnowStats>({ firstFrameAt: null, reason: 'first-frame', createdAfterMs: null, drawRange: 0, drawsThisFrame: 0, drawsLastFrame: 0 });
+  const stats = useRef<SnowStats>({ firstFrameAt: null, reason: 'first-frame', createdAfterMs: null, drawRange: 0, drawsThisFrame: 0, drawsLastFrame: 0, rain: 0, mode: 'none' });
 
   // "Falling snow" off: the created layer leaves the scene (its program stays compiled); on: it comes back.
   useEffect(() => {
@@ -201,6 +249,7 @@ export function Snowfall() {
       l.geometry.dispose();
       l.material.dispose();
       layer.current = null;
+      pageMode = 'none';
     },
     [],
   );
@@ -221,6 +270,9 @@ export function Snowfall() {
         createdAfterMs: s.createdAfterMs === null ? null : Math.round(s.createdAfterMs),
         sinceFirstFrameMs: s.firstFrameAt === null ? null : Math.round(performance.now() - s.firstFrameAt),
         snowfall: Math.round(env.snowfall * 1000) / 1000,
+        rainfall: Math.round(env.rainfall * 1000) / 1000,
+        mode: s.mode,
+        rain: Math.round(s.rain * 1000) / 1000,
         hours: Math.round(env.hours * 100) / 100,
         night: Math.round(env.night * 100) / 100,
         enabled: useSettingsStore.getState().snowfall,
@@ -233,7 +285,7 @@ export function Snowfall() {
     });
   }, [gl, tier]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const s = stats.current;
     const now = performance.now();
     if (s.firstFrameAt === null) s.firstFrameAt = now;
@@ -246,6 +298,7 @@ export function Snowfall() {
         tier,
         enabled: settings.snowfall,
         snowfall: env.snowfall,
+        rainfall: env.rainfall,
         msSinceFirstFrame: now - s.firstFrameAt,
         pendingTrouble: !!useGfxTier.getState().memory.pending,
         particlesOnPhones: env.particlesOnPhones,
@@ -257,15 +310,21 @@ export function Snowfall() {
       };
       s.createdAfterMs = now - s.firstFrameAt;
       group.current.add(l.points);
+      // Created in rain: streaks from the start (no flakes turning into rain).
+      s.rain = rainTarget(env.snowfall, env.rainfall);
     }
     s.reason = 'created';
-    const n = Math.min(l.cap, snowParticleCount(tier, env.snowfall, settings.reducedMotion, settings.snowfall));
+    // Brief RA: how hard it falls is the larger of snow and rain (they never fall together on the server).
+    const n = Math.min(l.cap, snowParticleCount(tier, Math.max(env.snowfall, env.rainfall), settings.reducedMotion, settings.snowfall));
     const show = n > 0 && snowMayShow(tier, env.particlesOnPhones);
     s.drawRange = show ? n : 0;
     l.points.visible = show;
     l.geometry.setDrawRange(0, s.drawRange);
-    if (!show) return;
+    s.rain = easeRain(s.rain, rainTarget(env.snowfall, env.rainfall), Math.min(delta, 0.25));
+    s.mode = pageMode = precipMode(s.drawRange, s.rain);
     const u = l.material.uniforms;
+    u.uRain!.value = s.rain;
+    if (!show) return;
     // A box around the camera focus, a little wider than the view, from just under the ground to 16 m up.
     const side = Math.max(16, Math.min(90, env.viewRadius * 2.3));
     (u.uBox!.value as Vector3).set(side, 18, side);
@@ -273,6 +332,10 @@ export function Snowfall() {
     u.uSway!.value = settings.reducedMotion ? 0 : 1;
     u.uSize!.value = Math.max(1.5, Math.min(9, FLAKE_M * (camera.zoom || 30) * gl.getPixelRatio()));
     (u.uColor!.value as Color).copy(DAY).lerp(NIGHT, env.night);
+    if (s.rain > 0) {
+      (u.uColor!.value as Color).lerp(tmpRain.copy(RAIN_DAY).lerp(RAIN_NIGHT, env.night), s.rain);
+      u.uOpacity!.value = OPACITY * (1 - 0.4 * s.rain);
+    } else u.uOpacity!.value = OPACITY;
   });
 
   return <group name="snowfall-layer" ref={group} />;

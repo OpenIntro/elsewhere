@@ -387,8 +387,11 @@ export const CONFIG = {
     rampMs: 90_000,
     /** The server re-evaluates this often (per process, not per room). */
     evalMs: 10_000,
-    /** Rain is modelled but not built this cycle: drawn kinds `rain` become `overcast`. */
-    rainEnabled: false,
+    /**
+     * Cycle 09 (Brief RA): rain is built. Off switch: RAIN_ENABLED=0 (server env), which turns drawn `rain`
+     * fronts into `overcast`, refuses rain forces and keeps the ground dry.
+     */
+    rainEnabled: true,
     /** Chance of each kind per front, by season (each row sums to 1). */
     seasons: {
       winter: { clear: 0.36, overcast: 0.24, snow: 0.4, rain: 0 },
@@ -421,6 +424,18 @@ export const CONFIG = {
     /** Snowmen one profile may have at once / in one world (they also count towards the piece caps). */
     snowmenPerProfile: 3,
     snowmenPerWorld: 60,
+    /** Cycle 09 (Brief RA): chance that a rain front's later slot (never its first) is a dry, overcast gap. */
+    showerDryChance: 0.35,
+    /** Cycle 09 (Brief RA): wet ground (visual only), replayed like the snow cover. */
+    wet: {
+      lookbackHours: 6,
+      /** Wetness gained per hour of rain at intensity 1. */
+      wetPerHour: 2,
+      /** Wetness lost per hour without rain (≈ 90 min from fully wet). */
+      dryPerHour: 0.67,
+      /** The server sends wetness on this grid (and re-sends when it moved by a step). */
+      quantum: 0.05,
+    },
   },
   /**
    * Brief GA: gatherings ("I'll come"). Times are real UTC ms (never the world clock). Env overrides:

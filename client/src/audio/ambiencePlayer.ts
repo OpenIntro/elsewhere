@@ -8,6 +8,9 @@
  * at zero, so the node count stays small on mobile. Works on realtime and
  * offline contexts: call `update(mix)` then `tick(horizon)`.
  *
+ * Cycle 09 (Brief RA): a rain bed (filtered noise with a slow level wander) and sparse soft droplet ticks,
+ * on the ambience bus like the others.
+ *
  * TEMPORARY placeholder synthesis, tuned blind.
  */
 import type { Vec2 } from '@elsewhere/shared';
@@ -27,6 +30,7 @@ const BED_LEVEL: Record<BedLayer, number> = {
   forest: 0.05,
   mystery: 0.1,
   insects: 0.018,
+  rain: 0.14,
 };
 
 /** Event layers: mean events per second at weight 1. */
@@ -41,6 +45,7 @@ const EVENT_RATE: Partial<Record<AmbienceLayer, number>> = {
   creek: 2.2,
   chimes: 0.012,
   forest: 0.12,
+  rain: 1.6,
 };
 
 interface Bed {
@@ -63,6 +68,7 @@ export class AmbiencePlayer {
   private nextGust = 0;
   private nextWave = 0;
   private nextMurmur = 0;
+  private nextRainWander = 0;
   private crickets: { pos: Vec2; period: number; next: number; pitch: number }[] = [];
   private cricketsMovedAt = -Infinity;
   private perches: { pos: Vec2; species: number; until: number }[] = [];
@@ -160,9 +166,9 @@ export class AmbiencePlayer {
     };
     const level = keep(ctx.createGain());
     level.gain.value = 0;
-    const pan = g.hasStereoPanner && layer !== 'wind' && layer !== 'forest' && layer !== 'insects' ? keep(ctx.createStereoPanner()) : null;
+    const pan = g.hasStereoPanner && layer !== 'wind' && layer !== 'forest' && layer !== 'insects' && layer !== 'rain' ? keep(ctx.createStereoPanner()) : null;
     const wetSend = keep(ctx.createGain());
-    wetSend.gain.value = layer === 'mystery' ? 0.6 : layer === 'cafe' ? 0.25 : 0.12;
+    wetSend.gain.value = layer === 'mystery' ? 0.6 : layer === 'cafe' ? 0.25 : layer === 'rain' ? 0.18 : 0.12;
     const head: AudioNode = pan ?? level;
     if (pan) level.connect(pan);
     head.connect(g.dry.ambience);
@@ -291,6 +297,21 @@ export class AmbiencePlayer {
         sources.push(lfo);
         break;
       }
+      case 'rain': {
+        // Brief RA: steady soft rain: a hiss band (pink noise, high-passed, rolled off on top) over a low,
+        // quiet patter body (brown noise, low-passed). The level wanders slowly (modulate()).
+        const wander = gain(0.9);
+        chain(wander, level);
+        const hp = filt('highpass', 1300, 0.5);
+        const lp = filt('lowpass', 7000, 0.4);
+        const hiss = gain(0.75);
+        chain(loop('pink', 1.03), hp, lp, hiss, wander);
+        const body = filt('lowpass', 520, 0.5);
+        const bg = gain(0.35);
+        chain(loop('brown', 0.95), body, bg, wander);
+        mods.push(wander.gain);
+        break;
+      }
     }
     const bed: Bed = { layer, level, pan, nodes, sources, mods, zeroSince: Infinity };
     this.beds.set(layer, bed);
@@ -351,6 +372,11 @@ export class AmbiencePlayer {
       foam?.setTargetAtTime(0.03, t + 2.9, 1.2);
       this.nextWave = t + rand(6, 10);
     }
+    const rainBed = this.beds.get('rain');
+    if (rainBed && t >= this.nextRainWander) {
+      rainBed.mods[0]?.setTargetAtTime(rand(0.7, 1.1), t, rand(2, 4));
+      this.nextRainWander = t + rand(3, 7);
+    }
     const creek = this.beds.get('creek');
     if (creek && chance(0.25)) creek.mods[0]?.setTargetAtTime(rand(850, 1400), t, 0.6);
     const cafe = this.beds.get('cafe');
@@ -387,6 +413,7 @@ export class AmbiencePlayer {
     if (this.fire('fountain') && this.mix && this.w('fountain') > 0.15) this.droplet(at, this.mix.sources.fountain, 0.035, [900, 2400]);
     if (this.fire('creek') && this.mix && this.w('creek') > 0.15) this.droplet(at, this.mix.sources.creek, 0.03, [350, 900]);
     if (this.fire('forest')) this.twig(at);
+    if (this.fire('rain') && this.w('rain') > 0.05) this.droplet(at, this.scatter(2, 9), 0.012, [1800, 4200]);
     if (this.fire('chimes')) playSfxOn(this.g, 'chime', this.scatter(25, 50), { at });
   }
 

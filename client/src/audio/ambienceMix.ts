@@ -20,11 +20,11 @@ import {
 } from '@elsewhere/shared';
 import { falloff } from './spatial.js';
 
-export const AMBIENCE_LAYERS = ['wind', 'birds', 'gulls', 'insects', 'owl', 'shore', 'fountain', 'creek', 'cafe', 'forest', 'workshop', 'mystery', 'chimes'] as const;
+export const AMBIENCE_LAYERS = ['wind', 'birds', 'gulls', 'insects', 'owl', 'shore', 'fountain', 'creek', 'cafe', 'forest', 'workshop', 'mystery', 'chimes', 'rain'] as const;
 export type AmbienceLayer = (typeof AMBIENCE_LAYERS)[number];
 
 /** Layers rendered as continuous beds (the rest are scheduled events). */
-export const BED_LAYERS = ['wind', 'shore', 'fountain', 'creek', 'cafe', 'forest', 'mystery', 'insects'] as const satisfies readonly AmbienceLayer[];
+export const BED_LAYERS = ['wind', 'shore', 'fountain', 'creek', 'cafe', 'forest', 'mystery', 'insects', 'rain'] as const satisfies readonly AmbienceLayer[];
 export type BedLayer = (typeof BED_LAYERS)[number];
 
 export interface AmbienceInput {
@@ -36,11 +36,17 @@ export interface AmbienceInput {
   portalAwake: boolean;
   /** 0..1: inside a walk-in building (outdoor beds muffled, the room's own bed up). */
   indoors?: number;
+  /** Cycle 09 (Brief RA): 0..1 rain falling (the server's rain, faded): the rain bed, fewer birds and insects. */
+  rain?: number;
 }
 
 /** Outdoor layers are muffled to this fraction indoors; the room's own bed is lifted. */
 export const INDOOR_MUFFLE = 0.3;
-const OUTDOOR_LAYERS: readonly AmbienceLayer[] = ['wind', 'birds', 'gulls', 'insects', 'owl', 'shore', 'fountain', 'creek', 'forest', 'mystery', 'chimes'];
+const OUTDOOR_LAYERS: readonly AmbienceLayer[] = ['wind', 'birds', 'gulls', 'insects', 'owl', 'shore', 'fountain', 'creek', 'forest', 'mystery', 'chimes', 'rain'];
+/** Brief RA: the rain bed's weight per unit of rain, and how much rain quietens birds and insects. */
+export const RAIN_WEIGHT = 0.8;
+export const RAIN_HUSHES_BIRDS = 0.7;
+export const RAIN_HUSHES_INSECTS = 0.8;
 
 export interface AmbienceMix {
   weights: Record<AmbienceLayer, number>;
@@ -127,10 +133,19 @@ export function ambienceMix(input: AmbienceInput): AmbienceMix {
     workshop,
     mystery,
     chimes: clamp01(0.08 + 0.6 * unknownNear + (input.portalAwake ? 0.25 : 0)),
+    rain: 0,
   };
 
   const bias = input.key ? KEY_BIAS[input.key] : undefined;
   if (bias) for (const [k, m] of Object.entries(bias) as [AmbienceLayer, number][]) weights[k] = clamp01(weights[k] * m);
+
+  // Brief RA: rain (outdoors; muffled indoors below like every outdoor layer).
+  const rain = clamp01(input.rain ?? 0);
+  if (rain > 0) {
+    weights.rain = clamp01(RAIN_WEIGHT * rain);
+    weights.birds *= 1 - RAIN_HUSHES_BIRDS * rain;
+    weights.insects *= 1 - RAIN_HUSHES_INSECTS * rain;
+  }
 
   const indoors = clamp01(input.indoors ?? 0);
   if (indoors > 0) {

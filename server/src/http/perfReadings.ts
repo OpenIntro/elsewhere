@@ -12,7 +12,7 @@
  * (the oldest) is overwritten, so the last 1,901-2,000 readings are kept. Readings older than 90 days are
  * dropped on every write and every read. Writes are serialised in this process (one server process).
  */
-import type { PerfReadingPayload } from '@elsewhere/shared';
+import type { PerfPrecip, PerfReadingPayload } from '@elsewhere/shared';
 
 export interface StoredPerfReading extends PerfReadingPayload {
   /** Arrival time rounded down to the hour (UTC ms). */
@@ -25,6 +25,8 @@ export interface PerfSummaryRow {
   device: PerfReadingPayload['device'];
   tier: PerfReadingPayload['tier'];
   browser: PerfReadingPayload['browser'];
+  /** Cycle 09 (Brief RA): snow or rain falling when the reading was built (a missing field reads 'none'). */
+  precip: PerfPrecip;
   count: number;
   medianFps: number;
   medianP95Ms: number;
@@ -69,11 +71,12 @@ export function median(xs: readonly number[]): number {
   return v.length % 2 ? v[m]! : (v[m - 1]! + v[m]!) / 2;
 }
 
-/** Count and median fps / p95 ms / calls by device × tier × browser (most readings first). */
+/** Count and median fps / p95 ms / calls by device × tier × browser × precip (most readings first; Brief RA: precip). */
 export function summarize(readings: readonly PerfReadingPayload[]): { count: number; groups: PerfSummaryRow[] } {
   const groups = new Map<string, PerfReadingPayload[]>();
+  const precipOf = (r: PerfReadingPayload): PerfPrecip => r.precip ?? 'none';
   for (const r of readings) {
-    const k = `${r.device}|${r.tier}|${r.browser}`;
+    const k = `${r.device}|${r.tier}|${r.browser}|${precipOf(r)}`;
     let g = groups.get(k);
     if (!g) groups.set(k, (g = []));
     g.push(r);
@@ -85,13 +88,14 @@ export function summarize(readings: readonly PerfReadingPayload[]): { count: num
       device: r0.device,
       tier: r0.tier,
       browser: r0.browser,
+      precip: precipOf(r0),
       count: g.length,
       medianFps: Math.round(median(g.map((r) => r.fps)) * 10) / 10,
       medianP95Ms: Math.round(median(g.map((r) => r.p95Ms)) * 10) / 10,
       medianCalls: median(g.map((r) => r.calls)),
     });
   }
-  rows.sort((a, b) => b.count - a.count || `${a.device}${a.tier}${a.browser}`.localeCompare(`${b.device}${b.tier}${b.browser}`));
+  rows.sort((a, b) => b.count - a.count || `${a.device}${a.tier}${a.browser}${a.precip}`.localeCompare(`${b.device}${b.tier}${b.browser}${b.precip}`));
   return { count: readings.length, groups: rows };
 }
 

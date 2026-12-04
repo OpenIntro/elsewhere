@@ -21,7 +21,7 @@ const SR = 44100;
 export type Scene =
   | { kind: 'music'; mood: Mood; seconds: number; seed?: number }
   | { kind: 'ambience_solo'; layer: AmbienceLayer; seconds: number; rateBoost?: number }
-  | { kind: 'ambience_at'; location: string; hours: number; portalAwake?: boolean; seconds: number; offset?: Vec2 }
+  | { kind: 'ambience_at'; location: string; hours: number; portalAwake?: boolean; seconds: number; offset?: Vec2; rain?: number }
   | { kind: 'sfx'; name: SfxName; surface?: Surface; seconds: number; repeat?: number };
 
 export interface Analysis {
@@ -69,6 +69,7 @@ const SOLO_SPOT: Record<AmbienceLayer, Vec2> = {
   workshop: at('workshop'),
   mystery: at('the_unknown'),
   chimes: at('the_unknown'),
+  rain: at('town_square', 10, 6),
 };
 
 export async function renderScene(scene: Scene, levels: BusLevels = DEFAULT_LEVELS): Promise<{ buffer: AudioBuffer; graph: AudioGraph }> {
@@ -104,7 +105,7 @@ export async function renderScene(scene: Scene, levels: BusLevels = DEFAULT_LEVE
       const a = new AmbiencePlayer(g);
       a.idleTeardown = 0;
       a.start(0);
-      a.update(ambienceMix({ ...p, hours: scene.hours, key: l.ambience as AmbienceKey, portalAwake: !!scene.portalAwake }), 0.05);
+      a.update(ambienceMix({ ...p, hours: scene.hours, key: l.ambience as AmbienceKey, portalAwake: !!scene.portalAwake, rain: scene.rain ?? 0 }), 0.05);
       a.tick(scene.seconds);
       break;
     }
@@ -287,6 +288,9 @@ export function verificationScenes(): { name: string; scene: Scene; peaks?: bool
   ];
   for (const [loc, hours, awake, offset] of places)
     out.push({ name: `scene_${loc}_${hours}h${awake ? '_awake' : ''}`, scene: { kind: 'ambience_at', location: loc, hours, seconds: 20, ...(awake ? { portalAwake: true } : {}), ...(offset ? { offset } : {}) } });
+  // Brief RA: the rain bed in place (birds hushed), and the same spot dry for comparison above.
+  out.push({ name: 'scene_town_square_10h_rain', scene: { kind: 'ambience_at', location: 'town_square', hours: 10, seconds: 20, rain: 0.8 } });
+  out.push({ name: 'scene_woods_7h_rain', scene: { kind: 'ambience_at', location: 'woods', hours: 7, seconds: 20, rain: 0.8 } });
   for (const surface of SURFACES) out.push({ name: `sfx_footstep_${surface}`, scene: { kind: 'sfx', name: 'footstep', surface, seconds: 3, repeat: 5 } });
   for (const name of SFX_NAMES) {
     if (name === 'footstep') continue;

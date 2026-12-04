@@ -9,7 +9,7 @@
  * renderer string). The user-agent string is parsed here into a browser family and major version; the
  * string itself is never sent. The request goes to the game's own server only (same-origin path).
  */
-import { API, type BrowserFamily, type PerfReadingPayload } from '@elsewhere/shared';
+import { API, type BrowserFamily, type PerfPrecip, type PerfReadingPayload } from '@elsewhere/shared';
 import { create } from 'zustand';
 import { diagnosticsOf, type GfxDiagnostics } from '../game/gfxDiagnostics.js';
 import { useGfxTier, type ResolvedTier } from '../game/gfxTier.js';
@@ -18,6 +18,7 @@ import { frameReadout, type FrameReadout } from '../game/perf.js';
 import { gfxProfile } from '../game/gfxProfile.js';
 import { useSettingsStore, type GraphicsQuality } from '../state/settingsStore.js';
 import { STORAGE_KEYS, safeStorage } from '../state/storage.js';
+import { precipNow } from '../world/Snowfall.js';
 
 // ---------------------------------------------------------------------------
 // Browser family (pure)
@@ -52,6 +53,8 @@ export interface ReadingInputs {
   ua: string;
   /** CSS px. */
   view: { w: number; h: number };
+  /** Brief RA: snow or rain falling in this page now (the snowfall layer's mode); absent = not sent. */
+  precip?: PerfPrecip;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -94,6 +97,7 @@ export function readingFrom(i: ReadingInputs, includeGpu: boolean): PerfReadingP
   };
   const gpu = includeGpu ? gpuNameOf(d) : null;
   if (gpu) out.gpu = gpu;
+  if (i.precip) out.precip = i.precip;
   return out;
 }
 
@@ -106,6 +110,7 @@ function inputs(): ReadingInputs {
     phone: isPhone,
     ua: typeof navigator === 'undefined' ? '' : navigator.userAgent,
     view: { w: typeof window === 'undefined' ? 0 : window.innerWidth, h: typeof window === 'undefined' ? 0 : window.innerHeight },
+    precip: precipNow(),
   };
 }
 
@@ -130,6 +135,7 @@ const TIER_WORD: Record<PerfReadingPayload['tier'], string> = { high: 'High', ph
 const REASON_WORD: Record<PerfReadingPayload['tierReason'], string> = { auto: 'picked automatically', chosen: 'chosen in Settings', 'stepped-down': 'lowered after a problem' };
 const BROWSER_WORD: Record<BrowserFamily, string> = { chrome: 'Chrome', safari: 'Safari', firefox: 'Firefox', samsung: 'Samsung Internet', edge: 'Edge', other: 'Other' };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const PRECIP_WORD: Record<PerfPrecip, string> = { none: 'No', snow: 'Snow', rain: 'Rain' };
 
 /** The preview's rows: every field that will be sent, with its value (gpu only when present). */
 export function readingRows(r: PerfReadingPayload): { key: keyof PerfReadingPayload; label: string; value: string }[] {
@@ -156,8 +162,9 @@ export function readingRows(r: PerfReadingPayload): { key: keyof PerfReadingPayl
     { key: 'webgl', label: 'WebGL', value: String(r.webgl) },
     { key: 'msaa', label: 'MSAA', value: r.msaa ? 'On' : 'Off' },
     { key: 'shadowMap', label: 'Shadow map', value: r.shadowMap ? `${r.shadowMap} px` : 'Off' },
-    { key: 'v', label: 'Reading format', value: String(r.v) },
   ];
+  if (r.precip) rows.push({ key: 'precip', label: 'Snow or rain falling', value: PRECIP_WORD[r.precip] });
+  rows.push({ key: 'v', label: 'Reading format', value: String(r.v) });
   if (r.gpu) rows.push({ key: 'gpu', label: 'Graphics chip', value: r.gpu });
   return rows;
 }

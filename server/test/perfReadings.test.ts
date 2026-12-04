@@ -125,7 +125,7 @@ describe('summary', () => {
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 3, 2])).toBe(2.5);
   });
-  it('count and medians by device × tier × browser', () => {
+  it('count and medians by device × tier × browser (× precip, Brief RA: none here)', () => {
     const s = summarize([
       reading({ fps: 30, p95Ms: 50, calls: 100 }),
       reading({ fps: 40, p95Ms: 40, calls: 200 }),
@@ -134,8 +134,8 @@ describe('summary', () => {
     ]);
     expect(s.count).toBe(4);
     expect(s.groups).toEqual([
-      { device: 'phone', tier: 'phone', browser: 'chrome', count: 3, medianFps: 40, medianP95Ms: 40, medianCalls: 200 },
-      { device: 'desktop', tier: 'high', browser: 'chrome', count: 1, medianFps: 120, medianP95Ms: 9, medianCalls: 400 },
+      { device: 'phone', tier: 'phone', browser: 'chrome', precip: 'none', count: 3, medianFps: 40, medianP95Ms: 40, medianCalls: 200 },
+      { device: 'desktop', tier: 'high', browser: 'chrome', precip: 'none', count: 1, medianFps: 120, medianP95Ms: 9, medianCalls: 400 },
     ]);
   });
   it('seconds to the next UTC day', () => {
@@ -222,5 +222,24 @@ describe('routes', () => {
     expect(list.body.summary.groups[0]).toMatchObject({ device: 'phone', tier: 'phone', browser: 'chrome', count: 3 });
     expect((await call('/api/admin/perf', { method: 'DELETE', token: ADMIN })).body).toEqual({ ok: true, removed: 3 });
     expect((await call('/api/admin/perf', { token: ADMIN })).body.readings).toEqual([]);
+  });
+});
+
+describe('Brief RA: the summary groups by precip', () => {
+  it('device × tier × browser × precip; a missing field reads none', () => {
+    const s = summarize([
+      reading({ fps: 30 }),
+      reading({ fps: 40, precip: 'none' }),
+      reading({ fps: 20, precip: 'snow' }),
+      reading({ fps: 24, precip: 'snow' }),
+      reading({ fps: 26, precip: 'snow' }),
+      reading({ fps: 25, precip: 'rain' }),
+    ]);
+    expect(s.count).toBe(6);
+    expect(s.groups.map((g) => [g.device, g.tier, g.browser, g.precip, g.count, g.medianFps])).toEqual([
+      ['phone', 'phone', 'chrome', 'snow', 3, 24],
+      ['phone', 'phone', 'chrome', 'none', 2, 35],
+      ['phone', 'phone', 'chrome', 'rain', 1, 25],
+    ]);
   });
 });

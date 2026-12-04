@@ -243,7 +243,7 @@ export function createAdminRouter(): Router {
     API.adminWeather,
     route(async (req) => {
       const w = services().weather;
-      w.setAdminOverride(parseWeatherAdminBody(req.body));
+      w.setAdminOverride(parseWeatherAdminBody(req.body, w.rainEnabled()));
       return w.adminState();
     }),
   );
@@ -316,10 +316,11 @@ export function createAdminRouter(): Router {
 
 /**
  * Brief WS: validate a POST API.adminWeather body. Each field: absent = unchanged, null = clear that field.
- * `weather` goes through parseWeatherForce (rain refused while it is not built), `cover` is clamped to 0..1,
- * `season` is one of SEASONS, `festive` a boolean, `phase` (Brief TW) one of SEASON_PHASES. `{ reset: true }` clears every field.
+ * `weather` goes through parseWeatherForce (rain refused while rain is off: Brief RA, `rainEnabled` = the
+ * weather service's `rainEnabled()`), `cover` is clamped to 0..1, `season` is one of SEASONS, `festive` a
+ * boolean, `phase` (Brief TW) one of SEASON_PHASES. `{ reset: true }` clears every field.
  */
-export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> | { reset: true } {
+export function parseWeatherAdminBody(body: unknown, rainEnabled?: boolean): Partial<WeatherOverride> | { reset: true } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new ApiFailure('bad_request', 'JSON object expected');
   const b = body as Record<string, unknown>;
   if (b.reset === true) return { reset: true };
@@ -327,8 +328,9 @@ export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> |
   if (b.weather !== undefined) {
     if (b.weather === null) out.weather = null;
     else {
-      const w = typeof b.weather === 'string' ? parseWeatherForce(b.weather, CONFIG.weather.rainEnabled) : null;
-      if (!w) throw new ApiFailure('bad_request', 'weather must be clear, overcast or snow, optionally with :0..1 (rain is not built yet), or null');
+      const rain = rainEnabled ?? services().weather.rainEnabled();
+      const w = typeof b.weather === 'string' ? parseWeatherForce(b.weather, rain) : null;
+      if (!w) throw new ApiFailure('bad_request', rain ? 'weather must be clear, overcast, snow or rain, optionally with :0..1, or null' : 'weather must be clear, overcast or snow, optionally with :0..1 (rain is off on this server: RAIN_ENABLED=0), or null');
       out.weather = w;
     }
   }

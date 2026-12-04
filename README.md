@@ -122,14 +122,15 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
 | `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
-| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, `rain`, or with an intensity `snow:0.6` / `rain:0.8`. Holds that weather until unset. `rain` is refused with a warning while `RAIN_ENABLED=0`. |
 | `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
 | `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
 | `SEASON_PHASE_FORCE` | (unset) | One of the six phases (`deep_winter`, `late_winter`, `early_spring`, `spring`, `summer`, `autumn`): hold the land's look (and the season it implies). Beats `SEASON_FORCE` (a contradicting pair logs a warning; the phase wins). |
 | `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
-| `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
+| `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow **or rain** (the sky, snow cover, wet ground, lights and sound stay). The operator's lever if a phone struggles (cycle 09 R1: `fly secrets set WEATHER_PHONE_PARTICLES=0`, a restart). |
+| `RAIN_ENABLED` | on | Cycle 09: `0`/`false`: no rain anywhere (rain fronts stay `overcast`, rain forces are refused with a warning), wetness 0. The operator's off switch. |
 | `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
 | `GATHERINGS_ENABLED` | on | Gatherings ("What's on"): `0`/`false` = no posting and no list; the panel says gatherings are paused. Stored gatherings stay. |
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
@@ -629,7 +630,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 | Settings → Controls & camera → Jump button | on by default: shows the touch jump button (the switch shows on every device, "On touch screens"); off hides it, remembered on this device |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device; nothing is sent unless you choose Send this reading |
-| Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
+| Settings → Display → Falling snow and rain | on by default: snowflakes while it snows, rain streaks while it rains; off draws neither (snow on the ground and wet paths stay). Reduce motion halves them and stills the flakes' sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
 ### Arriving
@@ -1467,8 +1468,8 @@ nothing: there is no real-world weather service and nothing is stored.
   changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
 - **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
   the ground, are a building rule; see Player building.)
-- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
-  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+- **Rain** (cycle 09): spring, summer and autumn fronts may bring rain (30 %, 8 %, 20 %), mostly as
+  showers; winter is exactly as before. See [Rain](#rain). `RAIN_ENABLED=0` switches it off.
 
 **The land through the year** (cycle 09). After the lights come down the island changes with the real
 calendar, the same for everyone. The server sends the land's phase with the weather (UTC, northern
@@ -1487,7 +1488,7 @@ suites and `perf:baseline` run with `SEASON_PHASE_FORCE=summer` (`perf:baseline 
 another phase); `npm run e2e:seasons` (port `SEASONS_PORT`, 2718) checks the looks.
 
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
-`SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
+`SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`, `RAIN_ENABLED`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
 period, weather, cover, the env overrides). Precedence, per field: the admin override beats an env force,
 which beats the model and the date; `WEATHER_ENABLED=0` turns the model off (clear, no cover) but never
@@ -1507,7 +1508,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: applicati
   -d '{"reset":true}' https://<host>/api/admin/weather
 ```
 
-Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+Fields: `weather` (`clear` / `overcast` / `snow` / `rain`, optionally `:0..1`; `rain` refused while `RAIN_ENABLED=0`), `cover` (0..1, clamped), `season`,
 `festive` (true / false), `phase` (cycle 09: one of the six phases below, or null; implies its season and beats
 `season`), e.g. `-d '{"phase":"spring"}'`. Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
 what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
@@ -1583,6 +1584,41 @@ tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:wint
   (18,626 on Safe), one pass 0.1-9 ms of CPU spread over frames, one upload per 1/32 step.
 - Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
   `docs/screenshots/weather/`.
+
+### Rain
+
+(Cycle 09, Brief RA: the server decides when it rains and how wet the ground is; every client only draws it.)
+
+- **When:** from 1 March about a third of the weather fronts bring rain (spring 30 %, summer 8 %, autumn
+  20 %), mostly as **showers**: a rain front always starts with rain, and each of its later 30-minute slots
+  has a 35 % chance (`CONFIG.weather.showerDryChance`) of being a dry, overcast gap. Winter is exactly as
+  before (its table has no rain). `RAIN_ENABLED=0` switches rain off everywhere (fronts stay overcast, the
+  ground stays dry, `WEATHER_FORCE=rain` and the admin `rain` are refused).
+- **Falling rain:** thin grey-blue streaks fall around wherever you are looking, in the same layer as the
+  snow (one `Points` draw call, the same shader program, the same caps and rules: 2,400 streaks on High, 600 on
+  Phone, none on Safe; on a phone not before 8 s after the first frame). Switching between snow and rain changes
+  uniforms only and never compiles anything. Settings → Display → **Falling snow and rain** turns both off;
+  `WEATHER_PHONE_PARTICLES=0` takes both off phones (they keep the sky, the wet ground and the sound).
+- **Sky:** rain dims like overcast, with a cooler, darker sky and a slightly denser haze. CPU only.
+- **Wet ground:** the paths and the plaza darken and turn a little cooler while it rains (open ground less;
+  nothing under water), through the same CPU recolour as the snow cover (1/16 steps, no shader, no draw call).
+  The server replays the last 6 hours: about 40 minutes of steady rain (intensity 0.75; 30 at full
+  strength) soaks the ground, and it dries over about 90 minutes. The payload carries `wetness` (0..1 on a 0.05 grid); clients ease towards it over about 60 s.
+- **Sound:** a soft rain bed (filtered noise with a slow swell and sparse droplet ticks) on the ambience
+  volume, muffled indoors; birds and insects go quieter while it rains.
+- **Visual and audible only:** walking, jumping, building and snowmen never read it (`e2e:rain` check 5; the
+  snow cover is the same with rain on or off).
+- **Phone readings:** each reading now says whether snow or rain was falling (`precip`: `none` / `snow` /
+  `rain`, shown in the preview as "Snow or rain falling") and the admin summary groups by it, so the owner can
+  compare phone frame rates with and without falling snow before 1 March (decisions R1).
+- Admin: `curl -X POST … -d '{"weather":"rain:0.8"}' https://<host>/api/admin/weather` (wet ground at 0.8
+  at once in the payload); dev client only: `?weather=rain&weatherIntensity=0.8`.
+- Measured (`perf:baseline --views town_square`, 1,982 pieces, software WebGL; frame calls / programs): rain:1
+  High 567 / 56, Phone 567 / 55, Safe 304 / 44; snow:1 High 567 / 56, Phone 566 / 55 — rain costs what snow
+  does. The default run (weather off) matches the committed reference exactly in all four views.
+- Tests: `shared/test/rain.test.ts`, `server/test/weather.test.ts`, `client/test/rainLook.test.ts`,
+  `client/test/snow.test.ts`, `client/test/audio.test.ts`, and `npm run build && npm run e2e:rain` (port
+  `RAIN_PORT`, default 2719; 5 checks, desktop and Pixel 7). Screenshots: `docs/screenshots/rain/` (`RAIN_SHOTS`).
 
 ## Moderation and admin
 
@@ -1681,6 +1717,11 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 09 rain (Brief RA):** checked only in headless Chromium with software WebGL (SwiftShader; desktop and
+  Pixel 7 emulation). Not verified: rain on real phones (the cost of the streaks and of a wet-ground recolour
+  step on the owner's Pixel), the rain streaks (point sprites) in WebKit / iPhone Safari, and how the rain sound
+  feels on phone speakers (the bed is synthesized and was tuned blind, measured only offline).
 
 - **Cycle 09 (Brief VR, "Elsewhere was updated"):** checked with restarts of a local production server
   (`npm run e2e:update`, `BUILD_ID` standing in for a new client) in headless Chromium (desktop and Pixel 7

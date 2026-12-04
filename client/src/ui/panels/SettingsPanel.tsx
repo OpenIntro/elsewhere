@@ -152,7 +152,7 @@ function DisplaySection() {
         />
       </div>
       <Toggle label="Reduce motion" hint="Fewer animations in menus and transitions." checked={reduced} onChange={setReduced} />
-      <Toggle label="Falling snow" hint="Snowflakes when it snows. Snow on the ground stays." checked={snowfall} onChange={setSnowfall} testId="snowfall-toggle" />
+      <Toggle label="Falling snow and rain" hint="Snowflakes and rain streaks. Snow on the ground and wet paths stay." checked={snowfall} onChange={setSnowfall} testId="snowfall-toggle" />
     </Section>
   );
 }

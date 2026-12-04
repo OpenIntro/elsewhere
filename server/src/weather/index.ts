@@ -26,6 +26,7 @@ import {
   weatherAt,
   type Season,
   type SeasonPhaseSample,
+  wetnessAt,
   type SeasonalGate,
   type WeatherOverride,
   type WeatherParams,
@@ -45,6 +46,11 @@ export interface WeatherOptions {
   now?: () => number;
   /** The boot line (default console.log; tests pass a sink). */
   log?: (line: string) => void;
+  /**
+   * Cycle 09 (Brief RA): rain on (default CONFIG.weather.rainEnabled; RAIN_ENABLED through ENV.weather). Off: no
+   * payload ever has `rain` (fronts and forces become `overcast`), wetness 0.
+   */
+  rain?: boolean;
 }
 
 export interface WeatherService extends RoomHooks {
@@ -52,6 +58,8 @@ export interface WeatherService extends RoomHooks {
   current(): WeatherPayload;
   /** For building rules (BL): computed from current(). */
   gate(): SeasonalGate;
+  /** Cycle 09 (Brief RA): rain is on in this process (CONFIG.weather.rainEnabled and RAIN_ENABLED). */
+  rainEnabled(): boolean;
   /** Admin: replace the runtime override (null fields clear); returns the new payload. */
   setAdminOverride(o: Partial<WeatherOverride> | { reset: true }): WeatherPayload;
   adminState(): { payload: WeatherPayload; env: WeatherOverride; admin: WeatherOverride };
@@ -89,11 +97,16 @@ function quantizeCover(c: number): number {
   const q = CONFIG.weather.cover.quantum;
   return Number((Math.round(clamp(c, 0, 1) / q) * q).toFixed(4));
 }
+/** Brief RA: wetness on the CONFIG.weather.wet.quantum grid. */
+function quantizeWet(w: number): number {
+  const q = CONFIG.weather.wet.quantum;
+  return Number((Math.round(clamp(w, 0, 1) / q) * q).toFixed(4));
+}
 
 /**
  * What decides a re-send: season, festive, kind, intensity (0.01), snow cover (the quantum), forced,
  * particlesOnPhones — plus the next slot boundary, so a client that joined earlier and one that joins now
- * always hold an equal payload (one extra send per slot at most).
+ * always hold an equal payload (one extra send per slot at most). Appended (cycle 09): wetness (Brief RA).
  */
 export function weatherChangeKey(p: WeatherPayload): string {
   const q = CONFIG.weather.cover.quantum;
@@ -109,6 +122,8 @@ export function weatherChangeKey(p: WeatherPayload): string {
     // Brief TW: the land's phase and its progress (1/16).
     p.phase ?? '-',
     Math.round((p.phaseProgress ?? 0) * 16),
+    // Brief RA: wet ground (on its 0.05 grid).
+    Math.round((p.wetness ?? 0) / CONFIG.weather.wet.quantum),
   ].join('|');
 }
 
@@ -126,6 +141,8 @@ const describe = (o: WeatherOverride): string => {
 
 export function createWeather(opts: WeatherOptions): WeatherService {
   const now = opts.now ?? Date.now;
+  /** Brief RA: rain on in this process (the hard rule, the model's rain table, wetness). */
+  const rainOn = (opts.rain ?? CONFIG.weather.rainEnabled) && CONFIG.weather.rainEnabled;
   const env: WeatherOverride = { ...NO_OVERRIDE, ...opts.override };
   let admin: WeatherOverride = { ...NO_OVERRIDE };
   /** The last evaluation (process-wide). */
@@ -138,17 +155,19 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     const land = resolvePhase(t, env, admin);
     const forcedSeason: Season | null = (admin.phase ?? env.phase ?? null) ? land.season : (admin.season ?? env.season);
     const seasonOf = forcedSeason ? () => forcedSeason : seasonAt;
-    const params: WeatherParams = { seed: opts.seed, slotMs: opts.slotMs, slotsPerFront: CONFIG.weather.slotsPerFront, rain: CONFIG.weather.rainEnabled, seasonOf };
+    const params: WeatherParams = { seed: opts.seed, slotMs: opts.slotMs, slotsPerFront: CONFIG.weather.slotsPerFront, rain: rainOn, seasonOf, showers: true };
     const model = weatherAt(t, params);
     const forcedWeather = admin.weather ?? env.weather;
     let sample: WeatherSample = forcedWeather ?? (opts.enabled ? { kind: model.kind, intensity: model.intensity } : { kind: 'clear', intensity: 0 });
-    // Hard rule: no rain while it is not built, whatever the table or the forces say.
-    if (sample.kind === 'rain' && !CONFIG.weather.rainEnabled) sample = { kind: 'overcast', intensity: sample.intensity };
+    // Hard rule: no rain while rain is off (RAIN_ENABLED=0), whatever the table or the forces say.
+    if (sample.kind === 'rain' && !rainOn) sample = { kind: 'overcast', intensity: sample.intensity };
     sample = { kind: sample.kind, intensity: sample.kind === 'clear' ? 0 : round2(clamp(sample.intensity, 0, 1)) };
     const forcedCover = admin.cover ?? env.cover;
     const snowCover = forcedCover !== null ? clamp(forcedCover, 0, 1) : opts.enabled ? quantizeCover(snowCoverAt(t, params)) : 0;
     const festive = admin.festive ?? env.festive ?? festiveAt(t);
     const forced = [admin, env].some((o) => o.weather !== null || o.cover !== null || o.season !== null || o.festive !== null || (o.phase ?? null) !== null);
+    // Brief RA: wet ground. Under a weather force: rain → its intensity, else dry; otherwise the model (rain on).
+    const wetness = !rainOn ? 0 : forcedWeather ? (sample.kind === 'rain' ? quantizeWet(sample.intensity) : 0) : opts.enabled ? quantizeWet(wetnessAt(t, params)) : 0;
     const prev = cache?.payload;
     const changed = !prev || !sameSample(prev, sample);
     return {
@@ -166,6 +185,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
       particlesOnPhones: opts.particlesOnPhones,
       phase: land.phase,
       phaseProgress: round16(land.progress),
+      wetness,
     };
   }
 
@@ -181,7 +201,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
 
   const first = current();
   (opts.log ?? console.log)(
-    `[weather] season=${first.season} festive=${first.festive ? 'on' : 'off'} phase=${first.phase}:${first.phaseProgress} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
+    `[weather] season=${first.season} festive=${first.festive ? 'on' : 'off'} phase=${first.phase}:${first.phaseProgress} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} rain=${rainOn ? 'on' : 'off'} wet=${first.wetness ?? 0} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
   );
 
   /** Send the current payload to a room if its key moved; true when sent. */
@@ -208,6 +228,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
 
   return {
     current,
+    rainEnabled: () => rainOn,
     gate() {
       const p = current();
       return seasonalGate(p.snowCover, p.festive);

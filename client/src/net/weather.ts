@@ -124,6 +124,8 @@ const WET_EASE_PER_MS = 1 / 60_000;
 const rendered = blankRendered();
 let easedCover: number | null = null;
 let easedWet: number | null = null;
+/** Brief RA: no payload since the last join (the next one is shown at once). */
+let wetWaiting = true;
 let easedAt = 0;
 
 /** What to draw this frame (non-React; reuses one object; dev overrides applied). */
@@ -138,14 +140,20 @@ export function weatherNow(): RenderedWeather {
     easedCover = easedCover < target ? Math.min(target, easedCover + step) : Math.max(target, easedCover - step);
   }
   const wetTarget = rendered.wetness;
-  if (easedWet === null || !rendered.known) easedWet = wetTarget;
-  else {
+  // Unknown (before the first payload, or rejoining after a restart): the ground stays as it was drawn (dry on a
+  // first join), and the first payload after it shows the ground as it is at once: a reconnect or a deploy
+  // never dries the ground and re-wets it over a minute.
+  if (!rendered.known) wetWaiting = true;
+  else if (easedWet === null || wetWaiting) {
+    easedWet = wetTarget;
+    wetWaiting = false;
+  } else {
     const step = Math.max(0, t - easedAt) * WET_EASE_PER_MS;
     easedWet = easedWet < wetTarget ? Math.min(wetTarget, easedWet + step) : Math.max(wetTarget, easedWet - step);
   }
   easedAt = t;
   rendered.snowCover = easedCover;
-  rendered.wetness = easedWet;
+  rendered.wetness = easedWet ?? 0;
   if (weatherDevOverrides.festive !== null) rendered.festive = weatherDevOverrides.festive;
   return rendered;
 }
@@ -215,7 +223,7 @@ net.onLifecycle((e) => {
   if (e === 'joined') {
     received = 0;
     easedCover = null;
-    easedWet = null;
+    wetWaiting = true; // (the wet ground drawn so far stays until the new payload)
     useWeatherStore.getState().set(null);
   }
 });

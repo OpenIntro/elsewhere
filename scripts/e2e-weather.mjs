@@ -34,7 +34,7 @@
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
-import { CONFIG, festiveAt, seasonAt, snowCoverAt, weatherAt } from '@elsewhere/shared';
+import { CONFIG, festiveAt, seasonAt, snowCoverAt, weatherAt, wetnessAt } from '@elsewhere/shared';
 import { assert, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { resultFile } from './lib/report.mjs';
@@ -111,7 +111,8 @@ async function admin(body) {
 // ---------------------------------------------------------------------------
 // The model, computed here from the shared functions (the server's rules: intensity to 0.01, cover on the quantum grid).
 // ---------------------------------------------------------------------------
-const PARAMS = { seed: SEED, slotMs: SLOT_MS, slotsPerFront: W.slotsPerFront, rain: W.rainEnabled };
+// Brief RA: the server's model has showers inside rain fronts (spring to autumn; winter is unchanged).
+const PARAMS = { seed: SEED, slotMs: SLOT_MS, slotsPerFront: W.slotsPerFront, rain: W.rainEnabled, showers: true };
 function modelAt(t) {
   const w = weatherAt(t, PARAMS);
   const q = W.cover.quantum;
@@ -143,7 +144,16 @@ function diffModel(p, { fresh = false } = {}) {
   // The server samples the cover somewhere in its evaluation window of that slot: within one quantum of the slot's model.
   const covers = [modelAt(m.slotStart).snowCover, m.snowCover];
   if (!covers.some((c) => Math.abs(c - p.snowCover) <= W.cover.quantum + 1e-9)) diffs.push(`snowCover ${p.snowCover} ≠ ${covers.join('/')}`);
-  if (p.kind === 'rain') diffs.push('rain sent');
+  if (p.kind === 'rain' && !W.rainEnabled) diffs.push('rain sent while rain is off');
+  // Brief RA: wet ground. It moves within a slot (monotonic: rising while it rains, falling after), so the
+  // server's sample lies between the model a little before now and now, within one quantum.
+  if (!p.forced) {
+    const wq = W.wet.quantum;
+    const wet = [wetnessAt(now - 120_000, PARAMS), wetnessAt(now, PARAMS)];
+    const lo = Math.min(...wet) - wq - 1e-9;
+    const hi = Math.max(...wet) + wq + 1e-9;
+    if (!((p.wetness ?? 0) >= lo && (p.wetness ?? 0) <= hi)) diffs.push(`wetness ${p.wetness} not within ${wet.map((w) => w.toFixed(3)).join('…')} ± ${wq}`);
+  }
   if (fresh) {
     if (p.since !== m.slotStart) diffs.push(`since ${p.since} ≠ slot start ${m.slotStart}`);
     if (p.from.kind !== p.kind || p.from.intensity !== p.intensity) diffs.push(`from ${JSON.stringify(p.from)} ≠ current`);

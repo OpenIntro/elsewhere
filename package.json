@@ -59,6 +59,7 @@
     "e2e:arrival": "node scripts/e2e-arrival.mjs",
     "e2e:leftovers": "node scripts/e2e-leftovers.mjs",
     "e2e:seasons": "node scripts/e2e-seasons.mjs",
+    "e2e:rain": "node scripts/e2e-rain.mjs",
     "e2e:update": "node scripts/e2e-update.mjs",
     "e2e:takedown": "node scripts/e2e-takedown.mjs",
     "e2e:disk": "node scripts/e2e-disk.mjs",
