@@ -79,6 +79,8 @@ export function createModeration(persistence: PersistenceService, options: Moder
   const rel = new Map<string, { blocked: Set<string>; muted: Set<string>; refs: number }>();
   const chatMutes = new Map<string, number>();
   const strikes = new Map<string, number[]>();
+  /** Cycle 09 QA: profiles whose automatic mute is being stored (one burst must give one mute, not two). */
+  const autoMuting = new Set<string>();
   const evidence: EvidenceLine[] = [];
   const EVIDENCE_BUFFER = 500;
 
@@ -228,13 +230,15 @@ export function createModeration(persistence: PersistenceService, options: Moder
       const arr = (strikes.get(profile.id) ?? []).filter((x) => t - x < CONFIG.moderation.abuseWindowMs);
       arr.push(t);
       strikes.set(profile.id, arr);
-      if (arr.length >= CONFIG.moderation.abuseStrikes && chatMutedFor(profile.id) === 0) {
+      if (arr.length >= CONFIG.moderation.abuseStrikes && chatMutedFor(profile.id) === 0 && !autoMuting.has(profile.id)) {
         strikes.delete(profile.id);
+        autoMuting.add(profile.id);
         const minutes = CONFIG.moderation.autoMuteMs / 60_000;
         void service
           .sanction({ profileId: profile.id, kind: 'chat_mute', minutes, reason: `auto: repeated rate-limit abuse (${action})`, createdBy: 'system' })
           .then(() => ctx.notice(sessionId, { level: 'warning', code: 'chat_muted', text: `You're sending messages too quickly. Chat is paused for ${minutes} minutes.` }))
-          .catch((err) => console.error('[moderation] auto-mute failed', err));
+          .catch((err) => console.error('[moderation] auto-mute failed', err))
+          .finally(() => autoMuting.delete(profile.id));
       }
     },
 
