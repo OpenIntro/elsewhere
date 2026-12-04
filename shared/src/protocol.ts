@@ -1090,6 +1090,10 @@ export const API = {
   perfReading: '/api/perf-reading',
   /** Brief PR: admin GET ?since=&limit= readings + medians; admin DELETE wipes them all. */
   adminPerf: '/api/admin/perf',
+  /** Brief DW: admin GET — disk, database and table sizes, pruning state (?prune=dry: what would be pruned now). */
+  adminDisk: '/api/admin/disk',
+  /** Brief DW: admin GET — download a compressed copy of the whole world (PGlite only). */
+  adminBackup: '/api/admin/backup',
   /** Brief AR: GET the "On the island today" aggregates (session required). */
   today: '/api/today',
 } as const;
@@ -1112,6 +1116,8 @@ export interface HealthResponse {
   rooms: number;
   players: number;
   serverTime: number;
+  /** Brief VR: the client build this server serves (client/dist/build-id.txt or BUILD_ID); 'dev' when unknown. */
+  buildId?: string;
 }
 
 /** POST guestSession. Creates (or refreshes, if token given) a guest profile. */

@@ -16,6 +16,8 @@ export interface Db extends Queryable {
   exec(sql: string): Promise<void>;
   transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+  /** Brief DW (R12): a gzip tarball of the whole PGlite data directory (PGlite only; built in memory). */
+  dumpDataDir?(): Promise<Blob>;
 }
 
 export interface DbOptions {
@@ -57,6 +59,9 @@ async function openPglite(dir: string): Promise<Db> {
     },
     async close() {
       await pg.close();
+    },
+    async dumpDataDir() {
+      return pg.dumpDataDir('gzip');
     },
   };
 }

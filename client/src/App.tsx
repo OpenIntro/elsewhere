@@ -6,6 +6,7 @@ import { installBuildInput, installBuildSync } from './build/index.js';
 import { GameCanvas } from './game/GameCanvas.js';
 import { isPhone } from './game/device.js';
 import { ErrorChip } from './ui/ErrorScreen.js';
+import { OutdatedCard } from './ui/OutdatedCard.js';
 import { installDebugHook, net } from './net/index.js';
 import { useGameStore } from './state/gameStore.js';
 import { useUiStore } from './state/uiStore.js';
@@ -168,6 +169,7 @@ export function App() {
           }}
         />
       )}
+      <OutdatedCard />
     </>
   );
 }

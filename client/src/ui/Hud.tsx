@@ -32,6 +32,7 @@ import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
+import { UpdatePill, useUpdatePillShown } from './UpdatePill.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
 import { jumpButtonVisible } from '../player/TouchControls.js';
 import { jumpEnabled } from '../player/jumpState.js';
@@ -137,6 +138,8 @@ function useMyLocation() {
 function TopBar() {
   const locId = useMyLocation();
   const loc = LOCATIONS.find((l) => l.id === locId);
+  // Brief VR: "Elsewhere was updated · Reload" right after the connection pill; at <= 480 px the clock and the online count hide while it shows (ui.css).
+  const updateShown = useUpdatePillShown();
   return (
     <header className="topbar" data-testid="hud-status">
       <div className="topbar__brand">
@@ -145,8 +148,9 @@ function TopBar() {
           {loc?.name ?? ''}
         </span>
       </div>
-      <div className="topbar__status">
+      <div className={`topbar__status${updateShown ? ' has-update' : ''}`}>
         <ConnectionPill />
+        <UpdatePill shown={updateShown} />
         <WorldClock />
         <OnlineCount />
       </div>

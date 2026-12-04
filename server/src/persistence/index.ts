@@ -188,6 +188,8 @@ export interface PersistenceService {
   flush(): Promise<void>;
   /** Flush and close. */
   close(): Promise<void>;
+  /** Brief DW (R12): flush, then a gzip tarball of the PGlite data directory; null on Postgres. */
+  backup?(): Promise<Blob | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +598,11 @@ export function createPersistence(opts: PersistenceOptions = { dataDir: 'memory:
       await migrate(db);
     },
     flush,
+    async backup() {
+      if (!db) throw new Error('persistence.init() not called');
+      await flush();
+      return db.dumpDataDir ? db.dumpDataDir() : null;
+    },
     async close() {
       if (!db) return;
       await flush();
