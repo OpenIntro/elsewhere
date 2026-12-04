@@ -145,6 +145,37 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
   };
 }
 
+/** Brief VR: a build id is 1-40 of letters, digits, `.`, `_`, `-` (anything else is ignored). */
+const BUILD_ID_RE = /^[A-Za-z0-9._-]{1,40}$/;
+
+/**
+ * Brief VR: the client build this server serves. `BUILD_ID` (tests only) if valid, else the trimmed contents of
+ * `${distDir}/build-id.txt` (written by `vite build`) if valid, else `'dev'`. When `log` is given, the result is
+ * logged through it once.
+ */
+export function readBuildId(e: Record<string, string | undefined>, distDir: string, log?: (msg: string) => void): string {
+  let id = 'dev';
+  let from = 'none';
+  const env = e.BUILD_ID;
+  if (env && BUILD_ID_RE.test(env)) {
+    id = env;
+    from = 'BUILD_ID';
+  } else {
+    let file: string | null = null;
+    try {
+      file = fs.readFileSync(path.join(distDir, 'build-id.txt'), 'utf8').trim();
+    } catch {
+      file = null;
+    }
+    if (file && BUILD_ID_RE.test(file)) {
+      id = file;
+      from = 'build-id.txt';
+    }
+  }
+  log?.(`[elsewhere] client build: ${id} (${from})`);
+  return id;
+}
+
 /** Brief DW: disk watch, nightly tidy-up and the backup download, parsed (pure; unit tested). Bad values warn once and fall back. */
 export interface HousekeepingEnv {
   /** DISK_WARN_PCT (default 70, 1..99): one `[disk]` warning a day above this; a second, louder one above 85 (fixed). */
@@ -259,6 +290,8 @@ export const ENV = {
     netSections: Math.max(1, Math.round(num('NET_SECTIONS', CONFIG.activities.netSections))),
   },
   version: process.env.npm_package_version ?? '0.1.0',
+  /** Brief VR: the client build served (BUILD_ID, else client/dist/build-id.txt, else 'dev'); in /api/health. */
+  buildId: readBuildId(process.env, path.resolve(str('CLIENT_DIST') ?? path.join(here, '..', '..', 'client', 'dist')), process.env.VITEST ? undefined : (m) => console.log(m)),
   /** Brief SE / ST: stairs you can build and climb. On by default; `0` / `false` turns it off (stairs refused, existing ones not climbable, everyone on the ground). */
   buildUpstairs: process.env.BUILD_UPSTAIRS !== '0' && process.env.BUILD_UPSTAIRS !== 'false',
   /** Brief JP: jumping (Space / a double-tap). On by default; `0` / `false` turns it off (the server refuses jumps, clients do nothing). */

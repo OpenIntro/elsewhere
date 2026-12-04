@@ -1110,6 +1110,8 @@ export interface HealthResponse {
   rooms: number;
   players: number;
   serverTime: number;
+  /** Brief VR: the client build this server serves (client/dist/build-id.txt or BUILD_ID); 'dev' when unknown. */
+  buildId?: string;
 }
 
 /** POST guestSession. Creates (or refreshes, if token given) a guest profile. */
