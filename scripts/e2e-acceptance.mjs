@@ -209,6 +209,9 @@ async function goInteract(page, id, done, tries = 40) {
     // interactable or player (tapping a lamp on the way would use the lamp instead of walking).
     const free = async (tx, ty) => {
       if (!(await onCanvas(page, tx, ty)) || (await query(page, 'pick', tx, ty, pickType))) return false;
+      // Not on a closed roof either (one in front of the ground there): that tap walks to the building's door
+      // (Brief QL), not toward the target, and every retry from there would do the same.
+      if (await query(page, 'roofFromScreen', tx, ty)) return false;
       const g = await query(page, 'groundFromScreen', tx, ty);
       if (!g || !(await query(page, 'isWalkable', g.x, g.z))) return false;
       // Not a building's floor under its closed roof (the bare ground ray reaches it through the roof):
