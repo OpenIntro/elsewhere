@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DECKS, FOUNTAIN, LOCATIONS, PATHS, PORTAL_ARCH, CREEK_POINTS, shoreRadius } from '@elsewhere/shared';
 import { surfaceAt, PLAZA_RADIUS } from '../src/audio/surface.js';
-import { ambienceMix, AMBIENCE_LAYERS } from '../src/audio/ambienceMix.js';
+import { ambienceMix, AMBIENCE_LAYERS, BED_LAYERS, INDOOR_MUFFLE } from '../src/audio/ambienceMix.js';
 import { MusicPlanner, planSpan, MOOD_SPECS, degreeToMidi, moodFor, type Mood } from '../src/audio/musicPlan.js';
 import { VoiceLimiter } from '../src/audio/voiceLimiter.js';
 import { spatialize, screenRight, DEFAULT_CAMERA_YAW, falloff } from '../src/audio/spatial.js';
@@ -263,5 +263,39 @@ describe('bell + footsteps data', () => {
     expect(stepCadence(3.2)).toBeGreaterThan(2);
     expect(stepCadence(6)).toBeGreaterThan(stepCadence(3.2));
     expect(stepCadence(20)).toBeLessThanOrEqual(3.2);
+  });
+});
+
+describe('Brief RA: the rain layer', () => {
+  const at = (id: string, hours: number, rain?: number, indoors?: number) => {
+    const l = loc(id);
+    return ambienceMix({ x: l.center.x, z: l.center.z, hours, key: l.ambience, portalAwake: false, ...(rain !== undefined ? { rain } : {}), ...(indoors !== undefined ? { indoors } : {}) });
+  };
+  it('is a bed and an outdoor layer, appended', () => {
+    expect(AMBIENCE_LAYERS[AMBIENCE_LAYERS.length - 1]).toBe('rain');
+    expect(BED_LAYERS[BED_LAYERS.length - 1]).toBe('rain');
+  });
+  it('no rain: weight 0 and every other layer as before', () => {
+    for (const id of ['town_square', 'woods', 'residential'])
+      for (const h of [1, 8, 13]) {
+        const dry = at(id, h);
+        expect(dry.weights.rain).toBe(0);
+        expect(at(id, h, 0)).toEqual(dry);
+      }
+  });
+  it('weight 0.8 × rain; birds × (1 − 0.7 rain); insects × (1 − 0.8 rain); the rest unchanged', () => {
+    for (const [id, h] of [['woods', 8], ['residential', 1], ['town_square', 12]] as const) {
+      const dry = at(id, h).weights;
+      const wet = at(id, h, 0.5).weights;
+      expect(wet.rain).toBeCloseTo(0.4, 9);
+      expect(wet.birds).toBeCloseTo(dry.birds * (1 - 0.35), 9);
+      expect(wet.insects).toBeCloseTo(dry.insects * (1 - 0.4), 9);
+      for (const k of AMBIENCE_LAYERS) if (!['rain', 'birds', 'insects'].includes(k)) expect(wet[k], k).toBe(dry[k]);
+    }
+    expect(at('woods', 8, 1).weights.rain).toBeCloseTo(0.8, 9);
+    expect(at('woods', 8, 7).weights.rain).toBeCloseTo(0.8, 9);
+  });
+  it('muffled indoors like every outdoor layer', () => {
+    expect(at('cafe', 12, 1, 1).weights.rain).toBeCloseTo(0.8 * INDOOR_MUFFLE, 9);
   });
 });

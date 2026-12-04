@@ -36,6 +36,8 @@ export interface AudioEnvironment {
   portalAwake: boolean;
   /** 0..1 inside a walk-in building (muffled outdoor ambience). */
   indoors?: number;
+  /** Cycle 09 (Brief RA): 0..1 rain falling (the rain bed). */
+  rain?: number;
 }
 
 export interface AudioDebugInfo {
@@ -144,7 +146,7 @@ class WebAudioManager implements AudioManager {
     if (!g || !this.ctx || this.ctx.state !== 'running') return;
     try {
       g.listener = this.listener;
-      const mix = ambienceMix({ x: this.listener.x, z: this.listener.z, hours: this.env.hours, key: this.key, portalAwake: this.env.portalAwake, indoors: this.env.indoors ?? 0 });
+      const mix = ambienceMix({ x: this.listener.x, z: this.listener.z, hours: this.env.hours, key: this.key, portalAwake: this.env.portalAwake, indoors: this.env.indoors ?? 0, rain: this.env.rain ?? 0 });
       this.lastMix = mix;
       this.amb?.update(mix);
       this.amb?.tick(g.now + 1.2);

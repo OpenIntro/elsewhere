@@ -320,3 +320,32 @@ describe('deviation fix: a session stepped down from high gets the base shaders 
     useGfxTier.getState().setChoice('auto');
   });
 });
+
+describe('Brief RA: the creation gate with rain (same rules, density = max(snowfall, rainfall))', () => {
+  const base: SnowGateInput = { tier: 'high', enabled: true, snowfall: 0, rainfall: 0.8, msSinceFirstFrame: 100, pendingTrouble: false, particlesOnPhones: true };
+  it('rain alone opens the gate on high; nothing falling keeps it shut', () => {
+    expect(snowGate(base)).toBe('open');
+    expect(snowGate({ ...base, rainfall: 0 })).toBe('no-snow');
+    expect(snowGate({ ...base, rainfall: undefined })).toBe('no-snow');
+    expect(snowGate({ ...base, rainfall: 0.005 })).toBe('no-snow');
+    expect(snowGate({ ...base, snowfall: 0.5, rainfall: 0 })).toBe('open');
+  });
+  it('hard constraint 4: phone rules unchanged in rain (8 s, no GPU trouble, server switch); never on safe; never the first frame', () => {
+    const phone = { ...base, tier: 'phone' as const };
+    expect(snowGate({ ...phone, msSinceFirstFrame: PHONE_DELAY_MS - 1 })).toBe('too-soon');
+    expect(snowGate({ ...phone, msSinceFirstFrame: PHONE_DELAY_MS })).toBe('open');
+    expect(snowGate({ ...phone, msSinceFirstFrame: 60_000, particlesOnPhones: false })).toBe('phone-particles-off');
+    expect(snowGate({ ...phone, msSinceFirstFrame: 60_000, pendingTrouble: true })).toBe('gpu-trouble');
+    expect(snowGate({ ...base, tier: 'safe', msSinceFirstFrame: 60_000 })).toBe('safe-tier');
+    expect(snowGate({ ...base, msSinceFirstFrame: 0 })).toBe('first-frame');
+    expect(snowGate({ ...base, msSinceFirstFrame: null })).toBe('first-frame');
+    expect(snowGate({ ...base, enabled: false })).toBe('setting-off');
+    expect(snowMayShow('phone', false)).toBe(false);
+    expect(snowMayShow('safe', true)).toBe(false);
+  });
+  it('rain uses the snow caps', () => {
+    expect(snowParticleCount('high', Math.max(0, 1), false, true)).toBe(SNOW_CAPS.high);
+    expect(snowParticleCount('phone', Math.max(0, 1), false, true)).toBe(600);
+    expect(snowParticleCount('safe', 1, false, true)).toBe(0);
+  });
+});

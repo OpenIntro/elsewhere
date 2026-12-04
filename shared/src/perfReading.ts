@@ -27,7 +27,16 @@ export interface PerfReadingPayload {
   webgl: 1 | 2; msaa: boolean; shadowMap: number;
   /** Only when the player ticked "Include my graphics chip name". ≤ 120 chars. */
   gpu?: string;
+  /**
+   * Cycle 09 (Brief RA, R1/R16): was snow or rain falling in this page when the reading was built (the
+   * snowfall layer drawn with particles, by its mode)? Optional (older clients omit it; a summary reads
+   * missing as 'none'); the version stays 1. Says nothing about the player.
+   */
+  precip?: PerfPrecip;
 }
+
+export type PerfPrecip = 'none' | 'snow' | 'rain';
+export const PERF_PRECIPS: readonly PerfPrecip[] = ['none', 'snow', 'rain'];
 
 /** Largest accepted request body (bytes of JSON). */
 export const PERF_READING_MAX_BYTES = 2048;
@@ -38,6 +47,7 @@ export const PERF_GPU_MAX = 120;
 export const PERF_READING_KEYS = [
   'v', 'fps', 'p50Ms', 'p95Ms', 'frames', 'calls', 'triangles', 'tier', 'tierReason', 'quality', 'dpr', 'deviceDpr',
   'canvasW', 'canvasH', 'viewW', 'viewH', 'device', 'browser', 'browserMajor', 'webgl', 'msaa', 'shadowMap', 'gpu',
+  'precip',
 ] as const satisfies readonly (keyof PerfReadingPayload)[];
 
 const TIERS = ['high', 'phone', 'safe'] as const;
@@ -108,5 +118,7 @@ export function cleanPerfReading(raw: unknown): PerfReadingPayload | null {
     const g = cleanGpuName(o.gpu);
     if (g) out.gpu = g;
   }
+  // Brief RA: only the three values are kept; anything else drops the field (the reading itself is kept).
+  if (typeof o.precip === 'string' && (PERF_PRECIPS as readonly string[]).includes(o.precip)) out.precip = o.precip as PerfPrecip;
   return bad ? null : out;
 }

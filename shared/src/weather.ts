@@ -15,8 +15,8 @@ export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
 export const SEASONS: readonly Season[] = ['winter', 'spring', 'summer', 'autumn'];
 
 /**
- * What the sky does. `rain` is part of the model but is never produced while
- * CONFIG.weather.rainEnabled is false (it is turned into `overcast`); no client renders it this cycle.
+ * What the sky does. `rain` is never produced while rain is off (WeatherParams.rain false: CONFIG.weather.rainEnabled
+ * or the server's RAIN_ENABLED=0); it is turned into `overcast`. Cycle 09 (Brief RA): clients draw rain.
  */
 export type WeatherKind = 'clear' | 'overcast' | 'snow' | 'rain';
 export const WEATHER_KINDS: readonly WeatherKind[] = ['clear', 'overcast', 'snow', 'rain'];
@@ -35,10 +35,15 @@ export interface WeatherParams {
   slotMs: number;
   /** Slots per front: the kind is fixed for a whole front, the intensity varies per slot. */
   slotsPerFront: number;
-  /** CONFIG.weather.rainEnabled (false this cycle). */
+  /** Rain on (CONFIG.weather.rainEnabled, and the server's RAIN_ENABLED): false turns drawn `rain` into `overcast`. */
   rain: boolean;
   /** Season of a moment (default seasonAt); the server passes a forced season here (SEASON_FORCE). */
   seasonOf?: (ms: number) => Season;
+  /**
+   * Cycle 09 (Brief RA): break rain fronts into showers (later slots may be dry, see weatherAt). The server
+   * passes true; absent/false keeps every front whole, exactly the cycle 08w model (and its tests).
+   */
+  showers?: boolean;
 }
 
 const HOUR_MS = 3_600_000;
@@ -96,6 +101,9 @@ export function weatherAt(nowMs: number, p: WeatherParams): WeatherSample & { sl
   const season = (p.seasonOf ?? seasonAt)(frontStart);
   let kind = frontKind(p.seed, front, season);
   if (kind === 'rain' && !p.rain) kind = 'overcast';
+  // Brief RA (cycle 09): showers (when p.showers). A rain front's first slot always rains (R15); each later
+  // slot is a dry (overcast) gap with chance CONFIG.weather.showerDryChance, intensity from the overcast range.
+  if (kind === 'rain' && p.showers === true && slot - front * per >= 1 && draw(p.seed, `shower:${slot}`) < CONFIG.weather.showerDryChance) kind = 'overcast';
   const range = CONFIG.weather.intensity[kind];
   const u = draw(p.seed, `slot:${slot}`);
   const intensity = kind === 'clear' ? 0 : range.min + (range.max - range.min) * u * u;
@@ -124,6 +132,28 @@ export function snowCoverAt(nowMs: number, p: WeatherParams): number {
     t = end;
   }
   return cover;
+}
+
+/**
+ * Cycle 09 (Brief RA): 0..1 how wet the ground is at `nowMs`, visual only: replays the slots of the last
+ * CONFIG.weather.wet.lookbackHours from 0 (in rain: + wetPerHour × intensity × hours; otherwise − dryPerHour ×
+ * hours), clamped to 0..1 at every step, the current slot counted up to `nowMs`. 0 when rain is off. Pure, < 1 ms.
+ */
+export function wetnessAt(nowMs: number, p: WeatherParams): number {
+  if (!p.rain) return 0;
+  const c = CONFIG.weather.wet;
+  let t = nowMs - c.lookbackHours * HOUR_MS;
+  let wet = 0;
+  while (t < nowMs) {
+    const w = weatherAt(t, p);
+    const end = Math.min(w.slotEnd, nowMs);
+    const hours = (end - t) / HOUR_MS;
+    if (w.kind === 'rain') wet += c.wetPerHour * w.intensity * hours;
+    else wet -= c.dryPerHour * hours;
+    wet = clamp(wet, 0, 1);
+    t = end;
+  }
+  return wet;
 }
 
 /** What building rules need from the weather (server: authoritative; client: preview and palette only). */

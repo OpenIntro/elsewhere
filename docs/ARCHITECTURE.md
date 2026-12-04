@@ -321,6 +321,30 @@ the vertex shader, box wrapped around `env.focus`, intensity = draw range), gate
 first frame; phones ≥ 8 s, no pending tier trouble, `particlesOnPhones`; never safe); it stays once made so
 nothing recompiles. Read-only `snapshot().snow`.
 
+### Rain (Brief RA, cycle 09)
+
+Rain is a model change plus uniforms: no new program, light, draw call or first-frame work. **Model**
+(`shared/src/weather.ts`): with `WeatherParams.showers` (the server passes it) a rain front's first slot always
+rains and each later slot is an `overcast` gap with chance `CONFIG.weather.showerDryChance` (0.35, hash of
+`seed|shower:slot`); without it the model is the cycle 08w one (its tests run unchanged); winter has no rain
+so its output is byte-identical with rain on or off, and `snowCoverAt` treats rain and overcast alike.
+`wetnessAt(ms, params)` replays the last 6 h like the cover (`+2 × intensity` per hour of rain, `−0.67` per
+hour otherwise; 0 while `rain` is false). **Server:** `WeatherOptions.rain` (from `RAIN_ENABLED` through
+`ENV.weather`, and only while `CONFIG.weather.rainEnabled`) drives the model's `rain`, the hard rule (a rain
+sample becomes `overcast` when off) and the payload's `wetness` (a weather force: rain → its intensity, else
+0; the model → `wetnessAt` on the 0.05 grid; 0 when off), appended to the change key; `rainEnabled()` is what
+`parseWeatherAdminBody` and `weatherEnvFrom` parse rain forces with. **Client:** `env.ts` maps `rainfall` onto
+the CPU sky (`weatherLook().rain` → a cooler, darker fog and sky, a dimmer sun and sky light, on top of the
+overcast haze; the dev `?weather=rain` gives the same look); the wet ground is SW-0's painter reading
+`env.wetness`; `Snowfall.tsx` keeps one `Points` + one `ShaderMaterial` under the same gate, with density
+`max(snowfall, rainfall)` and a `uRain` uniform eased over 2 s that turns flakes into fast thin grey-blue
+streaks (speed × 7, no sway, point × 2.6, a streak mask in the fragment shader, opacity × 0.6); with `uRain`
+0 the shader computes exactly the snow it did. `snapshot().snow.mode` / `.rain`; `precipNow()` feeds the phone
+reading's optional `precip` (`shared/src/perfReading.ts`; the admin summary groups by it). **Sound:** a
+`rain` bed in `audio/ambienceMix.ts` / `ambiencePlayer.ts` (weight `0.8 × rain`, birds and insects hushed,
+muffled indoors). Tests: `shared/test/rain.test.ts`, `server/test/weather.test.ts`, `client/test/rainLook.test.ts`,
+`client/test/snow.test.ts`, `client/test/audio.test.ts`, `e2e:rain`.
+
 ## Reconnection (resync after an automatic reconnect)
 
 Cycle 08, Brief RS. When a socket blips, Colyseus reconnects the client into the **same session** (the server

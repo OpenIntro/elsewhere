@@ -45,6 +45,8 @@ export interface WeatherEnv {
   particlesOnPhones: boolean;
   /** WEATHER_FORCE, WEATHER_FORCE_COVER, SEASON_FORCE, FESTIVE_FORCE. */
   override: WeatherOverride;
+  /** Cycle 09 (Brief RA): RAIN_ENABLED (default on; and only while CONFIG.weather.rainEnabled). Off: no rain, no wet ground. */
+  rain: boolean;
 }
 
 export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): WeatherEnv {
@@ -61,10 +63,12 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
     return fallback;
   };
   const override: WeatherOverride = { weather: null, cover: null, season: null, festive: null };
+  // Brief RA: the operator's rain switch (read first: a rain force is refused while it is off).
+  const rain = CONFIG.weather.rainEnabled && onOff('RAIN_ENABLED', true);
   const force = get('WEATHER_FORCE');
   if (force !== undefined) {
-    override.weather = parseWeatherForce(force, CONFIG.weather.rainEnabled);
-    if (!override.weather) warn(`[weather] WEATHER_FORCE=${force} ignored (${force.toLowerCase().startsWith('rain') ? 'rain is not built yet' : 'expected clear, overcast or snow, optionally with :0..1'})`);
+    override.weather = parseWeatherForce(force, rain);
+    if (!override.weather) warn(`[weather] WEATHER_FORCE=${force} ignored (${force.toLowerCase().startsWith('rain') ? (CONFIG.weather.rainEnabled ? 'rain is off (RAIN_ENABLED=0)' : 'rain is not built yet') : `expected clear, overcast, snow${rain ? ' or rain' : ''}, optionally with :0..1`})`);
   }
   const cover = get('WEATHER_FORCE_COVER');
   if (cover !== undefined) {
@@ -97,6 +101,7 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
     slotMs: slotMinutes * 60_000,
     particlesOnPhones: onOff('WEATHER_PHONE_PARTICLES', true),
     override,
+    rain,
   };
 }
 

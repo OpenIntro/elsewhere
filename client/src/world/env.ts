@@ -308,14 +308,17 @@ export interface WeatherLook {
   haze: number;
   /** 0..1 snow falling (pale fog, dimmer sun, a little more sky light). */
   snow: number;
+  /** Brief RA: 0..1 rain falling (a cooler, darker sky, slightly denser haze, a dimmer sun). Absent = none. */
+  rain?: number;
 }
 
 /**
  * Pure mapping (unit tested). Dev override (`?weather=`): haze 0.45 × i, fog i, overcast = haze at 0.6 × i,
  * snow i. Server weather (`weatherNow()`): the overcast share that is not snow as haze at 0.6 ×, and the
- * snowfall (both already faded over the server's ramp).
+ * snowfall (both already faded over the server's ramp). Brief RA: rain dims like overcast (it is in `overcast`)
+ * and adds `rain` (rainfall; dev `?weather=rain` = overcast at i plus rain i); `rain` is present only when > 0.
  */
-export function weatherLook(dev: WeatherState | null, rw: Pick<RenderedWeather, 'overcast' | 'snowfall'>): WeatherLook {
+export function weatherLook(dev: WeatherState | null, rw: Pick<RenderedWeather, 'overcast' | 'snowfall'> & Partial<Pick<RenderedWeather, 'rainfall'>>): WeatherLook {
   const c = (v: number) => Math.max(0, Math.min(1, v));
   if (dev) {
     const i = c(dev.intensity);
@@ -328,12 +331,17 @@ export function weatherLook(dev: WeatherState | null, rw: Pick<RenderedWeather, 
         return { haze: 0.6 * i * 0.45, snow: 0 };
       case 'snow':
         return { haze: 0, snow: i };
+      case 'rain':
+        return i > 0 ? { haze: 0.6 * i * 0.45, snow: 0, rain: i } : { haze: 0, snow: 0 };
       default:
         return { haze: 0, snow: 0 };
     }
   }
   const snow = c(rw.snowfall);
-  return { haze: 0.6 * c(rw.overcast - snow) * 0.45, snow };
+  const rain = c(rw.rainfall ?? 0);
+  const look: WeatherLook = { haze: 0.6 * c(rw.overcast - snow) * 0.45, snow };
+  if (rain > 0) look.rain = rain;
+  return look;
 }
 
 /** Apply a look on top of the time-of-day palette (CPU only: fog colour, sun, sky, hemisphere light). */
@@ -360,6 +368,18 @@ export function applyWeather(look: WeatherLook): void {
     env.bgTop.lerp(env.fogColor, n * 0.6);
     env.bgBottom.lerp(env.fogColor, n * 0.7);
     env.hemiIntensity *= 1 + 0.1 * n;
+  }
+  const r = look.rain ?? 0;
+  if (r > 0) {
+    // Brief RA: on top of the overcast haze, a cooler, darker grey-blue sky, a little denser haze, a dimmer sun
+    // and a slightly darker sky light (towards the night palette after dark, so nothing glows). CPU only.
+    tmpC.set('#8d99a6').lerp(env.fogColor, 0.35 + env.night * 0.55);
+    env.fogColor.lerp(tmpC, r * 0.6);
+    env.fogDensity *= 1 + r * 0.8;
+    env.sunIntensity *= 1 - 0.3 * r;
+    env.bgTop.lerp(env.fogColor, r * 0.55).multiplyScalar(1 - 0.25 * r);
+    env.bgBottom.lerp(env.fogColor, r * 0.6).multiplyScalar(1 - 0.2 * r);
+    env.hemiIntensity *= 1 - 0.12 * r;
   }
 }
 
@@ -394,13 +414,18 @@ export function updateEnvironment(timeOfDay: number, dt: number): void {
   const rw = weatherNow();
   // The old seam (setWeather) counts as an override too while it is set to anything but clear.
   const dev = devOverrides.weather ?? (worldWeather.kind === 'clear' ? null : worldWeather);
-  env.weather = dev ? dev : { kind: rw.snowfall > 0.001 ? 'snow' : rw.overcast > 0.001 ? 'overcast' : 'clear', intensity: rw.snowfall > 0.001 ? rw.snowfall : rw.overcast };
+  env.weather = dev
+    ? dev
+    : rw.rainfall > 0.001 && rw.rainfall >= rw.snowfall
+      ? { kind: 'rain', intensity: rw.rainfall }
+      : { kind: rw.snowfall > 0.001 ? 'snow' : rw.overcast > 0.001 ? 'overcast' : 'clear', intensity: rw.snowfall > 0.001 ? rw.snowfall : rw.overcast };
   if (rw.known) env.season = rw.season;
   env.snowfall = dev ? (dev.kind === 'snow' ? Math.max(0, Math.min(1, dev.intensity)) : 0) : rw.snowfall;
   env.snowCover = rw.snowCover;
   env.seasonPhase = rw.phase;
   env.seasonPhaseProgress = rw.phaseProgress;
-  env.rainfall = rw.rainfall;
+  // Brief RA: the dev `?weather=rain` override rains as the server's rain would.
+  env.rainfall = dev ? (dev.kind === 'rain' ? Math.max(0, Math.min(1, dev.intensity)) : 0) : rw.rainfall;
   env.wetness = rw.wetness;
   env.weatherKnown = rw.known || !!dev;
   env.particlesOnPhones = dev ? true : rw.particlesOnPhones;

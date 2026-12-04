@@ -1,0 +1,399 @@
+#!/usr/bin/env node
+/**
+ * Brief RA (cycle 09) — spring showers: rain falling in the snowfall layer (client/src/world/Snowfall.tsx, one
+ * Points, one ShaderMaterial, `uRain`), the wet ground (SW-0's painter, `snapshot().snow.cover.wetStep`), the
+ * server's rain switches (server/src/weather, WEATHER_PHONE_PARTICLES) and the phone reading's `precip` field,
+ * end to end against the REAL production build.
+ *
+ *   npm run build && npm run e2e:rain
+ *
+ * Own production server (scripts/lib/server.mjs; port $RAIN_PORT or 2719, fresh temp DATA_DIR, a fixed
+ * SESSION_SECRET so the pages keep their sessions over the restarts) with WEATHER_ENABLED=1
+ * WEATHER_FORCE=rain:0.8 SEASON_FORCE=spring FESTIVE_FORCE=off DAY_LENGTH_MINUTES=4 and an ADMIN_TOKEN
+ * (POST /api/admin/weather changes the weather during the run). Client A: desktop 1440x900 (tier high).
+ * Client B: Pixel 7 emulation (tier phone). Client C (check 3): a fresh Pixel 7 page.
+ *
+ * Named checks (PASS/FAIL each; exit 0 only if all pass):
+ *  1. A: snapshot().snow.mode 'rain', 0 < count ≤ 2,400; the frame's calls in rain are within +1 of a clear
+ *     frame in the same run (the last frames with the layer against the first without it as the admin `clear`
+ *     fade ends, as e2e:snow does; plus Settings → "Falling snow and rain" off / on = exactly 1 call); admin
+ *     `snow:0.8` then back to `rain:0.8`: the programs (gl.info.programs, = info().programs) are unchanged
+ *     after the first precipitation (no snowfall program compiles again)
+ *  2. B (phone): no layer before 8 s after the first frame, then ≤ 600 particles in rain; the ground's applied
+ *     wet step > 0 (snapshot().snow.cover.wetStep)
+ *  3. server restarted with WEATHER_PHONE_PARTICLES=0: B (reconnected) draws no particles, a fresh phone page C
+ *     never creates the layer, while both still get the rain sky (rendered rainfall) and wet ground (wetStep
+ *     > 0); A (desktop) still rains. Then restarted with the default again.
+ *  4. admin `clear`: particles hidden on A and B after the ramp (+ 5 s + the page's clock lag), the payload's
+ *     wetness 0, and the applied wet step back to 0 within 120 s
+ *  5. a 12 m keyboard walk in rain ends at the same server position (±0.05 m) as the same walk in clear weather
+ *     (check 4), zero corrections; a reading built on the phone page (Settings → Send this reading: the preview
+ *     is `buildReading(false)`) has precip 'rain'; zero console / page errors on every page
+ *
+ * With RAIN_SHOTS (e.g. docs/screenshots/rain): rain by day and at dusk × desktop and Pixel 7 near the Town
+ * Square. Env: RAIN_PORT, RAIN_SHOTS (default none), RAIN_CLIENT_DIST (serve another client build),
+ * RAIN_VERBOSE=1, E2E_RESULT.
+ */
+import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CONFIG } from '@elsewhere/shared';
+import { assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { createServer } from './lib/server.mjs';
+import { resultFile, shotsDir } from './lib/report.mjs';
+import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
+import { tempDir } from './lib/tempdir.mjs';
+
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = Number(process.env.RAIN_PORT ?? 2719);
+const SHOTS = shotsDir(process.env.RAIN_SHOTS, null, ROOT);
+const ADMIN_TOKEN = `rain-admin-${Math.random().toString(36).slice(2, 14)}`;
+const RAMP_MS = CONFIG.weather.rampMs;
+const DATA_DIR = tempDir('elsewhere-rain-');
+// The harness turns the weather off for every suite unless the suite sets it (Brief WS): this one does.
+const baseEnv = {
+  WEATHER_ENABLED: '1',
+  WEATHER_FORCE: 'rain:0.8',
+  WEATHER_FORCE_COVER: '',
+  SEASON_FORCE: 'spring',
+  FESTIVE_FORCE: 'off',
+  RAIN_ENABLED: '',
+  WEATHER_PHONE_PARTICLES: '',
+  DAY_LENGTH_MINUTES: '4',
+  ADMIN_TOKEN,
+  SESSION_SECRET: randomBytes(32).toString('hex'),
+  ...(process.env.RAIN_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.RAIN_CLIENT_DIST) } : {}),
+};
+const serverWith = (extra = {}) => createServer({ port: PORT, env: { ...baseEnv, ...extra }, dataDir: DATA_DIR, label: 'rain', verbose: !!process.env.RAIN_VERBOSE });
+let server = serverWith();
+const BASE = server.url;
+
+const log = (...x) => console.log('[rain]', ...x);
+const pageErrors = [];
+const out = resultFile('rain', () => pageErrors);
+const results = [];
+const pages = {};
+/** While the server is restarted on purpose, connection noise in the consoles is expected. */
+let outage = false;
+function record(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  out.add(name, ok, detail);
+  console.log(`[rain] ${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+async function check(name, fn) {
+  const t0 = Date.now();
+  try {
+    const detail = await fn();
+    record(name, true, `${detail ?? ''} (${((Date.now() - t0) / 1000).toFixed(1)}s)`.trim());
+  } catch (err) {
+    record(name, false, String(err?.message ?? err));
+    for (const [label, page] of Object.entries(pages)) if (page && !page.isClosed()) await shot(page, `fail-${name.split('.')[0]}-${label}`);
+  }
+}
+const counters = { A: { corrections: 0 }, B: { corrections: 0 }, C: { corrections: 0 } };
+function watch(page, label) {
+  page.on('pageerror', (e) => pageErrors.push(`${label} pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (outage && /WebSocket|ERR_CONNECTION_REFUSED|Failed to load resource|Failed to fetch|net::|matchmake|\[net\]/i.test(text)) return;
+    pageErrors.push(`${label} console.error: ${text}`);
+  });
+  page.on('websocket', (ws) => {
+    ws.on('framereceived', (f) => {
+      const p = f.payload;
+      if (typeof p !== 'string' && p?.includes?.('correction')) counters[label].corrections++;
+    });
+  });
+}
+async function shot(page, name) {
+  if (!SHOTS) return;
+  await page.screenshot({ path: path.join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 84 }).catch((e) => log('screenshot failed', name, e.message));
+}
+
+const MEDIUM = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium' }, version: 1 })); } catch {}`;
+const LOST = `(() => { window.__rainLost = 0; document.addEventListener('webglcontextlost', () => { window.__rainLost++; }, true); })();`;
+const ready = (s) => s?.local?.ready && s.navReady && s.build?.synced && s.snow && s.weather?.payload;
+const connected = (s) => s?.connection === 'connected' && s?.local?.ready;
+
+async function admin(body) {
+  const r = await fetch(`${BASE}/api/admin/weather`, { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(body) });
+  assert(r.ok, `admin weather ${JSON.stringify(body)}: HTTP ${r.status}`);
+  return r.json().catch(() => null);
+}
+async function newPage(label, ctxOpts, inits = []) {
+  const ctx = await browser.newContext(ctxOpts);
+  for (const s of [MEDIUM, LOST, ...inits]) await ctx.addInitScript(s);
+  const page = await ctx.newPage();
+  if (ctxOpts.hasTouch) page.__touch = true;
+  watch(page, label);
+  pages[label] = page;
+  return page;
+}
+async function waitRain(page, pred, label, timeout) {
+  try {
+    return await waitSnap(page, pred, label, timeout);
+  } catch (err) {
+    const q = await snap(page).catch(() => null);
+    throw new Error(`timed out waiting for ${label}: snow ${JSON.stringify(q?.snow ?? null)}; weather ${JSON.stringify({ payload: q?.weather?.payload, rendered: q?.weather?.rendered })}`);
+  }
+}
+/** The snowfall programs are the same after as before (an unrelated first-time object may compile meanwhile). */
+function sameSnowPrograms(before, after, label) {
+  assert(after.snowPrograms === before.snowPrograms, `${label}: snowfall programs ${before.snowPrograms} → ${after.snowPrograms}`);
+  if (after.programs === before.programs && after.programNames.length === before.programNames.length) return `${label} ${after.programs} unchanged (snowfall ${after.snowPrograms})`;
+  const left = [...before.programNames];
+  const added = [];
+  for (const n of after.programNames) {
+    const i = left.indexOf(n);
+    if (i >= 0) left.splice(i, 1);
+    else added.push(n);
+  }
+  assert(!added.some((n) => /snowfall/.test(n)), `${label}: the snowfall program compiled again: ${added.join(', ')}`);
+  return `${label} ${before.programs} → ${after.programs} (snowfall ${after.snowPrograms} unchanged; new, not snowfall: ${added.map((n) => n || '(unnamed)').join(', ') || '-'})`;
+}
+/** A screenshot at a world hour (shots only): waits for it on the short world day. */
+async function shotAt(page, name, pred, label) {
+  if (!SHOTS) return;
+  await waitSnap(page, pred, `${name}: ${label}`, 5 * 60_000).catch(() => undefined);
+  await sleep(1500);
+  await shot(page, name);
+}
+const isDay = (q) => q.snow.night < 0.05 && q.snow.hours > 9 && q.snow.hours < 15;
+const isDusk = (q) => q.snow.hours > 17.9 && q.snow.hours < 19.2;
+const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
+/** 12 m of open grass east of the Town Square (the e2e:snow walk). */
+const WALK_FROM = { x: 14, z: 5 };
+const WALK_TO = { x: 26, z: 5 };
+const WALK_STAGE = { x: 24, z: 5 };
+async function grassWalk(page, label) {
+  await hopToward(page, WALK_FROM, 0.6, 240_000);
+  await sleep(800);
+  const c0 = counters[label].corrections;
+  await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
+  await hopToward(page, WALK_STAGE, 0.1, 60_000);
+  await sleep(600);
+  await hopToward(page, WALK_TO, 0.1, 60_000);
+  await sleep(1500);
+  const s = await snap(page);
+  const me = selfServer(s);
+  assert(me, `no server position for ${label}`);
+  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, corrections: counters[label].corrections - c0 };
+}
+/** The page's lag behind the server clock during a fade (as e2e:snow measures it). */
+async function skewOf(page, kind) {
+  await waitRain(page, (x) => x.weather.payload?.kind === kind && x.weather.rendered.mix > 0.05 && x.weather.rendered.mix < 0.95, 'the fade under way', 60_000);
+  const r = await page.evaluate(() => ({ now: Date.now(), w: window.__ELSEWHERE__.snapshot().weather }));
+  return Math.round(r.now - r.w.payload.since - r.w.rendered.mix * r.w.payload.rampMs);
+}
+async function restartWith(extra) {
+  outage = true;
+  await server.stop();
+  server = serverWith(extra);
+  await server.start();
+  for (const [label, page] of Object.entries(pages)) if (page && !page.isClosed()) await waitSnap(page, connected, `${label}: back after the restart`, 120_000);
+  await sleep(1500);
+  outage = false;
+}
+
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+log(`server ${BASE}${baseEnv.CLIENT_DIST ? `; client ${baseEnv.CLIENT_DIST}` : ''}; shots ${SHOTS ?? 'none'}`);
+await server.start();
+log(`data dir ${server.dataDir}`);
+const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'rain' });
+
+let walkClear = null;
+try {
+  const a = await newPage('A', { viewport: { width: 1440, height: 900 } });
+  await a.goto(`${BASE}/?autojoin=1`);
+  const sa = await waitSnap(a, ready, 'A joined with the weather', 120_000);
+  assert(sa.snow.tier === 'high', `A runs at tier ${sa.snow.tier}`);
+  const p0 = sa.weather.payload;
+  assert(p0.kind === 'rain' && p0.intensity === 0.8 && p0.wetness === 0.8 && p0.season === 'spring' && p0.forced, `A's first weather ${JSON.stringify(p0)}`);
+
+  await check('1. A (high): mode rain, 0 < count ≤ 2,400; frame calls within +1 of a clear frame; admin snow:0.8 → rain:0.8 compiles nothing', async () => {
+    const s = await waitRain(a, (q) => q.snow.mode === 'rain' && q.snow.visible && q.snow.drawRange > 0, 'A: raining', 60_000);
+    assert(s.snow.count > 0 && s.snow.count <= 2400, `count ${s.snow.count}`);
+    assert(s.snow.drawRange <= 2400 && s.snow.rain === 1, `drawRange ${s.snow.drawRange}, uRain ${s.snow.rain}`);
+    assert(s.snow.drawCalls === 1, `the layer drew ${s.snow.drawCalls} calls in the last frame`);
+    assert(s.snow.createdAfterMs > 0, `created in the first frame (${s.snow.createdAfterMs})`);
+    const progRain = s.snow;
+    await shotAt(a, 'rain-day-desktop', isDay, 'day');
+    // Same page, back to back: Settings → Display → "Falling snow and rain" off / on.
+    await a.click('[data-testid=nav-settings]');
+    await a.locator('[data-testid=snowfall-toggle]').scrollIntoViewIfNeeded();
+    const label = await a.locator('[data-testid=snowfall-toggle]').evaluate((el) => (el.closest('label') ?? el.parentElement?.parentElement ?? el).textContent ?? '');
+    assert(/Falling snow and rain/.test(label), `toggle label "${label}"`);
+    const pairs = [];
+    for (let i = 0; i < 5; i++) {
+      await sleep(700);
+      const on = (await snap(a)).frame.calls;
+      await a.click('[data-testid=snowfall-toggle]');
+      await waitSnap(a, (q) => !q.snow.mounted && q.snow.mode === 'none', 'A: falling rain off', 10_000);
+      await sleep(700);
+      const off = (await snap(a)).frame.calls;
+      await a.click('[data-testid=snowfall-toggle]');
+      await waitSnap(a, (q) => q.snow.mounted && q.snow.visible && q.snow.mode === 'rain', 'A: falling rain back on', 10_000);
+      pairs.push(on - off);
+    }
+    await a.click('[data-testid=nav-settings]');
+    const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+    assert(med(pairs) === 1, `frame calls with − without the layer (same page): ${pairs.join(', ')}`);
+    // Against a clear frame: admin clear, the last frames with the layer vs the first without, as the fade ends.
+    await admin({ weather: 'clear' });
+    const seq = [];
+    const tc = Date.now();
+    while (Date.now() - tc < RAMP_MS + 15_000) {
+      const q = await snap(a);
+      seq.push({ calls: q.frame.calls, drawn: q.snow.visible && q.snow.drawRange > 0 });
+      if (seq.filter((x) => !x.drawn).length >= 4) break;
+      await sleep(150);
+    }
+    const firstOff = seq.findIndex((x) => !x.drawn);
+    assert(firstOff > 0 && seq.slice(firstOff).every((x) => !x.drawn), `the layer did not go out cleanly: ${JSON.stringify(seq.slice(-8))}`);
+    const raining = med(seq.slice(Math.max(0, firstOff - 4), firstOff).map((x) => x.calls));
+    const clear = med(seq.slice(firstOff, firstOff + 4).map((x) => x.calls));
+    assert(raining - clear <= 1, `frame calls raining ${raining} vs clear ${clear}`);
+    // Snow, then rain again: uniforms only.
+    await admin({ weather: 'snow:0.8' });
+    const sn = await waitRain(a, (q) => q.snow.mode === 'snow' && q.snow.visible && q.snow.rain === 0, 'A: snowing', RAMP_MS + 30_000);
+    await admin({ weather: 'rain:0.8' });
+    const rn = await waitRain(a, (q) => q.snow.mode === 'rain' && q.snow.visible && q.snow.rain === 1, 'A: raining again', RAMP_MS + 30_000);
+    await sleep(1500);
+    const after = (await snap(a)).snow;
+    const progLine = `${sameSnowPrograms(progRain, sn.snow, 'rain→snow')}; ${sameSnowPrograms(progRain, after, 'snow→rain')}`;
+    assert(after.snowPrograms === 1, `snowfall programs ${after.snowPrograms}`);
+    await admin({ reset: true });
+    return `count ${s.snow.count}, drawRange ${s.snow.drawRange}, own calls ${s.snow.drawCalls}, uRain ${s.snow.rain}; setting off/on pairs ${pairs.join(', ')}; frame calls raining ${raining} vs clear ${clear} (Δ ${raining - clear}); programs ${progLine} (rain drawRange ${rn.snow.drawRange})`;
+  });
+
+  await check('2. B (phone): no layer before 8 s after the first frame; then ≤ 600 particles in rain; applied wet step > 0', async () => {
+    const b = await newPage('B', { ...devices['Pixel 7'] });
+    await b.goto(`${BASE}/?autojoin=1`);
+    const t0 = Date.now();
+    let early = null;
+    let before = null;
+    let created = null;
+    while (Date.now() - t0 < 180_000) {
+      const s = await snap(b).catch(() => null);
+      const sn = s?.snow;
+      if (sn) {
+        if (sn.created && sn.createdAfterMs < 8000) early = sn;
+        if (!sn.created) before = sn;
+        else {
+          created = sn;
+          break;
+        }
+      }
+      await sleep(200);
+    }
+    assert(!early, `B created the layer ${early?.createdAfterMs} ms after its first frame`);
+    assert(created, `B never created the layer (gate ${before?.gateReason}, ${before?.sinceFirstFrameMs} ms after the first frame)`);
+    assert(created.tier === 'phone', `B runs at tier ${created.tier}`);
+    assert(created.createdAfterMs >= 8000, `created ${created.createdAfterMs} ms after the first frame`);
+    const s = await waitRain(b, (q) => q.snow.visible && q.snow.drawRange > 0 && q.snow.mode === 'rain', 'B: rain visible', 30_000);
+    await sleep(3000);
+    const s2 = await snap(b);
+    assert(s.snow.count > 0 && s.snow.count <= 600 && s2.snow.drawRange <= 600, `count ${s.snow.count}, drawRange ${s2.snow.drawRange}`);
+    const w = await waitRain(b, (q) => q.snow.cover.wetStep > 0 && !q.snow.cover.busy, 'B: wet ground applied', 90_000);
+    const lost = await b.evaluate(() => window.__rainLost ?? -1);
+    assert(lost === 0, `${lost} webglcontextlost event(s)`);
+    await shotAt(b, 'rain-day-phone', isDay, 'day');
+    return `created ${created.createdAfterMs} ms after the first frame (gate before: ${before?.gateReason}); count ${s.snow.count}, drawRange ${s2.snow.drawRange}, mode ${s2.snow.mode}; wet step ${w.snow.cover.wetStep} (eased wetness ${w.weather.rendered.wetness}); programs ${before?.programs} → ${s2.snow.programs}; 0 context losses`;
+  });
+
+  await check('3. WEATHER_PHONE_PARTICLES=0: phones draw no particles but keep the rain sky and wet ground; desktop still rains', async () => {
+    const b = pages.B;
+    assert(b, 'no B from check 2');
+    await restartWith({ WEATHER_PHONE_PARTICLES: '0' });
+    const sb = await waitRain(b, (q) => q.weather.payload?.particlesOnPhones === false && !q.snow.visible && q.snow.drawRange === 0 && q.snow.mode === 'none', 'B: no particles', 30_000);
+    assert(sb.weather.rendered.rainfall > 0.5, `B's rain sky: rendered rainfall ${sb.weather.rendered.rainfall}`);
+    assert(sb.snow.cover.wetStep > 0, `B's wet step ${sb.snow.cover.wetStep}`);
+    const c = await newPage('C', { ...devices['Pixel 7'] });
+    await c.goto(`${BASE}/?autojoin=1`);
+    await waitSnap(c, ready, 'C joined', 120_000);
+    const t0 = Date.now();
+    let sc = null;
+    while (Date.now() - t0 < 14_000 || !(sc?.snow?.sinceFirstFrameMs > 10_000) || !(sc?.snow?.cover?.wetStep > 0)) {
+      sc = await snap(c);
+      assert(!sc.snow.created && !sc.snow.mounted && sc.snow.drawRange === 0, `C created the layer: ${JSON.stringify(sc.snow).slice(0, 300)}`);
+      assert(Date.now() - t0 < 120_000, `C: wet ground not applied: ${JSON.stringify(sc.snow.cover)}`);
+      await sleep(400);
+    }
+    assert(sc.snow.gateReason === 'phone-particles-off', `C's gate ${sc.snow.gateReason}`);
+    assert(sc.weather.rendered.rainfall > 0.5, `C's rain sky: rendered rainfall ${sc.weather.rendered.rainfall}`);
+    const sa = await waitRain(pages.A, (q) => q.snow.mode === 'rain' && q.snow.visible && q.snow.drawRange > 0, 'A: still raining', 30_000);
+    await c.context().close();
+    delete pages.C;
+    await restartWith({});
+    await waitRain(b, (q) => q.weather.payload?.particlesOnPhones === true && q.snow.visible && q.snow.mode === 'rain', 'B: rain back after the default restart', 60_000);
+    return `B: hidden, rainfall ${sb.weather.rendered.rainfall.toFixed(2)}, wet step ${sb.snow.cover.wetStep}; C: ${Math.round(sc.snow.sinceFirstFrameMs / 1000)} s without the layer (gate ${sc.snow.gateReason}), rainfall ${sc.weather.rendered.rainfall.toFixed(2)}, wet step ${sc.snow.cover.wetStep}; A drawRange ${sa.snow.drawRange}; default restored, B rains again`;
+  });
+
+  await check('4. admin clear: particles hidden after the ramp, payload wetness 0, applied wet step 0 within 120 s', async () => {
+    const b = pages.B;
+    assert(b, 'no B');
+    await waitRain(a, (q) => q.snow.visible && q.snow.mode === 'rain', 'A: raining', RAMP_MS + 30_000);
+    const t0 = Date.now();
+    await admin({ weather: 'clear' });
+    const [skewA, skewB] = [await skewOf(a, 'clear'), await skewOf(b, 'clear')];
+    const limit = RAMP_MS + 5000;
+    const waitHidden = (page, label, skew) => waitRain(page, (q) => !q.snow.visible && q.snow.mode === 'none', `${label}: hidden`, Math.max(1000, t0 + limit + Math.max(0, skew) - Date.now()));
+    await Promise.all([waitHidden(a, 'A', skewA), waitHidden(b, 'B', skewB)]);
+    const hiddenMs = Date.now() - t0;
+    const [qa, qb] = [await snap(a), await snap(b)];
+    assert(qa.weather.payload.wetness === 0 && qb.weather.payload.wetness === 0, `payload wetness A ${qa.weather.payload.wetness}, B ${qb.weather.payload.wetness}`);
+    await Promise.all([
+      waitRain(a, (q) => q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'A: wet step 0', Math.max(1000, t0 + 120_000 - Date.now())),
+      waitRain(b, (q) => q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'B: wet step 0', Math.max(1000, t0 + 120_000 - Date.now())),
+    ]);
+    const dryMs = Date.now() - t0;
+    // Check 5's reference: the same walk in clear weather.
+    walkClear = await grassWalk(a, 'A');
+    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, ${walkClear.corrections} corrections`);
+    return `hidden on both after ${(hiddenMs / 1000).toFixed(1)} s (limit ${limit / 1000} s + clock lag A ${skewA} ms, B ${skewB} ms); wetness 0 in both payloads; wet step 0 on both after ${(dryMs / 1000).toFixed(1)} s`;
+  });
+
+  await check('5. 12 m walk in rain ends where the clear walk did (±0.05 m), 0 corrections; phone reading precip rain; zero console errors', async () => {
+    assert(walkClear, 'the clear reference walk (check 4) failed');
+    await admin({ reset: true });
+    const b = pages.B;
+    await waitRain(a, (q) => q.snow.mode === 'rain' && q.snow.visible && q.snow.cover.wetStep > 0, 'A: raining, wet', RAMP_MS + 60_000);
+    const walkRain = await grassWalk(a, 'A');
+    const d = Math.hypot(walkRain.server.x - walkClear.server.x, walkRain.server.z - walkClear.server.z);
+    assert(walkClear.corrections === 0 && walkRain.corrections === 0, `corrections: clear walk ${walkClear.corrections}, rain walk ${walkRain.corrections}`);
+    assert(d <= 0.05, `server end in rain ${JSON.stringify(walkRain.server)} vs clear ${JSON.stringify(walkClear.server)}: ${d.toFixed(3)} m`);
+    // The phone's reading: Settings → Send this reading builds it (buildReading(false)) into the preview.
+    await waitRain(b, (q) => q.snow.mode === 'rain' && q.snow.visible, 'B: raining', RAMP_MS + 30_000);
+    const tap = (sel) => b.locator(sel).first().tap();
+    if ((await snap(b))?.ui?.panel !== 'settings') await tap('[data-testid=nav-settings]');
+    await b.waitForSelector('[data-testid=perf-send-open]', { timeout: 30_000 });
+    await tap('[data-testid=perf-send-open]');
+    await b.waitForSelector('[data-testid=perf-preview-fields] [data-field=precip]', { timeout: 30_000 });
+    const precip = await b.$eval('[data-testid=perf-preview-fields] [data-field=precip]', (el) => ({ value: el.getAttribute('data-value'), text: el.textContent }));
+    assert(precip.value === 'rain' && /Snow or rain falling\s*Rain/.test(precip.text ?? ''), `precip ${JSON.stringify(precip)}`);
+    await tap('[data-testid=perf-preview-cancel]').catch(() => undefined);
+    await tap('[data-testid=nav-settings]').catch(() => undefined);
+    if (SHOTS) {
+      await waitSnap(a, (q) => q.snow.mode === 'rain' && q.snow.drawRange >= q.snow.count * 0.75, 'A: raining at full', RAMP_MS + 30_000).catch(() => undefined);
+      await shotAt(a, 'rain-dusk-desktop', isDusk, 'dusk');
+      await shot(b, 'rain-dusk-phone');
+    }
+    assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
+    return `clear end ${JSON.stringify(walkClear.server)}, rain end ${JSON.stringify(walkRain.server)} (${d.toFixed(3)} m); 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
+  });
+} catch (err) {
+  results.push({ name: 'script', ok: false });
+  out.add('script', false, String(err?.stack ?? err));
+  log(`FAIL script — ${String(err?.stack ?? err)}`);
+} finally {
+  await browser.close().catch(() => undefined);
+  await server.stop().catch(() => undefined);
+}
+const failed = results.filter((r) => !r.ok);
+log(`${results.length - failed.length}/${results.length} checks passed`);
+process.exitCode = failed.length ? 1 : 0;

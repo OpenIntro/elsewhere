@@ -93,3 +93,19 @@ describe('cleanPerfReading', () => {
     expect(cleanGpuName('  ANGLE (Google,   Vulkan) ')).toBe('ANGLE (Google, Vulkan)');
   });
 });
+
+describe('Brief RA: the optional precip field', () => {
+  it('keeps none / snow / rain, listed last in the keys; the version stays 1', () => {
+    for (const precip of ['none', 'snow', 'rain'] as const) expect(cleanPerfReading({ ...good, precip })).toEqual({ ...good, precip });
+    expect(PERF_READING_KEYS[PERF_READING_KEYS.length - 1]).toBe('precip');
+    expect(cleanPerfReading({ ...good, precip: 'rain' })!.v).toBe(1);
+  });
+
+  it('absent stays absent (older clients); junk drops the field and keeps the reading', () => {
+    expect(cleanPerfReading(good)).not.toHaveProperty('precip');
+    for (const junk of ['hail', 'Rain', ' rain', '', 1, true, null, {}, ['rain'], 'x'.repeat(10_000)]) {
+      const r = cleanPerfReading({ ...good, precip: junk });
+      expect(r, JSON.stringify(junk).slice(0, 20)).toEqual(good);
+    }
+  });
+});
