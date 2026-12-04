@@ -146,6 +146,8 @@ export interface WeatherOverride {
   cover: number | null;
   season: Season | null;
   festive: boolean | null;
+  /** Cycle 09 (Brief TW): SEASON_PHASE_FORCE / admin `phase`. Implies the season (phaseSeason). */
+  phase?: SeasonPhase | null;
 }
 
 /**
@@ -169,4 +171,68 @@ export function parseWeatherForce(raw: string | undefined | null, rainEnabled: b
     intensity = clamp(n, 0, 1);
   }
   return { kind, intensity: kind === 'clear' ? 0 : intensity };
+}
+
+/** Cycle 09 (Brief TW): what the land looks like, by the server's UTC date (northern hemisphere, as seasons). */
+export type SeasonPhase = 'deep_winter' | 'late_winter' | 'early_spring' | 'spring' | 'summer' | 'autumn';
+export const SEASON_PHASES: readonly SeasonPhase[] = ['deep_winter', 'late_winter', 'early_spring', 'spring', 'summer', 'autumn'];
+
+export interface SeasonPhaseSample {
+  phase: SeasonPhase;
+  /** 0..1, linear in time from the phase's first instant to its last. */
+  progress: number;
+}
+
+/**
+ * UTC bounds (start inclusive, end exclusive), every year:
+ *   deep_winter  1 Dec 00:00 – 15 Feb 00:00 (spans the year boundary)
+ *   late_winter  15 Feb 00:00 – 1 Mar 00:00 (leap years included)
+ *   early_spring 1 Mar – 1 Apr
+ *   spring       1 Apr – 1 Jun
+ *   summer       1 Jun – 1 Sep
+ *   autumn       1 Sep – 1 Dec
+ * Invariant (unit tested over every hour of 2027 and 2028): phaseSeason(seasonPhaseAt(t).phase) === seasonAt(t).
+ */
+export function seasonPhaseAt(nowMs: number): SeasonPhaseSample {
+  const y = new Date(nowMs).getUTCFullYear();
+  const at = (year: number, month: number, day: number): number => Date.UTC(year, month, day);
+  // [phase, start, end) for the phases that can contain a moment of year `y` (deep_winter twice: it spans the boundary).
+  const spans: [SeasonPhase, number, number][] = [
+    ['deep_winter', at(y - 1, 11, 1), at(y, 1, 15)],
+    ['late_winter', at(y, 1, 15), at(y, 2, 1)],
+    ['early_spring', at(y, 2, 1), at(y, 3, 1)],
+    ['spring', at(y, 3, 1), at(y, 5, 1)],
+    ['summer', at(y, 5, 1), at(y, 8, 1)],
+    ['autumn', at(y, 8, 1), at(y, 11, 1)],
+    ['deep_winter', at(y, 11, 1), at(y + 1, 1, 15)],
+  ];
+  for (const [phase, start, end] of spans) {
+    if (nowMs >= start && nowMs < end) return { phase, progress: clamp((nowMs - start) / (end - start), 0, 1) };
+  }
+  // Unreachable for finite times (the spans cover the whole year); NaN lands here.
+  return { phase: 'summer', progress: 0 };
+}
+
+const PHASE_SEASON: Readonly<Record<SeasonPhase, Season>> = {
+  deep_winter: 'winter',
+  late_winter: 'winter',
+  early_spring: 'spring',
+  spring: 'spring',
+  summer: 'summer',
+  autumn: 'autumn',
+};
+
+/** The season a phase belongs to (deep_winter/late_winter → winter, early_spring/spring → spring, …). */
+export function phaseSeason(phase: SeasonPhase): Season {
+  return PHASE_SEASON[phase];
+}
+
+/** The phase a forced season stands for (SEASON_FORCE without SEASON_PHASE_FORCE), at progress 0.5. */
+export const SEASON_MID_PHASE: Readonly<Record<Season, SeasonPhase>> = { winter: 'deep_winter', spring: 'spring', summer: 'summer', autumn: 'autumn' };
+
+/** 'deep_winter' … 'autumn' (trimmed, lower-case) → the phase; anything else → null. */
+export function parseSeasonPhase(raw: string | undefined | null): SeasonPhase | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
+  return (SEASON_PHASES as readonly string[]).includes(s) ? (s as SeasonPhase) : null;
 }

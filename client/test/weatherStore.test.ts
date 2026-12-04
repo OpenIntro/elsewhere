@@ -5,7 +5,7 @@
  */
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONFIG, S2C, type WeatherPayload } from '@elsewhere/shared';
 import { net } from '../src/net/connection.js';
 import { useGameStore } from '../src/state/gameStore.js';
@@ -13,6 +13,7 @@ import {
   clientSeasonalGate,
   renderWeather,
   useFestive,
+  usePhase,
   useSeason,
   useSnowOnGround,
   useWeatherKind,
@@ -66,6 +67,11 @@ describe('renderWeather', () => {
       overcast: 0,
       snowCover: 0,
       particlesOnPhones: false,
+      // Cycle 09 (SW-0, 4.1.3): blankRendered() sets the four new members to null, 0, 0, 0.
+      phase: null,
+      phaseProgress: 0,
+      rainfall: 0,
+      wetness: 0,
     });
   });
 
@@ -203,5 +209,91 @@ describe('HUD weather label', () => {
     useWeatherStore.getState().set(payload({ kind: 'snow', intensity: 0.8 }));
     const p = useWeatherStore.getState().payload!;
     expect(weatherLabel(p.kind, p.intensity)).toBe('Heavy snow');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cycle 09 (interface commit SW-0, 4.1.3): phase, phaseProgress, rainfall, wetness
+// ---------------------------------------------------------------------------
+
+describe('SW-0: the season phase and the rain fields', () => {
+  it('a payload without the new fields (an old server) leaves them off', () => {
+    const r = renderWeather(payload(), T0 + RAMP);
+    expect(r.phase).toBeNull();
+    expect(r.phaseProgress).toBe(0);
+    expect(r.rainfall).toBe(0);
+    expect(r.wetness).toBe(0);
+  });
+
+  it('copies the phase, clamps the progress and the wetness', () => {
+    const r = renderWeather(payload({ phase: 'early_spring', phaseProgress: 0.4375, wetness: 0.25 }), T0 + RAMP);
+    expect(r.phase).toBe('early_spring');
+    expect(r.phaseProgress).toBe(0.4375);
+    expect(r.wetness).toBe(0.25);
+    expect(renderWeather(payload({ phase: 'autumn', phaseProgress: 7, wetness: 3 }), T0).phaseProgress).toBe(1);
+    expect(renderWeather(payload({ phase: 'autumn', phaseProgress: -1, wetness: -3 }), T0).wetness).toBe(0);
+    expect(renderWeather(payload({ phase: 'autumn', phaseProgress: -1 }), T0).phaseProgress).toBe(0);
+    // A null payload resets them (the out object is reused).
+    const out = renderWeather(payload({ phase: 'summer', phaseProgress: 0.5, wetness: 1 }), T0);
+    renderWeather(null, T0, out);
+    expect([out.phase, out.phaseProgress, out.rainfall, out.wetness]).toEqual([null, 0, 0, 0]);
+  });
+
+  it('rainfall fades exactly as snowfall, for kind rain', () => {
+    const p = payload({ kind: 'rain', intensity: 0.8, from: { kind: 'clear', intensity: 0 } });
+    expect(renderWeather(p, T0).rainfall).toBe(0);
+    const half = renderWeather(p, T0 + RAMP / 2);
+    expect(half.rainfall).toBeCloseTo(0.4, 9);
+    expect(half.snowfall).toBe(0);
+    expect(renderWeather(p, T0 + RAMP).rainfall).toBeCloseTo(0.8, 9);
+    const stop = payload({ kind: 'overcast', intensity: 0.5, from: { kind: 'rain', intensity: 1 } });
+    expect(renderWeather(stop, T0 + RAMP / 4).rainfall).toBeCloseTo(0.75, 9);
+    expect(renderWeather(stop, T0 + RAMP).rainfall).toBe(0);
+    // Snow never counts as rain.
+    expect(renderWeather(payload(), T0 + RAMP).rainfall).toBe(0);
+  });
+
+  it('weatherNow eases the wetness at most 1/60 000 per ms; snowCover easing is unchanged', () => {
+    let t = 1_000;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    try {
+      (net as unknown as { emitLifecycle(e: string): void }).emitLifecycle('joined');
+      useWeatherStore.getState().set(payload({ wetness: 0, snowCover: 0 }));
+      expect(weatherNow().wetness).toBe(0);
+      useWeatherStore.getState().set(payload({ wetness: 1, snowCover: 1 }));
+      t += 30_000;
+      const r = weatherNow();
+      expect(r.wetness).toBeCloseTo(0.5, 9);
+      expect(r.snowCover).toBeCloseTo(1, 9); // ~30 s for the cover's full range
+      t += 30_000;
+      expect(weatherNow().wetness).toBeCloseTo(1, 9);
+      t += 60_000;
+      expect(weatherNow().wetness).toBe(1);
+      useWeatherStore.getState().set(payload({ wetness: 0.2, snowCover: 1 }));
+      t += 6_000;
+      expect(weatherNow().wetness).toBeCloseTo(0.9, 9);
+      // A fresh join snaps to the next payload.
+      (net as unknown as { emitLifecycle(e: string): void }).emitLifecycle('joined');
+      useWeatherStore.getState().set(payload({ wetness: 0 }));
+      t += 16;
+      expect(weatherNow().wetness).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('usePhase / weatherSelectors.phase: null before a payload or without a phase, then the phase', () => {
+    let hooked: unknown = 'unset';
+    function Probe(): null {
+      hooked = usePhase();
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    expect(hooked).toBeNull();
+    expect(weatherSelectors.phase(useWeatherStore.getState())).toBeNull();
+    useWeatherStore.getState().set(payload());
+    expect(weatherSelectors.phase(useWeatherStore.getState())).toBeNull();
+    useWeatherStore.getState().set(payload({ phase: 'late_winter', phaseProgress: 0.5 }));
+    expect(weatherSelectors.phase(useWeatherStore.getState())).toBe('late_winter');
   });
 });

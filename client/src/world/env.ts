@@ -5,7 +5,7 @@
  * system through the mutable `env` object and the shared shader `uniforms`.
  */
 import { Color, Vector3 } from 'three';
-import { daylight, lightsShouldBeOn, phaseForHours, sunAngles, type DayPhase } from '@elsewhere/shared';
+import { daylight, lightsShouldBeOn, phaseForHours, sunAngles, type DayPhase, type SeasonPhase } from '@elsewhere/shared';
 import type { GraphicsQuality } from '../state/settingsStore.js';
 import { weatherNow, type RenderedWeather } from '../net/weather.js';
 
@@ -224,6 +224,15 @@ export const env = {
   snowfall: 0,
   /** 0..1 snow lying on the ground (eased; the terrain recolour and, on `high`, the snow on tops). */
   snowCover: 0,
+  /**
+   * Brief TW: the land's phase (null until known) and its progress. Named `seasonPhase*` because `env.phase`
+   * is already the time-of-day phase (SW-0 deviation from 4.1.4's `phase` / `phaseProgress`).
+   */
+  seasonPhase: null as SeasonPhase | null,
+  seasonPhaseProgress: 0,
+  /** Brief RA: 0..1 rain falling now (the Snowfall layer's rain share) and wet ground (eased). */
+  rainfall: 0,
+  wetness: 0,
   /** The server's weather has arrived (or a dev override is in force): phone particles may be allowed. */
   weatherKnown: false,
   /** The server lets phone / safe clients draw falling snow (WEATHER_PHONE_PARTICLES). */
@@ -389,6 +398,10 @@ export function updateEnvironment(timeOfDay: number, dt: number): void {
   if (rw.known) env.season = rw.season;
   env.snowfall = dev ? (dev.kind === 'snow' ? Math.max(0, Math.min(1, dev.intensity)) : 0) : rw.snowfall;
   env.snowCover = rw.snowCover;
+  env.seasonPhase = rw.phase;
+  env.seasonPhaseProgress = rw.phaseProgress;
+  env.rainfall = rw.rainfall;
+  env.wetness = rw.wetness;
   env.weatherKnown = rw.known || !!dev;
   env.particlesOnPhones = dev ? true : rw.particlesOnPhones;
   applyWeather(weatherLook(dev, rw));

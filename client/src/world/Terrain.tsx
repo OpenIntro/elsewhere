@@ -27,6 +27,7 @@ import { NOISE_GLSL } from './materials.js';
 import { env, uniforms } from './env.js';
 import { natureHiddenId, onNatureHiddenChange } from './natureMask.js';
 import { SnowCoverPainter, setActivePainter, snowAmountAt } from './snowCover.js';
+import { groundTint } from './seasonLook.js';
 
 // --- tiny deterministic value noise (JS) --------------------------------------
 function hash2(x: number, z: number): number {
@@ -442,24 +443,43 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
     const pav = geometry.attributes.aPave as BufferAttribute;
     const col = geometry.attributes.color as BufferAttribute;
     const weight = new Float32Array(pos.count);
+    // Cycle 09 (SW-0): each vertex's share of the wetness (Brief RA): paving most, nothing under water.
+    const wetWeight = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const dry = smoothstep(0.05, 0.35, pos.getY(i));
       if (dry <= 0) continue;
       const noise = 0.62 + 0.38 * fbm(x * 0.21 + 31, z * 0.21 - 17);
-      weight[i] = snowAmountAt(nrm.getY(i), Math.max(pav.getX(i), pav.getY(i)), noise, 1) * dry;
+      const paved = Math.max(pav.getX(i), pav.getY(i));
+      weight[i] = snowAmountAt(nrm.getY(i), paved, noise, 1) * dry;
+      wetWeight[i] = (0.55 + 0.45 * paved) * dry;
     }
     const out = col.array as Float32Array;
-    return new SnowCoverPainter(out.slice(), weight, out, () => {
-      col.needsUpdate = true;
-    });
+    return new SnowCoverPainter(
+      out.slice(),
+      weight,
+      out,
+      () => {
+        col.needsUpdate = true;
+      },
+      undefined,
+      undefined,
+      wetWeight,
+    );
   }, [geometry]);
   useEffect(() => {
     setActivePainter(painter);
     return () => setActivePainter(null);
   }, [painter]);
-  useFrame(() => painter.frame(performance.now(), env.snowCover));
+  // Cycle 09 (SW-0): the whole ground look (snow cover, season tint, wet ground) in one painter pass.
+  const look = useMemo(() => ({ cover: 0, tint: groundTint(null, 0), wetness: 0 }), []);
+  useFrame(() => {
+    look.cover = env.snowCover;
+    look.tint = groundTint(env.seasonPhase, env.seasonPhaseProgress);
+    look.wetness = env.wetness;
+    painter.frame(performance.now(), look);
+  });
 
   // A tree or rock cleared (or grown back): re-bake the ground colour around it, so its contact and
   // canopy shading does not stay on the bare ground.
