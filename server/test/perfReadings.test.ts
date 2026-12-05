@@ -138,6 +138,28 @@ describe('summary', () => {
       { device: 'desktop', tier: 'high', browser: 'chrome', count: 1, medianFps: 120, medianP95Ms: 9, medianCalls: 400 },
     ]);
   });
+  it('Brief RA: groups by device × tier × browser × precip (readings without precip form their own group)', () => {
+    const s = summarize([
+      reading({ fps: 50, precip: 'none' }),
+      reading({ fps: 54, precip: 'none' }),
+      reading({ fps: 58, precip: 'none' }),
+      reading({ fps: 40, precip: 'snow' }),
+      reading({ fps: 44, precip: 'snow' }),
+      reading({ fps: 30, precip: 'rain' }),
+      reading({ fps: 60 }),
+      reading({ device: 'desktop', tier: 'high', fps: 120, precip: 'rain' }),
+    ]);
+    expect(s.count).toBe(8);
+    expect(s.groups.map((g) => [g.device, g.tier, g.browser, g.precip ?? '-', g.count, g.medianFps])).toEqual([
+      ['phone', 'phone', 'chrome', 'none', 3, 54],
+      ['phone', 'phone', 'chrome', 'snow', 2, 42],
+      ['desktop', 'high', 'chrome', 'rain', 1, 120],
+      ['phone', 'phone', 'chrome', '-', 1, 60],
+      ['phone', 'phone', 'chrome', 'rain', 1, 30],
+    ]);
+    // A group without precip carries no precip key (as before cycle 09).
+    expect('precip' in s.groups.find((g) => g.medianFps === 60)!).toBe(false);
+  });
   it('seconds to the next UTC day', () => {
     expect(secondsToNextUtcDay(Date.UTC(2026, 0, 1, 23, 59, 59))).toBe(1);
     expect(secondsToNextUtcDay(Date.UTC(2026, 0, 1))).toBe(86400);
@@ -222,5 +244,21 @@ describe('routes', () => {
     expect(list.body.summary.groups[0]).toMatchObject({ device: 'phone', tier: 'phone', browser: 'chrome', count: 3 });
     expect((await call('/api/admin/perf', { method: 'DELETE', token: ADMIN })).body).toEqual({ ok: true, removed: 3 });
     expect((await call('/api/admin/perf', { token: ADMIN })).body.readings).toEqual([]);
+  });
+
+  it('Brief RA: precip is stored as sent (one of three words), unknown values dropped, the summary split by it', async () => {
+    const g = await call('/api/session/guest', { method: 'POST', body: { name: 'Rainy' } });
+    const token = g.body.token as string;
+    expect((await call('/api/perf-reading', { method: 'POST', token, body: { ...reading(), precip: 'rain' } })).status).toBe(200);
+    expect((await call('/api/perf-reading', { method: 'POST', token, body: { ...reading(), precip: 'hail', weather: 'rain', place: 'cafe' } })).status).toBe(200);
+    expect((await call('/api/perf-reading', { method: 'POST', token, body: { ...reading(), precip: 'snow' } })).status).toBe(200);
+    const stored = await dumpKv();
+    for (const leak of ['hail', 'cafe', 'Rainy', token]) expect(stored).not.toContain(leak);
+    const list = await call('/api/admin/perf?since=0&limit=10', { token: ADMIN });
+    const precips = list.body.readings.map((r: Record<string, unknown>) => r.precip ?? '-').sort();
+    expect(precips).toEqual(['-', 'rain', 'snow']);
+    for (const r of list.body.readings) expect(Object.keys(r).sort()).toEqual([...Object.keys(reading()), 'hour', 'version', ...('precip' in r ? ['precip'] : [])].sort());
+    expect(list.body.summary.groups.map((x: Record<string, unknown>) => x.precip ?? '-').sort()).toEqual(['-', 'rain', 'snow']);
+    expect((await call('/api/admin/perf', { method: 'DELETE', token: ADMIN })).body).toEqual({ ok: true, removed: 3 });
   });
 });

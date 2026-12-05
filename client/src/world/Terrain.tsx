@@ -446,6 +446,8 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
     const weight = new Float32Array(pos.count);
     // Brief TW: each vertex's grass share for the season's straw tint (paving, sand, mud and the seabed none).
     const grass = new Float32Array(pos.count);
+    // Brief RA: each vertex's wet share (paths and plaza darken most, open grass less, the seabed none).
+    const wet = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
@@ -455,12 +457,14 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
       const noise = 0.62 + 0.38 * fbm(x * 0.21 + 31, z * 0.21 - 17);
       weight[i] = snowAmountAt(nrm.getY(i), paved, noise, 1) * dry;
       grass[i] = (1 - Math.min(1, paved * 1.6)) * dry;
+      wet[i] = (0.55 + 0.45 * Math.min(1, paved * 1.6)) * dry;
     }
     const out = col.array as Float32Array;
     const p = new SnowCoverPainter(out.slice(), weight, out, () => {
       col.needsUpdate = true;
     });
     p.grass = grass;
+    p.wet = wet;
     return p;
   }, [geometry]);
   useEffect(() => {
@@ -472,7 +476,8 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
   const frames = useRef(0);
   useFrame(() => {
     const ph = frames.current++ > 0 ? seasonPhaseNow() : null;
-    painter.frame(performance.now(), env.snowCover, ph?.phase ? grassTintFor(ph.phase, phaseStep(ph.progress) * PHASE_STEP) : 1);
+    // Brief RA: and the wet ground after rain (env.wetness, the server's eased; 0 = the baked colours).
+    painter.frame(performance.now(), env.snowCover, ph?.phase ? grassTintFor(ph.phase, phaseStep(ph.progress) * PHASE_STEP) : 1, ph ? env.wetness : 0);
   });
 
   // A tree or rock cleared (or grown back): re-bake the ground colour around it, so its contact and

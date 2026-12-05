@@ -240,6 +240,18 @@ Wipe them all with `curl -X DELETE -H "Authorization: Bearer <ADMIN_TOKEN>" http
 | `BUILD_UPSTAIRS=0` | Switches stairs and upper storeys off. |
 | `DAY_LENGTH_MINUTES=48` | Length of an in-world day in real minutes. |
 
+**Rain on phones.** Spring showers are on (`RAIN_ENABLED`, default on). Phones draw **no falling rain
+streaks** unless you ask for them; they still show rain by the wet ground, the grey sky and the weather chip.
+
+```sh
+fly secrets set RAIN_PHONE_PARTICLES=1    # phones draw rain streaks too (at most 600)
+fly secrets set RAIN_PHONE_PARTICLES=0    # back to none on phones (the default; or: fly secrets unset RAIN_PHONE_PARTICLES)
+fly secrets set WEATHER_PHONE_PARTICLES=0 # no falling snow or rain on phones at all (beats the line above)
+fly secrets set RAIN_ENABLED=0            # no rain anywhere: rain fronts become overcast
+```
+
+The phone readings show which one a reading was taken under (`precip`: none, snow or rain).
+
 The full list is in `.env.example` and the README's "Environment variables" section.
 
 ## What `fly.toml` sets

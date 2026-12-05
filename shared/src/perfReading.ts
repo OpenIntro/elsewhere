@@ -27,7 +27,16 @@ export interface PerfReadingPayload {
   webgl: 1 | 2; msaa: boolean; shadowMap: number;
   /** Only when the player ticked "Include my graphics chip name". ≤ 120 chars. */
   gpu?: string;
+  /**
+   * Brief RA (cycle 09): what was falling on screen while the reading's frames were measured (the falling
+   * snow / rain layer's own state, client/src/world/Snowfall.tsx). Nothing identifying: one of three words.
+   */
+  precip?: PerfPrecip;
 }
+
+/** Brief RA: what the falling-snow layer drew while a reading's frames were measured. */
+export type PerfPrecip = 'none' | 'snow' | 'rain';
+export const PERF_PRECIPS: readonly PerfPrecip[] = ['none', 'snow', 'rain'];
 
 /** Largest accepted request body (bytes of JSON). */
 export const PERF_READING_MAX_BYTES = 2048;
@@ -37,7 +46,7 @@ export const PERF_GPU_MAX = 120;
 /** The payload's keys, in the order the preview lists them (gpu last, only when ticked). */
 export const PERF_READING_KEYS = [
   'v', 'fps', 'p50Ms', 'p95Ms', 'frames', 'calls', 'triangles', 'tier', 'tierReason', 'quality', 'dpr', 'deviceDpr',
-  'canvasW', 'canvasH', 'viewW', 'viewH', 'device', 'browser', 'browserMajor', 'webgl', 'msaa', 'shadowMap', 'gpu',
+  'canvasW', 'canvasH', 'viewW', 'viewH', 'device', 'browser', 'browserMajor', 'webgl', 'msaa', 'shadowMap', 'precip', 'gpu',
 ] as const satisfies readonly (keyof PerfReadingPayload)[];
 
 const TIERS = ['high', 'phone', 'safe'] as const;
@@ -103,6 +112,8 @@ export function cleanPerfReading(raw: unknown): PerfReadingPayload | null {
     msaa: typeof o.msaa === 'boolean' ? o.msaa : ((bad = true), false),
     shadowMap: num('shadowMap', 0, 16_384, true),
   };
+  // Brief RA: one of the three words, else dropped (an unknown value never refuses the reading, never echoes).
+  if (typeof o.precip === 'string' && (PERF_PRECIPS as readonly string[]).includes(o.precip)) out.precip = o.precip as PerfPrecip;
   if (o.gpu !== undefined) {
     if (typeof o.gpu !== 'string') return null;
     const g = cleanGpuName(o.gpu);

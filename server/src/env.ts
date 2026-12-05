@@ -63,8 +63,10 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
   const override: WeatherOverride = { weather: null, cover: null, season: null, festive: null };
   const force = get('WEATHER_FORCE');
   if (force !== undefined) {
-    override.weather = parseWeatherForce(force, CONFIG.weather.rainEnabled);
-    if (!override.weather) warn(`[weather] WEATHER_FORCE=${force} ignored (${force.toLowerCase().startsWith('rain') ? 'rain is not built yet' : 'expected clear, overcast or snow, optionally with :0..1'})`);
+    // Brief RA: `rain` / `rain:0.8` while rain is on (CONFIG and RAIN_ENABLED; see rainEnvFrom).
+    const rainOn = rainEnvFrom(e, () => undefined).enabled;
+    override.weather = parseWeatherForce(force, rainOn);
+    if (!override.weather) warn(`[weather] WEATHER_FORCE=${force} ignored (${force.toLowerCase().startsWith('rain') && !rainOn ? 'rain is switched off (RAIN_ENABLED=0)' : 'expected clear, overcast, snow or rain, optionally with :0..1'})`);
   }
   const cover = get('WEATHER_FORCE_COVER');
   if (cover !== undefined) {
@@ -106,6 +108,33 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
     particlesOnPhones: onOff('WEATHER_PHONE_PARTICLES', true),
     override,
   };
+}
+
+/** Cycle 09 (Brief RA): the rain switches, parsed (pure; unit tested). Bad values warn and fall back. */
+export interface RainEnv {
+  /**
+   * RAIN_ENABLED (default on; also needs CONFIG.weather.rainEnabled): off = the operator's off switch — rain
+   * fronts are sent as overcast (no wet ground, no streaks, no rain sound) and a forced `rain` is refused.
+   */
+  enabled: boolean;
+  /**
+   * RAIN_PHONE_PARTICLES (default OFF, the owner's answer: phones show rain by the grey sky, wet ground, sound
+   * and the HUD's weather words; `1` / `on` lets phones draw rain streaks too, as snow). WEATHER_PHONE_PARTICLES=0
+   * still stops both snow and rain streaks on phones.
+   */
+  particlesOnPhones: boolean;
+}
+
+export function rainEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): RainEnv {
+  const onOff = (k: string, fallback: boolean): boolean => {
+    const v = e[k]?.trim().toLowerCase();
+    if (v === undefined || v === '') return fallback;
+    if (v === '0' || v === 'false' || v === 'off' || v === 'no') return false;
+    if (v === '1' || v === 'true' || v === 'on' || v === 'yes') return true;
+    warn(`[weather] ${k}=${e[k]} is not on/off; using ${fallback ? 'on' : 'off'}`);
+    return fallback;
+  };
+  return { enabled: CONFIG.weather.rainEnabled && onOff('RAIN_ENABLED', true), particlesOnPhones: onOff('RAIN_PHONE_PARTICLES', false) };
 }
 
 /**
@@ -229,6 +258,9 @@ export function housekeepingEnvFrom(e: Record<string, string | undefined>, warn:
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
+/** Brief RA: the rain switches of this process (read once; the weather service gets them through ENV.weather). */
+const RAIN = rainEnvFrom(process.env);
+
 export const ENV = {
   port: num('PORT', DEFAULT_PORT),
   isProduction,
@@ -298,7 +330,10 @@ export const ENV = {
   /** Brief GZ: only profiles at least this many minutes old count as distinct Workshop contributors (0 = all count). */
   workshopMinProfileAgeMinutes: Math.max(0, num('WORKSHOP_MIN_PROFILE_AGE_MINUTES', 30)),
   /** Cycle 08w (Brief WS): seasons and weather switches (see weatherEnvFrom and .env.example). */
-  weather: weatherEnvFrom(process.env),
+  // Brief RA: the rain switches ride along (createWeather's rainEnabled / rainParticlesOnPhones options).
+  weather: { ...weatherEnvFrom(process.env), rainEnabled: RAIN.enabled, rainParticlesOnPhones: RAIN.particlesOnPhones },
+  /** Cycle 09 (Brief RA): rain on / off and rain streaks on phones (see rainEnvFrom and .env.example). */
+  rain: RAIN,
   /** Brief MO: profile ids that may moderate from inside the game (each must be a registered profile). */
   moderatorProfiles: parseModeratorProfiles(process.env.MODERATOR_PROFILES),
   /** Cycle 08 (Brief PR): opt-in performance readings. PERF_READINGS_ENABLED (default on); `0` / `false`: the
