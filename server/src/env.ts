@@ -203,6 +203,12 @@ export interface HousekeepingEnv {
   pruneSessions: boolean;
   /** BACKUP_MAX_MB (default 300): the backup route refuses when the PGlite directory is larger. */
   backupMaxMb: number;
+  /** Brief MM: MEMORY_WARN_PCT (default 80, 1..99): one `[memory]` warning a UTC day above this share of the machine. */
+  memoryWarnPct: number;
+  /** Brief MM: MEMORY_LIMIT_MB (tests only; unset = the cgroup's memory.max, else os.totalmem()). */
+  memoryLimitMb: number | null;
+  /** Brief MM: MEMORY_PROFILE=1: `[memory] step=…` log lines for scripts/memory-profile.mjs. */
+  memoryProfile: boolean;
 }
 
 export const PRUNE_TRIVIA_MIN_DAYS = 14;
@@ -239,7 +245,23 @@ export function housekeepingEnvFrom(e: Record<string, string | undefined>, warn:
     if (Number.isFinite(n) && n > 0) backupMaxMb = n;
     else warn(`[housekeeping] BACKUP_MAX_MB=${max} ignored (expected a positive number of MB); using 300`);
   }
-  return { warnPct, pruneTriviaDays, pruneSessions, backupMaxMb };
+  // Brief MM: memory.
+  let memoryWarnPct = 80;
+  const mpct = get('MEMORY_WARN_PCT');
+  if (mpct !== undefined) {
+    const n = Number(mpct);
+    if (Number.isFinite(n) && n >= 1 && n <= 99) memoryWarnPct = n;
+    else warn(`[housekeeping] MEMORY_WARN_PCT=${mpct} ignored (expected 1..99); using 80`);
+  }
+  let memoryLimitMb: number | null = null;
+  const lim = get('MEMORY_LIMIT_MB');
+  if (lim !== undefined) {
+    const n = Number(lim);
+    if (Number.isFinite(n) && n > 0) memoryLimitMb = n;
+    else warn(`[housekeeping] MEMORY_LIMIT_MB=${lim} ignored (expected a positive number of MB); reading the machine's memory`);
+  }
+  const memoryProfile = get('MEMORY_PROFILE') === '1';
+  return { warnPct, pruneTriviaDays, pruneSessions, backupMaxMb, memoryWarnPct, memoryLimitMb, memoryProfile };
 }
 
 const isProduction = process.env.NODE_ENV === 'production';

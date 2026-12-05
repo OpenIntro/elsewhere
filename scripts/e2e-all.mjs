@@ -84,6 +84,7 @@ const SUITES = [
   { name: 'update', script: 'scripts/e2e-update.mjs', port: ['UPDATE_PORT', 2716], shots: 'UPDATE_SHOTS', ifExists: true },
   { name: 'takedown', script: 'scripts/e2e-takedown.mjs', port: ['TAKEDOWN_PORT', 2717], shots: 'TAKEDOWN_SHOTS', ifExists: true },
   { name: 'disk', script: 'scripts/e2e-disk.mjs', port: ['DISK_PORT', 2720], ifExists: true },
+  { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },
