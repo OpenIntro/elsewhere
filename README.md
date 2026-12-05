@@ -1611,6 +1611,20 @@ April – May, `summer` June – August, `autumn` September – November.
   at most 1,200 (High) / 600 (Phone) are drawn at once, in March, adding about 110k triangles at the
   desktop test view (505k → 615k) and about 18k at Phone's spring view (451k → 469k). A phase switch takes
   under 1 ms on the frame it lands in.
+- **Snow on straw:** the ground's colour is straw first, then snow at the cover's full amount (then RA's
+  wetness in between), so straw never makes snowy ground less snowy: at the same cover it is as light as
+  green ground, only slightly warmer (`seasonLook.test.ts`). How white the ground looks at a given cover is
+  the snow cover's own curve (cycle 08w), unchanged here.
+- **What to look for** (`docs/screenshots/seasons/`, desktop shots all from one spot between the Town Hall
+  and the Café, by the island's densest snowdrop clumps; `snapshot().seasonLook.hot` lists where each kind
+  is densest):
+  - deep winter (`deep-winter-desktop.jpg`, `deep-winter-phone.jpg`): straw-coloured grass, dull olive
+    canopies, not a flower in sight;
+  - late winter (`late-winter-desktop.jpg`): the same, plus carpets of snowdrops (white heads on green)
+    round the birch;
+  - spring (`spring-desktop.jpg`, `spring-phone.jpg`): green grass, fresh light canopies with pink-white
+    blossom, the wildflowers back;
+  - autumn (`autumn-desktop.jpg`): gold and rust canopies, no flowers, the grass drying.
 - Tests: `shared/test/seasonPhase.test.ts`, `client/test/seasonLook.test.ts`, `server/test/weather.test.ts`,
   `npm run e2e:seasons` (port `SEASONS_PORT`, 2718). Screenshots: `docs/screenshots/seasons/`.
 ### Snow play

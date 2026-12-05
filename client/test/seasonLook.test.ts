@@ -188,6 +188,25 @@ describe('the ground: one combined colour function (season tint, then snow)', ()
     expect(Array.from(r.out)).toEqual(Array.from(r.base));
   });
 
+  it('QA rework: the straw never makes snowy ground look less snowy (as light, about as grey as green ground under the same cover)', () => {
+    const lum = (c: number[]) => 0.3 * c[0]! + 0.59 * c[1]! + 0.11 * c[2]!;
+    const chroma = (c: number[]) => Math.max(...c) - Math.min(...c);
+    for (const cover of [0.3, 0.6, 1]) {
+      const snowA = cover * MAX_BLEND;
+      const green = [0, 0, 0];
+      const straw = [0, 0, 0];
+      groundColourInto(green, 0, 0.3, 0.338, 0.141, snowA, 0);
+      groundColourInto(straw, 0, 0.3, 0.338, 0.141, snowA, strawAmount(0.2));
+      expect(lum(straw), `cover ${cover}`).toBeGreaterThanOrEqual(lum(green) - 1e-9);
+      // from cover 0.6 the straw shows only as a slight warmth (a thin cover, 0.3, lets the straw show: intended)
+      if (cover >= 0.6) expect(chroma(straw) - chroma(green), `cover ${cover}`).toBeLessThan(0.015);
+      // the order is straw first, then the snow at the cover's full amount (the straw never reduces the snow)
+      const s0 = [0, 0, 0];
+      strawInto(s0, 0, 0.3, 0.338, 0.141, strawAmount(0.2));
+      for (let i = 0; i < 3; i++) expect(straw[i]).toBeCloseTo(s0[i]! + (SNOW_RGB[i]! - s0[i]!) * snowA, 9);
+    }
+  });
+
   it('snow lies on top of the straw (cover and tint in one pass); cover alone matches the snow-only painter', () => {
     const r = rig(4);
     r.p.frame(5000, 1, 0);

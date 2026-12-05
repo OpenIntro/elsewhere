@@ -516,8 +516,29 @@ registerDebugSection('seasonLook', () => {
     matrixUploads: season.matrixUploads,
     lastApplyMs: season.lastApplyMs,
     buildMs: season.buildMs,
+    /** Where each extra kind is densest (8 m cells: centroid and count, top 3), for screenshots and QA. */
+    hot: extraHotspots(),
   };
 });
+
+const hotPos = new Vector3();
+function extraHotspots(): Record<ExtraKind, { x: number; z: number; n: number }[]> {
+  const cells = new Map<string, { kind: ExtraKind; x: number; z: number; n: number }>();
+  for (const sm of season.meshes)
+    for (const s of sm.extras) {
+      hotPos.setFromMatrixPosition(s.matrix);
+      const key = `${s.kind}:${Math.floor(hotPos.x / 8)}:${Math.floor(hotPos.z / 8)}`;
+      const c = cells.get(key) ?? { kind: s.kind!, x: 0, z: 0, n: 0 };
+      c.x += hotPos.x;
+      c.z += hotPos.z;
+      c.n++;
+      cells.set(key, c);
+    }
+  const out = { snowdrop: [], crocus: [], daffodil: [], blossom: [] } as Record<ExtraKind, { x: number; z: number; n: number }[]>;
+  for (const c of cells.values()) out[c.kind].push({ x: Math.round((c.x / c.n) * 10) / 10, z: Math.round((c.z / c.n) * 10) / 10, n: c.n });
+  for (const k of EXTRA_KINDS) out[k] = out[k].sort((a, b) => b.n - a.n).slice(0, 3);
+  return out;
+}
 
 const tmpC = new Color();
 function jitterColor(rnd: () => number, amt = 0.08, hue = 0.02): Color {
@@ -533,7 +554,8 @@ function pathDist(x: number, z: number): number {
 /** Brief TW: ground flowers as extra instances of the existing flower templates (by palette). */
 const EXTRA_FLOWER: Readonly<Record<Exclude<ExtraKind, 'blossom'>, { key: string; size: readonly [number, number]; per: readonly [number, number]; spread: number; woods: boolean }>> = {
   // white heads (the white / pink palette), small, in tight clumps, woods too
-  snowdrop: { key: 'flowers3', size: [0.3, 0.42], per: [6, 12], spread: 1.1, woods: true },
+  // (QA rework: larger and fuller than first built, so late winter reads apart from deep winter at a glance)
+  snowdrop: { key: 'flowers3', size: [0.44, 0.6], per: [9, 15], spread: 1.4, woods: true },
   // lilac / blue
   crocus: { key: 'flowers2', size: [0.32, 0.46], per: [7, 13], spread: 1.4, woods: false },
   // yellow / orange, taller
