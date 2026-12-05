@@ -12,6 +12,8 @@ import { API, CONFIG, ROOM_NAME } from '@elsewhere/shared';
 let base = '';
 let countProfiles: () => Promise<number> = async () => 0;
 let stop: () => Promise<void> = async () => {};
+let httpServer: import('node:http').Server | null = null;
+let guardResult: { wrapped: number } | null = null;
 
 beforeAll(async () => {
   process.env.TRUST_PROXY = '1'; // ENV is read once at module load: set before importing the server.
@@ -28,7 +30,8 @@ beforeAll(async () => {
   const transport = new WebSocketTransport();
   const server = defineServer({ rooms: { [ROOM_NAME]: defineRoom(WorldRoom) }, transport, greet: false, gracefullyShutdown: false, express: (app) => app.use(createApiRouter()) });
   await server.listen(0);
-  guardClientAddresses(transport.server!, ENV.trustProxy);
+  guardResult = guardClientAddresses(transport.server!, ENV.trustProxy);
+  httpServer = transport.server!;
   base = `http://localhost:${(transport.server!.address() as AddressInfo).port}`;
   countProfiles = async () => {
     const rows = await svc.persistence.sql.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM profiles', []);
@@ -126,4 +129,33 @@ describe('matchmake limit', () => {
     await new Promise((resolve) => setTimeout(resolve, 2100 / CONFIG.rateLimits.matchmake.refillPerSecond));
     expect((await matchmake('203.0.113.40')).status).not.toBe(429);
   }, 30_000);
+});
+
+describe('matchmake guard self-check (Brief LO)', () => {
+  it('took over the one request listener Colyseus serves matchmake from, and is the only one left', () => {
+    expect(guardResult).toEqual({ wrapped: 1 });
+    const listeners = httpServer!.listeners('request');
+    expect(listeners).toHaveLength(1);
+    expect((listeners[0] as { name?: string }).name).toBe('matchmakeGuard');
+  });
+
+  it('the installed @colyseus/core version is one the guard was checked against', async () => {
+    const { createRequire } = await import('node:module');
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const { MATCHMAKE_GUARD_CHECKED } = await import('../src/http/addressLimits.js');
+    const req = createRequire(import.meta.url);
+    // `@colyseus/core` does not export its package.json: find it next to the resolved entry.
+    const readPkg = (dir: string): { name?: string; version?: string } | null => {
+      try {
+        return JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name?: string; version?: string };
+      } catch {
+        return null;
+      }
+    };
+    let dir = path.dirname(req.resolve('@colyseus/core'));
+    while (readPkg(dir)?.name !== '@colyseus/core' && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    const { version } = readPkg(dir) ?? {};
+    expect(MATCHMAKE_GUARD_CHECKED as readonly string[]).toContain(version);
+  });
 });

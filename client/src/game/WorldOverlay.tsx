@@ -178,6 +178,64 @@ function overlaps(n: number, x0: number, y0: number, x1: number, y1: number): bo
   return false;
 }
 
+// --- Label shields (Brief LO) ------------------------------------------------------------------
+// An element marked `data-label-shield` (the readings prompt) hides the name labels whose rectangle
+// it intersects; speech bubbles are not affected. Shield rectangles are read from the DOM at most
+// every LABEL_SHIELD_MS (never per frame); with no shields the per-label check does nothing.
+
+/** How often shield rectangles are re-read from the DOM. */
+export const LABEL_SHIELD_MS = 250;
+
+/** A rectangle in overlay coordinates (x0, y0 top-left; x1, y1 bottom-right). */
+export interface ShieldRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const NO_SHIELDS: readonly ShieldRect[] = [];
+
+/** Does the rectangle (x0, y0)-(x1, y1) overlap `r` (touching edges do not count)? */
+export function rectsIntersect(r: ShieldRect, x0: number, y0: number, x1: number, y1: number): boolean {
+  return x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0;
+}
+
+/** Does the rectangle overlap any shield? No shields: returns at once. */
+export function hitsShield(shields: readonly ShieldRect[], x0: number, y0: number, x1: number, y1: number): boolean {
+  for (let i = 0; i < shields.length; i++) if (rectsIntersect(shields[i]!, x0, y0, x1, y1)) return true;
+  return false;
+}
+
+/** Caches `read()` for `intervalMs`: call `get(now)` every frame, `read` runs at most once per interval. */
+export function createShieldReader(read: () => readonly ShieldRect[], intervalMs = LABEL_SHIELD_MS): { get(now: number): readonly ShieldRect[] } {
+  let at = -Infinity;
+  let rects: readonly ShieldRect[] = NO_SHIELDS;
+  return {
+    get(now: number) {
+      if (now - at >= intervalMs) {
+        at = now;
+        rects = read();
+      }
+      return rects;
+    },
+  };
+}
+
+/** The `[data-label-shield]` elements' rectangles, in `container`'s coordinates (hidden ones skipped). */
+function readDomShields(container: HTMLElement): readonly ShieldRect[] {
+  const els = document.querySelectorAll('[data-label-shield]');
+  if (els.length === 0) return NO_SHIELDS;
+  const c = container.getBoundingClientRect();
+  const out: ShieldRect[] = [];
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    out.push({ x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top });
+  }
+  return out;
+}
+
 export function WorldOverlay() {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
@@ -198,6 +256,7 @@ export function WorldOverlay() {
   });
   const v = useRef(new Vector3());
   const pos = useRef({ x: 0, y: 0, z: 0 });
+  const shieldReader = useRef<{ get(now: number): readonly ShieldRect[] } | null>(null);
 
   useEffect(() => {
     injectStyle();
@@ -209,6 +268,7 @@ export function WorldOverlay() {
     const st = ref.current;
     st.container = container;
     st.reactionEls = [];
+    shieldReader.current = createShieldReader(() => readDomShields(container));
     const offFeed = installSocialFeed();
     return () => {
       offFeed();
@@ -258,6 +318,7 @@ export function WorldOverlay() {
     const vec = v.current;
     const order = st.order;
     order.length = 0;
+    const shields = shieldReader.current?.get(now) ?? NO_SHIELDS;
 
     const project = (a: ActorDom, x: number, y: number, z: number, seated: boolean) => {
       vec.set(x, y + (seated ? SEATED_HEAD : HEAD), z).project(camera);
@@ -383,7 +444,8 @@ export function WorldOverlay() {
         const h = a.labelH * scale;
         const x0 = a.sx - w / 2;
         const y0 = a.sy - h;
-        if (a.speaking || !overlaps(nPlaced, x0, y0, x0 + w, a.sy)) {
+        // Under a label shield (the readings prompt): hidden, speakers too (their bubble stays).
+        if (!hitsShield(shields, x0, y0, x0 + w, a.sy) && (a.speaking || !overlaps(nPlaced, x0, y0, x0 + w, a.sy))) {
           labelOn = true;
           labels++;
           if (nPlaced < 128) {
