@@ -4,7 +4,7 @@
  * and the flight time.
  */
 import { describe, expect, it } from 'vitest';
-import { CONFIG, INTERIORS, PROTECTED_ZONES, PieceIndex, interiorAt, rotateOffset, snowOutdoors, snowballFlightMs, snowballLineClear, type PieceKind, type PieceLike, type Vec2 } from '@elsewhere/shared';
+import { CONFIG, INTERIORS, PROTECTED_ZONES, PieceIndex, createSnowballPacer, interiorAt, rotateOffset, snowOutdoors, snowballFlightMs, snowballLineClear, type PieceKind, type PieceLike, type Vec2 } from '@elsewhere/shared';
 
 const H = CONFIG.building.storeyHeight;
 function piece(kind: PieceKind, x: number, z: number, rot = 0, level = 0): PieceLike {
@@ -110,5 +110,66 @@ describe('snowballFlightMs', () => {
   it('garbage reads as 0 m', () => {
     expect(snowballFlightMs(Number.NaN)).toBe(CONFIG.snowplay.flightBaseMs);
     expect(snowballFlightMs(-3)).toBe(CONFIG.snowplay.flightBaseMs);
+  });
+});
+
+describe('createSnowballPacer (the client mirror of the server pace limits)', () => {
+  /** The server's three checks, as server/src/snowplay applies them (accepted throws only). */
+  function serverModel() {
+    const rule = CONFIG.rateLimits.snowball;
+    let tokens = rule.capacity;
+    let at = 0;
+    let last: number | null = null;
+    const per = new Map<string, number[]>();
+    return (to: string, t: number): string => {
+      if (last !== null && t - last < CONFIG.snowplay.minIntervalMs) return 'interval';
+      const recent = (per.get(to) ?? []).filter((x) => t - x < 60_000);
+      if (recent.length >= CONFIG.snowplay.perTargetPerMinute) return 'per_target';
+      tokens = Math.min(rule.capacity, tokens + ((t - at) / 1000) * rule.refillPerSecond);
+      at = t;
+      if (tokens < 1) return 'bucket';
+      tokens -= 1;
+      last = t;
+      recent.push(t);
+      per.set(to, recent);
+      return 'ok';
+    };
+  }
+  it('whatever it lets through, the server accepts — even with up to 200 ms of jitter on each send (5 minutes, 1–3 targets)', () => {
+    for (const n of [1, 2, 3]) {
+      for (const seed of [1, 2, 3]) {
+        const pacer = createSnowballPacer();
+        const server = serverModel();
+        let r = seed;
+        const rand = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+        const targets = Array.from({ length: n }, (_, i) => `t${i}`);
+        let sent = 0;
+        for (let t = 0; t < 300_000; t += 50) {
+          const to = targets.find((x) => pacer.waitMs(x, t) === 0);
+          if (!to) continue;
+          pacer.note(to, t);
+          sent++;
+          expect(server(to, t + Math.round(rand() * 200)), `${n} targets, t=${t}`).toBe('ok');
+        }
+        // Still close to what the limits allow: ≥ 80 % of min(the bucket over 5 minutes, six a minute per target).
+        const allowed = Math.min(300 * CONFIG.rateLimits.snowball.refillPerSecond + CONFIG.rateLimits.snowball.capacity, n * CONFIG.snowplay.perTargetPerMinute * 5);
+        expect(sent, `${n} targets`).toBeGreaterThanOrEqual(Math.floor(allowed * 0.8));
+      }
+    }
+  });
+  it('waits: the interval after a throw, the bucket once empty, the per-target minute after six', () => {
+    const p = createSnowballPacer();
+    expect(p.waitMs('a', 0)).toBe(0);
+    p.note('a', 0);
+    expect(p.waitMs('b', 1000)).toBeGreaterThan(0); // the interval (+ margin)
+    expect(p.waitMs('b', 1800)).toBe(0);
+    p.note('b', 1800);
+    expect(p.waitMs('c', 3600)).toBe(0);
+    p.note('c', 3600);
+    expect(p.waitMs('d', 5400)).toBeGreaterThan(0); // past the interval, but the bucket has < 1 token
+    const q = createSnowballPacer({ capacity: 100, refillPerSecond: 100 });
+    for (let i = 0; i < 6; i++) q.note('a', i * 2000);
+    expect(q.waitMs('a', 12_000)).toBeGreaterThan(40_000);
+    expect(q.waitMs('b', 12_000)).toBe(0);
   });
 });

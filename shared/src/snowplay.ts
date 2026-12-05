@@ -142,3 +142,54 @@ export function snowballFlightMs(d: number): number {
   const m = Number.isFinite(d) ? Math.max(0, d) : 0;
   return Math.round(CONFIG.snowplay.flightBaseMs + CONFIG.snowplay.flightPerMetreMs * m);
 }
+
+/**
+ * The client's mirror of the server's three pace limits (cycle 09 QA rework): the per-profile `snowball`
+ * bucket (CONFIG.rateLimits.snowball), `minIntervalMs` between two throws and `perTargetPerMinute` at one
+ * target. A real client asks `waitMs(target)` before sending and does not send while it is > 0 (the button,
+ * the card and F show a brief "not yet" instead), so it is never refused for pace. Deliberately a little
+ * stricter than the server (a margin on the interval and the minute, a slightly slower refill; every SEND
+ * counts, while the server counts only what reached each check), so network jitter cannot make the server
+ * see two throws closer than allowed. Pure: time comes in.
+ */
+export interface SnowballPacer {
+  /** Ms until a throw at `target` (a session id or 'yeti') may be sent; 0 = now. */
+  waitMs(target: string, t: number): number;
+  /** Record a throw sent at `t`. */
+  note(target: string, t: number): void;
+}
+/** Safety margins of the client's mirror (ms; the refill factor < 1 is slower than the server's). */
+export const SNOWBALL_PACE_MARGIN = { intervalMs: 250, minuteMs: 1500, refillFactor: 0.9 } as const;
+export function createSnowballPacer(
+  rule: { capacity: number; refillPerSecond: number } = CONFIG.rateLimits.snowball,
+  cfg: { minIntervalMs: number; perTargetPerMinute: number } = CONFIG.snowplay,
+  margin: { intervalMs: number; minuteMs: number; refillFactor: number } = SNOWBALL_PACE_MARGIN,
+): SnowballPacer {
+  const refill = rule.refillPerSecond * margin.refillFactor;
+  let tokens = rule.capacity;
+  let at: number | null = null;
+  let last: number | null = null;
+  const perTarget = new Map<string, number[]>();
+  const tokensAt = (t: number) => (at === null ? tokens : Math.min(rule.capacity, tokens + (Math.max(0, t - at) / 1000) * refill));
+  const minute = 60_000 + margin.minuteMs;
+  return {
+    waitMs(target, t) {
+      let wait = 0;
+      if (last !== null) wait = Math.max(wait, last + cfg.minIntervalMs + margin.intervalMs - t);
+      const tk = tokensAt(t);
+      if (tk < 1) wait = Math.max(wait, ((1 - tk) / refill) * 1000);
+      const recent = (perTarget.get(target) ?? []).filter((x) => t - x < minute);
+      if (recent.length >= cfg.perTargetPerMinute) wait = Math.max(wait, recent[0]! + minute - t);
+      return Math.max(0, Math.ceil(wait));
+    },
+    note(target, t) {
+      tokens = tokensAt(t) - 1;
+      at = t;
+      last = t;
+      const recent = (perTarget.get(target) ?? []).filter((x) => t - x < minute);
+      recent.push(t);
+      perTarget.set(target, recent);
+      if (perTarget.size > 64) for (const [k, v] of perTarget) if (!v.some((x) => t - x < minute)) perTarget.delete(k);
+    },
+  };
+}

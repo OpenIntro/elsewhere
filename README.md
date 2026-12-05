@@ -215,9 +215,13 @@ The server is a single process on a single port.
 reads its client build id (the entry chunk's file name, e.g. `index-B2x9kQ.js`; nothing else) once at boot and
 sends it in every `welcome` and in `/api/health` (`buildId`). After a deploy, open tabs reconnect as before;
 when the id differs from the one the page was loaded with, the top bar shows **Elsewhere was updated ·
-Reload** ("Updated · Reload" on 360 px screens). It never reloads by itself, and it waits while a panel or a
+Reload**. On phones (720 px wide or less, or landscape 500 px tall or less) it is two compact round buttons, a
+reload mark and ✕, the other pills' height, whose accessible names are the full words; in portrait the wordmark
+and place name, and the count's "here", step aside while it shows, so the top bar stays one row with the clock,
+the count and Snow play. It never reloads by itself, and it waits while a panel or a
 player's card is open, the chat is open or being typed in, or build mode is on. With unsent text left in the
-chat, Reload first says "Unsent message · Reload anyway". ✕ hides it until the next different build. If a
+chat, Reload first says "Unsent message · Reload anyway" (on phones the clock and count step aside for those
+words until the player answers). ✕ hides it until the next different build. If a
 deploy changed the protocol version, the server refuses the old tab's join (`protocol_mismatch`): the tab stops
 trying and shows "Elsewhere was updated. Please reload to keep playing." with one Reload button (still a tap;
 any unsent chat text is shown there to copy). If the page cannot read its own build id (a browser that reports
@@ -266,7 +270,7 @@ the module URL differently), there is simply no pill. Checked by `npm run e2e:up
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers2` | helpers stage 2, furnishing a propped house: own production server (port `HELPERS2_PORT`, default 2695); A's 4 x 4 hut on the slope (walls on a stone foundation, four floor tiles, house roof) is staged with A's own token on a staging server and made home, and B is invited and accepts there; then the real server runs 4 named checks — B (Pixel 7, touch) places a bed and a rug on A's floor and A's card says "Added by B for you", A removes the floor tile under the bed (the bed goes on both clients, B gets "… took down a floor that held one of your pieces …"), A uninvites B and removes B's rug (gone on both), zero console errors. Logic: `shared/test/helpers2.test.ts` (incl. the 500-sequence property test and the `directDependents` fixture), `server/test/helpers2.test.ts`. `HELPERS2_CLIENT_DIST` serves another client build |
-| `npm run build && npm run e2e:update` | "Elsewhere was updated" (Brief VR): own production server (port `UPDATE_PORT`, default 2716), restarted with `BUILD_ID` to stand in for deploys; desktop A + Pixel 7 B; 5 named checks — the pill within 10 s of a new build, `/api/health` `buildId`; it waits while a panel is open or in build mode; Reload is a real reload and a matching build shows none; a protocol bump simulated at the wire (`page.route` rewrites the join's `protocolVersion`) gives the reload screen and no further join for 20 s; no pill on first load or a same-build reconnect, the 8 px rule at nine phone sizes with a live toast, zero console errors. Logic: `client/test/buildInfo.test.ts`, `server/test/buildId.test.ts`. `UPDATE_CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:update` | "Elsewhere was updated" (Brief VR): own production server (port `UPDATE_PORT`, default 2716), restarted with `BUILD_ID` to stand in for deploys; desktop A + Pixel 7 B; 5 named checks — the pill within 10 s of a new build, `/api/health` `buildId`; it waits while a panel is open or in build mode; Reload is a real reload and a matching build shows none; a protocol bump simulated at the wire (`page.route` rewrites the join's `protocolVersion`) gives the reload screen and no further join for 20 s; no pill on first load or a same-build reconnect; with every top-bar pill showing (update, clock, count, Snow play) the top bar is one row at nine phone sizes, every pair >= 8 px apart and clear of the wordmark, camera buttons, toast area, a live toast and the readings prompt, the label shield covers the pill; zero console errors. `UPDATE_SHOTS=docs/screenshots/update` saves a screenshot per viewport. Logic: `client/test/buildInfo.test.ts`, `server/test/buildId.test.ts`. `UPDATE_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:tidy` | cycle 08 leftovers (Brief LO): own production server (port `TIDY_PORT`, default 2723, fresh temp data dir, a moderator account via `MODERATOR_PROFILES`); a Pixel 7 page A and a desktop page B; 4 named checks — no visible name label intersects the readings prompt (`data-label-shield`) and B's label is back within 1 s of "No thanks"; a second finger's tap on Wave while A's card of B opens (100 / 200 / 300 ms after the first lift, and with animations slowed tenfold through CDP), every pointer's down / up / click logged, the first finger's click never reaches the card, the card's entry animation ≤ 150 ms, a tap 200 ms after it settles waves; the finger that opened the card presses nothing on it (6 taps); zero console errors. Logic: `client/test/labelShield.test.ts`. `TIDY_CLIENT_DIST` serves another client build |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
@@ -1626,12 +1630,25 @@ April – May, `summer` June – August, `autumn` September – November.
   built room, wall or other tall solid piece (≥ 1.8 m) in between (benches, fences and crates do not block:
   snowballs arc). It flies in a soft arc and lands in a white puff with a "pff"; the person hit gets a light
   dusting for 2 s. No dodging, no physics, no points, no health, no winner, nothing stored.
-- **Blocks and limits:** no throw when either of you blocked the other; the refusal is the same neutral text as
-  for someone who is not playing ("You can't throw a snowball at them right now."), so a block is never
-  revealed. A chat-muted player cannot throw. At most 20 throws a minute, one every 1.5 s, and 6 a minute at
-  any one person; repeated rate-limit refusals count towards the automatic chat mute, as everywhere.
-- **Invitation:** the first time a real snowball lands within 8 m of you while your Snow play is off, one
-  note: "Someone's playing in the snow — join in?" with **Snow play on** (once per browser).
+- **Blocks:** no throw when either of you blocked the other; the refusal is the same neutral text as for
+  someone who is not playing ("You can't throw a snowball at them right now."), so a block is never revealed.
+  Beyond that, neither of you sees the other as playing (the server sends each player their own list of who
+  is playing, without anyone in a block with them; a new block shows within a second), neither is ever
+  offered as a target, and neither receives the other's throws (a throw is sent to everyone in the room
+  except the people in a block with the thrower — so a throw at a third person is hidden from them too). A
+  throw at another session of your own profile (a second tab) is refused as "nobody there".
+- **Limits:** a chat-muted player cannot throw. At most 20 throws a minute, one every 1.5 s, and 6 a minute at
+  any one person. The game itself never asks for more: the F key, the button and the card follow the same
+  three limits (`createSnowballPacer` in `shared/src/snowplay.ts`) and show a brief "not yet" (the button
+  dims, the card says "Not yet…", F says so once) instead of sending early, so ordinary play — however fast
+  you press — is never refused and never counts against you. On the server only the 20-a-minute bucket's
+  refusals count towards the automatic chat mute (a scripted flood is still muted); the 1.5 s and the
+  6-a-minute refusals are refused quietly.
+- **Invitation:** the first time a real snowball lands within 8 m of you while your Snow play is off (when it
+  lands, not when it is thrown), one note: "Someone's playing in the snow — join in?" with **Snow play on**
+  and **Not now**. At most once per browser, ever: not again after "Not now", after switching Snow play on
+  and off, after a reload or in another tab. On phones it sits at the left of the note area, clear of the
+  camera buttons, and its buttons only answer a tap that started on them.
 - **Gazette:** when, within 10 minutes at one place, at least 3 different people threw and at least 3
   different pairs of people threw at each other (A→B and B→A are one pair), World Memory records once "A
   snowball fight broke out at {place}: {count} people." (the place and the count only, never names; at most
@@ -1761,7 +1778,7 @@ With `ADMIN_TOKEN` set, send `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-
 | `DELETE /api/admin/build/nature/:id` | make one cleared bush / rock grow back now |
 | `DELETE /api/admin/build/nature/profiles/:profileId` | restore everything a profile cleared |
 | `GET /api/admin/disk` (`?dryRun=1`) | how full the volume is, the database's size, rows and oldest row per table, the tidy-up settings and last run; `dryRun=1` (only `1`) adds what tonight's tidy-up would delete, deleting nothing |
-| `GET /api/admin/backup` | the whole world as `elsewhere-<UTC yyyymmdd-hhmm>.tar.gz` (built-in database only; 501 on Postgres: use `pg_dump`; 409 while one runs; 429 more than once per 10 minutes; 503 when free memory is short) |
+| `GET /api/admin/backup` | the whole world as `elsewhere-<UTC yyyymmdd-hhmm>.tar.gz` (built-in database only; 501 on Postgres: use `pg_dump`; 409 while one runs; 429 within 10 minutes of a completed one (a failed dump does not count); 503 when free memory is short; a download not finished within 5 minutes is cut off) |
 
 Players report a built piece (e.g. a rude sign) with the remove tool → Report on someone else's
 piece; it goes through the normal report flow against the builder's profile, with the piece and its
@@ -1868,10 +1885,9 @@ These were not checked, or were checked only in a limited way:
 - **Cycle 09 (Brief VR, "Elsewhere was updated"):** checked only in headless Chromium (desktop and Pixel 7
   emulation at nine phone sizes). Not seen in WebKit / iPhone Safari: whether `import.meta.url` there names
   the entry chunk (expected; the page's own entry `<script>` tag is the second source, and if neither yields an
-  id the pill simply never shows; unit-tested in `client/test/buildInfo.test.ts`), and the top bar's layout. On
-  portrait phones the pill takes the top bar's first row, so the clock and the "here" count wrap to a second
-  row while it shows, where a toast can sit over them for its few seconds (neither is a button; the pill itself
-  stays at least 8 px from every control and toast). A real deploy on Fly was not tried here (restarts of a
+  id the pill simply never shows; unit-tested in `client/test/buildInfo.test.ts`), and the top bar's layout. The
+  one-row top bar was measured with this machine's clock format and English words; a longer clock format or
+  translated labels were not tried. A real deploy on Fly was not tried here (restarts of a
   local server with `BUILD_ID` stand in for it).
 - **Cycle 09 (Brief DW, disk watch and backups):** checked only on PGlite (`server/test/housekeeping.test.ts`, on
   `memory://` and a temp-dir database, and `npm run check:restore`, port `RESTORE_PORT` 2722, on this machine's
@@ -1886,7 +1902,10 @@ These were not checked, or were checked only in a limited way:
   SwiftShader) with synthetic touches and protocol clients. Not verified: the snowball button's reach and
   comfort next to the jump and action buttons on a real phone, WebKit / iPhone Safari (the top-bar pill's
   layout, the button), real snowball fights among real players and whether the Gazette line ever fires
-  (needs people).
+  (needs people). Known limit: the Gazette line needs 3 different profiles, and guest profiles are free, so
+  a single person with three guest profiles (three browsers) could trigger the anonymous line (the same
+  exposure as gatherings; the line carries no names). The client's pace mirror is per page: one person
+  throwing from two tabs of the same profile shares one server allowance and can be refused for pace.
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

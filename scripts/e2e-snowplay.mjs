@@ -16,20 +16,31 @@
  *  1. A opts in by Settings → Snow play, B by the top-bar pill; A throws at B from B's player card and with F;
  *     B throws with the touch button; both pages get every throw (`snapshot().snowplay.events`, equal ids)
  *     and draw its arc and puff (`snapshot().snowballs.landed`)
- *  2. B switches Snow play off: A's next throw (the card's own client path, sent before A's roster caught up
- *     would hide the button) and a forged raw C2S.snowball from A's socket are refused by the server with the
- *     neutral text; no event reaches B; then B switches back on
- *  3. A blocks C (C opted in): C's throw at A and A's at C refused with the same neutral text as a target who
- *     is not playing; C's 7th throw at D within a minute refused `rate_limited` (the first 6 land); D's throw
- *     from 13 m refused `too_far`; D's throw from inside the Café refused `indoors`; no refused throw is
- *     announced to anyone
+ *  2. B switches Snow play off; once the server acknowledged it (B's answer, A's roster), A's next throw (the
+ *     card's own client path, which does not look at the roster) and a forged raw C2S.snowball from A's socket
+ *     are refused by the server with the neutral text; no event reaches B; then B switches back on
+ *  3. A blocks C (C opted in): within a second A's roster drops C and C's drops A (R21: per viewer); C's throw
+ *     at A and A's at C refused with the same neutral text as a target who is not playing; C's 7th throw at D
+ *     within a minute refused `rate_limited` (the first 6 land; they reach B and D, never A); A's throw at B
+ *     reaches D, never C; D's throw from 13 m (between the server's positions of C and D) refused `too_far`;
+ *     D's throw from inside the Café refused `indoors`; no refused throw is announced to anyone
  *  4. Admin cover 0: throws from A (client path and forged), B, C and D all refused `no_snow`; the pill is
  *     gone on A and B and B's button is gone
  *  5. Pixel 7 (a fresh page in B's browser): no snowball mesh from the join until the first throw; the button
  *     passes the gap rules at all nine viewports (elementFromPoint at its centre is the button; ≥ 8 px from
  *     the joystick, action and jump buttons, camera buttons, toasts, chat preview and nav; gone in build mode
- *     and under a peek sheet); after the first throws ≤ +1 draw call while flying (`maxDrawsPerFrame` ≤ 1),
- *     `programs` unchanged; zero console errors on every page
+ *     at every size and under a peek sheet); after the first throws ≤ +1 draw call while flying
+ *     (`maxDrawsPerFrame` ≤ 1), `programs` unchanged; zero console errors on every page
+ *  6. Fast throwing for 20 s (A presses F every 120 ms, B taps the button every 150 ms): every answer ok — no
+ *     `rate_limited`, no mute or rate toast; the client's pace mirror held throws back as "not yet" instead
+ *  7. The invitation note (fresh browsers E and G): shown when the ball lands within 8 m (not when the throw
+ *     arrives), "Not now" closes it, and it never shows again in that browser (same page, Snow play on/off,
+ *     reload); G blocked C: C's ball landing next to G never reaches G (no event, no note), D's does; G is a
+ *     phone: its note's two buttons are measured at the nine rule-8 viewports (on screen, uncovered, ≥ 8 px
+ *     from the camera buttons and every other control), then a tap on Not now closes it
+ *
+ * Pace: every page throw goes through the client's own pace mirror (`createSnowballPacer`; `clientThrow`
+ * waits until it allows one), so the suite never trips a server pace limit it does not mean to.
  *
  * Env: SNOWPLAY_PORT, SNOWPLAY_SHOTS (screenshot dir; default none), SNOWPLAY_CLIENT_DIST (serve another
  * client build; the static server refuses paths containing `.claude`), SNOWPLAY_VERBOSE=1, E2E_RESULT.
@@ -264,12 +275,27 @@ async function pageThrow(page, label, fn) {
   await fn();
   return answerAfter(page, n0, label);
 }
-/** The snowball bucket refills one throw per 3 s: pace every thrower so only the checks' own limits trip. */
+/**
+ * The snowball bucket refills one throw per 3 s (the client's own mirror a little slower): pace every thrower
+ * so only the checks' own limits trip.
+ */
 const lastThrow = new Map();
-async function pace(who, ms = 3200) {
+async function pace(who, ms = 3600) {
   const wait = (lastThrow.get(who) ?? 0) + ms - Date.now();
   if (wait > 0) await sleep(wait);
   lastThrow.set(who, Date.now());
+}
+/**
+ * A throw through the page's own client path (`snowActions.throwAt`, what the card and the button call),
+ * once the client's pace mirror allows it (it never sends early: QA rework item 1); the server's answer.
+ */
+async function clientThrow(page, label, target) {
+  const t0 = Date.now();
+  while ((await query(page, 'snowballWait', target)) > 0) {
+    assert(Date.now() - t0 < 75_000, `${label}: the client's pacer held the throw back for 75 s`);
+    await sleep(200);
+  }
+  return pageThrow(page, label, async () => assert(await query(page, 'snowballThrow', target), `${label}: the client did not send`));
 }
 const visible = async (page, sel) => (await page.locator(sel).count()) > 0 && (await page.locator(sel).first().isVisible().catch(() => false));
 async function waitGone(page, sel, label, timeout = 15_000) {
@@ -475,15 +501,16 @@ try {
   await check('2. B switches off: A\'s next throw and a forged C2S.snowball from A\'s socket are refused by the server; no event reaches B; B back on', async () => {
     const evB0 = (await sp(b)).events.map((e) => e.id);
     const landedB0 = (await snap(b)).snowballs.landed;
-    const n0 = (await sp(a)).resultN;
-    // B's tap, then at once A's throw (the card's client path, aimed at B) before A's roster update could hide it.
-    await pace('A');
+    // B's tap; the server acknowledges B's switch (B's own snowPlay answer, on: false) and A's roster drops B;
+    // only then A's next throw (the card's client path, aimed at B: no roster check on that path).
+    const nb0 = (await sp(b)).resultN;
     await b.locator(SELECTOR.pill).tap();
-    await query(a, 'snowballThrow', { kind: 'player', sessionId: sidB });
-    const r1 = await answerAfter(a, n0, 'A next throw');
-    assert(!r1.ok && r1.reason === 'unavailable' && r1.text === NEUTRAL, `A's next throw: ${JSON.stringify(r1)}`);
-    await waitSnap(b, (s) => !s.snowplay.on, 'B off', 5000);
+    const ack = await waitSnap(b, (q) => q.snowplay.results.some((r) => r.n > nb0 && r.action === 'snowPlay' && r.ok && r.on === false), 'B: the server acknowledged Snow play off', 10_000);
     await waitSnap(a, (s) => !s.snowplay.roster.includes(sidB), 'A: B left the roster', 10_000);
+    await pace('A');
+    const r1 = await clientThrow(a, 'A next throw', { kind: 'player', sessionId: sidB });
+    assert(!r1.ok && r1.reason === 'unavailable' && r1.text === NEUTRAL, `A's next throw: ${JSON.stringify(r1)}`);
+    assert(!ack.snowplay.on, 'B still on');
     // The forged message: raw, from A's own socket, after the roster said B stopped.
     await pace('A');
     const r2 = await pageThrow(a, 'A forged', () => query(a, 'snowballForge', { target: { kind: 'player', sessionId: sidB } }));
@@ -518,6 +545,10 @@ try {
     st.send(C2S.block, { target: C.sid });
     assert(await st.next(S2C.moderation, (m) => m.action === 'blocked', 5000), 'no block ack');
     await st.leave();
+    // R21: the roster is per viewer — within a second A's no longer lists C, and C's no longer lists A.
+    await waitSnap(a, (s) => !s.snowplay.roster.includes(C.sid) && s.snowplay.roster.includes(D.sid), "A's roster drops C (A blocked C)", 5000);
+    await C.until(() => { const r = C.got(S2C.snowPlayers).at(-1); return r && !r.sessionIds.includes(sidA) && r.sessionIds.includes(sidB); }, "C's roster drops A (blocked by A)", 5000);
+    const aTargetsC = (await sp(a)).targets.some((t) => t.id === C.sid);
     await Promise.all([C.walkTo(C_SPOT), D.walkTo(D_NEAR)]);
     const evA0 = (await sp(a)).events.length;
     // C at A; A at C.
@@ -525,7 +556,8 @@ try {
     const rc = await C.throwAt(sidA);
     assert(!rc.ok && rc.reason === 'unavailable' && rc.text === NEUTRAL && rc.text === notPlayingText, `C at A: ${JSON.stringify(rc)}`);
     await pace('A');
-    const ra = await pageThrow(a, 'A at C', () => query(a, 'snowballThrow', { kind: 'player', sessionId: C.sid }));
+    assert(!aTargetsC, 'A is offered C as a target');
+    const ra = await clientThrow(a, 'A at C', { kind: 'player', sessionId: C.sid });
     assert(!ra.ok && ra.reason === 'unavailable' && ra.text === NEUTRAL, `A at C: ${JSON.stringify(ra)}`);
     // Seven throws from C at D, one every 3.2 s (the bucket and the interval allow each): six land, the 7th is limited.
     const seven = [];
@@ -538,10 +570,12 @@ try {
     assert(span < 60_000, `seven throws took ${span} ms`);
     assert(seven.slice(0, 6).every((r) => r.ok), `the first six: ${JSON.stringify(seven.slice(0, 6))}`);
     assert(!seven[6].ok && seven[6].reason === 'rate_limited', `the 7th: ${JSON.stringify(seven[6])}`);
-    // D from 13 m.
-    const far = await D.walkTo(D_FAR);
-    const dist = Math.hypot(far.x - C_SPOT.x, far.z - C_SPOT.z);
-    const cNow = C.me();
+    // D from 13 m: measured between the SERVER's positions of C and D (the synced state), not the planned spots.
+    await D.walkTo(D_FAR);
+    const cNow = { x: C.me().x, z: C.me().z };
+    const dNow = { x: D.me().x, z: D.me().z };
+    const dist = Math.hypot(dNow.x - cNow.x, dNow.z - cNow.z);
+    assert(dist > CONFIG.snowplay.range && Math.abs(dist - 13) < 0.3, `C and D are ${dist.toFixed(2)} m apart on the server (C ${JSON.stringify(cNow)}, D ${JSON.stringify(dNow)})`);
     await pace('D');
     const rf = await D.throwAt(C.sid);
     assert(!rf.ok && rf.reason === 'too_far', `D from ${dist.toFixed(2)} m: ${JSON.stringify(rf)}`);
@@ -551,17 +585,24 @@ try {
     await pace('D');
     const ri = await D.throwAt(C.sid);
     assert(!ri.ok && ri.reason === 'indoors', `D inside the Café: ${JSON.stringify(ri)}`);
-    // Announced: only C's six accepted throws at D.
+    // A throws at B (A is in a block with C): B and D see it, C does not.
+    await pace('A');
+    const rab = await clientThrow(a, 'A at B', { kind: 'player', sessionId: sidB });
+    assert(rab.ok, `A at B: ${JSON.stringify(rab)}`);
+    // Announced: C's six accepted throws at D to everyone but A (A blocked C); A's throw at B to everyone but C.
     await sleep(2500);
     const evA = (await sp(a)).events.slice(evA0);
-    const bad = evA.filter((e) => !(e.from === C.sid && e.to === D.sid));
-    assert(!bad.length && evA.length === 6, `A saw ${evA.length} throws: ${JSON.stringify(evA)}`);
+    assert(evA.every((e) => e.from !== C.sid) && evA.filter((e) => e.from === sidA).length === 1, `A saw ${JSON.stringify(evA)}`);
+    const evB = (await sp(b)).events.filter((e) => e.from === C.sid && e.to === D.sid);
+    assert(evB.length === 6, `B saw ${evB.length} of C's throws at D`);
+    assert(!C.got(S2C.snowball).some((e) => e.from === sidA), "C received A's throw");
+    assert(D.got(S2C.snowball).some((e) => e.from === sidA && e.to === sidB), "D did not receive A's throw at B");
     for (const P of [C, D]) {
-      const got = P.got(S2C.snowball);
-      assert(got.length === 6 && got.every((e) => e.from === C.sid && e.to === D.sid), `${P.name} saw ${JSON.stringify(got)}`);
+      const got = P.got(S2C.snowball).filter((e) => e.from === C.sid);
+      assert(got.length === 6 && got.every((e) => e.to === D.sid), `${P.name} saw ${JSON.stringify(got)}`);
       assert(got.every((e) => !('name' in e) && !('fromName' in e)), 'an event carries a name');
     }
-    return `C→A ${rc.reason} "${rc.text}" (= the not-playing text); A→C ${ra.reason}; C→D ×7 in ${(span / 1000).toFixed(1)} s: ${seven.map((r) => (r.ok ? 'ok' : r.reason)).join(', ')}; D→C from ${dist.toFixed(2)} m (C at ${cNow.x.toFixed(2)},${cNow.z.toFixed(2)}): ${rf.reason}; D in the Café (${inside.x.toFixed(1)}, ${inside.z.toFixed(1)}): ${ri.reason}; only the 6 accepted throws announced`;
+    return `C→A ${rc.reason} "${rc.text}" (= the not-playing text); A→C ${ra.reason}; C→D ×7 in ${(span / 1000).toFixed(1)} s: ${seven.map((r) => (r.ok ? 'ok' : r.reason)).join(', ')}; D→C from ${dist.toFixed(2)} m between the server positions (C ${cNow.x.toFixed(2)},${cNow.z.toFixed(2)}, D ${dNow.x.toFixed(2)},${dNow.z.toFixed(2)}): ${rf.reason}; D in the Café (${inside.x.toFixed(1)}, ${inside.z.toFixed(1)}): ${ri.reason}; rosters per viewer (A lists C: no, C lists A: no; A offers C as a target: ${aTargetsC}); C's 6 throws reached B and D, not A; A's throw at B reached D, not C`;
   });
 
   await check('4. Admin cover 0: every throw refused no_snow; the pill (A, B) and the button (B) are gone', async () => {
@@ -576,11 +617,11 @@ try {
     await waitGone(b, SELECTOR.button, 'B: the button');
     const answers = [];
     await pace('A');
-    answers.push(['A (client path)', await pageThrow(a, 'A', () => query(a, 'snowballThrow', { kind: 'player', sessionId: sidB }))]);
+    answers.push(['A (client path)', await clientThrow(a, 'A', { kind: 'player', sessionId: sidB })]);
     await pace('A');
     answers.push(['A (forged)', await pageThrow(a, 'A forged', () => query(a, 'snowballForge', { target: { kind: 'player', sessionId: sidB } }))]);
     await pace('B');
-    answers.push(['B', await pageThrow(b, 'B', () => query(b, 'snowballThrow', { kind: 'player', sessionId: sidA }))]);
+    answers.push(['B', await clientThrow(b, 'B', { kind: 'player', sessionId: sidA })]);
     await pace('C');
     answers.push(['C', await C.throwAt(D.sid)]);
     await pace('D');
@@ -651,7 +692,8 @@ try {
         rows.push(`${label} [${L.slot}] ${L.button.x},${L.button.y}–${L.button.r},${L.button.b}: ${gaps.join(', ')}`);
         if (w === 412 && h === 839) await shot(b, 'snowplay-button-portrait');
         if (w === 863 && h === 360) await shot(b, 'snowplay-button-landscape');
-        if (w > h) {
+        {
+          // Build mode hides the button at every size (portrait and landscape).
           await b.locator('[data-testid=nav-build]').tap();
           await waitSnap(b, (s) => s.build?.mode !== 'off', 'build mode on', 15_000);
           await b.locator('[data-testid=build-dock]').waitFor({ timeout: 15_000 });
@@ -675,7 +717,7 @@ try {
       await b.locator('.sheet--peek').first().waitFor({ timeout: 30_000 });
       await sleep(500);
       assert(!(await layout(b)).button, 'the button shows over a peek sheet');
-      rows.push('build mode (landscape) and a peek sheet: button gone');
+      rows.push('build mode (all nine sizes) and a peek sheet: button gone');
       await closeSheets(b);
       await waitSnap(b, (s) => !s.ui?.panel, 'B2: sheets closed', 10_000);
       await b.locator(SELECTOR.button).waitFor({ timeout: 10_000 });
@@ -694,7 +736,7 @@ try {
     assert(r1.ok, `B2's first throw: ${JSON.stringify(r1)}`);
     const flying = await waitSnap(b, (s) => s.snowballs.created && s.snowballs.visible, 'B2: a snowball in flight', 5000);
     await pace('A');
-    const r2 = await pageThrow(a, 'A at B2', () => query(a, 'snowballThrow', { kind: 'player', sessionId: sidB }));
+    const r2 = await clientThrow(a, 'A at B2', { kind: 'player', sessionId: sidB });
     assert(r2.ok, `A's throw at B2: ${JSON.stringify(r2)}`);
     await waitSnap(b, (s) => s.snowballs.landed >= 2, 'B2: both landed', 8000);
     await sleep(2500);
@@ -704,6 +746,259 @@ try {
     assert(after.programs === before.programs, `programs ${before.programs} → ${after.programs}`);
     assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 6).join(' | ')}`);
     return `${rows.length} layouts: ${rows.join('; ')}; mesh created at the first throw (${flying.snowballs.createdAtMs} ms after load), max draws per frame ${after.maxDrawsPerFrame}, programs ${before.programs} → ${after.programs}; 0 console errors`;
+  });
+  await check('6. Fast throwing for 20 s (A presses F every 120 ms, B taps the button every 150 ms): no rate_limited answer, no mute; the controls show "not yet" instead of sending', async () => {
+    await closeSheets(a);
+    await b.locator(SELECTOR.button).waitFor({ timeout: 15_000 });
+    const [qa0, qb0] = [await sp(a), await sp(b)];
+    const texts = new Set();
+    let waitSeen = 0;
+    let taps = 0;
+    let presses = 0;
+    const t0 = Date.now();
+    const holdA = (async () => {
+      while (Date.now() - t0 < 20_000) {
+        await a.keyboard.press('f');
+        presses++;
+        await sleep(120);
+      }
+    })();
+    const tapB = (async () => {
+      while (Date.now() - t0 < 20_000) {
+        const bb = await b.locator(SELECTOR.button).boundingBox().catch(() => null);
+        if (bb) {
+          await b.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+          taps++;
+          if ((await b.locator(SELECTOR.button).getAttribute('data-state').catch(() => null)) === 'wait') waitSeen++;
+        }
+        await sleep(150);
+      }
+    })();
+    const watchToasts = (async () => {
+      while (Date.now() - t0 < 22_000) {
+        for (const pg of [a, b]) for (const t of await pg.locator('[data-testid=toast]').allInnerTexts().catch(() => [])) texts.add(t.replace(/\s+/g, ' ').trim());
+        await sleep(250);
+      }
+    })();
+    await Promise.all([holdA, tapB, watchToasts]);
+    await sleep(2500);
+    const [qa, qb] = [await sp(a), await sp(b)];
+    const ra = qa.results.filter((r) => r.n > qa0.resultN);
+    const rb = qb.results.filter((r) => r.n > qb0.resultN);
+    assert(qa.resultN - qa0.resultN === ra.length && qb.resultN - qb0.resultN === rb.length, 'more answers than the debug buffer keeps');
+    const tally = (rs) => rs.reduce((m, r) => ((m[r.ok ? 'ok' : r.reason] = (m[r.ok ? 'ok' : r.reason] ?? 0) + 1), m), {});
+    assert(ra.length >= 2 && rb.length >= 2, `too few throws went out: A ${JSON.stringify(tally(ra))}, B ${JSON.stringify(tally(rb))}`);
+    assert(ra.every((r) => r.ok) && rb.every((r) => r.ok), `refusals: A ${JSON.stringify(tally(ra))}, B ${JSON.stringify(tally(rb))}`);
+    const bad = [...texts].filter((t) => /paused|muted/i.test(t) || t.includes(SNOWBALL_REFUSAL_TEXT.rate_limited));
+    assert(!bad.length, `toasts: ${bad.join(' | ')}`);
+    const heldA = qa.pace.heldBack - qa0.pace.heldBack;
+    const heldB = qb.pace.heldBack - qb0.pace.heldBack;
+    assert(heldA > 0 && heldB > 0 && waitSeen > 0, `no "not yet": held back A ${heldA}, B ${heldB}; button seen waiting ${waitSeen}×`);
+    return `A: ${presses} F presses → ${ra.length} sent, all ok (${heldA} held back as "not yet"); B: ${taps} taps → ${rb.length} sent, all ok (${heldB} held back; the button showed its "not yet" look ${waitSeen}×); 0 rate_limited, no mute or rate toast (toasts seen: ${[...texts].join(' | ') || 'none'})`;
+  });
+
+  await check('7. The invitation note: raised when the ball lands within 8 m (not before), "Not now" closes it, and it never shows again in this browser (same page, Snow play on/off, reload); a blocked thrower\'s ball never reaches the blocker; on a phone its buttons are on screen and ≥ 8 px from the camera buttons and every other control at the nine viewports', async () => {
+    const TOAST = '[data-testid=snow-invite-toast]';
+    /** D ~3 m from the page player at `v` (the landing spot), C ~6 m (both open, reachable ground). */
+    const near = async (v) => {
+      const spots = (d) => {
+        const outS = [];
+        for (let ang = 0; ang < 2 * Math.PI; ang += 0.3) {
+          const p = { x: v.x + Math.cos(ang) * d, z: v.z + Math.sin(ang) * d };
+          if (isWalkable(p, CONFIG.movement.playerRadius + 0.3) && snowOutdoors(EMPTY, p)) outS.push(p);
+        }
+        return outS;
+      };
+      const go = async (P, d) => {
+        for (const p of spots(d)) {
+          try {
+            const r = await P.walkTo(p, 0.3);
+            if (Math.hypot(r.x - v.x, r.z - v.z) < d + 1.2) return r;
+          } catch {}
+        }
+        throw new Error(`${P.name}: no reachable spot ${d} m from ${JSON.stringify(v)}`);
+      };
+      const dAt = await go(D, 3);
+      const cAt = await go(C, 6);
+      assert(Math.hypot(dAt.x - cAt.x, dAt.z - cAt.z) <= 11 && snowballLineClear(EMPTY, cAt, dAt), 'C cannot reach D from there');
+      return dAt;
+    };
+    /**
+     * C → D; on `page`: the event (null: none arrived within `ms`) and the wall-clock time (Date.now; the server
+     * runs on this machine, so the same clock as the event's `at` / `landsAt`) at which the note was added to the
+     * DOM, taken by a MutationObserver at React's commit (null: no note). Polling alone can see both at once when
+     * the page is busy.
+     */
+    const throwWatched = async (page, ms) => {
+      const n0 = (await sp(page)).events.length;
+      const watching = page.evaluate(
+        ([n0, ms, sel]) =>
+          new Promise((resolve) => {
+            let tT = document.querySelector(sel) ? Date.now() : null;
+            const obs = new MutationObserver(() => {
+              if (tT === null && document.querySelector(sel)) tT = Date.now();
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+            setTimeout(() => {
+              obs.disconnect();
+              const s = window.__ELSEWHERE__.snapshot().snowplay;
+              const ev = s.events.length > n0 ? s.events.at(-1) : null;
+              resolve({ tE: ev ? ev.at : null, ev, tT, toastBeforeEvent: tT !== null && !ev });
+            }, ms);
+          }),
+        [n0, ms, TOAST],
+      );
+      await pace('C');
+      const r = await C.throwAt(D.sid);
+      assert(r.ok, `C at D: ${JSON.stringify(r)}`);
+      return watching;
+    };
+    const fresh = async (label, opts = { viewport: { width: 1280, height: 800 } }) => {
+      const ctx = await browser.newContext(opts);
+      await ctx.addInitScript(LOW_GFX);
+      const pg = await ctx.newPage();
+      watch(pg, label);
+      pages[label] = pg;
+      await pg.goto(`${BASE}/?autojoin=1`);
+      await waitSnap(pg, joined, `${label} joined`, 120_000);
+      return pg;
+    };
+    const notes = [];
+    const e = await fresh('E');
+    assert(!(await sp(e)).on && (await e.locator(TOAST).count()) === 0, 'E: on, or a note before any throw');
+    await near((await snap(e)).local);
+    // The first ball landing ~3 m from E: the note shows at the landing, not when the throw is announced.
+    const w1 = await throwWatched(e, 8000);
+    assert(w1.tT !== null && w1.tE !== null && !w1.toastBeforeEvent, `no note: ${JSON.stringify(w1)}`);
+    const flight = w1.ev.landsAt - w1.ev.at;
+    const after = Math.round(w1.tT - w1.ev.at);
+    assert(after >= flight - 150, `the note showed ${after} ms after the throw, before the ${flight} ms flight landed`);
+    const text = (await e.locator(TOAST).innerText()).replace(/\s+/g, ' ').trim();
+    assert(text.includes('Someone’s playing in the snow — join in?') && /Snow play on/.test(text) && /Not now/.test(text), `text "${text}"`);
+    notes.push(`shown ${after} ms after the throw (flight ${flight} ms; at the landing, by the DOM)`);
+    // "Not now": gone; Snow play stays off; the flag is stored.
+    await e.click('[data-testid=snow-invite-later]');
+    await waitGone(e, TOAST, 'E: the note after Not now', 3000);
+    const flag = await e.evaluate(() => JSON.parse(localStorage.getItem('elsewhere.ui.v1') ?? '{}')?.state?.snowInviteShown);
+    assert(flag === true && !(await sp(e)).on, `after Not now: flag ${flag}, on ${(await sp(e)).on}`);
+    // The same page: another ball lands nearby → nothing.
+    const w2 = await throwWatched(e, 3500);
+    assert(w2.tE !== null && w2.tT === null, `same page, second ball: ${JSON.stringify(w2)}`);
+    // Snow play on and off again (the pill), another ball → nothing.
+    await e.click(SELECTOR.pill);
+    await waitSnap(e, (q) => q.snowplay.on, 'E on', 8000);
+    await e.click(SELECTOR.pill);
+    await waitSnap(e, (q) => !q.snowplay.on && !q.snowplay.roster.includes(q.sessionId), 'E off', 8000);
+    const w3 = await throwWatched(e, 3500);
+    assert(w3.tE !== null && w3.tT === null, `after on/off: ${JSON.stringify(w3)}`);
+    // A reload (the same browser) → nothing.
+    await e.reload();
+    await waitSnap(e, joined, 'E rejoined', 120_000);
+    await near((await snap(e)).local);
+    const w4 = await throwWatched(e, 3500);
+    assert(w4.tE !== null && w4.tT === null, `after a reload: ${JSON.stringify(w4)}`);
+    notes.push('Not now → gone, flag stored; no note again on the same page, after on/off, after a reload');
+    await e.context().close();
+    delete pages.E;
+    // A fresh phone G (Pixel 7 touch, 360×800) that blocked C: C's ball landing ~3 m away never reaches G (no
+    // event, no note); D's does, and raises G's first note, measured at the nine rule-8 viewports.
+    const g = await fresh('G', { ...devices['Pixel 7'], viewport: { width: 360, height: 800 } });
+    const tokenG = await g.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
+    const gb = await new Proto('G-block').connect(tokenG);
+    gb.send(C2S.block, { target: C.sid });
+    assert(await gb.next(S2C.moderation, (m) => m.action === 'blocked', 5000), 'G: no block ack');
+    await gb.leave();
+    await near((await snap(g)).local);
+    const w5 = await throwWatched(g, 3500);
+    assert(w5.tE === null && w5.tT === null, `G received C's throw: ${JSON.stringify(w5)}`);
+    // D (in no block) throws back at C, 6 m from G: G does get that one (and its first note).
+    const nG = (await sp(g)).events.length;
+    await pace('D');
+    const rd = await D.throwAt(C.sid);
+    assert(rd.ok, `D at C: ${JSON.stringify(rd)}`);
+    await waitSnap(g, (q) => q.snowplay.events.length > nG, "G gets D's throw", 5000);
+    notes.push(`G (blocked C): C's throw ~3 m away never arrived, no note; D's throw at C arrived`);
+    // The note on a phone (QA's repro: the readings prompt answered "No thanks" first, if it is up).
+    const t0 = Date.now();
+    while (!(await g.locator(TOAST).count())) {
+      const no = g.locator('[data-testid=perf-prompt-no]');
+      if (await no.count()) await no.first().tap().catch(() => undefined);
+      assert(Date.now() - t0 < 15_000, "G: no note after D's ball landed 6 m away");
+      await sleep(250);
+    }
+    const sizes = [[360, 800], [390, 844], [393, 851], [412, 839], [412, 915], [800, 360], [844, 390], [863, 360], [915, 412]];
+    const rows = [];
+    const problems = [];
+    for (const [w, h] of sizes) {
+      const label = `${w}x${h}`;
+      await g.setViewportSize({ width: w, height: h });
+      await sleep(600);
+      const L = await g.evaluate((TOAST) => {
+        const rect = (el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          if (r.width < 1 || r.height < 1 || cs.display === 'none' || cs.visibility === 'hidden') return null;
+          return { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, r: Math.round(r.right * 10) / 10, b: Math.round(r.bottom * 10) / 10 };
+        };
+        const toast = document.querySelector(TOAST);
+        if (!toast) return null;
+        const own = {};
+        for (const k of ['on', 'later']) {
+          const el = toast.querySelector(`[data-testid=snow-invite-${k}]`);
+          const r = el && rect(el);
+          const hit = r && document.elementFromPoint((r.x + r.r) / 2, (r.y + r.b) / 2);
+          own[k] = r && { ...r, hit: !!hit && el.contains(hit) };
+        }
+        // Every other control on screen: buttons, links, fields, the joystick, the chat preview, the nav bar.
+        const others = [];
+        const sel = 'button, a[href], input, select, textarea, [role=button], [data-testid=joystick], [data-testid=chat-peek], nav.nav';
+        for (const el of document.querySelectorAll(sel)) {
+          if (toast.contains(el) || el.contains(toast)) continue;
+          if (el.closest('[aria-hidden=true], [inert]')) continue;
+          const r = rect(el);
+          if (!r || r.r <= 0 || r.b <= 0 || r.x >= innerWidth || r.y >= innerHeight) continue;
+          const id = el.getAttribute('data-testid') ?? el.getAttribute('aria-label') ?? `${el.tagName.toLowerCase()}.${el.className?.baseVal ?? el.className}`;
+          others.push({ id, camera: !!el.closest('[data-testid=camera-buttons]'), ...r });
+        }
+        return { W: innerWidth, H: innerHeight, toast: rect(toast), own, others };
+      }, TOAST);
+      assert(L, `${label}: the note went away`);
+      const sepR = (p, q) => Math.max(q.x - p.r, p.x - q.r, q.y - p.b, p.y - q.b);
+      let camMin = Infinity;
+      let otherMin = Infinity;
+      let nearest = '';
+      for (const k of ['on', 'later']) {
+        const b = L.own[k];
+        if (!b) {
+          problems.push(`${label}: no ${k} button`);
+          continue;
+        }
+        if (b.x < 0 || b.y < 0 || b.r > L.W || b.b > L.H) problems.push(`${label}: ${k} ${JSON.stringify(b)} is not fully on screen`);
+        if (!b.hit) problems.push(`${label}: ${k}'s centre is covered`);
+        for (const o of L.others) {
+          const d = Math.round(sepR(b, o) * 10) / 10;
+          if (o.camera) camMin = Math.min(camMin, d);
+          else if (d < otherMin) {
+            otherMin = d;
+            nearest = o.id;
+          }
+          if (d < 8) problems.push(`${label}: ${k} ${JSON.stringify(b)} is ${d} px from ${o.id} ${JSON.stringify(o)}`);
+        }
+      }
+      rows.push(`${label} on ${L.own.on?.x},${L.own.on?.y}–${L.own.on?.r},${L.own.on?.b} / not now ${L.own.later?.x},${L.own.later?.y}–${L.own.later?.r},${L.own.later?.b}: camera ≥ ${camMin} px, others ≥ ${otherMin} px (${nearest})`);
+    }
+    console.log(`[snowplay]   the note's buttons:\n[snowplay]     ${rows.join('\n[snowplay]     ')}`);
+    assert(!problems.length, problems.join('; '));
+    // Tapped (a fresh touch on the button): "Not now" closes it.
+    await g.setViewportSize({ width: 360, height: 800 });
+    await sleep(500);
+    await g.locator('[data-testid=snow-invite-later]').tap();
+    await waitGone(g, TOAST, 'G: the note after a tap on Not now', 3000);
+    notes.push(`the note on a phone at the nine sizes: both buttons on screen, uncovered, ≥ 8 px from the camera buttons and every other control (${rows.join('; ')}); a tap on Not now closes it`);
+    await g.context().close();
+    delete pages.G;
+    assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 6).join(' | ')}`);
+    return notes.join('; ');
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });

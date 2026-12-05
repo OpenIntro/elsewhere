@@ -250,6 +250,7 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
   const [lastName, setLastName] = useState(player?.name ?? '');
   const snowOn = useSnowStore((s) => s.on);
   const snowRoster = useSnowStore((s) => s.roster);
+  useSnowStore((s) => s.notYetUntil);
   useSnowStore((s) => s.paused);
   useWeatherStore((s) => s.payload);
   useTicker(500);
@@ -269,6 +270,8 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
   const isMe = player.isLocal;
   // Brief SF: both playing, snow lying, within reach (the server decides the throw).
   const canSnow = !isMe && snowOn && snowRoster.has(sessionId) && snowPlayPossible() && snowTargets().some((t) => t.id === sessionId);
+  // The client's pace mirror (shared with the server's limits): "Not yet…" instead of a refusal.
+  const snowWait = canSnow && (snowActions.waitMs({ kind: 'player', sessionId }) > 0 || Date.now() < useSnowStore.getState().notYetUntil);
   const place = LOCATIONS.find((l) => l.id === player.location)?.name;
   const whisper = () => {
     const ui = useUiStore.getState();
@@ -332,7 +335,7 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
                 <Action icon="smile" label="Greet" onClick={() => actions.reaction('👋', sessionId)} />
                 <Action icon="whisper" label="Whisper" onClick={whisper} testId="pc-whisper" />
                 <Action icon="mail" label="Write a letter" onClick={() => setView('letter')} testId="pc-letter" />
-                {canSnow ? <Action icon="sparkle" label="Throw a snowball" onClick={() => snowActions.throwAt({ kind: 'player', sessionId })} testId="pc-snowball" /> : null}
+                {canSnow ? <Action icon="sparkle" label={snowWait ? 'Not yet…' : 'Throw a snowball'} onClick={() => snowActions.throwAt({ kind: 'player', sessionId })} testId="pc-snowball" /> : null}
               </div>
               <div className="actions actions--quiet">
                 <Action icon="mute" label={muted ? 'Unmute' : 'Mute'} pressed={muted} onClick={() => (muted ? actions.unmute(sessionId) : actions.mute(sessionId))} />

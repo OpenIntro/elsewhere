@@ -766,6 +766,16 @@ kbd {
 .toast__icon { color: var(--accent-2); margin-top: 1px; }
 .toast__x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 2px; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer; }
 .toast__x:hover { background: var(--fill-2); color: var(--text); }
+/* The snow invitation (Brief SF): text, then its two buttons on their own row (8 px apart). Phones and short
+   landscape: kept to the left of the stack, its right edge clear of the camera buttons down the right edge. */
+.toast--snowinvite { flex-wrap: wrap; align-items: center; padding: 10px 12px 10px 14px; }
+.toast--snowinvite .toast__icon { color: var(--accent); margin-top: 0; }
+.toast--snowinvite .toast__body { flex: 1 1 160px; }
+.toast--snowinvite .toast__actions { display: flex; gap: 8px; flex: 1 0 100%; justify-content: flex-end; }
+.toast--snowinvite .toast__action { flex: none; }
+@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+  .toasts > .toast--snowinvite { align-self: flex-start; max-width: calc(100% - 64px); }
+}
 .toast--world { padding-left: 14px; border-color: rgba(235, 187, 118, 0.28); background: linear-gradient(180deg, rgba(48, 38, 28, 0.9), rgba(32, 26, 21, 0.9)); }
 .toast--world .toast__text { font: 600 16px/1.3 var(--font-display); letter-spacing: 0.005em; }
 .toast--success .toast__text::before, .toast--warning .toast__text::before, .toast--error .toast__text::before {
@@ -1446,3 +1456,34 @@ html[data-motion='reduced'] .placecard, html[data-motion='reduced'] .chat-peek {
  * window short. (The finger that opened the card never presses it: client/src/player/followUpClick.ts.)
  */
 .sheet.sheet--player { animation-duration: 140ms; }
+
+/*
+ * Brief VR: top bar with the "updated" pill. Everything that can show at once (update, clock, count, Snow play)
+ * stays on ONE row at every phone size: on phones the update pill is two square icon buttons the height of the
+ * other pills (accessible names keep the words); in portrait the wordmark and the count's "here" step aside
+ * while it shows. While it asks "Unsent message · Reload anyway" the words show and the clock and count step
+ * aside until the answer. Checked by e2e:update (one row, no overlaps, >= 8 px, clear of camera buttons, toasts,
+ * prompts and the wordmark at the nine rule-8 sizes).
+ */
+.topbar__update { display: inline-flex; gap: 8px; align-items: center; }
+.update-pill__x { padding: 0 10px; }
+.update-pill__mark { display: none; }
+@media (max-width: 720px), (max-height: 500px) and (orientation: landscape) {
+  .update-pill__reload,
+  .update-pill__x { width: var(--update-sq, 38px); padding: 0; justify-content: center; }
+  .update-pill__reload .update-pill__words { display: none; }
+  .update-pill__reload .update-pill__mark { display: inline-flex; }
+  .topbar__update[data-confirm] .update-pill__reload { width: auto; padding: 0 12px; }
+  .topbar__update[data-confirm] .update-pill__reload .update-pill__words { display: inline; }
+  .topbar[data-update-confirm] [data-testid='hud-clock'],
+  .topbar[data-update-confirm] [data-testid='hud-online'] { display: none; }
+}
+@media (max-width: 720px) {
+  .topbar[data-update-pill] .topbar__brand { display: none; }
+  .topbar[data-update-pill] .topbar__status { margin-left: auto; flex-wrap: nowrap; }
+  .topbar[data-update-pill] [data-testid='hud-online'] .pill__label { display: none; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .topbar__update { --update-sq: 34px; }
+  .topbar[data-update-pill] .topbar__status { flex-wrap: nowrap; }
+}

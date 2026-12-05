@@ -7,13 +7,21 @@
  *  - A throw (C2S.snowball {target}) is decided here, at the throw, in this order (first failure answers,
  *    always with S2C.snowballResult): joined + plain object + well-formed target (`bad_request`) →
  *    SNOWPLAY_ENABLED and snow on the ground (`no_snow`) → thrower playing (`not_playing`) → chat-muted
- *    (`muted`) → rate limits: the per-profile `snowball` bucket, `minIntervalMs` between two throws of one
- *    profile, `perTargetPerMinute` at one target profile (`rate_limited`, plus S2C.rateLimited and
- *    moderation.noteRateLimited so repeated abuse still auto-mutes) → the target is in this room / the yeti
- *    is there (`no_target`) → the target is playing and neither blocked the other (`unavailable`: one
- *    neutral text for both, so a block is never revealed) → both outdoors (`indoors`) → server distance
- *    ≤ range (`too_far`) → the cheap line of sight (`line`). On success one S2C.snowball goes to everyone in
- *    the room (positions at the throw, `landsAt` from snowballFlightMs). No dodging, no physics, no scores.
+ *    (`muted`) → rate limits (`rate_limited`, each with S2C.rateLimited): `minIntervalMs` since the profile's
+ *    last accepted throw, then `perTargetPerMinute` accepted throws at one target profile (neither charges
+ *    the bucket nor counts as a moderation strike: a real client mirrors them with the shared
+ *    `createSnowballPacer` and never sends early), then the per-profile `snowball` bucket (charged by every
+ *    request that reaches it; ONLY its refusals are moderation strikes, so a scripted flood still
+ *    auto-mutes while ordinary play never does) → the target is in this room, is not the thrower's own
+ *    profile (a second session of the same person) / the yeti is there (`no_target`) → the target is
+ *    playing and neither blocked the other (`unavailable`: one neutral text for both, so a block is never
+ *    revealed) → both outdoors (`indoors`) → server distance ≤ range (`too_far`) → the cheap line of sight
+ *    (`line`). On success one S2C.snowball goes to everyone in the room except sessions whose profile
+ *    blocks or is blocked by the thrower's (R21; positions at the throw, `landsAt` from snowballFlightMs).
+ *    No dodging, no physics, no scores.
+ *  - Blocks (R21): the roster is per viewer — a viewer never sees as playing anyone they block or who blocks
+ *    them. It is sent on every change and re-checked once a second per room (a block made mid-session shows
+ *    within a second); the lookups are the moderation service's in-memory sets (no DB per throw or tick).
  *  - The Gazette (rule 11): per `locationAt` location of the thrower, within `fight.windowMs`, at least
  *    `minThrowers` distinct thrower profiles and `minPairs` distinct pairs of people who threw at each other
  *    (unordered: A→B and B→A are one pair) → one
@@ -147,12 +155,36 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
     }
   };
 
-  function roster(ctx: RoomContext): SnowPlayersPayload {
-    const ids = [...(playing.get(ctx) ?? [])].filter((s) => !!ctx.getPlayer(s)).slice(0, cfg.rosterMax);
-    return enabled ? { sessionIds: ids } : { sessionIds: [], paused: true };
+  /** True when the two profiles' sessions must not see each other play (either blocked the other). */
+  const blockedPair = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a !== b && moderation.isBlockedBetween(a, b);
+  /** The roster as `viewer` may see it (R21: minus anyone in a block with the viewer). */
+  function roster(ctx: RoomContext, viewer: string): SnowPlayersPayload {
+    if (!enabled) return { sessionIds: [], paused: true };
+    const vp = profileOf(ctx, viewer);
+    const ids: string[] = [];
+    for (const s of playing.get(ctx) ?? []) {
+      if (ids.length >= cfg.rosterMax) break;
+      const p = ctx.getPlayer(s);
+      if (!p) continue;
+      if (s !== viewer && blockedPair(vp, p.profileId || undefined)) continue;
+      ids.push(s);
+    }
+    return { sessionIds: ids };
+  }
+  /** Last roster key sent to each session (per room), so the once-a-second check sends only changes. */
+  const sentRoster = new Map<RoomContext, Map<string, string>>();
+  const lastCheck = new Map<RoomContext, number>();
+  function sendRosterTo(ctx: RoomContext, sid: string, force: boolean): void {
+    const r = roster(ctx, sid);
+    const key = `${r.paused ? 'p' : ''}${r.sessionIds.join(',')}`;
+    let m = sentRoster.get(ctx);
+    if (!m) sentRoster.set(ctx, (m = new Map()));
+    if (!force && m.get(sid) === key) return;
+    m.set(sid, key);
+    ctx.send(sid, S2C.snowPlayers, r);
   }
   function pushRoster(ctx: RoomContext): void {
-    ctx.broadcast(S2C.snowPlayers, roster(ctx));
+    for (const sid of ctx.sessionIds()) if (ctx.getPlayer(sid)) sendRosterTo(ctx, sid, false);
   }
 
   function answer(ctx: RoomContext, sid: string, p: SnowballResultPayload): void {
@@ -162,9 +194,10 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
     log({ action, profileId: pid, ok: false, code, ...(to ? { to } : {}) });
     answer(ctx, sid, { action, ok: false, reason: code, text: SNOWBALL_REFUSAL_TEXT[code] });
   }
-  function limited(ctx: RoomContext, sid: string, pid: string, wait: number, type: typeof C2S.snowPlay | typeof C2S.snowball): void {
+  /** A pace refusal. `strike`: the token bucket only (QA rework) — interval and per-target refusals are no strike. */
+  function limited(ctx: RoomContext, sid: string, pid: string, wait: number, type: typeof C2S.snowPlay | typeof C2S.snowball, strike: boolean): void {
     ctx.send(sid, S2C.rateLimited, { action: type, retryInMs: Math.max(1, Math.ceil(wait)) });
-    moderation.noteRateLimited(ctx, sid, type);
+    if (strike) moderation.noteRateLimited(ctx, sid, type);
     refuse(ctx, sid, type === C2S.snowPlay ? 'snowPlay' : 'snowball', pid, 'rate_limited');
   }
 
@@ -198,13 +231,14 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
 
   /** Rule 11: count one accepted player→player throw towards a Gazette line for its place. */
   function countForGazette(loc: LocationId | undefined, from: string, to: string, t: number): void {
-    if (!loc) return;
+    if (!loc || from === to) return;
     const list = (fights.get(loc) ?? []).filter((x) => t - x.at <= cfg.fight.windowMs);
     list.push({ at: t, from, to });
     if (list.length > FIGHT_LOG_MAX) list.splice(0, list.length - FIGHT_LOG_MAX);
     fights.set(loc, list);
     const prev = lastFight.get(loc);
     if (prev !== undefined && t - prev < cfg.fight.perLocationCooldownMs) return;
+    // A pair is two different people (a throw within one profile never reaches here: `no_target`).
     const throwers = new Set(list.map((x) => x.from));
     // A pair is the two people, whichever way the snowball went (A→B and B→A are one pair): with directed
     // pairs three throwers would always make three pairs, and the brief's "3 throwers but 2 pairs" could not happen.
@@ -245,7 +279,10 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
     const at = now();
     const d = Math.hypot(b.x - a.x, b.z - a.z);
     const ev: SnowballEvent = { id: ++seq, from, to, fx: a.x, fz: a.z, tx: b.x, tz: b.z, at, landsAt: at + snowballFlightMs(d), ...(flurry ? { flurry: true } : {}) };
-    ctx.broadcast(S2C.snowball, ev);
+    // R21: everyone in the room except the sessions in a block with the thrower (the yeti blocks nobody).
+    const fromPid = from === 'yeti' ? undefined : profileOf(ctx, from);
+    if (!fromPid) ctx.broadcast(S2C.snowball, ev);
+    else for (const s of ctx.sessionIds()) if (s === from || !blockedPair(fromPid, profileOf(ctx, s))) ctx.send(s, S2C.snowball, ev);
     return ev;
   }
 
@@ -257,7 +294,7 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
     },
     sendRoster(ctx, sid) {
       if (!ctx.getPlayer(sid)) return;
-      ctx.send(sid, S2C.snowPlayers, roster(ctx));
+      sendRosterTo(ctx, sid, true);
     },
     flurry(ctx, toSid, from) {
       if (!snowLies()) return false;
@@ -276,7 +313,7 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
       if (!ctx.getPlayer(sid) || !pid) return;
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof (raw as { on?: unknown }).on !== 'boolean') return refuse(ctx, sid, 'snowPlay', pid, 'bad_request');
       const wait = limiter.take(pid, 'snowPlay');
-      if (wait > 0) return limited(ctx, sid, pid, wait, C2S.snowPlay);
+      if (wait > 0) return limited(ctx, sid, pid, wait, C2S.snowPlay, true);
       const on = (raw as { on: boolean }).on;
       const set = setOf(ctx);
       const was = set.has(sid);
@@ -297,18 +334,20 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
       if (!snowLies()) return refuse(ctx, sid, 'snowball', pid, 'no_snow');
       if (!isPlaying(ctx, sid)) return refuse(ctx, sid, 'snowball', pid, 'not_playing');
       if (moderation.chatMutedFor(pid) > 0) return refuse(ctx, sid, 'snowball', pid, 'muted');
-      // Rate limits: the bucket (every request that got here), the interval and the per-target minute (accepted throws).
-      const wait = limiter.take(pid, 'snowball');
-      if (wait > 0) return limited(ctx, sid, pid, wait, C2S.snowball);
+      // Rate limits: the interval and the per-target minute (accepted throws; no strike, no bucket charge),
+      // then the bucket (every request that got there; its refusals are the only moderation strikes).
       const last = lastThrow.get(pid);
-      if (last !== undefined && t - last < cfg.minIntervalMs) return limited(ctx, sid, pid, cfg.minIntervalMs - (t - last), C2S.snowball);
+      if (last !== undefined && t - last < cfg.minIntervalMs) return limited(ctx, sid, pid, cfg.minIntervalMs - (t - last), C2S.snowball, false);
       const other = target.kind === 'player' && target.sessionId !== sid ? ctx.getPlayer(target.sessionId) : undefined;
-      const otherPid = other?.profileId || undefined;
+      // Another session of the thrower's own profile is no target (`no_target` below); no pair key for it.
+      const otherPid = other?.profileId && other.profileId !== pid ? other.profileId : undefined;
       const pairKey = otherPid ? `${pid}\u0000${otherPid}` : target.kind === 'yeti' ? `${pid}\u0000yeti` : '';
       if (pairKey) {
         const recent = (perTarget.get(pairKey) ?? []).filter((x) => t - x < MINUTE);
-        if (recent.length >= cfg.perTargetPerMinute) return limited(ctx, sid, pid, MINUTE - (t - recent[0]!), C2S.snowball);
+        if (recent.length >= cfg.perTargetPerMinute) return limited(ctx, sid, pid, MINUTE - (t - recent[0]!), C2S.snowball, false);
       }
+      const wait = limiter.take(pid, 'snowball');
+      if (wait > 0) return limited(ctx, sid, pid, wait, C2S.snowball, true);
       // The target.
       let to: Vec2;
       let toLevel = 0;
@@ -318,7 +357,7 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
         to = { x: pos.x, z: pos.z };
       } else {
         if (!other || !otherPid) return refuse(ctx, sid, 'snowball', pid, 'no_target');
-        if (!isPlaying(ctx, target.sessionId) || moderation.isBlockedBetween(pid, otherPid)) return refuse(ctx, sid, 'snowball', pid, 'unavailable', otherPid);
+        if (!isPlaying(ctx, target.sessionId) || blockedPair(pid, otherPid)) return refuse(ctx, sid, 'snowball', pid, 'unavailable', otherPid);
         to = { x: other.x, z: other.z };
         toLevel = other.level;
       }
@@ -353,6 +392,16 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
     },
     onRoomDispose(ctx) {
       playing.delete(ctx);
+      sentRoster.delete(ctx);
+      lastCheck.delete(ctx);
+    },
+    tick(ctx) {
+      // Once a second: the per-viewer rosters again (a block or unblock made since shows within a second).
+      const t = now();
+      if (t - (lastCheck.get(ctx) ?? 0) < 1000) return;
+      lastCheck.set(ctx, t);
+      if (!playing.get(ctx)?.size) return;
+      pushRoster(ctx);
     },
     onPlayerPreJoin(ctx) {
       // Register the routes before the welcome goes out, so a client's first C2S.snowPlay always has a handler.
@@ -363,6 +412,7 @@ export function createSnowplay(deps: SnowplayDeps): SnowplayService {
       service.sendRoster(ctx, sid);
     },
     onPlayerLeave(ctx, sid) {
+      sentRoster.get(ctx)?.delete(sid);
       const set = playing.get(ctx);
       if (set?.delete(sid)) pushRoster(ctx);
     },

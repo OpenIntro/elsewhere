@@ -31,12 +31,10 @@
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { API, CONFIG, SEASONS, yetiWaypoint, SEASON_PHASES, parseSeasonPhaseForce, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 import { ENV } from '../env.js';
+import { sendBackup } from '../persistence/housekeeping.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
 import { services } from '../services.js';
 import { ApiFailure } from './errors.js';
@@ -285,24 +283,7 @@ export function createAdminRouter(): Router {
         const code = b.status === 501 ? 'not_implemented' : b.status === 409 ? 'occupied' : b.status === 429 ? 'rate_limited' : 'internal';
         throw new ApiFailure(code, b.message, b.status);
       }
-      res.status(200);
-      res.setHeader('Content-Type', 'application/gzip');
-      res.setHeader('Content-Disposition', `attachment; filename="${b.filename}"`);
-      res.setHeader('Content-Length', String(b.blob.size));
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      let sent = 0;
-      const src = Readable.fromWeb(b.blob.stream() as unknown as WebReadableStream<Uint8Array>);
-      src.on('data', (c: Uint8Array) => {
-        sent += c.length;
-      });
-      try {
-        await pipeline(src, res);
-        b.finish(true, sent);
-      } catch {
-        b.finish(false, sent);
-        res.destroy();
-      }
+      await sendBackup(b, res);
       return undefined;
     }),
   );
