@@ -20,6 +20,7 @@ import { createModeratorTools, type ModeratorTools } from './moderation/moderato
 import { createHousekeeping, type Housekeeping } from './persistence/housekeeping.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import { createSnowplay, type SnowplayService } from './snowplay/index.js';
+import { createYeti, type YetiService } from './yeti/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
 import { createWeather, type WeatherService } from './weather/index.js';
 
@@ -46,6 +47,8 @@ export interface ServerServices {
   housekeeping: Housekeeping;
   /** Brief SF: snowball fights (both players opt in): C2S.snowPlay / C2S.snowball, S2C.snowPlayers / snowball / snowballResult. */
   snowplay: SnowplayService;
+  /** Brief YT: the wild snow yeti (one process-wide creature, never a player): C2S.yeti, S2C.yeti / yetiResult. */
+  yeti: YetiService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -121,7 +124,11 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief SF: snowball fights (session flags only; nothing stored but the Gazette line); its hooks run after the weather's.
   const snowplay = createSnowplay({ moderation, building, weather, memory, options: { enabled: ENV.snowplay.enabled } });
   weather.onResync((ctx, sid) => snowplay.sendRoster(ctx, sid));
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, snowplay, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings, snowplay] };
+  // Brief YT: the snow yeti (memory only; never a player, never a memory event); its hooks run after the weather's and snow play's.
+  const yeti = createYeti({ weather, building, moderation, snowplay, options: { enabled: ENV.yeti.enabled, force: ENV.yeti.force, seed: ENV.weather.seed ?? collective.worldId } });
+  weather.onResync((ctx, sid) => yeti.sendTo(ctx, sid));
+  snowplay.setYetiTarget(yeti.snowTarget());
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, snowplay, yeti, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings, snowplay, yeti] };
   return current;
 }
 

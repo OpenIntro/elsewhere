@@ -51,6 +51,7 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.buildTakeDown]: 'buildTakeDown', // Brief TD: the server's per-profile take-down bucket (it also takes one build token)
   [C2S.snowPlay]: null, // Brief SF: the server's per-profile snowPlay bucket answers every refusal (S2C.snowballResult)
   [C2S.snowball]: null, // Brief SF: the server's per-profile snowball bucket, interval and per-target minute answer every refusal
+  [C2S.yeti]: 'yeti', // Brief YT: the server's per-profile yeti bucket (refusals answered with S2C.yetiResult)
 };
 
 interface Bucket {

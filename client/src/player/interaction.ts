@@ -13,6 +13,8 @@
  * The server re-validates range; this is UX only.
  * Brief LD: built ladders are targetable from both their levels — "Climb up" at the bottom spot on the
  * ladder's own level, "Climb down" at the top spot one level up (`ladderInteractable`).
+ * Brief YT: the wild snow yeti is a third candidate after things and players (`YETI_SCORE_BONUS`, so they win):
+ * within `YETI_TARGET_RADIUS`, both outdoors on the ground, while its server pose is up → "Wave · Snow yeti".
  */
 import {
   PIECE_INTERACT_PREFIX,
@@ -27,8 +29,11 @@ import {
   sameSpace,
   addInteractableResolver,
   ladderInteractable,
+  snowOutdoors,
+  YETI_LABEL,
   type Interactable,
 } from '@elsewhere/shared';
+import { yetiActions, yetiTargetable } from '../net/yeti.js';
 import { actions, net } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
@@ -88,6 +93,26 @@ export function interactableAnchorY(it: Interactable): number {
 export const PLAYER_TARGET_RADIUS = 2.2;
 /** 0 = pure distance, 1 = strongly prefer what you face. */
 const FACING_BIAS = 0.45;
+/** Players' score handicap (things win next to a friend). */
+export const PLAYER_SCORE_BONUS = 0.5;
+/** Brief YT: the yeti's score handicap (things and people win) and its targeting range. */
+export const YETI_SCORE_BONUS = 0.8;
+export const YETI_TARGET_RADIUS = 10;
+/** Brief YT: the prompt's interactable id for the yeti (never a real interactable or a player id). */
+export const YETI_TARGET_ID = 'yeti';
+
+/** Pure: a candidate's score (lower wins): distance with a facing bias plus its kind's handicap. */
+export function targetScore(d: number, facing: number, bonus = 0): number {
+  return d * (1 - FACING_BIAS * facing) + bonus;
+}
+
+/** Pure (Brief YT): which candidate wins — on equal scores a thing beats a player beats the yeti. */
+export function chooseTarget(itScore: number, playerScore: number, yetiScore: number): 'interactable' | 'player' | 'yeti' | 'none' {
+  if (itScore < Infinity && itScore <= playerScore && itScore <= yetiScore) return 'interactable';
+  if (playerScore < Infinity && playerScore <= yetiScore) return 'player';
+  if (yetiScore < Infinity) return 'yeti';
+  return 'none';
+}
 
 export interface TargetState {
   kind: 'none' | 'interactable' | 'player';
@@ -205,7 +230,7 @@ export function updateTargeting(): void {
     if (!sameSpace({ x: lp.x, z: lp.z }, { x: p.x, z: p.z })) continue;
     const facing = d > 0.3 ? (dx * fx + dz * fz) / d : 1;
     // Objects get a small priority: standing next to a bench with friends should still offer "Sit".
-    const score = d * (1 - FACING_BIAS * facing) + 0.5;
+    const score = targetScore(d, facing, PLAYER_SCORE_BONUS);
     if (score < pScore) {
       pScore = score;
       pid = id;
@@ -214,7 +239,19 @@ export function updateTargeting(): void {
       pz = p.z;
     }
   }
-  if (it && itScore <= pScore) {
+  // Brief YT: the yeti (its pose from the server's leg), both outdoors on the ground.
+  let yScore = Infinity;
+  const y = seated ? null : yetiTargetable();
+  if (y && (lp.level ?? 0) === 0) {
+    const dx = y.x - lp.x;
+    const dz = y.z - lp.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= YETI_TARGET_RADIUS && snowOutdoors(pieces.index, { x: lp.x, z: lp.z, level: 0 }) && snowOutdoors(pieces.index, { x: y.x, z: y.z, level: 0 })) {
+      yScore = targetScore(d, d > 0.3 ? (dx * fx + dz * fz) / d : 1, YETI_SCORE_BONUS);
+    }
+  }
+  const pick = chooseTarget(it ? itScore : Infinity, pid ? pScore : Infinity, yScore);
+  if (it && pick === 'interactable') {
     target.kind = 'interactable';
     target.id = it.id;
     target.x = it.position.x;
@@ -223,7 +260,7 @@ export function updateTargeting(): void {
     target.height = markerHeight(it);
     ui.setPrompt({ interactableId: it.id, label: it.prompt, name: it.name });
     ui.setPlayerPrompt(null);
-  } else if (pid) {
+  } else if (pid && pick === 'player') {
     const info = game.players[pid];
     target.kind = 'player';
     target.id = pid;
@@ -233,6 +270,15 @@ export function updateTargeting(): void {
     target.height = 2.25;
     ui.setPrompt(null);
     ui.setPlayerPrompt({ sessionId: pid, name: info?.name ?? 'Someone', label: 'Say hi' });
+  } else if (y && pick === 'yeti') {
+    target.kind = 'interactable';
+    target.id = YETI_TARGET_ID;
+    target.x = y.x;
+    target.z = y.z;
+    target.y = groundHeight(y.x, y.z);
+    target.height = 2.9;
+    ui.setPrompt({ interactableId: YETI_TARGET_ID, label: 'Wave', name: YETI_LABEL.name });
+    ui.setPlayerPrompt(null);
   } else {
     target.kind = 'none';
     ui.setPrompt(null);
@@ -251,7 +297,13 @@ let lastStandAt = 0;
 export function interactNow(id: string): void {
   if (performance.now() - lastInteract.at < 250 && lastInteract.id === id) return;
   lastInteract = { id, at: performance.now(), retried: lastInteract.id === id ? lastInteract.retried : false };
+  if (id === YETI_TARGET_ID) return waveAtYeti();
   actions.interact(id);
+}
+
+/** Brief YT: wave at the yeti (the server decides whether it waves back) and wave yourself (the emote). */
+export function waveAtYeti(): void {
+  if (yetiActions.wave()) actions.emote('wave');
 }
 
 /** Walk to (if needed) and interact. Used by clicks/taps on objects. */

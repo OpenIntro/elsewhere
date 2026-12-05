@@ -26,6 +26,8 @@
  *   DELETE /api/admin/perf                     wipe every stored performance reading
  *   GET    /api/admin/disk?dryRun=1            volume, database size, rows per table, housekeeping (+ what a run would prune)
  *   GET    /api/admin/backup                   the whole world as a .tar.gz (PGlite only; 1 per 10 min; holds players' data)
+ *   GET    /api/admin/yeti                     the snow yeti: payload, force, node, stranded, lastWaveAt (Brief YT)
+ *   POST   /api/admin/yeti  { force?: 'on'|'off'|null, goTo?: <waypoint id> }   memory-only (goTo: sink here, rise there)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -33,7 +35,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
-import { API, CONFIG, SEASONS, SEASON_PHASES, parseSeasonPhaseForce, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
+import { API, CONFIG, SEASONS, yetiWaypoint, SEASON_PHASES, parseSeasonPhaseForce, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 import { ENV } from '../env.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
 import { services } from '../services.js';
@@ -305,7 +307,42 @@ export function createAdminRouter(): Router {
     }),
   );
 
+  // Brief YT: the snow yeti's state and the memory-only admin controls (force presence, goTo a waypoint).
+  r.get(
+    API.adminYeti,
+    route(async (req) => {
+      const state = services().yeti.adminState();
+      if (req.query.reset === '1') services().yeti.resetCost();
+      return state;
+    }),
+  );
+  r.post(
+    API.adminYeti,
+    route(async (req) => {
+      const body = parseYetiAdminBody(req.body);
+      const state = services().yeti.setAdmin(body);
+      console.log(`[admin] yeti ${JSON.stringify(body)}`);
+      return state;
+    }),
+  );
+
   return r;
+}
+
+/** Brief YT: validate a POST API.adminYeti body (unknown waypoint, bad force, arrays → 400). */
+export function parseYetiAdminBody(raw: unknown): { force?: 'on' | 'off' | null; goTo?: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ApiFailure('bad_request', 'Body must be an object');
+  const b = raw as { force?: unknown; goTo?: unknown };
+  const out: { force?: 'on' | 'off' | null; goTo?: string } = {};
+  if (b.force !== undefined) {
+    if (b.force !== null && b.force !== 'on' && b.force !== 'off') throw new ApiFailure('bad_request', "force must be 'on', 'off' or null");
+    out.force = b.force;
+  }
+  if (b.goTo !== undefined) {
+    if (typeof b.goTo !== 'string' || b.goTo.length > 64 || !yetiWaypoint(b.goTo)) throw new ApiFailure('bad_request', 'goTo must be a yeti waypoint id');
+    out.goTo = b.goTo;
+  }
+  return out;
 }
 
 /**

@@ -16,6 +16,7 @@ import type { BuildRefusal, PieceKind, Rect } from './building.js';
 import type { HomeRefusal } from './homes.js';
 import type { GatheringPayload, GatheringResultPayload, GatheringStartingPayload, GatheringsPayload } from './gatherings.js';
 import type { SnowPlayPayload, SnowPlayersPayload, SnowballEvent, SnowballPayload, SnowballResultPayload } from './snowplay.js';
+import type { YetiActionPayload, YetiPayload, YetiResultPayload } from './yeti.js';
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
@@ -262,6 +263,8 @@ export const C2S = {
   snowPlay: 'snow_play',
   /** Brief SF: throw one snowball (the server decides the hit). */
   snowball: 'snowball',
+  /** Brief YT: an action towards the snow yeti (wave). */
+  yeti: 'yeti',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -460,6 +463,7 @@ export interface C2SPayloads {
   [C2S.buildTakeDown]: BuildTakeDownPayload;
   [C2S.snowPlay]: SnowPlayPayload;
   [C2S.snowball]: SnowballPayload;
+  [C2S.yeti]: YetiActionPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -570,6 +574,10 @@ export const S2C = {
   snowball: 'snowball',
   /** Brief SF: the outcome of the requester's C2S.snowPlay / C2S.snowball. */
   snowballResult: 'snowball_result',
+  /** Brief YT: the yeti's presence, current leg and mood (every room, on change; to a joiner; on resync). */
+  yeti: 'yeti',
+  /** Brief YT: the outcome of the requester's C2S.yeti. */
+  yetiResult: 'yeti_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -941,6 +949,8 @@ export interface S2CPayloads {
   [S2C.snowPlayers]: SnowPlayersPayload;
   [S2C.snowball]: SnowballEvent;
   [S2C.snowballResult]: SnowballResultPayload;
+  [S2C.yeti]: YetiPayload;
+  [S2C.yetiResult]: YetiResultPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -1146,6 +1156,8 @@ export const API = {
   adminDisk: '/api/admin/disk',
   /** Brief DW: admin GET — a consistent copy of the whole world (PGlite data directory, gzip). */
   adminBackup: '/api/admin/backup',
+  /** Brief YT: admin GET the yeti's state; POST { force?: 'on' | 'off' | null, goTo?: string } (memory-only). */
+  adminYeti: '/api/admin/yeti',
 } as const;
 
 /** GET API.relations */

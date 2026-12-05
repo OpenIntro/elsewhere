@@ -125,6 +125,8 @@ export const CONFIG = {
     snowPlay: { capacity: 4, refillPerSecond: 0.2 },
     /** Brief SF: snowball throws (C2S.snowball; server keys it per PROFILE: ≤ 20 a minute sustained). */
     snowball: { capacity: 2, refillPerSecond: 1 / 3 },
+    /** Brief YT: actions towards the snow yeti (C2S.yeti; server keys it per PROFILE). */
+    yeti: { capacity: 3, refillPerSecond: 0.2 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */
@@ -483,6 +485,46 @@ export const CONFIG = {
     rosterMax: 64,
     /** The Gazette's "A snowball fight broke out" rule (per `locationAt` location). */
     fight: { windowMs: 600000, minThrowers: 3, minPairs: 3, perLocationCooldownMs: 3600000 },
+  },
+  /**
+   * Brief YT: the wild snow yeti (shared/src/yeti.ts, server/src/yeti). One process-wide creature, never a
+   * player. YETI_ENABLED=0 turns it off; YETI_FORCE=on|off forces its presence.
+   */
+  yeti: {
+    /** Walking speed (m/s). */
+    speed: 1.3,
+    /** Its footprint for the walkability tests (m); it has no collider. */
+    radius: 0.8,
+    /** The server steps it at most this often, process-wide. */
+    stepMs: 500,
+    /** Legs are checked every this many metres. */
+    sampleStepM: 1,
+    /** No built piece within this of any sample of a leg it starts (m). */
+    pieceMargin: 3,
+    /** How long it rests at a `rest` waypoint (ms, random in range). */
+    restMs: [30000, 90000],
+    /** Noticing a player: range (m), how long it looks, the gap between two notices, per player. */
+    noticeRange: 7,
+    noticeMs: 3000,
+    noticeGapMs: 20000,
+    noticePerPlayerMs: 60000,
+    /** Waving: server range (m), how long it waves back, the gap between two answers, per profile. */
+    waveRange: 12,
+    waveMs: 2500,
+    waveGapMs: 4000,
+    wavePerProfileMs: 20000,
+    /** An answered wave this close may leave the once-only keepsake (m). */
+    keepsakeRange: 6,
+    /** A snowball hit startles it this long; its flurry back reaches this far, at most once per gap. */
+    startledMs: 1500,
+    flurryGapMs: 15000,
+    flurryRange: 10,
+    /** No clear edge from its node this long → it sinks and rises at a den. */
+    strandedMs: 600000,
+    /** Sinking into / rising out of the snow takes this long. */
+    sinkMs: 1500,
+    /** Its creature label shows within this distance (m). */
+    labelRange: 18,
   },
 } as const;
 

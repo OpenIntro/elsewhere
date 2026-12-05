@@ -83,6 +83,7 @@ const SUITES = [
   { name: 'update', script: 'scripts/e2e-update.mjs', port: ['UPDATE_PORT', 2716], ifExists: true },
   { name: 'seasons', script: 'scripts/e2e-seasons.mjs', port: ['SEASONS_PORT', 2718], shots: 'SEASONS_SHOTS', ifExists: true },
   { name: 'snowplay', script: 'scripts/e2e-snowplay.mjs', port: ['SNOWPLAY_PORT', 2720], shots: 'SNOWPLAY_SHOTS', ifExists: true },
+  { name: 'yeti', script: 'scripts/e2e-yeti.mjs', port: ['YETI_PORT', 2721], shots: 'YETI_SHOTS', ifExists: true },
   { name: 'tidy', script: 'scripts/e2e-tidy.mjs', port: ['TIDY_PORT', 2723], shots: 'TIDY_SHOTS', ifExists: true },
   { name: 'rain', script: 'scripts/e2e-rain.mjs', port: ['RAIN_PORT', 2719], shots: 'RAIN_SHOTS', ifExists: true },
 ];

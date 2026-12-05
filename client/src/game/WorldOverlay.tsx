@@ -18,6 +18,8 @@
  * the player's shirt colour) vs `[data-kind="npc"]` (italic, no dot, leaf
  * glyph, dashed edge, a small "keeper" badge) — the building keepers (client/src/activities)
  * register via `registerOverlayActor()`; they are world characters, never players.
+ * Brief YT: `[data-kind="creature"]` (the snow yeti): italic, no dot, a small "wild" badge, only within its
+ * own range, never through a roof, and after every player in the label priority (players' labels win overlaps).
  */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
@@ -40,20 +42,39 @@ const HEAD = 2.05;
 const SEATED_HEAD = 1.6;
 const FADE_MS = 260;
 
-export type ActorKind = 'self' | 'player' | 'npc';
+export type ActorKind = 'self' | 'player' | 'npc' | 'creature';
 
 export interface OverlayActorSource {
-  kind: 'npc';
+  /** 'npc': a keeper; 'creature' (Brief YT): a wild creature of the world (the snow yeti). Never a player. */
+  kind: 'npc' | 'creature';
   name: string;
+  /** Label height above the ground (default: a person's head). */
+  head?: number;
+  /** Creatures: the label shows only within this distance (m). */
+  range?: number;
   /** Write the actor's ground position into `out`; return false when absent. */
   pose(out: { x: number; y: number; z: number }): boolean;
 }
 
 const npcSources = new Map<string, OverlayActorSource>();
-/** Future NPCs: register a labelled actor (rendered with the NPC label style). Returns unregister. */
+/** Register a labelled world actor (an NPC or, Brief YT, a creature; never a player). Returns unregister. */
 export function registerOverlayActor(id: string, src: OverlayActorSource): () => void {
-  npcSources.set(`npc:${id}`, src);
-  return () => npcSources.delete(`npc:${id}`);
+  const key = `${src.kind === 'creature' ? 'creature' : 'npc'}:${id}`;
+  npcSources.set(key, src);
+  return () => npcSources.delete(key);
+}
+
+/** Pure (Brief YT): the label `data-kind` of an actor kind (a creature never wears a player's tag). */
+export function labelKindOf(kind: ActorKind): 'player' | 'npc' | 'creature' {
+  return kind === 'npc' ? 'npc' : kind === 'creature' ? 'creature' : 'player';
+}
+
+/** Pure (Brief YT): label priority — nearest first, speakers slightly ahead, creatures after every person. */
+export function labelPriority(a: { kind: ActorKind; dist: number; speaking: boolean }, b: { kind: ActorKind; dist: number; speaking: boolean }): number {
+  const ca = a.kind === 'creature' ? 1 : 0;
+  const cb = b.kind === 'creature' ? 1 : 0;
+  if (ca !== cb) return ca - cb;
+  return a.dist - (a.speaking ? 4 : 0) - (b.dist - (b.speaking ? 4 : 0));
 }
 
 interface ActorDom {
@@ -65,6 +86,8 @@ interface ActorDom {
   nameEl: HTMLSpanElement;
   bubble: HTMLDivElement;
   name: string;
+  /** Creatures: the label range (m). */
+  range: number;
   color: string;
   labelW: number;
   labelH: number;
@@ -97,6 +120,9 @@ const CSS = `
 .ew-label[data-kind="npc"] .ew-dot{display:none}
 .ew-label[data-kind="npc"]::before{content:"❦";font-style:normal;opacity:.8}
 .ew-label[data-kind="npc"]::after{content:"keeper";font-style:normal;font-weight:700;font-size:8.5px;letter-spacing:.09em;text-transform:uppercase;line-height:1;padding:2px 5px 2px;border-radius:5px;background:rgba(241,223,174,.2);color:#f6e7bf;margin-left:2px}
+.ew-label[data-kind="creature"]{background:rgba(30,46,62,.52);color:#e4eef7;font-style:italic;font-weight:500;border:1px dotted rgba(214,232,246,.55);padding-left:8px}
+.ew-label[data-kind="creature"] .ew-dot{display:none}
+.ew-label[data-kind="creature"]::after{content:"wild";font-style:normal;font-weight:700;font-size:8.5px;letter-spacing:.09em;text-transform:uppercase;line-height:1;padding:2px 5px 2px;border-radius:5px;background:rgba(214,232,246,.2);color:#e8f2fb;margin-left:2px}
 .ew-label.ew-off{opacity:0}
 .ew-label[data-snow="1"]::after{content:"❄";font-weight:400;font-size:11px;margin-left:1px;color:#e3f0fb;opacity:.95}
 .ew-bubble{max-width:200px;padding:6px 10px;border-radius:12px;background:rgba(253,248,238,.95);color:#2b2621;font-size:13px;line-height:1.3;box-shadow:0 2px 8px rgba(0,0,0,.16);position:relative;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;transition:opacity .25s}
@@ -125,7 +151,7 @@ function makeActor(id: string, kind: ActorKind, container: HTMLElement): ActorDo
   bubble.className = 'ew-bubble ew-off';
   const label = document.createElement('div');
   label.className = 'ew-label ew-off';
-  label.dataset.kind = kind === 'npc' ? 'npc' : 'player';
+  label.dataset.kind = labelKindOf(kind);
   const dot = document.createElement('span');
   dot.className = 'ew-dot';
   const nameEl = document.createElement('span');
@@ -142,6 +168,7 @@ function makeActor(id: string, kind: ActorKind, container: HTMLElement): ActorDo
     nameEl,
     bubble,
     name: '',
+    range: Infinity,
     color: '',
     labelW: 60,
     labelH: 20,
@@ -322,8 +349,8 @@ export function WorldOverlay() {
     order.length = 0;
     const shields = shieldReader.current?.get(now) ?? NO_SHIELDS;
 
-    const project = (a: ActorDom, x: number, y: number, z: number, seated: boolean) => {
-      vec.set(x, y + (seated ? SEATED_HEAD : HEAD), z).project(camera);
+    const project = (a: ActorDom, x: number, y: number, z: number, seated: boolean, head?: number) => {
+      vec.set(x, y + (head ?? (seated ? SEATED_HEAD : HEAD)), z).project(camera);
       a.sx = ((vec.x + 1) / 2) * W;
       a.sy = ((1 - vec.y) / 2) * H;
       a.onScreen = vec.z < 1 && a.sx > -80 && a.sx < W + 80 && a.sy > -60 && a.sy < H + 140;
@@ -383,18 +410,20 @@ export function WorldOverlay() {
       a.typing = info.typing;
       project(a, p.x, p.y, p.z, !!info.seat || info.anim === 'sit');
     }
-    // NPCs (future).
+    // NPCs (keepers) and, Brief YT, creatures (the snow yeti: never through a roof).
     for (const [id, src] of npcSources) {
       if (!src.pose(pos.current)) continue;
-      const a = ensure(id, 'npc');
+      if (src.kind === 'creature' && isHiddenIndoors(pos.current.x, pos.current.z)) continue;
+      const a = ensure(id, src.kind === 'creature' ? 'creature' : 'npc');
       setName(a, src.name, '');
+      a.range = src.range ?? Infinity;
       a.typing = false;
-      project(a, pos.current.x, pos.current.y, pos.current.z, false);
+      project(a, pos.current.x, pos.current.y, pos.current.z, false, src.head);
     }
 
-    // Priority: nearest first, speakers slightly ahead.
-    for (const a of order) a.speaking = bubbles.has(a.id);
-    order.sort((a, b) => a.dist - (a.speaking ? 4 : 0) - (b.dist - (b.speaking ? 4 : 0)));
+    // Priority: nearest first, speakers slightly ahead; creatures after every person (players' labels win).
+    for (const a of order) a.speaking = a.kind !== 'creature' && bubbles.has(a.id);
+    order.sort(labelPriority);
 
     let nPlaced = 0;
     let labels = 0;
@@ -449,7 +478,8 @@ export function WorldOverlay() {
 
       // Label
       let labelOn = false;
-      if (a.kind !== 'self' && showNames && labels < MAX_LABELS && (a.dist < nameRange || a.speaking)) {
+      const inRange = a.kind === 'creature' ? a.dist < a.range : a.dist < nameRange || a.speaking;
+      if (a.kind !== 'self' && showNames && labels < MAX_LABELS && inRange) {
         const w = a.labelW * scale;
         const h = a.labelH * scale;
         const x0 = a.sx - w / 2;
@@ -482,7 +512,8 @@ export function WorldOverlay() {
         a.label.classList.toggle('ew-off', !labelOn);
       }
       // Distance fade for labels; whole actor fades in/out.
-      const distFade = a.kind === 'self' ? 1 : Math.min(1, Math.max(0.25, (nameRange + 4 - a.dist) / 6));
+      const fadeRange = a.kind === 'creature' ? a.range - 4 : nameRange;
+      const distFade = a.kind === 'self' ? 1 : Math.min(1, Math.max(0.25, (fadeRange + 4 - a.dist) / 6));
       const visible = labelOn || bubbleOn;
       a.alpha += ((visible ? distFade : 0) - a.alpha) * 0.25;
       const op = Math.round(a.alpha * 100) / 100;

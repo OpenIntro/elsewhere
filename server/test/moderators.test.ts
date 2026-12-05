@@ -585,8 +585,8 @@ describe('GET /api/admin/moderators', { timeout: 60_000 }, () => {
       expect(body.audit).toEqual([]);
       expect(svc.moderators.isModerator(mod.id)).toBe(true);
       // Section 4 hook order: `..., letters, weather, moderators, gatherings` (Brief GA's service), then cycle 09's
-      // hooks entries in merge order (Brief SF's snowplay).
-      expect(svc.hooks.slice(-3)).toEqual([svc.moderators, svc.gatherings, svc.snowplay]);
+      // hooks entries in merge order (Brief SF's snowplay, then Brief YT's yeti).
+      expect(svc.hooks.slice(-4)).toEqual([svc.moderators, svc.gatherings, svc.snowplay, svc.yeti]);
     } finally {
       await s.close();
       svc.gazette.stop();

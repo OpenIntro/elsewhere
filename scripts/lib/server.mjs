@@ -143,6 +143,8 @@ export async function ensurePortFree(port, label = 'e2e') {
  */
 export function weatherDefaults(env, outer = process.env) {
   const out = { ...env };
+  // Cycle 09 (Brief YT): the snow yeti is off unless the caller's env sets YETI_ENABLED or the run has E2E_YETI=on.
+  if (outer.E2E_YETI !== 'on' && !('YETI_ENABLED' in out)) out.YETI_ENABLED = '0';
   if (outer.E2E_WEATHER === 'on') return out;
   if (!('WEATHER_ENABLED' in out)) out.WEATHER_ENABLED = '0';
   if (!('FESTIVE_FORCE' in out)) out.FESTIVE_FORCE = 'off';

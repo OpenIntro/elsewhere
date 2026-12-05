@@ -351,6 +351,15 @@ export const ENV = {
   snowplay: {
     enabled: process.env.SNOWPLAY_ENABLED !== '0' && process.env.SNOWPLAY_ENABLED !== 'false',
   },
+  /**
+   * Brief YT: the wild snow yeti. YETI_ENABLED (default on); `0` / `false`: it never appears and C2S.yeti is
+   * refused `absent`. YETI_FORCE `on` / `off`: present / absent whatever the season and the snow (tests);
+   * anything else is ignored.
+   */
+  yeti: {
+    enabled: process.env.YETI_ENABLED !== '0' && process.env.YETI_ENABLED !== 'false',
+    force: (process.env.YETI_FORCE === 'on' ? 'on' : process.env.YETI_FORCE === 'off' ? 'off' : null) as 'on' | 'off' | null,
+  },
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

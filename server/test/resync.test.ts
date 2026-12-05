@@ -201,7 +201,7 @@ describe('Brief RS: resync after an automatic reconnect', { timeout: 60_000 }, (
       const handle = svc.weather.timeSyncHandler(ctx);
       expect(handle('s1', { t: 1, resync: true })).toBe(true);
       for (let i = 0; i < 50 && !sent.some((s) => s.type === S2C.lettersWaiting); i++) await settle();
-      expect(sent.map((s) => s.type).sort()).toEqual([S2C.homeHelpers, S2C.lettersWaiting, S2C.snowPlayers, S2C.timeSync, S2C.weather].sort());
+      expect(sent.map((s) => s.type).sort()).toEqual([S2C.homeHelpers, S2C.lettersWaiting, S2C.snowPlayers, S2C.timeSync, S2C.weather, S2C.yeti].sort());
       expect(sent.every((s) => s.to === 's1')).toBe(true);
     } finally {
       svc.gazette.stop();

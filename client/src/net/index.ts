@@ -15,3 +15,5 @@ registerClockDebug('clockSync', () => clockSync.state(Date.now()));
 import './gatherings.js';
 // Brief SF: snow play (roster, throws, the Snow play switch; S2C.snowPlayers / snowball / snowballResult).
 import './snowplay.js';
+// Brief YT: the snow yeti (S2C.yeti / yetiResult; the pose from the server's leg, C2S.yeti waves).
+import './yeti.js';
