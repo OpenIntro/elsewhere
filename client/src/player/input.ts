@@ -6,6 +6,7 @@
  *   WASD / arrows  move (camera-relative)      Shift  run (inverted by settings.runByDefault)
  *   E              interact with the target    Space  stand up if seated, else jump (Brief JP)
  *   G              wave                        Enter  open chat
+ *   F              throw a snowball (Brief SF: Snow play on, snow lying, an opted-in player in reach)
  *   Esc            close menu/panel › cancel path › recenter camera
  *   Q / R          rotate camera 90°           + / -  zoom          C  recenter camera
  *
@@ -28,7 +29,7 @@ export interface InputSnapshot {
   source: 'none' | 'keyboard' | 'touch';
 }
 
-export type InputAction = 'interact' | 'contextual' | 'escape' | 'chat' | 'wave';
+export type InputAction = 'interact' | 'contextual' | 'escape' | 'chat' | 'wave' | 'throw';
 
 /**
  * The action a key fires (outside build mode's own keys; never while typing), or null.
@@ -42,6 +43,8 @@ export function keyAction(code: string): InputAction | null {
       return 'contextual';
     case 'KeyG':
       return 'wave';
+    case 'KeyF':
+      return 'throw';
     case 'Enter':
     case 'NumpadEnter':
       return 'chat';

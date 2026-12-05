@@ -15,6 +15,7 @@ import type { Appearance } from './appearance.js';
 import type { BuildRefusal, PieceKind, Rect } from './building.js';
 import type { HomeRefusal } from './homes.js';
 import type { GatheringPayload, GatheringResultPayload, GatheringStartingPayload, GatheringsPayload } from './gatherings.js';
+import type { SnowPlayPayload, SnowPlayersPayload, SnowballEvent, SnowballPayload, SnowballResultPayload } from './snowplay.js';
 import type { GazetteIssue, WorldEvent, WorldEventKind } from './memory.js';
 import type { DiscoveryId, ItemId } from './world/items.js';
 import type { LocationId } from './world/locations.js';
@@ -255,6 +256,10 @@ export const C2S = {
   mod: 'mod',
   /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
   gathering: 'gathering',
+  /** Brief SF: switch Snow play on / off for this session. */
+  snowPlay: 'snow_play',
+  /** Brief SF: throw one snowball (the server decides the hit). */
+  snowball: 'snowball',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -436,6 +441,8 @@ export interface C2SPayloads {
   [C2S.timeSync]: TimeSyncRequest;
   [C2S.mod]: ModActionPayload;
   [C2S.gathering]: GatheringPayload;
+  [C2S.snowPlay]: SnowPlayPayload;
+  [C2S.snowball]: SnowballPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -538,6 +545,12 @@ export const S2C = {
   gatheringResult: 'gathering_result',
   /** Brief GA: "starting now" note, to each online profile that said "I'll come". */
   gatheringStarting: 'gathering_starting',
+  /** Brief SF: the sessions in this room that have Snow play on (on join, on change, on resync). */
+  snowPlayers: 'snow_players',
+  /** Brief SF: a snowball was thrown (everyone in the room): who, at whom, where, when it lands. */
+  snowball: 'snowball',
+  /** Brief SF: the outcome of the requester's C2S.snowPlay / C2S.snowball. */
+  snowballResult: 'snowball_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -903,6 +916,9 @@ export interface S2CPayloads {
   [S2C.gatherings]: GatheringsPayload;
   [S2C.gatheringResult]: GatheringResultPayload;
   [S2C.gatheringStarting]: GatheringStartingPayload;
+  [S2C.snowPlayers]: SnowPlayersPayload;
+  [S2C.snowball]: SnowballEvent;
+  [S2C.snowballResult]: SnowballResultPayload;
 }
 
 // ---------------------------------------------------------------------------

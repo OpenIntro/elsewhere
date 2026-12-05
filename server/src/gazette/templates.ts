@@ -225,6 +225,13 @@ export const TEMPLATES = {
     headlines: ['A Gathering at {Place}', '{count} Came to {Place}'],
     bodies: ['{count} people gathered at {place}.'],
   },
+  /** Brief SF: three or more real people threw snowballs at one place — the place and the count only (never names). */
+  snowball_fight: {
+    id: 'snowball_fight',
+    section: 'small_moments',
+    headlines: ['Snowballs at {Place}', 'A Snowball Fight at {Place}'],
+    bodies: ['A snowball fight broke out at {place}: {count} people.'],
+  },
   numbers: {
     id: 'numbers',
     section: 'by_the_numbers',

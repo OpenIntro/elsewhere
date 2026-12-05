@@ -30,6 +30,11 @@ export interface SettingsState {
   reducedMotion: boolean;
   /** Cycle 08w (Brief SN): draw falling snow (Settings → Display "Falling snow"; snow on the ground stays). */
   snowfall: boolean;
+  /**
+   * Brief SF: Snow play (snowball fights; off by default). Re-sent to the server as C2S.snowPlay after every
+   * join; the server keeps it with the session only.
+   */
+  snowPlay: boolean;
 
   setVolume(channel: VolumeChannel, v: number): void;
   setMasterVolume(v: number): void;
@@ -38,6 +43,7 @@ export interface SettingsState {
   setControls(patch: Partial<SettingsState['controls']>): void;
   setReducedMotion(v: boolean): void;
   setSnowfall(v: boolean): void;
+  setSnowPlay(v: boolean): void;
 }
 
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -52,6 +58,7 @@ export const useSettingsStore = create<SettingsState>()(
       controls: { runByDefault: false, showNames: true, showTouchControls: 'auto', cameraZoom: 38, showJumpButton: true },
       reducedMotion: false,
       snowfall: true,
+      snowPlay: false,
       setVolume: (channel, v) => set((s) => ({ volumes: { ...s.volumes, [channel]: clamp01(v) } })),
       setMasterVolume: (v) => set({ masterVolume: clamp01(v) }),
       setMuted: (muted) => set({ muted }),
@@ -59,12 +66,13 @@ export const useSettingsStore = create<SettingsState>()(
       setControls: (patch) => set((s) => ({ controls: { ...s.controls, ...patch } })),
       setReducedMotion: (reducedMotion) => set({ reducedMotion }),
       setSnowfall: (snowfall) => set({ snowfall }),
+      setSnowPlay: (snowPlay) => set({ snowPlay }),
     }),
     {
       name: STORAGE_KEYS.settings,
       version: 1,
       storage: createJSONStorage(() => zustandSafeStorage),
-      partialize: (s) => ({ masterVolume: s.masterVolume, volumes: s.volumes, muted: s.muted, graphics: s.graphics, controls: s.controls, reducedMotion: s.reducedMotion, snowfall: s.snowfall }),
+      partialize: (s) => ({ masterVolume: s.masterVolume, volumes: s.volumes, muted: s.muted, graphics: s.graphics, controls: s.controls, reducedMotion: s.reducedMotion, snowfall: s.snowfall, snowPlay: s.snowPlay }),
     },
   ),
 );

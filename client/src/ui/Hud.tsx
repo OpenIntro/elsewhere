@@ -9,7 +9,8 @@ import { LOCATIONS, OPENING_HOURS, S2C, getInteractable, worldTimeAt } from '@el
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
 import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible } from '../player/index.js';
-import { useWeatherKind, useWeatherLabel } from '../net/weather.js';
+import { useWeatherKind, useWeatherLabel, useWeatherStore, weatherSelectors } from '../net/weather.js';
+import { snowActions, useSnowStore } from '../net/snowplay.js';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useUiStore, type Panel } from '../state/uiStore.js';
 import { useChatUnread } from './Chat.js';
@@ -32,6 +33,7 @@ import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
+import { SnowInviteToast } from './SnowInviteToast.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
 import { jumpButtonVisible } from '../player/TouchControls.js';
 import { jumpEnabled } from '../player/jumpState.js';
@@ -111,6 +113,39 @@ function OnlineCount() {
   );
 }
 
+/**
+ * Brief SF: the Snow play switch in the top bar (only while snow lies and the server has snow play on).
+ * One tap toggles; Settings → Controls & camera has the same switch. Icon only on phones.
+ */
+function SnowPill() {
+  const connected = useGameStore((s) => s.connection === 'connected');
+  const on = useSnowStore((s) => s.on);
+  const paused = useSnowStore((s) => s.paused);
+  const lies = useWeatherStore(weatherSelectors.snowOnGround);
+  if (!connected || paused || !lies) return null;
+  return (
+    <button
+      type="button"
+      className="pill"
+      data-testid="hud-snowplay"
+      aria-pressed={on}
+      aria-label={on ? 'Snow play is on: tap to switch it off' : 'Snow play: tap to switch it on'}
+      title={on ? 'Snow play is on (snowball fights with others who switched it on). Tap to switch it off.' : 'Snow play: switch it on for snowball fights with others who switched it on.'}
+      onClick={() => snowActions.setOn(!on)}
+      style={{ cursor: 'pointer', font: 'inherit', fontSize: 13.5, color: on ? '#21303d' : 'inherit', ...(on ? { background: 'rgba(226, 238, 248, 0.92)', borderColor: 'rgba(255,255,255,0.9)' } : {}) }}
+    >
+      <span className="pill__item">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 6.5l2.5-2M9.5 19.5 12 17.5l2.5 2" />
+        </svg>
+        <span className="pill__label hide-sm" style={on ? { color: 'inherit' } : undefined}>
+          Snow play
+        </span>
+      </span>
+    </button>
+  );
+}
+
 function ConnectionPill() {
   const connection = useGameStore((s) => s.connection);
   const attempt = useGameStore((s) => s.reconnectAttempt);
@@ -149,6 +184,7 @@ function TopBar() {
         <ConnectionPill />
         <WorldClock />
         <OnlineCount />
+        <SnowPill />
       </div>
     </header>
   );
@@ -310,6 +346,7 @@ function Toasts() {
       <PerfPrompt />
       <GatheringToast />
       <KeepPlaceToast />
+      <SnowInviteToast />
       {list.map((t) => (
         <div key={t.id} className={`toast toast--${t.level}`} role={t.level === 'error' || t.level === 'warning' ? 'alert' : 'status'} data-testid="toast">
           {t.level === 'world' ? <Icon name="sparkle" size={18} className="toast__icon" /> : null}

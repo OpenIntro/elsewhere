@@ -119,6 +119,10 @@ export const CONFIG = {
     mod: { capacity: 6, refillPerSecond: 0.2 },
     /** Brief GA: gatherings — post / I'll come / take it back / cancel (server keys it per PROFILE). */
     gathering: { capacity: 4, refillPerSecond: 0.1 },
+    /** Brief SF: the Snow play switch (C2S.snowPlay; server keys it per PROFILE). */
+    snowPlay: { capacity: 4, refillPerSecond: 0.2 },
+    /** Brief SF: snowball throws (C2S.snowball; server keys it per PROFILE: ≤ 20 a minute sustained). */
+    snowball: { capacity: 2, refillPerSecond: 1 / 3 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */
@@ -451,6 +455,25 @@ export const CONFIG = {
     attendanceTickMs: 5000,
     /** The list is re-read from storage this often (admin / moderator removals reach everyone). */
     refreshMs: 30000,
+  },
+  /**
+   * Brief SF: snowball fights (both players opt in). Server-validated throws between opted-in players while
+   * snow lies; nothing is stored but the Gazette line (`fight`). SNOWPLAY_ENABLED=0 turns it off.
+   */
+  snowplay: {
+    /** Longest throw (m, server positions). */
+    range: 12,
+    /** At least this long between two throws of one profile. */
+    minIntervalMs: 1500,
+    /** At most this many throws at one target profile per rolling minute (per thrower). */
+    perTargetPerMinute: 6,
+    /** Flight time = flightBaseMs + flightPerMetreMs × distance. */
+    flightBaseMs: 450,
+    flightPerMetreMs: 35,
+    /** Most session ids one S2C.snowPlayers carries. */
+    rosterMax: 64,
+    /** The Gazette's "A snowball fight broke out" rule (per `locationAt` location). */
+    fight: { windowMs: 600000, minThrowers: 3, minPairs: 3, perLocationCooldownMs: 3600000 },
   },
 } as const;
 

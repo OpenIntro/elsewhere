@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-export type PromptId = 'gathering' | 'keepPlace' | 'perfReading';
-const PRIORITY: Record<PromptId, number> = { gathering: 0, keepPlace: 1, perfReading: 2 };
+export type PromptId = 'gathering' | 'keepPlace' | 'perfReading' | 'snowInvite';
+const PRIORITY: Record<PromptId, number> = { gathering: 0, keepPlace: 1, perfReading: 2, snowInvite: 3 }; // Brief SF: the snow invitation last
 interface PromptSlotState { wanting: PromptId[]; want(id: PromptId, on: boolean): void }
 export const usePromptSlot = create<PromptSlotState>()((set) => ({
   wanting: [],

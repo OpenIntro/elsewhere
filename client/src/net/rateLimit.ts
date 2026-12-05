@@ -48,6 +48,8 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.timeSync]: null, // server-time sync: a handful after a join, then one per 30 s (the server answers at most one per 500 ms)
   [C2S.mod]: 'mod', // Brief MO: the server's per-profile mod bucket
   [C2S.gathering]: null, // Brief GA: the server keys its own buckets per profile / action (list is free) and answers every refusal
+  [C2S.snowPlay]: null, // Brief SF: the server's per-profile snowPlay bucket answers every refusal (S2C.snowballResult)
+  [C2S.snowball]: null, // Brief SF: the server's per-profile snowball bucket, interval and per-target minute answer every refusal
 };
 
 interface Bucket {

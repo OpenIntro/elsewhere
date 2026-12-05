@@ -18,6 +18,8 @@ export interface UiPrefs {
   mapShowOthers: boolean;
   /** Brief AR: the one-time "Keep your place" note has been shown in this browser (written when shown). */
   keepPlaceShown: boolean;
+  /** Brief SF: the one-time "Someone's playing in the snow — join in?" note has been shown in this browser. */
+  snowInviteShown: boolean;
   set(patch: Partial<Omit<UiPrefs, 'set'>>): void;
 }
 
@@ -29,6 +31,7 @@ export const useUiPrefs = create<UiPrefs>()(
       cameraButtons: 'auto',
       mapShowOthers: true,
       keepPlaceShown: false,
+      snowInviteShown: false,
       set: (patch) => set(patch),
     }),
     {

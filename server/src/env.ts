@@ -227,6 +227,10 @@ export const ENV = {
   },
   /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
   gatherings: gatheringsEnvFrom(process.env),
+  /** Brief SF: snowball fights. SNOWPLAY_ENABLED (default on); `0` / `false`: every throw refused `no_snow`, the pill and the button hidden. */
+  snowplay: {
+    enabled: process.env.SNOWPLAY_ENABLED !== '0' && process.env.SNOWPLAY_ENABLED !== 'false',
+  },
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

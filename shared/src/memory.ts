@@ -52,7 +52,9 @@ export type WorldEventKind =
   /** A net was fully mended at the boathouse. */
   | 'nets_mended'
   /** Brief GA: a posted gathering ended with at least 2 real people there (data.count; never the title or names). */
-  | 'gathering_held';
+  | 'gathering_held'
+  /** Brief SF: three or more real profiles threw snowballs at one place within ten minutes (data.count; never names). */
+  | 'snowball_fight';
 
 /** Who did it. profileId is stable across sessions; name is the display name at the time. */
 export interface EventActor {
