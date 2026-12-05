@@ -1630,12 +1630,25 @@ April – May, `summer` June – August, `autumn` September – November.
   built room, wall or other tall solid piece (≥ 1.8 m) in between (benches, fences and crates do not block:
   snowballs arc). It flies in a soft arc and lands in a white puff with a "pff"; the person hit gets a light
   dusting for 2 s. No dodging, no physics, no points, no health, no winner, nothing stored.
-- **Blocks and limits:** no throw when either of you blocked the other; the refusal is the same neutral text as
-  for someone who is not playing ("You can't throw a snowball at them right now."), so a block is never
-  revealed. A chat-muted player cannot throw. At most 20 throws a minute, one every 1.5 s, and 6 a minute at
-  any one person; repeated rate-limit refusals count towards the automatic chat mute, as everywhere.
-- **Invitation:** the first time a real snowball lands within 8 m of you while your Snow play is off, one
-  note: "Someone's playing in the snow — join in?" with **Snow play on** (once per browser).
+- **Blocks:** no throw when either of you blocked the other; the refusal is the same neutral text as for
+  someone who is not playing ("You can't throw a snowball at them right now."), so a block is never revealed.
+  Beyond that, neither of you sees the other as playing (the server sends each player their own list of who
+  is playing, without anyone in a block with them; a new block shows within a second), neither is ever
+  offered as a target, and neither receives the other's throws (a throw is sent to everyone in the room
+  except the people in a block with the thrower — so a throw at a third person is hidden from them too). A
+  throw at another session of your own profile (a second tab) is refused as "nobody there".
+- **Limits:** a chat-muted player cannot throw. At most 20 throws a minute, one every 1.5 s, and 6 a minute at
+  any one person. The game itself never asks for more: the F key, the button and the card follow the same
+  three limits (`createSnowballPacer` in `shared/src/snowplay.ts`) and show a brief "not yet" (the button
+  dims, the card says "Not yet…", F says so once) instead of sending early, so ordinary play — however fast
+  you press — is never refused and never counts against you. On the server only the 20-a-minute bucket's
+  refusals count towards the automatic chat mute (a scripted flood is still muted); the 1.5 s and the
+  6-a-minute refusals are refused quietly.
+- **Invitation:** the first time a real snowball lands within 8 m of you while your Snow play is off (when it
+  lands, not when it is thrown), one note: "Someone's playing in the snow — join in?" with **Snow play on**
+  and **Not now**. At most once per browser, ever: not again after "Not now", after switching Snow play on
+  and off, after a reload or in another tab. On phones it sits at the left of the note area, clear of the
+  camera buttons, and its buttons only answer a tap that started on them.
 - **Gazette:** when, within 10 minutes at one place, at least 3 different people threw and at least 3
   different pairs of people threw at each other (A→B and B→A are one pair), World Memory records once "A
   snowball fight broke out at {place}: {count} people." (the place and the count only, never names; at most
@@ -1881,7 +1894,10 @@ These were not checked, or were checked only in a limited way:
   SwiftShader) with synthetic touches and protocol clients. Not verified: the snowball button's reach and
   comfort next to the jump and action buttons on a real phone, WebKit / iPhone Safari (the top-bar pill's
   layout, the button), real snowball fights among real players and whether the Gazette line ever fires
-  (needs people).
+  (needs people). Known limit: the Gazette line needs 3 different profiles, and guest profiles are free, so
+  a single person with three guest profiles (three browsers) could trigger the anonymous line (the same
+  exposure as gatherings; the line carries no names). The client's pace mirror is per page: one person
+  throwing from two tabs of the same profile shares one server allowance and can be refused for pace.
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

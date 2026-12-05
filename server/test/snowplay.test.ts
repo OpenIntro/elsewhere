@@ -10,6 +10,7 @@ import {
   LOCATIONS,
   PieceIndex,
   SNOWBALL_REFUSAL_TEXT,
+  createSnowballPacer,
   locationAt,
   seasonalGate,
   type NewWorldEvent,
@@ -290,7 +291,7 @@ describe('snowball: a throw', { timeout: 60_000 }, () => {
     expect(s.events(s.b)).toHaveLength(1);
   });
 
-  it('the interval, the per-target minute and the bucket: rate_limited with S2C.rateLimited and a strike', async () => {
+  it('the interval and the per-target minute: rate_limited with S2C.rateLimited but NO strike; the bucket: a strike', async () => {
     const s = await pair();
     const { a, b } = s;
     const c = await s.join('Cy', MEADOW.x + 5, MEADOW.z + 3);
@@ -298,7 +299,7 @@ describe('snowball: a throw', { timeout: 60_000 }, () => {
     s.w.clock.advance(1000); // < minIntervalMs
     expect(s.throwAt(a, c)).toMatchObject({ ok: false, reason: 'rate_limited' });
     expect(s.w.received(a, 'rate_limited').pop()).toMatchObject({ action: 'snowball' });
-    expect(s.strikes.at(-1)).toEqual({ sid: a, action: 'snowball' });
+    expect(s.strikes).toHaveLength(0); // the interval is no strike (QA rework)
     // Six at one target within a minute, the seventh refused; another target is still fine.
     s.w.clock.advance(STEP);
     for (let i = 1; i < CONFIG.snowplay.perTargetPerMinute; i++) {
@@ -306,6 +307,7 @@ describe('snowball: a throw', { timeout: 60_000 }, () => {
       s.w.clock.advance(STEP);
     }
     expect(s.throwAt(a, b)).toMatchObject({ ok: false, reason: 'rate_limited' });
+    expect(s.strikes).toHaveLength(0); // nor the per-target minute
     s.w.clock.advance(STEP);
     expect(s.throwAt(a, c)).toMatchObject({ ok: true });
     // A minute after the first: at B again.
@@ -339,11 +341,16 @@ describe('snowball: a throw', { timeout: 60_000 }, () => {
     s.w.clock.advance(STEP);
     expect(s.throwAt(s.a, s.b)).toMatchObject({ ok: false, reason: 'rate_limited' });
     expect(s.w.received(s.a, 'rate_limited')).toHaveLength(1);
+    expect(s.strikes).toEqual([{ sid: s.a, action: 'snowball' }]); // a bucket refusal is a strike
   });
 
   it('repeated rate limiting still auto-mutes (the moderation strike counter)', async () => {
     const s = await pair(await setup({ rates: { snowball: { capacity: 1, refillPerSecond: 0.0001 } } }));
-    for (let i = 0; i < 40; i++) s.throwAt(s.a, s.b);
+    // Past the interval each time (interval refusals are no strike): every refusal is the bucket's.
+    for (let i = 0; i < 40; i++) {
+      s.throwAt(s.a, s.b);
+      s.w.clock.advance(CONFIG.snowplay.minIntervalMs + 100);
+    }
     for (let i = 0; i < 20 && s.w.moderation.chatMutedFor(s.pid(s.a)) === 0; i++) await new Promise((r) => setTimeout(r, 25));
     expect(s.w.moderation.chatMutedFor(s.pid(s.a))).toBeGreaterThan(0);
     s.w.clock.advance(STEP);
@@ -482,5 +489,143 @@ describe('the Gazette rule', { timeout: 60_000 }, () => {
     const a = arts.find((x) => x.templateId === 'snowball_fight')!;
     expect(a.body).toBe('A snowball fight broke out at Town Square: 4 people.');
     expect(a.headline).toMatch(/Town Square/);
+  });
+});
+
+describe('QA rework: pace (ordinary play never auto-mutes; a flood still does)', { timeout: 60_000 }, () => {
+  it('60 s of throws at exactly the cadence the client allows (the shared pacer), at one partner and at two: every throw ok, zero strikes, no mute', async () => {
+    for (const partners of [1, 2]) {
+      const s = await pair();
+      const c = await s.join('Cy', MEADOW.x + 4, MEADOW.z + 3);
+      const targets = partners === 1 ? [s.b] : [s.b, c];
+      const pacer = createSnowballPacer();
+      const t0 = s.w.clock.t;
+      const by: Record<string, number> = {};
+      let sent = 0;
+      // A held F / a finger on the button: the client asks every 50 ms and sends whenever the pacer says 0.
+      while (s.w.clock.t - t0 < 60_000) {
+        const t = s.w.clock.t;
+        const to = targets.find((x) => pacer.waitMs(x, t) === 0);
+        if (to) {
+          pacer.note(to, t);
+          sent++;
+          const r = s.throwAt(s.a, to)!;
+          by[r.ok ? 'ok' : r.reason!] = (by[r.ok ? 'ok' : r.reason!] ?? 0) + 1;
+        }
+        s.w.clock.advance(50);
+      }
+      await new Promise((r) => setTimeout(r, 50));
+      expect(by, `${partners} partner(s)`).toEqual({ ok: sent });
+      expect(sent).toBeGreaterThanOrEqual(partners === 1 ? 6 : 12); // it still throws as often as the limits allow
+      expect(s.strikes).toHaveLength(0);
+      expect(s.w.received(s.a, 'rate_limited')).toHaveLength(0);
+      expect(s.w.moderation.chatMutedFor(s.pid(s.a))).toBe(0);
+    }
+  });
+
+  it("QA's probe: one throw every 1.5 s at one partner for 45 s (faster than the client sends) → refusals, but no auto-mute", async () => {
+    const s = await pair();
+    const by: Record<string, number> = {};
+    for (let i = 0; i < 30; i++) {
+      const r = s.throwAt(s.a, s.b)!;
+      by[r.ok ? 'ok' : r.reason!] = (by[r.ok ? 'ok' : r.reason!] ?? 0) + 1;
+      s.w.clock.advance(1500);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(by.ok).toBe(CONFIG.snowplay.perTargetPerMinute);
+    expect(s.strikes.length).toBeLessThan(8);
+    expect(s.w.moderation.chatMutedFor(s.pid(s.a))).toBe(0);
+  });
+
+  it('a scripted flood (100 throws a minute, round robin) still auto-mutes and stays within the limits', async () => {
+    const t = await pair();
+    const targets = [t.b, ...(await Promise.all([1, 2, 3].map((i) => t.join(`T${i}`, MEADOW.x + i, MEADOW.z + 2))))];
+    let ok = 0;
+    for (let i = 0; i < 100; i++) {
+      if (t.throwAt(t.a, targets[i % 4]!)?.ok) ok++;
+      t.w.clock.advance(600);
+    }
+    for (let i = 0; i < 20 && t.w.moderation.chatMutedFor(t.pid(t.a)) === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    expect(t.w.moderation.chatMutedFor(t.pid(t.a))).toBeGreaterThan(0);
+    expect(ok).toBeLessThanOrEqual(22);
+    expect(t.strikes.length).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('QA rework: blocks hide players and throws both ways (R21)', { timeout: 60_000 }, () => {
+  it('the roster is per viewer: neither side of a block sees the other playing (either direction; within a second of a block)', async () => {
+    const s = await pair();
+    const { a, b } = s;
+    const c = await s.join('Cy', MEADOW.x + 3, MEADOW.z + 3); // a third player, in no block
+    expect(s.roster(c)!.sessionIds.sort()).toEqual([a, b, c].sort());
+    for (const [blocker, blocked] of [[a, b], [b, a]] as const) {
+      await s.w.moderation.block(s.w.ctx, blocker, { target: blocked });
+      s.w.clock.advance(1100);
+      s.s.tick!(s.w.ctx, 50); // the once-a-second check
+      expect(s.roster(a)!.sessionIds.sort(), 'A').toEqual([a, c].sort());
+      expect(s.roster(b)!.sessionIds.sort(), 'B').toEqual([b, c].sort());
+      expect(s.roster(c)!.sessionIds.sort(), 'C').toEqual([a, b, c].sort());
+      // A change (C switches off and on): still filtered per viewer.
+      s.play(c, false);
+      s.play(c, true);
+      expect(s.roster(a)!.sessionIds).not.toContain(b);
+      expect(s.roster(b)!.sessionIds).not.toContain(a);
+      // A resync and a fresh join see the same.
+      s.s.sendRoster(s.w.ctx, a);
+      expect(s.roster(a)!.sessionIds).not.toContain(b);
+      await s.w.moderation.unblock(s.w.ctx, blocker, { target: blocked });
+      s.w.clock.advance(1100);
+      s.s.tick!(s.w.ctx, 50);
+      expect(s.roster(a)!.sessionIds).toContain(b);
+      expect(s.roster(b)!.sessionIds).toContain(a);
+    }
+  });
+
+  it('S2C.snowball skips every session in a block with the thrower (both directions); others still see it', async () => {
+    const s = await pair();
+    const { a, b } = s;
+    const c = await s.join('Cy', MEADOW.x + 3, MEADOW.z + 3);
+    const d = await s.join('Di', MEADOW.x + 2, MEADOW.z - 3, false); // a watcher, not playing
+    for (const [blocker, blocked] of [[a, c], [c, a]] as const) {
+      await s.w.moderation.block(s.w.ctx, blocker, { target: blocked });
+      s.w.clearSent();
+      s.w.clock.advance(STEP);
+      expect(s.throwAt(a, b)).toMatchObject({ ok: true }); // A (in a block with C) throws at B
+      s.w.clock.advance(STEP);
+      expect(s.throwAt(c, b)).toMatchObject({ ok: true }); // C throws at B
+      expect(s.events(c).map((e) => e.from)).toEqual([c]); // C never sees A's throw…
+      expect(s.events(a).map((e) => e.from)).toEqual([a]); // …nor A C's
+      expect(s.events(b).map((e) => e.from)).toEqual([a, c]); // B (the target, in no block) sees both
+      expect(s.events(d).map((e) => e.from)).toEqual([a, c]); // so does a watcher
+      await s.w.moderation.unblock(s.w.ctx, blocker, { target: blocked });
+    }
+  });
+});
+
+describe('QA rework: two sessions of one profile', { timeout: 60_000 }, () => {
+  it('a throw at your own other session is no_target, and such throws never make a Gazette pair', async () => {
+    const s = await setup();
+    const square = LOCATIONS.find((l) => l.id === 'town_square')!;
+    const p = (i: number) => ({ x: square.center.x + Math.cos(i) * 3, z: square.center.z + Math.sin(i) * 3 });
+    const a1 = await s.join('Ada', p(0).x, p(0).z);
+    const a2 = await s.w.join('Ada', p(1).x, p(1).z, s.w.ctx.getProfile(a1)); // the same profile, a second tab
+    s.play(a2, true);
+    expect(s.pid(a1)).toBe(s.pid(a2));
+    expect(s.throwAt(a1, a2)).toMatchObject({ ok: false, reason: 'no_target', text: SNOWBALL_REFUSAL_TEXT.no_target });
+    s.w.clock.advance(STEP);
+    expect(s.throwAt(a2, a1)).toMatchObject({ ok: false, reason: 'no_target' });
+    // Ada (two sessions) and two others: with the self-throws, still only 2 pairs among 3 people → nothing.
+    const b = await s.join('Bo', p(2).x, p(2).z);
+    const c = await s.join('Cy', p(3).x, p(3).z);
+    for (const [f, t] of [[a1, b], [b, a2], [c, a1], [a2, c]] as const) {
+      s.w.clock.advance(STEP);
+      s.throwAt(f, t);
+    }
+    await s.s.flush();
+    expect(s.records).toHaveLength(0); // pairs: Ada·Bo, Ada·Cy (Ada counted once)
+    s.w.clock.advance(STEP);
+    expect(s.throwAt(b, c)).toMatchObject({ ok: true }); // the third pair of three different people
+    await s.s.flush();
+    expect(s.records).toEqual([{ kind: 'snowball_fight', actors: [], locationId: 'town_square', data: { count: 3 }, significance: 1 }]);
   });
 });

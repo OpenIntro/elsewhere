@@ -321,6 +321,20 @@ function useHasSnowTargets(active: boolean): boolean {
   return has;
 }
 
+/** True while the client's pacer is holding a throw back (net/snowplay `notYetUntil`): the brief "not yet" look. */
+export function useNotYet(): boolean {
+  const until = useSnowStore((s) => s.notYetUntil);
+  const [, bump] = useState(0);
+  const waiting = until > Date.now();
+  useEffect(() => {
+    const left = until - Date.now();
+    if (left <= 0) return;
+    const t = window.setTimeout(() => bump((x) => x + 1), left + 20);
+    return () => window.clearTimeout(t);
+  }, [until]);
+  return waiting;
+}
+
 function SnowballButton() {
   const landscape = useMedia(LANDSCAPE_PHONE);
   const panel = useUiStore((s) => s.panel);
@@ -333,6 +347,7 @@ function SnowballButton() {
   const lies = snowPlayPossible();
   const base = { touchControls: true, phase: 'playing', connected: true, snowPlay: on, snowLies: lies, building, seated, panelOpen: !!panel, playerMenuOpen: !!menu };
   const hasTargets = useHasSnowTargets(snowballButtonVisible({ ...base, hasTargets: true }));
+  const notYet = useNotYet();
   if (!snowballButtonVisible({ ...base, hasTargets })) return null;
   return (
     <button
@@ -340,7 +355,8 @@ function SnowballButton() {
       data-testid="touch-snowball"
       className="ew-touch-snowball"
       data-slot={landscape ? 'beside' : 'above'}
-      aria-label="Throw a snowball"
+      data-state={notYet ? 'wait' : 'ready'}
+      aria-label={notYet ? 'Throw a snowball (not yet: catch your breath)' : 'Throw a snowball'}
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -348,7 +364,7 @@ function SnowballButton() {
         snowActions.throwAt();
       }}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ ...jumpBtn, ...(landscape ? snowBeside : snowAbove) }}
+      style={{ ...jumpBtn, ...(landscape ? snowBeside : snowAbove), ...(notYet ? { opacity: 0.45 } : null) }}
     >
       <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
         <circle cx="12" cy="12" r="6.5" />
