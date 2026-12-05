@@ -88,6 +88,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `DATA_DIR` | `server/data` | Local persistence directory; PGlite lives in `$DATA_DIR/pglite`. Relative paths resolve against the server's working directory. |
 | `CLIENT_DIST` | `client/dist` | Built client directory to serve. |
 | `TRUST_PROXY` | (unset) | `1`/`true`: per-IP rate limits use `Fly-Client-IP`, else the last `X-Forwarded-For` entry. Only behind a proxy that sets them. |
+| `COLYSEUS_SEAT_RESERVATION_TIME` | `15` | Cycle 10 (Brief MQ), documented only: seconds a matchmake POST holds a seat before its websocket connects. Read by Colyseus itself; leave it at 15. Joining takes two per-address buckets on each POST: `matchmake` (60, one a second: households, the reload wave after a deploy) and the seat-burst guard `matchmakeBurst` (10 at once, then one every 2 s), so one address can hold at most about 17 reservations at a time and cannot fill a room's 50 seats; a refused POST (429 with `Retry-After`) reserves nothing. |
 | `SUPABASE_JWT_SECRET` | (unset) | Accept Supabase access tokens signed with this HS256 secret. |
 | `SUPABASE_URL` | (unset) | Accept Supabase RS256/ES256 tokens via the project's JWKS; also enables the `iss` check. |
 | `DAY_LENGTH_MINUTES` | `48` | Real minutes per in-world day. The clock epoch is persisted. |
@@ -1713,6 +1714,7 @@ text as details.
 | `GET /api/admin/moderators` | `MODERATOR_PROFILES` with each id's validity, and the newest 200 moderator audit entries |
 | `GET /api/admin/disk` (`?prune=dry`) | Brief DW: one readable line (volume, database, largest tables, the oldest event, events in the last 7 days, pruning state) and the numbers behind it; `?prune=dry` adds what the next nightly tidy-up would delete (counts only). At most one report per 10 s. |
 | `GET /api/admin/backup` | Brief DW: download `elsewhere-<date>.tar.gz`, a consistent copy of the whole world (built-in database only; `501` on a hosted Postgres — use `pg_dump`). One at a time (`409`), at most one per 10 min (`429`), refused (`413`) above `BACKUP_MAX_MB` or when the memory it needs would not fit. Restore with `npm run restore-backup -- <file> <newDataDir>`; see docs/DEPLOY.md "Disk and backups". Never linked from the client. |
+| `GET /api/admin/weather` / `POST /api/admin/weather` | The weather now and the admin override (see "Weather and seasons"). Cycle 10 (Brief MQ): the GET also returns `log`, the last 20 entries (newest last) of the **weather override log**: every forced weather with its time and source, `admin` (each successful POST, `{ reset: true }` included; a refused body logs nothing) or `env` (one entry at boot when `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_FORCE`, `SEASON_PHASE_FORCE` or `FESTIVE_FORCE` is set). Kept in the world's key-value store (`weather:overrides`, the newest 500), so it survives restarts; it holds only the parsed override (no token, address or player). A failed write is logged and never fails the request. Never sent to a client. |
 
 There is no admin web page: the admin tools are these REST endpoints, and moderators listed in
 `MODERATOR_PROFILES` can also moderate from inside the game with their own account (below).
@@ -1779,6 +1781,17 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 10 (Brief MQ, reports per profile, the seat-burst guard, the weather override log):** gathering reports
+  now take the `report` bucket per profile, so a reconnect no longer gives a fresh allowance. **Player reports**
+  (reporting a player from their card, `C2S.report` in the room) still take it **per session**: a reconnect gives a
+  fresh 3 (rooms are not edited this cycle). That is bounded by the bucket itself (3, then one a minute) and, for
+  new guests, by the per-address `auth` bucket (10 new guests, then one every 5 s); each report is one row an admin
+  reads. The seat-burst guard was checked with protocol clients standing for other addresses through
+  `X-Forwarded-For` on a local server with `TRUST_PROXY=1` (`npm run e2e:seats`, port `SEATS_PORT` 2725); not
+  verified behind the real Fly proxy or a carrier NAT, where many real players can share one address (a school, a
+  phone network): the 60-a-minute bucket is unchanged for them, but more than 10 joins in a moment from one
+  address now wait (a 429 with `Retry-After`, and the client's own retry).
 
 - **Cycle 09 rain (Brief RA):** checked only in headless Chromium with software WebGL (SwiftShader; desktop and
   Pixel 7 emulation). Not verified: rain on real phones (the cost of the streaks and of a wet-ground recolour

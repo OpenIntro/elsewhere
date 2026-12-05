@@ -44,9 +44,23 @@ function isMatchmake(req: IncomingMessage): boolean {
 }
 
 /**
+ * Cycle 10 (Brief MQ): the join limits of one POST /matchmake/* from `key`. Takes a `matchmake` token (60, 1/s:
+ * households behind one address, the post-deploy reload wave) and then a `matchmakeBurst` token (10, 0.5/s: one
+ * address cannot reserve enough seats in a burst to fill a room). Both are taken on every POST, so a refusal of
+ * either still spends the other (a client that keeps hammering does not save up). Returns 0 when the join may go
+ * on, else the larger of the two waits in ms (the 429's Retry-After).
+ */
+export function takeMatchmake(limiter: RateLimiter, key: string): number {
+  const perMinute = limiter.take(key, 'matchmake');
+  const burst = limiter.take(key, 'matchmakeBurst');
+  return Math.max(perMinute, burst);
+}
+
+/**
  * Install on the HTTP server once Colyseus has bound its routes (after `listen()`):
  * - every websocket upgrade gets its address key in ADDRESS_KEY_HEADER;
- * - POST /matchmake/* takes a `matchmake` token per address, else 429 (Retry-After).
+ * - POST /matchmake/* takes a `matchmake` and a `matchmakeBurst` token per address (takeMatchmake), else 429
+ *   (Retry-After) before Colyseus sees it, so a refused request reserves no seat.
  */
 export function guardClientAddresses(server: Server, trustProxy: boolean, limiter: RateLimiter = addressLimiter): void {
   server.prependListener('upgrade', (req: IncomingMessage) => {
@@ -57,7 +71,7 @@ export function guardClientAddresses(server: Server, trustProxy: boolean, limite
   server.removeAllListeners('request');
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     if (isMatchmake(req)) {
-      const wait = limiter.take(addressKey(req, trustProxy), 'matchmake');
+      const wait = takeMatchmake(limiter, addressKey(req, trustProxy));
       if (wait > 0) {
         const cors = { ...matchMaker.controller.DEFAULT_CORS_HEADERS, ...matchMaker.controller.getCorsHeaders(new Headers(req.headers as Record<string, string>)) };
         res.writeHead(429, { ...cors, 'content-type': 'application/json', 'retry-after': String(Math.ceil(wait / 1000)) });

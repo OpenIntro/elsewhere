@@ -3,7 +3,7 @@
  * room context and a fake clock. The homes service is a small stand-in with the same public shape (`get`,
  * `wireFor`): a home is pinned for a viewer while its owner shows it on the map.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CONFIG, type GatheringResultPayload, type GatheringStartingPayload, type GatheringsPayload, type HomeWire, type WorldEvent } from '@elsewhere/shared';
 import { gatheringsEnvFrom } from '../src/env.js';
 import { createGatherings, onlyMasks, type GatheringHomes, type GatheringsService } from '../src/gatherings/index.js';
@@ -457,5 +457,61 @@ describe('env', { timeout: 120_000 }, () => {
     expect(gatheringsEnvFrom({})).toEqual({ enabled: true, minProfileAgeMinutes: 30, leadMinutes: 15, durationMinutes: 60 });
     expect(gatheringsEnvFrom({ GATHERINGS_ENABLED: 'false', GATHERING_MIN_PROFILE_AGE_MINUTES: '0', GATHERING_LEAD_MINUTES: '1', GATHERING_DURATION_MINUTES: '2' })).toEqual({ enabled: false, minProfileAgeMinutes: 0, leadMinutes: 1, durationMinutes: 2 });
     expect(gatheringsEnvFrom({ GATHERINGS_ENABLED: '0', GATHERING_DURATION_MINUTES: '0', GATHERING_LEAD_MINUTES: 'x' })).toMatchObject({ enabled: false, durationMinutes: 60, leadMinutes: 15 });
+  });
+});
+
+describe('reports per profile (cycle 10, Brief MQ)', { timeout: 120_000 }, () => {
+  const cap = CONFIG.rateLimits.report.capacity;
+
+  it('a reconnect (new session, same profile) does not refill the report bucket; the refusal is a noted strike; others unaffected', async () => {
+    const s = await setup();
+    const a = await s.join('A');
+    const b = await s.join('B');
+    const c = await s.join('C');
+    const id = (await post(s, a))!.id!;
+    const noted = vi.spyOn(s.w.moderation, 'noteRateLimited');
+    for (let i = 0; i < cap; i++) expect(await s.send(b, { action: 'report', id, reason: 'spam' })).toMatchObject({ ok: true });
+    const profile = s.w.ctx.getProfile(b)!;
+    await s.w.leave(b);
+    const b2 = await s.w.join('B', 0, 2, profile);
+    expect(b2).not.toBe(b);
+    expect(s.pid(b2)).toBe(profile.id);
+    expect(noted).not.toHaveBeenCalled();
+    expect(await s.send(b2, { action: 'report', id, reason: 'spam' })).toMatchObject({ ok: false, reason: 'rate_limited' });
+    expect(noted).toHaveBeenCalledTimes(1);
+    expect(noted).toHaveBeenCalledWith(s.w.ctx, b2, 'report');
+    expect(await s.w.persistence.reports.list(50)).toHaveLength(cap);
+    // Another profile has its own bucket.
+    expect(await s.send(c, { action: 'report', id, reason: 'spam' })).toMatchObject({ ok: true });
+    // The gathering stays.
+    expect(s.g.list().map((g) => g.id)).toEqual([id]);
+  });
+
+  it('report bursts across 3 reconnects: one bucket for the profile (cap in all, then refused), refilled only by time', async () => {
+    const s = await setup();
+    const a = await s.join('A');
+    let b = await s.join('B');
+    const profile = s.w.ctx.getProfile(b)!;
+    const id = (await post(s, a))!.id!;
+    const noted = vi.spyOn(s.w.moderation, 'noteRateLimited');
+    const results: (string | true)[] = [];
+    for (let round = 0; round < 4; round++) {
+      for (let i = 0; i < cap; i++) {
+        const r = (await s.send(b, { action: 'report', id, reason: 'spam' }))!;
+        results.push(r.ok ? true : String(r.reason));
+      }
+      if (round < 3) {
+        await s.w.leave(b);
+        b = await s.w.join('B', 0, 2, profile);
+      }
+    }
+    expect(results.filter((r) => r === true)).toHaveLength(cap);
+    expect(results.slice(cap).every((r) => r === 'rate_limited')).toBe(true);
+    expect(noted).toHaveBeenCalledTimes(results.length - cap);
+    expect(await s.w.persistence.reports.list(50)).toHaveLength(cap);
+    // Time refills it (one token per 1 / refillPerSecond s), whatever the session.
+    s.w.clock.advance(Math.ceil(1000 / CONFIG.rateLimits.report.refillPerSecond));
+    expect(await s.send(b, { action: 'report', id, reason: 'spam' })).toMatchObject({ ok: true });
+    expect(await s.send(b, { action: 'report', id, reason: 'spam' })).toMatchObject({ ok: false, reason: 'rate_limited' });
   });
 });
