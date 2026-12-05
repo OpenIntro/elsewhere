@@ -17,6 +17,7 @@ import { createLetters, type LetterLimits, type LettersService } from './letters
 import { createMemory, type MemoryService } from './memory/index.js';
 import { createModeration, type ModerationService } from './moderation/index.js';
 import { createModeratorTools, type ModeratorTools } from './moderation/moderators.js';
+import { createHousekeeping, type Housekeeping } from './persistence/housekeeping.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
 import { createWeather, type WeatherService } from './weather/index.js';
@@ -40,6 +41,8 @@ export interface ServerServices {
   moderators: ModeratorTools;
   /** Brief GA: gatherings ("I'll come"): C2S.gathering, the start note, attendance, nextFor (Brief AR). */
   gatherings: GatheringsService;
+  /** Brief DW: disk watch, nightly tidy-up (two rules, PRUNE_* env) and the backup gate (admin routes only). */
+  housekeeping: Housekeeping;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -109,7 +112,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief GA: gatherings (activity_notes board 'gatherings' + world kv); reads homes' pins; its hooks run last.
   const gatherings = createGatherings({ persistence, moderation, homes, memory, worldId: collective.worldId, options: ENV.gatherings });
   await gatherings.load();
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings] };
+  // Brief DW: disk watch + nightly housekeeping (no room hooks). An injected persistence (tests) has no volume to watch.
+  const housekeeping = createHousekeeping({ persistence, dataDir: opts.persistence ? null : ENV.dataDir, options: ENV.housekeeping });
+  housekeeping.start();
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings] };
   return current;
 }
 

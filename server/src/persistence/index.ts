@@ -10,6 +10,8 @@
  *
  * Writes are tracked so close() can flush everything in flight (graceful shutdown).
  */
+import { promises as fsp, type Dirent } from 'node:fs';
+import path from 'node:path';
 import type { Appearance, DiscoveryId, GazetteIssue, ItemId, MailNote, PersistentWorldState, ReportReason, WorldEvent, WorldEventKind, WorldMemoryQuery } from '@elsewhere/shared';
 import { openDb, type Db, type DbOptions } from './db.js';
 import { migrate } from './migrations.js';
@@ -188,6 +190,34 @@ export interface PersistenceService {
   flush(): Promise<void>;
   /** Flush and close. */
   close(): Promise<void>;
+  /**
+   * Brief DW (PGlite only; absent on the Postgres driver): a consistent gzip tarball of the whole PGlite
+   * data directory, made under PGlite's query lock (queries wait while it is made; see db.ts: on disk the files
+   * are streamed and only the compressed bytes are held; a `memory://` database uses PGlite's `dumpDataDir('gzip')`).
+   */
+  dumpDataDir?(): Promise<Blob>;
+  /** Brief DW: the database's size in bytes (PGlite on disk: the data directory's files; otherwise `pg_database_size`). */
+  databaseBytes(): Promise<number>;
+}
+
+/** Brief DW: total size of the regular files under `dir` (async, no symlinks followed). */
+async function dirBytes(dir: string): Promise<number> {
+  let total = 0;
+  const walk = async (d: string): Promise<void> => {
+    let entries: Dirent[];
+    try {
+      entries = await fsp.readdir(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) await walk(p);
+      else if (e.isFile()) total += await fsp.stat(p).then((s) => s.size, () => 0);
+    }
+  };
+  await walk(dir);
+  return total;
 }
 
 // ---------------------------------------------------------------------------
@@ -575,7 +605,22 @@ export function createPersistence(opts: PersistenceOptions = { dataDir: 'memory:
     while (inflight.size) await Promise.allSettled([...inflight]);
   };
 
+  // Brief DW: the backup and size helpers (additive).
+  const pgliteDir = !opts.databaseUrl && opts.dataDir && opts.dataDir !== 'memory://' ? opts.dataDir : null;
+  const databaseBytes = async (): Promise<number> => {
+    if (pgliteDir) return dirBytes(path.join(pgliteDir, 'pglite'));
+    const rows = await q<{ n: unknown }>('SELECT pg_database_size(current_database()) AS n');
+    return num(rows[0]?.n);
+  };
+  const dumpDataDir = async (): Promise<Blob> => {
+    if (!db) throw new Error('persistence.init() not called');
+    if (!db.dumpDataDir) throw new Error('dumpDataDir is PGlite only');
+    return db.dumpDataDir();
+  };
+
   return {
+    ...(opts.databaseUrl ? {} : { dumpDataDir }),
+    databaseBytes,
     get driver() {
       return db?.kind ?? (opts.databaseUrl ? 'postgres' : 'pglite');
     },
