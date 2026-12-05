@@ -17,6 +17,7 @@ import {
   seasonalGate,
   type SeasonalGate,
   type Season,
+  type SeasonPhase,
   type WeatherKind,
   type WeatherPayload,
   type WeatherSample,
@@ -73,10 +74,16 @@ export interface RenderedWeather {
   /** 0..1 snow on the ground (eased towards the payload over ~30 s). */
   snowCover: number;
   particlesOnPhones: boolean;
+  /**
+   * Brief TW: the land's season phase from the server (null before a payload, or when the server sends none:
+   * the land is drawn in its summer look, as before) and the 0..1 progress inside it.
+   */
+  phase: SeasonPhase | null;
+  phaseProgress: number;
 }
 
 function blankRendered(): RenderedWeather {
-  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false };
+  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false, phase: null, phaseProgress: 0 };
 }
 
 const snowOf = (s: WeatherSample): number => (s.kind === 'snow' ? clamp(s.intensity, 0, 1) : 0);
@@ -101,6 +108,8 @@ export function renderWeather(p: WeatherPayload | null, serverNowMs: number, out
   out.overcast = overcastOf(p.from) + (overcastOf(to) - overcastOf(p.from)) * mix;
   out.snowCover = clamp(p.snowCover, 0, 1);
   out.particlesOnPhones = p.particlesOnPhones;
+  out.phase = p.phase ?? null;
+  out.phaseProgress = typeof p.phaseProgress === 'number' ? clamp(p.phaseProgress, 0, 1) : 0;
   return out;
 }
 
@@ -125,6 +134,19 @@ export function weatherNow(): RenderedWeather {
   rendered.snowCover = easedCover;
   if (weatherDevOverrides.festive !== null) rendered.festive = weatherDevOverrides.festive;
   return rendered;
+}
+
+/**
+ * Brief TW: the server's season phase now (non-React; reuses one object; null phase = no payload yet or
+ * none sent). Nature.tsx and Terrain.tsx compare its quantised step once per frame and recompute only when
+ * it changes.
+ */
+const phaseNow: { phase: SeasonPhase | null; progress: number } = { phase: null, progress: 0 };
+export function seasonPhaseNow(): { readonly phase: SeasonPhase | null; readonly progress: number } {
+  const p = useWeatherStore.getState().payload;
+  phaseNow.phase = p?.phase ?? null;
+  phaseNow.progress = typeof p?.phaseProgress === 'number' ? clamp(p.phaseProgress, 0, 1) : 0;
+  return phaseNow;
 }
 
 /** The selectors behind the hooks below (pure; exported for tests). */

@@ -5,7 +5,7 @@
  */
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONFIG, S2C, festiveAt, seasonAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
+import { CONFIG, S2C, festiveAt, seasonAt, seasonPhaseAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
 import { weatherEnvFrom } from '../src/env.js';
 import { parseWeatherAdminBody } from '../src/http/admin.js';
 import type { RoomContext } from '../src/rooms/RoomContext.js';
@@ -73,7 +73,9 @@ function modelFor(t: number, seed = 'test-seed') {
   const p = { seed, slotMs: SLOT, slotsPerFront: W.slotsPerFront, rain: W.rainEnabled };
   const w = weatherAt(t, p);
   const q = W.cover.quantum;
-  return { season: seasonAt(t), festive: festiveAt(t), kind: w.kind, intensity: Math.round(w.intensity * 100) / 100, snowCover: Number((Math.round(snowCoverAt(t, p) / q) * q).toFixed(4)), nextChangeAt: w.slotEnd, since: w.slotStart };
+  // Brief TW (cycle 09): the payload also carries the season phase and its progress (2 decimals).
+  const ph = seasonPhaseAt(t);
+  return { season: seasonAt(t), festive: festiveAt(t), kind: w.kind, intensity: Math.round(w.intensity * 100) / 100, snowCover: Number((Math.round(snowCoverAt(t, p) / q) * q).toFixed(4)), nextChangeAt: w.slotEnd, since: w.slotStart, phase: ph.phase, phaseProgress: Math.round(ph.progress * 100) / 100 };
 }
 
 describe('weather service: delivery', () => {
@@ -437,5 +439,151 @@ describe('server-time sync (C2S.timeSync → S2C.timeSync)', () => {
     clock.advance(5_000);
     createTimeSyncHandler(ctx, clock.now)(b, { t: clock.t, resync: true });
     expect(room.weather(b)).toHaveLength(n + 1);
+  });
+});
+
+describe('Brief TW: the season phase in the payload', () => {
+  const quiet = () => undefined;
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+
+  it('the model payload carries seasonPhaseAt (2 decimals) and every room / joiner gets the same', async () => {
+    for (const t of [DEC, Date.UTC(2027, 1, 20, 9), Date.UTC(2027, 2, 31, 23), Date.UTC(2027, 4, 2), Date.UTC(2027, 6, 15), Date.UTC(2027, 9, 30)]) {
+      const p = service(clockAt(t)).current();
+      const want = seasonPhaseAt(t);
+      expect(p.phase).toBe(want.phase);
+      expect(p.phaseProgress).toBe(round2(want.progress));
+    }
+    const clock = clockAt(DEC);
+    const svc = service(clock);
+    const r1 = fakeRoom(svc, clock, 'r1');
+    const r2 = fakeRoom(svc, clock, 'r2');
+    const a = await r1.join();
+    clock.advance(W.evalMs * 3);
+    const b = await r2.join();
+    expect(r1.weather(a)[0]!.phase).toBe('deep_winter');
+    expect(r2.weather(b)[0]!.phase).toBe(r1.weather(a)[0]!.phase);
+    expect(r2.weather(b)[0]!.phaseProgress).toBe(r1.weather(a)[0]!.phaseProgress);
+  });
+
+  it('winter weather kinds and cover are unchanged by the phase and by forcing it', () => {
+    for (let i = 0; i < 120; i++) {
+      const t = DEC + i * 3_123_457;
+      const plain = service(clockAt(t)).current();
+      const forced = service(clockAt(t), {}, { phase: { phase: 'summer', progress: 0.5 } }).current();
+      const m = modelFor(t);
+      expect(plain).toMatchObject({ kind: m.kind, intensity: m.intensity, snowCover: m.snowCover, season: 'winter' });
+      expect(forced).toMatchObject({ kind: m.kind, intensity: m.intensity, snowCover: m.snowCover, season: 'winter', phase: 'summer', phaseProgress: 0.5, forced: true });
+    }
+  });
+
+  it('SEASON_FORCE maps to the middle of the season main phase', () => {
+    const clock = clockAt(DEC);
+    expect(service(clock, {}, { season: 'winter' }).current()).toMatchObject({ season: 'winter', phase: 'deep_winter', phaseProgress: 0.5 });
+    expect(service(clock, {}, { season: 'spring' }).current()).toMatchObject({ season: 'spring', phase: 'spring', phaseProgress: 0.5 });
+    expect(service(clock, {}, { season: 'summer' }).current()).toMatchObject({ phase: 'summer', phaseProgress: 0.5 });
+    expect(service(clock, {}, { season: 'autumn' }).current()).toMatchObject({ phase: 'autumn', phaseProgress: 0.5 });
+  });
+
+  it('SEASON_PHASE_FORCE: parsed (name or name:progress), bad values warn and are ignored', () => {
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: 'deep_winter' }, quiet).override).toEqual({ ...NO_OVERRIDE, phase: { phase: 'deep_winter', progress: 0.5 } });
+    expect(weatherEnvFrom({ SEASON_PHASE_FORCE: 'Spring:0.2' }, quiet).override.phase).toEqual({ phase: 'spring', progress: 0.2 });
+    const warnings: string[] = [];
+    const e = weatherEnvFrom({ SEASON_PHASE_FORCE: 'winter' }, (m) => warnings.push(m));
+    expect(e.override).toEqual(NO_OVERRIDE);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/SEASON_PHASE_FORCE=winter ignored/);
+  });
+
+  it('precedence admin > env > model; a forced phase beats a forced season at the same level; reset restores env', () => {
+    const clock = clockAt(Date.UTC(2027, 6, 1)); // summer by the date
+    expect(service(clock).current()).toMatchObject({ phase: 'summer', forced: false });
+    const svc = service(clock, {}, { phase: { phase: 'deep_winter', progress: 0.5 }, season: 'autumn' });
+    expect(svc.current()).toMatchObject({ season: 'autumn', phase: 'deep_winter', phaseProgress: 0.5, forced: true });
+    svc.setAdminOverride({ season: 'spring' });
+    expect(svc.current()).toMatchObject({ season: 'spring', phase: 'spring', phaseProgress: 0.5 });
+    svc.setAdminOverride({ phase: { phase: 'early_spring', progress: 0.5 } });
+    expect(svc.current()).toMatchObject({ season: 'spring', phase: 'early_spring' });
+    expect(svc.adminState().admin.phase).toEqual({ phase: 'early_spring', progress: 0.5 });
+    svc.setAdminOverride({ phase: null, season: null });
+    expect(svc.current()).toMatchObject({ season: 'autumn', phase: 'deep_winter' });
+    svc.setAdminOverride({ phase: { phase: 'late_winter', progress: 0.3 } });
+    svc.setAdminOverride({ reset: true });
+    expect(svc.current()).toMatchObject({ phase: 'deep_winter', phaseProgress: 0.5 });
+  });
+
+  it('WEATHER_ENABLED=0 sends no phase unless one is forced (clients keep the land as before)', () => {
+    const clock = clockAt(DEC);
+    const off = service(clock, { enabled: false }).current();
+    expect(off.phase).toBeUndefined();
+    expect(off.phaseProgress).toBeUndefined();
+    expect(service(clock, { enabled: false }, { phase: { phase: 'spring', progress: 0.5 } }).current()).toMatchObject({ phase: 'spring', phaseProgress: 0.5 });
+    expect(service(clock, { enabled: false }, { season: 'summer' }).current()).toMatchObject({ phase: 'summer', phaseProgress: 0.5 });
+  });
+
+  it('the change key includes the phase and the progress in 0.05 steps; an admin phase reaches every room once', async () => {
+    const base = service(clockAt(DEC)).current();
+    const k = weatherChangeKey(base);
+    expect(weatherChangeKey({ ...base, phase: 'summer' })).not.toBe(k);
+    expect(weatherChangeKey({ ...base, phaseProgress: base.phaseProgress! + 0.05 })).not.toBe(k);
+    const onGrid = { ...base, phaseProgress: 0.4 };
+    expect(weatherChangeKey({ ...onGrid, phaseProgress: 0.41 })).toBe(weatherChangeKey(onGrid));
+    const clock = clockAt(DEC);
+    const svc = service(clock, {}, { phase: { phase: 'deep_winter', progress: 0.5 } });
+    const room = fakeRoom(svc, clock, 'r1');
+    const a = await room.join();
+    svc.setAdminOverride({ phase: { phase: 'early_spring', progress: 0.5 } });
+    room.tick();
+    room.tick();
+    expect(room.weather(a).map((p) => p.phase)).toEqual(['deep_winter', 'early_spring']);
+    // Weather fields do not move with it: no fade is started by a phase change.
+    expect(room.weather(a)[1]!.since).toBe(room.weather(a)[0]!.since);
+  });
+
+  it('admin body: phase is a phase name (optionally :0..1) or null; anything else is refused', () => {
+    expect(parseWeatherAdminBody({ phase: 'early_spring' })).toEqual({ phase: { phase: 'early_spring', progress: 0.5 } });
+    expect(parseWeatherAdminBody({ phase: 'autumn:0.9' })).toEqual({ phase: { phase: 'autumn', progress: 0.9 } });
+    expect(parseWeatherAdminBody({ phase: null })).toEqual({ phase: null });
+    for (const bad of [{ phase: 'winter' }, { phase: 3 }, { phase: ['spring'] }, { phase: { phase: 'spring' } }, { phase: 'spring:x' }, { phase: `spring:${'1'.repeat(60)}` }]) {
+      expect(() => parseWeatherAdminBody(bad), JSON.stringify(bad)).toThrow();
+    }
+  });
+
+  it('the admin route sets and clears the phase (HTTP)', { timeout: 60_000 }, async () => {
+    const ADMIN = 'weather-admin-token-0123456789';
+    const saved = process.env.ADMIN_TOKEN;
+    process.env.ADMIN_TOKEN = ADMIN;
+    vi.resetModules();
+    const { initServices } = await import('../src/services.js');
+    const { createPersistence } = await import('../src/persistence/index.js');
+    const express = (await import('express')).default;
+    const { createApiRouter } = await import('../src/http/api.js');
+    const svc = await initServices({ persistence: createPersistence({ dataDir: 'memory://' }) });
+    const app = express();
+    app.use(createApiRouter());
+    const srv = app.listen(0);
+    await new Promise((r) => srv.once('listening', r));
+    const base = `http://localhost:${(srv.address() as AddressInfo).port}`;
+    const post = async (body: unknown, token = ADMIN) => {
+      const res = await fetch(`${base}/api/admin/weather`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> };
+    };
+    try {
+      expect((await post({ phase: 'spring' }, 'wrong-token-wrong-token')).status).toBe(401);
+      const set = await post({ phase: 'early_spring' });
+      expect(set.status).toBe(200);
+      expect(set.body.payload).toMatchObject({ phase: 'early_spring', phaseProgress: 0.5, forced: true });
+      expect(svc.weather.current().phase).toBe('early_spring');
+      expect((await post({ phase: 'monsoon' })).status).toBe(400);
+      const cleared = await post({ phase: null });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.admin.phase).toBeNull();
+    } finally {
+      await new Promise((r) => srv.close(r));
+      svc.gazette.stop();
+      await svc.persistence.close();
+      if (saved === undefined) delete process.env.ADMIN_TOKEN;
+      else process.env.ADMIN_TOKEN = saved;
+      vi.resetModules();
+    }
   });
 });

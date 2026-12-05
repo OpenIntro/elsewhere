@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG, DEFAULT_PORT, SEASONS, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
+import { CONFIG, DEFAULT_PORT, SEASONS, SEASON_PHASES, parseSeasonPhaseForce, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -43,7 +43,7 @@ export interface WeatherEnv {
   slotMs: number;
   /** WEATHER_PHONE_PARTICLES (default on). */
   particlesOnPhones: boolean;
-  /** WEATHER_FORCE, WEATHER_FORCE_COVER, SEASON_FORCE, FESTIVE_FORCE. */
+  /** WEATHER_FORCE, WEATHER_FORCE_COVER, SEASON_FORCE, FESTIVE_FORCE (and Brief TW's SEASON_PHASE_FORCE). */
   override: WeatherOverride;
 }
 
@@ -83,6 +83,14 @@ export function weatherEnvFrom(e: Record<string, string | undefined>, warn: (msg
     if (v === 'on' || v === '1' || v === 'true') override.festive = true;
     else if (v === 'off' || v === '0' || v === 'false') override.festive = false;
     else warn(`[weather] FESTIVE_FORCE=${festive} ignored (expected on or off)`);
+  }
+  // Brief TW: SEASON_PHASE_FORCE = deep_winter | late_winter | early_spring | spring | summer | autumn
+  // (the middle of it), or `<phase>:0..1` for a point inside it. Beats SEASON_FORCE's phase; the admin wins.
+  const phase = get('SEASON_PHASE_FORCE');
+  if (phase !== undefined) {
+    const p = parseSeasonPhaseForce(phase);
+    if (p) override.phase = p;
+    else warn(`[weather] SEASON_PHASE_FORCE=${phase} ignored (expected ${SEASON_PHASES.join(', ')}, optionally with :0..1)`);
   }
   let slotMinutes: number = CONFIG.weather.slotMinutes;
   const slot = get('WEATHER_SLOT_MINUTES');

@@ -146,6 +146,8 @@ export interface WeatherOverride {
   cover: number | null;
   season: Season | null;
   festive: boolean | null;
+  /** Brief TW: a forced season phase (SEASON_PHASE_FORCE, admin `phase`); absent / null = not forced. */
+  phase?: SeasonPhaseSample | null;
 }
 
 /**
@@ -169,4 +171,92 @@ export function parseWeatherForce(raw: string | undefined | null, rainEnabled: b
     intensity = clamp(n, 0, 1);
   }
   return { kind, intensity: kind === 'clear' ? 0 : intensity };
+}
+
+// ---------------------------------------------------------------------------
+// Cycle 09 (Brief TW): the thaw — the land follows the seasons. Pure, by UTC date.
+// ---------------------------------------------------------------------------
+
+/**
+ * The look of the land through the year (finer than Season; northern hemisphere, UTC dates):
+ * `deep_winter` 1 Dec – 14 Feb, `late_winter` 15 Feb – end of Feb, `early_spring` 1–31 Mar,
+ * `spring` 1 Apr – 31 May, `summer` 1 Jun – 31 Aug, `autumn` 1 Sep – 30 Nov.
+ */
+export type SeasonPhase = 'deep_winter' | 'late_winter' | 'early_spring' | 'spring' | 'summer' | 'autumn';
+export const SEASON_PHASES: readonly SeasonPhase[] = ['deep_winter', 'late_winter', 'early_spring', 'spring', 'summer', 'autumn'];
+
+/** A phase and how far into it (0 at its first instant, → 1 at its last). */
+export interface SeasonPhaseSample {
+  phase: SeasonPhase;
+  progress: number;
+}
+
+export function isSeasonPhase(v: unknown): v is SeasonPhase {
+  return typeof v === 'string' && (SEASON_PHASES as readonly string[]).includes(v);
+}
+
+/** The season phase of a UTC moment, with 0..1 progress inside it (pure; [start, end) bounds in UTC ms). */
+export function seasonPhaseAt(nowMs: number): SeasonPhaseSample {
+  const d = new Date(nowMs);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  const day = d.getUTCDate();
+  let phase: SeasonPhase;
+  let start: number;
+  let end: number;
+  if (m === 11) {
+    phase = 'deep_winter';
+    start = Date.UTC(y, 11, 1);
+    end = Date.UTC(y + 1, 1, 15);
+  } else if (m === 0 || (m === 1 && day < 15)) {
+    phase = 'deep_winter';
+    start = Date.UTC(y - 1, 11, 1);
+    end = Date.UTC(y, 1, 15);
+  } else if (m === 1) {
+    phase = 'late_winter';
+    start = Date.UTC(y, 1, 15);
+    end = Date.UTC(y, 2, 1);
+  } else if (m === 2) {
+    phase = 'early_spring';
+    start = Date.UTC(y, 2, 1);
+    end = Date.UTC(y, 3, 1);
+  } else if (m <= 4) {
+    phase = 'spring';
+    start = Date.UTC(y, 3, 1);
+    end = Date.UTC(y, 5, 1);
+  } else if (m <= 7) {
+    phase = 'summer';
+    start = Date.UTC(y, 5, 1);
+    end = Date.UTC(y, 8, 1);
+  } else {
+    phase = 'autumn';
+    start = Date.UTC(y, 8, 1);
+    end = Date.UTC(y, 11, 1);
+  }
+  return { phase, progress: clamp((nowMs - start) / (end - start), 0, 1) };
+}
+
+/** SEASON_FORCE / the admin `season`: the middle of that season's main phase (winter → deep_winter 0.5). */
+export function seasonPhaseForSeason(season: Season): SeasonPhaseSample {
+  const phase: SeasonPhase = season === 'winter' ? 'deep_winter' : season;
+  return { phase, progress: 0.5 };
+}
+
+/**
+ * Parse a phase force (SEASON_PHASE_FORCE, the admin `phase` field): 'spring' (the middle of it, 0.5) or
+ * 'spring:0.2' (progress clamped to 0..1). Anything else → null (the caller warns / refuses).
+ */
+export function parseSeasonPhaseForce(raw: string | undefined | null): SeasonPhaseSample | null {
+  if (typeof raw !== 'string') return null;
+  const parts = raw.trim().toLowerCase().split(':');
+  const phase = parts[0];
+  if (parts.length > 2 || !isSeasonPhase(phase)) return null;
+  let progress = 0.5;
+  if (parts.length === 2) {
+    const s = parts[1]!.trim();
+    const n = Number(s);
+    if (s === '' || !Number.isFinite(n)) return null;
+    progress = clamp(n, 0, 1);
+  }
+  return { phase, progress };
 }

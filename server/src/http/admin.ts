@@ -20,7 +20,7 @@
  *   DELETE /api/admin/notes/:id                    remove one entry (moderation)
  *   GET    /api/admin/letters?profile=             one profile's letters + receive switch (read-only)
  *   GET    /api/admin/weather                      weather payload now + env and admin overrides
- *   POST   /api/admin/weather  { weather?, cover?, season?, festive? } | { reset: true }  memory-only override
+ *   POST   /api/admin/weather  { weather?, cover?, season?, festive?, phase? } | { reset: true }  memory-only override
  *   GET    /api/admin/moderators                  MODERATOR_PROFILES with validity + the newest 200 audit entries (Brief MO)
  *   GET    /api/admin/perf?since=<ms>&limit=<n ≤ 2000>   opt-in performance readings (newest first) + medians
  *   DELETE /api/admin/perf                     wipe every stored performance reading
@@ -28,7 +28,7 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
-import { API, CONFIG, SEASONS, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
+import { API, CONFIG, SEASONS, SEASON_PHASES, parseSeasonPhaseForce, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 import { ENV } from '../env.js';
 import { roomRegistry } from '../rooms/RoomContext.js';
 import { services } from '../services.js';
@@ -266,6 +266,7 @@ export function createAdminRouter(): Router {
  * Brief WS: validate a POST API.adminWeather body. Each field: absent = unchanged, null = clear that field.
  * `weather` goes through parseWeatherForce (rain refused while it is not built), `cover` is clamped to 0..1,
  * `season` is one of SEASONS, `festive` a boolean. `{ reset: true }` clears every field.
+ * Brief TW: `phase` is one of SEASON_PHASES (the middle of it) or `<phase>:0..1`, or null.
  */
 export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> | { reset: true } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new ApiFailure('bad_request', 'JSON object expected');
@@ -293,6 +294,14 @@ export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> |
   if (b.festive !== undefined) {
     if (b.festive === null || typeof b.festive === 'boolean') out.festive = b.festive;
     else throw new ApiFailure('bad_request', 'festive must be true, false or null');
+  }
+  if (b.phase !== undefined) {
+    if (b.phase === null) out.phase = null;
+    else {
+      const p = typeof b.phase === 'string' && b.phase.length <= 40 ? parseSeasonPhaseForce(b.phase) : null;
+      if (!p) throw new ApiFailure('bad_request', `phase must be one of ${SEASON_PHASES.join(', ')}, optionally with :0..1, or null`);
+      out.phase = p;
+    }
   }
   return out;
 }
