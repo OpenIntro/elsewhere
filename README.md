@@ -1784,6 +1784,18 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 10 (Brief MM, the server's memory and the whole-week Gazette):** measured only on a development machine
+  (4 CPUs, 16 GB, heavily loaded by other work; `npm run memory-profile`, table in docs/DEPLOY.md) and checked with
+  local production servers (`npm run e2e:memory`, unit tests). Not verified: the live Fly machine's memory, the
+  weekly peak over a real week, whether `/sys/fs/cgroup/memory.max` holds a number on Fly (otherwise the machine's
+  total is used, which on a 1 GB Fly machine is the same thing), a backup's memory on Fly, and the memory of a hosted
+  Postgres (the line counts the Node process only). The weekly peak is rewritten at most once an hour and at a clean
+  shutdown, so a crash can lose up to an hour's rise. A Gazette week with no significant event keeps every event of
+  that week for its one "quiet" article (as before, but no longer capped at 5,000). With no planner statistics the
+  paged read uses the `ts` index and sorts each page (each page reads the week's rows again; about 30 ms for 12,000
+  here); after `ANALYZE` it walks the primary key from the oldest event, filtering by time (all older events once per
+  compile). Neither is a full table scan per page; no index was added (R8).
+
 - **Cycle 09 rain (Brief RA):** checked only in headless Chromium with software WebGL (SwiftShader; desktop and
   Pixel 7 emulation). Not verified: rain on real phones (the cost of the streaks and of a wet-ground recolour
   step on the owner's Pixel), the rain streaks (point sprites) in WebKit / iPhone Safari, and how the rain sound

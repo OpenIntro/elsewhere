@@ -155,7 +155,19 @@ world_events 1.2 M rows (oldest 2026-05-02), activity_notes 9 k, sessions 40 k. 
 Pruning: trivia off, sessions on."* The numbers behind it are in the same answer. Add `?prune=dry` to see what
 the nightly tidy-up would delete now (counts only; nothing is deleted). The log (`fly logs`) also gets one
 `[disk]` warning a day when the volume is fuller than `DISK_WARN_PCT` (70 %), a louder one above 85 %, and one
-when the last 7 days hold more than 4,000 events (the Gazette reads at most 5,000 per issue).
+when the last 7 days hold more than 4,000 events (a busy week; since cycle 10 the Gazette reads every event of
+its week, so this is only a sign the table is growing).
+
+*Reading the memory line.* The same answer has a `memory` block with its own `line`, for example *"Memory: 340
+MB of 1.0 GB (33 %); peak this week 360 MB (since Mon 30 Nov, 00:00 UTC); JavaScript heap 30 MB, outside the heap
+203 MB (the Node process only). A backup would fit now."* The first number is what the server process holds right
+now (resident memory) out of the machine's memory; "peak this week" is the highest it has been since Monday 00:00
+UTC, kept across deploys and restarts; "JavaScript heap" is the game's own objects; "outside the heap" is almost
+all the built-in database (it runs inside the server process). The last sentence says whether a backup download
+would pass the memory guard right now. The log (`fly logs`) gets the same `[memory]` line once a day next to the
+disk check, and one `[memory]` warning a day when the server passes `MEMORY_WARN_PCT` (80 %) of the machine.
+What to do with these numbers is under "If the machine runs out of memory" below. With a hosted database
+(`DATABASE_URL`) the line still counts only the Node process, not the database.
 
 *When the line passes 70 %.* Download a backup first. Then decide: `fly volumes extend <volume-id> --size <GB>`
 makes the disk bigger, **costs money** and is your call; or set `PRUNE_TRIVIA_DAYS` (below) to let old minor
@@ -178,9 +190,12 @@ hashes) and every letter; it does not hold `ADMIN_TOKEN` or `SESSION_SECRET` (th
 backup at a time, at most one every 10 minutes. The backup is built in the server's memory: it is refused when
 the database directory is larger than `BACKUP_MAX_MB` (300 MB) or the machine's memory would not fit it; then
 rely on Fly's snapshots. With a hosted database (`DATABASE_URL`) the route answers 501: use `pg_dump`.
-A backup needs roughly twice the database directory's size in free memory; on the 1 GB machine the guard may
-refuse it (413) when the server is already near that limit. Then retry at a quiet moment, or rely on a Fly volume
-snapshot. This has not been tried on the live machine.
+A backup needs roughly twice the database directory's size in free memory: the guard refuses it (413) when the
+server's memory plus twice the directory would pass 85 % of the machine (870 MB on the 1 GB machine). The disk
+report's memory line says beforehand whether one would fit now. Measured locally (below): about 330-380 MB in use
+with ten visitors, and a backup of a 60 MB directory peaking near 510 MB, so on 1 GB a backup fits until the
+directory is roughly 250 MB. If one is refused, retry at a quiet moment, or rely on a Fly volume snapshot. This has
+not been tried on the live machine.
 
 *Checking a backup on your computer* (from a checkout of this repository, after `npm ci`):
 
@@ -218,8 +233,61 @@ fly logs
 fly status
 ```
 
-**If the machine runs out of memory.** The 1 GB in `fly.toml` is an estimate, not a measurement.
-Raise it with `fly scale memory 2048`.
+**If the machine runs out of memory.** `fly.toml` gives the machine 1 GB. Since cycle 10 the server measures
+itself: read the memory line (`GET /api/admin/disk`, above) about a week after a deploy.
+
+*The rule (R2, a reversible committee call).* Stay at 1 GB. Run `fly scale memory 2048` (**costs money**, your
+call) only if "peak this week" is above **800 MB**, or a backup download was refused for memory (413 "Not enough
+memory for a backup right now"). Otherwise do nothing. Above 80 % the log warns once a day; that is the moment to
+look, not an emergency by itself.
+
+*Where the memory goes (measured).* `npm run build && npm run memory-profile` on the production build, three runs
+on 2026-12-05, on a 4-CPU, 16 GB development machine that was busy with other work the whole time (load average 19-24
+on 4 CPUs during every run, per run below). Fresh = an empty world; seeded = 12,000 world events this week plus a
+built hut made into a home. Ten visitors are ten protocol clients that join and stay. Numbers in MB, the range over
+the three runs; "peak" is the highest resident memory read from `/proc` every 100 ms while the step ran.
+
+| World | Step | In use (rss) | Peak during the step | JavaScript heap used / reserved | Outside the heap (the database) |
+|---|---|---|---|---|---|
+| fresh | services up (boot done) | 327-346 | – | 28 / 41-57 | 203 |
+| fresh | idle, nobody on | 308-328 | 309-328 | 29 / 41-57 | 203 |
+| fresh | 10 visitors | 347-360 | 356-370 | 30-35 / 61-62 | 203 |
+| fresh | Gazette compile | 347-360 | 347-360 | 30-36 / 61-62 | 203 |
+| fresh | disk report | 353-365 | 353-365 | 33-40 / 62 | 203 |
+| fresh | backup (4.4 MB file, 39 MB directory) | 387-398 | 443-454 | 27 / 62 | 203-256 |
+| seeded | services up (boot done) | 333-352 | – | 31 / 57 | 203 |
+| seeded | idle, nobody on | 310-328 | 310-328 | 33 / 57 | 203 |
+| seeded | hut + home built | 335-350 | 337-350 | 34-35 / 61 | 203 |
+| seeded | 10 visitors | 341-367 | 357-383 | 39-40 / 62 | 203 |
+| seeded | Gazette compile (12,019 events) | 347-371 | 348-372 | 43-44 / 65 | 203 |
+| seeded | disk report | 353-377 | 353-377 | 39-40 / 66 | 203 |
+| seeded | backup (7.3 MB file, 59 MB directory) | 392-423 | 484-508 | 28 / 63-64 | 210-285 |
+
+| Run | World | Load average before (1/5/15 min) | after | Highest ever (VmHWM) |
+|---|---|---|---|---|
+| 1 | fresh | 23.84 22.69 15.56 | 21.48 22.24 15.64 | 443 |
+| 1 | seeded | 21.48 22.24 15.64 | 19.30 21.59 15.70 | 489 |
+| 2 | fresh | 19.30 21.59 15.70 | 20.71 21.66 15.94 | 454 |
+| 2 | seeded | 20.71 21.66 15.94 | 19.88 21.34 16.07 | 484 |
+| 3 | fresh | 19.88 21.34 16.07 | 19.96 21.22 16.23 | 447 |
+| 3 | seeded | 19.96 21.22 16.23 | 19.11 20.86 16.32 | 507 |
+
+The database layer measured on its own (a separate Node process opening the same directory): loading the code
+39-40 MB; opening a **new, empty** world (the very first boot on a fresh volume) 444-500 MB, the highest point of
+any step; opening an existing world 289-294 MB, migrations +2-10 MB.
+
+*What it means.* About 200 MB of the server is the built-in database's working memory ("outside the heap"); it does
+not grow with visitors or with the 12,000 events. The game's own JavaScript heap is 30-45 MB. Ten visitors add about
+30-40 MB, a whole-week Gazette compile a few MB, a backup about twice its directory for a moment. The highest point
+seen was about 510 MB (a backup of the seeded world), well under the 800 MB line and the 870 MB backup ceiling. This
+is a development machine, not the Fly machine: the live numbers can differ (more visitors, a bigger world, a
+different kernel); that is why the server now keeps its own weekly peak.
+
+*Heap cap: not recommended.* The JavaScript heap is about a tenth of the memory, so `--max-old-space-size` cannot
+save much: one run with a 128 MB cap (`MEMORY_PROFILE_NODE_OPTIONS=--max-old-space-size=128 node
+scripts/memory-profile.mjs --runs 1`, load average 18-20) lowered the in-use numbers by 20-35 MB and the backup peak
+to 457 MB, and adds the risk of the server stopping with "heap out of memory" on a busy day. `fly.toml` is left as
+it is; if the weekly peak ever passes 800 MB, scaling (above) is the step, not a cap.
 
 **Moderation.** With `ADMIN_TOKEN` set, the admin tools are at `/api/admin/*`; send the token as
 `Authorization: Bearer <ADMIN_TOKEN>`. See "Moderation and admin" in the README.
