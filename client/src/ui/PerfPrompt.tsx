@@ -302,6 +302,7 @@ function PhonePrompt() {
       className="toast toast--info"
       role="status"
       data-testid="perf-prompt"
+      data-label-shield=""
       style={{
         position: 'absolute',
         top: 'calc(var(--hud-top) + 4px)',

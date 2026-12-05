@@ -5,7 +5,14 @@
  * validation, persistence, broadcast) and measures what a player and the
  * server pay for them. Test tooling only — nothing here is part of the product.
  *
- *   npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000] [--bots 30]
+ *   npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000] [--bots 30] [--tokens <file>]
+ *
+ * Seeders and walkers join with guest session tokens, through the server's normal limits (no
+ * bypass; scripts/lib/guestTokens.mjs): the first run against a fresh server creates guests at the
+ * server's guest rate (about 1 per 5 s after the first 10); later runs reuse them from the token
+ * cache (`--tokens`, default e2e-results/guest-tokens-localhost-<port>.json). This script starts
+ * its own server on a fresh DATA_DIR every run, so here the cached tokens are found invalid
+ * (that database is gone) and the guests are created again, paced, each run.
  *
  * Spawns its own production server (PORT $SCALE_PORT or 2634, fresh temp
  * DATA_DIR, ADMIN_TOKEN for the stats route). The seeding server gets
@@ -33,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { Client, type Room } from '@colyseus/sdk';
 import { C2S, CONFIG, PIECES, PieceIndex, ROOM_NAME, S2C, WORLD_BOUNDS, clearableNature, isWalkable, resolveMovement, validatePlacement, type PieceKind, type PieceLike } from '@elsewhere/shared';
 import { tempDir } from './lib/tempdir.mjs';
+import { defaultTokenCache, guestTokens, limitStats, matchmakePaced } from './lib/guestTokens.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name: string, def: string) => {
@@ -48,6 +56,13 @@ const BASE = `http://localhost:${PORT}`;
 const ADMIN = 'scale-admin-token-0123456789';
 const DATA_DIR = tempDir('elsewhere-scale-');
 const log = (...a: unknown[]) => console.log('[scale]', ...a);
+const TOKENS_FILE = arg('tokens', defaultTokenCache(BASE));
+/** Guest tokens: [0, BOTS) walkers, [BOTS, BOTS + SEEDERS) seeders. Filled before the first join. */
+let TOKENS: string[] = [];
+async function joinWorld(name: string, token: string): Promise<Room> {
+  const seat = await matchmakePaced(BASE, ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name, token }, (m: string) => log(m));
+  return new Client(BASE).consumeSeatReservation(seat);
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------------------
@@ -171,7 +186,7 @@ function planPieces(): Order[] {
 
 // ---------------------------------------------------------------------------
 async function seeder(i: number): Promise<{ room: Room; results: Map<number, { ok: boolean; reason?: string }> }> {
-  const room = await new Client(BASE).joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Seeder ${i + 1}` });
+  const room = await joinWorld(`Seeder ${i + 1}`, TOKENS[BOTS + i]!);
   const results = new Map<number, { ok: boolean; reason?: string }>();
   room.onMessage(S2C.buildResult, (r: { reqId: number; ok: boolean; reason?: string }) => results.set(r.reqId, r));
   room.onMessage('*', () => undefined);
@@ -186,15 +201,18 @@ interface Bot {
   dz: number;
   seq: number;
 }
+/** Server corrections the walkers received (each run's walk; reported). */
+let corrections = 0;
 async function bots(n: number): Promise<Bot[]> {
   const out: Bot[] = [];
   for (let i = 0; i < n; i++) {
-    const room = await new Client(BASE).joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Walker ${i + 1}` });
+    const room = await joinWorld(`Walker ${i + 1}`, TOKENS[i]!);
     room.onMessage('*', () => undefined);
     const bot: Bot = { room, x: 0, z: 0, dx: 1, dz: 0, seq: 0 };
     room.onMessage(S2C.correction, (c: { x: number; z: number }) => {
       bot.x = c.x;
       bot.z = c.z;
+      corrections++;
     });
     for (let t = 0; t < 100; t++) {
       const me = (room.state as { players?: Map<string, { x: number; z: number }> }).players?.get(room.sessionId);
@@ -303,10 +321,21 @@ try {
   // --- 0 pieces baseline -------------------------------------------------
   report.browserEmpty = await measureBrowser('0 pieces', 0);
   log('browser, empty world:', JSON.stringify(report.browserEmpty));
+  {
+    const got = await guestTokens(BASE, BOTS + SEEDERS, { cacheFile: TOKENS_FILE, namePrefix: 'Scale', log: (m: string) => log(m) });
+    TOKENS = got.tokens;
+    report.tokens = { reused: got.reused, created: got.created, ms: got.ms };
+    log(`guest tokens: ${got.reused} reused, ${got.created} created, in ${got.ms} ms`);
+  }
+  const j0 = Date.now();
   let walkers = await bots(BOTS);
+  report.walkersJoinMs = Date.now() - j0;
+  log(`${walkers.length} walkers joined in ${report.walkersJoinMs} ms`);
   await stats('?reset=1');
   await walk(walkers, 15);
   report.serverEmpty = await stats('?bench=1&reset=1');
+  report.correctionsEmpty = corrections;
+  corrections = 0;
   for (const b of walkers) await b.room.leave();
   log('server, empty world, walkers:', JSON.stringify(report.serverEmpty));
 
@@ -354,6 +383,8 @@ try {
   await stats('?reset=1');
   await walk(walkers, 15);
   report.serverFull = await stats('?bench=1&reset=1');
+  report.correctionsFull = corrections;
+  log(`walker corrections: empty world ${report.correctionsEmpty}, full world ${report.correctionsFull}`);
   for (const b of walkers) await b.room.leave();
   log('server, full world, walkers:', JSON.stringify(report.serverFull));
 
@@ -364,6 +395,8 @@ try {
   await startServer();
   report.restart = { healthyAfterMs: Date.now() - r0, pieces: (await stats()).pieces };
   log('restart:', JSON.stringify(report.restart));
+  report.limits = { ...limitStats };
+  log('limits met (429s honoured):', JSON.stringify(report.limits));
 } finally {
   server?.kill('SIGTERM');
 }

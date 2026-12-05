@@ -63,6 +63,7 @@
     "check:restore": "node scripts/restore-check.mjs",
     "e2e:seasons": "node scripts/e2e-seasons.mjs",
     "e2e:snowplay": "node scripts/e2e-snowplay.mjs",
+    "e2e:tidy": "node scripts/e2e-tidy.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

@@ -6,13 +6,20 @@
  * frame-time stats via window.__ELSEWHERE__.snapshot().frame.
  *
  *   npx tsx --conditions=source scripts/load-clients.mts [--clients 40] [--seconds 30]
- *       [--server http://localhost:2604] [--browser http://localhost:5184]
+ *       [--server http://localhost:2604] [--browser http://localhost:5184] [--tokens <file>]
+ *
+ * Bots join with guest session tokens, through the server's normal limits (no bypass):
+ * the first run against a fresh server creates guests at the server's guest rate (about 1 per
+ * 5 s after the first 10); later runs reuse them from the token cache (`--tokens`, default
+ * e2e-results/guest-tokens-<host>-<port>.json). Joins honour the matchmake guard's 429 +
+ * Retry-After (scripts/lib/guestTokens.mjs).
  *
  * Prints JSON with per-phase numbers. Exit code 0 unless the bots fail to join.
  */
 import { createRequire } from 'node:module';
 import { Client, type Room } from '@colyseus/sdk';
 import { C2S, CONFIG, ROOM_NAME, S2C, isWalkable, resolveMovement, type CorrectionPayload } from '@elsewhere/shared';
+import { defaultTokenCache, guestTokens, limitStats, matchmakePaced } from './lib/guestTokens.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name: string, def: string) => {
@@ -23,6 +30,7 @@ const N = Number(arg('clients', '40'));
 const SECONDS = Number(arg('seconds', '30'));
 const SERVER = arg('server', 'http://localhost:2604');
 const BROWSER_URL = arg('browser', '');
+const TOKENS_FILE = arg('tokens', defaultTokenCache(SERVER));
 
 interface Bot {
   room: Room;
@@ -39,9 +47,10 @@ interface Bot {
 
 const log = (...a: unknown[]) => console.log('[load]', ...a);
 
-async function joinBot(i: number): Promise<Bot> {
+async function joinBot(i: number, token: string): Promise<Bot> {
   const client = new Client(SERVER);
-  const room = await client.joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}` });
+  const seat = await matchmakePaced(SERVER, ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}`, token }, (m: string) => log(m));
+  const room = await client.consumeSeatReservation(seat);
   const bot: Bot = { room, x: 0, z: 0, dirX: 1, dirZ: 0, turnAt: 0, seq: 0, speed: Math.random() < 0.3 ? CONFIG.movement.runSpeed : CONFIG.movement.walkSpeed, corrections: 0, sent: 0 };
   for (const t of Object.values(S2C)) room.onMessage(t, () => undefined);
   room.onMessage(S2C.correction, (c: CorrectionPayload) => {
@@ -118,11 +127,14 @@ try {
   }
 
   const t0 = Date.now();
+  const got = await guestTokens(SERVER, N, { cacheFile: TOKENS_FILE, namePrefix: 'Bot', log: (m: string) => log(m) });
+  log(`guest tokens: ${got.reused} reused from ${TOKENS_FILE}, ${got.created} created, in ${got.ms} ms`);
   for (let i = 0; i < N; i += 10) {
-    const batch = await Promise.all(Array.from({ length: Math.min(10, N - i) }, (_, k) => joinBot(i + k)));
+    const batch = await Promise.all(Array.from({ length: Math.min(10, N - i) }, (_, k) => joinBot(i + k, got.tokens[i + k]!)));
     bots.push(...batch);
   }
-  log(`${bots.length} bots joined in ${Date.now() - t0} ms`);
+  const joinMs = Date.now() - t0;
+  log(`${bots.length} bots joined in ${joinMs} ms (tokens + joins); limits met: ${JSON.stringify(limitStats)}`);
 
   const interval = 1000 / CONFIG.movement.sendRateHz;
   let last = performance.now();
@@ -172,7 +184,7 @@ try {
   log(`bot moves sent=${sent} corrections=${corrections} (${((corrections / Math.max(1, sent)) * 100).toFixed(2)}%)`);
   const errors = (globalThis as { __errors?: string[] }).__errors ?? [];
   log(`browser console errors: ${errors.length}`, errors.slice(0, 5));
-  console.log(JSON.stringify({ clients: bots.length, seconds: SECONDS, samples, corrections, sent, consoleErrors: errors.length }, null, 1));
+  console.log(JSON.stringify({ clients: bots.length, joinMs, tokensReused: got.reused, tokensCreated: got.created, limits: limitStats, seconds: SECONDS, samples, corrections, sent, consoleErrors: errors.length }, null, 1));
 } catch (err) {
   console.error('[load] FAIL', err);
   process.exitCode = 1;
