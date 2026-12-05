@@ -100,6 +100,11 @@ export interface YetiAdminState {
   /** Server ms since no edge from its node was clear (null: not stranded). */
   stranded: number | null;
   lastWaveAt: number | null;
+  /**
+   * What the yeti costs the room ticks (memory-only; since boot or the last `resetCost`): every tick hook
+   * call (`ticks`, µs average and max) and, inside those, the state-machine steps (`steps`, every stepMs).
+   */
+  cost: { ticks: number; tickAvgUs: number; tickMaxUs: number; steps: number; stepAvgUs: number; stepMaxUs: number; sinceMs: number };
 }
 
 export interface YetiService extends RoomHooks {
@@ -111,6 +116,8 @@ export interface YetiService extends RoomHooks {
   /** Brief SF's seam: the yeti as a snowball target. */
   snowTarget(): YetiSnowTarget;
   adminState(): YetiAdminState;
+  /** Zero the tick-cost counters (admin GET ?reset=1, for a measurement window). */
+  resetCost(): void;
   /** Admin (memory-only): force presence; `goTo` sinks it where it is and raises it at that waypoint. Throws on an unknown id. */
   setAdmin(o: { force?: 'on' | 'off' | null; goTo?: string }): YetiAdminState;
   /** One C2S.yeti (the room route calls this; tests call it directly). */
@@ -542,6 +549,8 @@ export function createYeti(deps: YetiDeps): YetiService {
     },
   };
 
+  /** Tick-cost counters (µs). */
+  const cost = { ticks: 0, tickSumUs: 0, tickPeakUs: 0, steps: 0, stepSumUs: 0, stepPeakUs: 0, since: Date.now() };
   const service: YetiService = {
     enabled,
     current: () => payload,
@@ -559,7 +568,19 @@ export function createYeti(deps: YetiDeps): YetiService {
       target,
       stranded: strandedSince,
       lastWaveAt: Number.isFinite(lastWaveAt) ? lastWaveAt : null,
+      cost: {
+        ticks: cost.ticks,
+        tickAvgUs: cost.ticks ? Math.round((cost.tickSumUs / cost.ticks) * 10) / 10 : 0,
+        tickMaxUs: Math.round(cost.tickPeakUs * 10) / 10,
+        steps: cost.steps,
+        stepAvgUs: cost.steps ? Math.round((cost.stepSumUs / cost.steps) * 10) / 10 : 0,
+        stepMaxUs: Math.round(cost.stepPeakUs * 10) / 10,
+        sinceMs: cost.since,
+      },
     }),
+    resetCost() {
+      Object.assign(cost, { ticks: 0, tickSumUs: 0, tickPeakUs: 0, steps: 0, stepSumUs: 0, stepPeakUs: 0, since: Date.now() });
+    },
     setAdmin(o) {
       if (o.goTo !== undefined && !yetiWaypoint(o.goTo)) throw new Error(`unknown waypoint ${o.goTo}`);
       if (o.force !== undefined) adminForce = o.force;
@@ -627,12 +648,24 @@ export function createYeti(deps: YetiDeps): YetiService {
       service.sendTo(ctx, sid);
     },
     tick(ctx) {
+      const t0 = performance.now();
       if (!rooms.has(ctx)) {
         rooms.add(ctx);
       }
       const t = now();
-      if (t - lastStep >= cfg.stepMs || t < lastStep) step();
+      if (t - lastStep >= cfg.stepMs || t < lastStep) {
+        const s0 = performance.now();
+        step();
+        const us = (performance.now() - s0) * 1000;
+        cost.steps++;
+        cost.stepSumUs += us;
+        if (us > cost.stepPeakUs) cost.stepPeakUs = us;
+      }
       syncRoom(ctx);
+      const us = (performance.now() - t0) * 1000;
+      cost.ticks++;
+      cost.tickSumUs += us;
+      if (us > cost.tickPeakUs) cost.tickPeakUs = us;
     },
   };
   return service;

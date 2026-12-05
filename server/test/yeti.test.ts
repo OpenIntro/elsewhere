@@ -495,6 +495,14 @@ describe('waving (rules I2, I3) and never a player (rule N)', { timeout: 60_000 
     expect(s.w.received(a, 'yeti').at(-1)).toEqual(s.payload());
     s.y.sendTo(s.w.ctx, 'nobody');
     expect(s.w.received('nobody', 'yeti')).toEqual([]);
+    // Its tick cost is counted (memory-only) and can be zeroed for a measurement window.
+    const cost = s.y.adminState().cost;
+    expect(cost.ticks).toBeGreaterThan(0);
+    expect(cost.steps).toBeGreaterThan(0);
+    expect(cost.steps).toBeLessThanOrEqual(cost.ticks);
+    expect(cost.tickMaxUs).toBeGreaterThanOrEqual(cost.tickAvgUs);
+    s.y.resetCost();
+    expect(s.y.adminState().cost).toMatchObject({ ticks: 0, steps: 0, tickAvgUs: 0, stepAvgUs: 0 });
   });
 });
 

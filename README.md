@@ -1684,7 +1684,8 @@ client: `client/src/net/yeti.ts`, `client/src/world/Yeti.tsx`, `client/src/world
   after the first frame and only once it is out: 1 draw call, no new shader program. On desktop: body and
   waving arm (≤ 900 triangles, 2 draw calls, shadow) plus its last 24 footprints in the snow (1 instanced
   draw call).
-- Admin (with `ADMIN_TOKEN`): `GET /api/admin/yeti` (its payload, force, waypoint, stranded, last wave);
+- Admin (with `ADMIN_TOKEN`): `GET /api/admin/yeti` (its payload, force, waypoint, stranded, last wave, and `cost`: µs per
+  tick hook call and per state-machine step, memory-only; `?reset=1` zeroes them after reading);
   `POST /api/admin/yeti { "force": "on" | "off" | null, "goTo": "<waypoint id>" }` (memory-only; `goTo`
   sinks it where it is and raises it at that waypoint; an unknown id is a 400).
 - `YETI_ENABLED=0` turns it off; `YETI_FORCE=on|off` overrides the season rule. The e2e harness starts every

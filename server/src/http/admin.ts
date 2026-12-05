@@ -310,7 +310,11 @@ export function createAdminRouter(): Router {
   // Brief YT: the snow yeti's state and the memory-only admin controls (force presence, goTo a waypoint).
   r.get(
     API.adminYeti,
-    route(async () => services().yeti.adminState()),
+    route(async (req) => {
+      const state = services().yeti.adminState();
+      if (req.query.reset === '1') services().yeti.resetCost();
+      return state;
+    }),
   );
   r.post(
     API.adminYeti,
