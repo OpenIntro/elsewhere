@@ -19,7 +19,11 @@
  * between batches (deletes go through `sql.write`, so the shutdown flush awaits the batch in flight).
  */
 import { statfs as fsStatfs } from 'node:fs/promises';
+import type { ServerResponse } from 'node:http';
 import os from 'node:os';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { PersistenceService } from './index.js';
 
 export interface HousekeepingOptions {
@@ -64,7 +68,14 @@ export interface PruneReport {
 
 export type BackupRefusal = 'postgres' | 'busy' | 'too_soon' | 'memory';
 export type BackupStart =
-  | { ok: true; blob: Blob; filename: string; finish(ok: boolean, bytesSent: number): void }
+  | {
+      ok: true;
+      blob: Blob;
+      filename: string;
+      finish(ok: boolean, bytesSent: number): void;
+      /** Called once if the download outlives the ceiling (HOUSEKEEPING.backupMaxStreamMs): destroy the stream, return bytes sent. */
+      onAbort(fn: () => number): void;
+    }
   | { ok: false; refusal: BackupRefusal; status: 501 | 409 | 429 | 503; message: string; retryAfterSec?: number };
 
 export interface DiskLine {
@@ -91,6 +102,8 @@ export interface HousekeepingDeps {
   freemem?: () => number;
   sleep?: (ms: number) => Promise<void>;
   batchSize?: number;
+  /** Tests: a shorter download ceiling. */
+  backupMaxStreamMs?: number;
 }
 
 export interface Housekeeping {
@@ -117,6 +130,8 @@ export const HOUSEKEEPING = {
   diskErrorPct: 85,
   backupGapMs: 10 * 60_000,
   backupMemMarginBytes: 150 * 1024 * 1024,
+  /** A download that has not finished after this is destroyed and the backup flag cleared. */
+  backupMaxStreamMs: 5 * 60_000,
 } as const;
 
 /** Tables with a timestamp column for "oldest row" (others report null). */
@@ -154,6 +169,7 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
   const freemem = deps.freemem ?? (() => os.freemem());
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
   const batchSize = deps.batchSize ?? HOUSEKEEPING.batchSize;
+  const maxStreamMs = deps.backupMaxStreamMs ?? HOUSEKEEPING.backupMaxStreamMs;
   const volumePath = deps.dataDir && deps.dataDir !== 'memory://' ? deps.dataDir : null;
   // Only a whole number of days >= 1 switches trivia pruning on.
   const triviaDays = Number.isInteger(options.pruneTriviaDays) && options.pruneTriviaDays >= 1 ? options.pruneTriviaDays : 0;
@@ -325,19 +341,34 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
         backupRunning = false;
         return refuse('memory', 503, 'not enough free memory right now; try when fewer people are on');
       }
-      lastBackupAt = t0;
       const blob = await persistence.dumpDataDir();
+      // Only a dump that completed counts towards the 10-minute gap (a failed one leaves the next attempt allowed).
+      lastBackupAt = t0;
       let done = false;
+      let onAbort: (() => number) | null = null;
+      const finish = (ok: boolean, bytesSent: number, why = 'aborted') => {
+        if (done) return;
+        done = true;
+        clearTimeout(ceiling);
+        backupRunning = false;
+        if (ok) log.info(`[backup] ok ${bytesSent} ${now() - t0}`);
+        else log.warn(`[backup] failed ${why} ${bytesSent} ${now() - t0}`);
+      };
+      // Hard ceiling on how long one download may hold the flag and the compressed dump in memory: a reader that
+      // stalls (or is very slow) is cut off, the stream destroyed and the flag cleared.
+      const ceiling = setTimeout(() => {
+        if (done) return;
+        const sent = onAbort?.() ?? 0; // destroys the stream; returns the bytes sent so far
+        finish(false, sent, 'timeout');
+      }, maxStreamMs);
+      ceiling.unref?.();
       return {
         ok: true,
         blob,
         filename: backupFilename(t0),
-        finish(ok, bytesSent) {
-          if (done) return;
-          done = true;
-          backupRunning = false;
-          if (ok) log.info(`[backup] ok ${bytesSent} ${now() - t0}`);
-          else log.warn(`[backup] failed aborted ${bytesSent} ${now() - t0}`);
+        finish: (ok, bytesSent) => finish(ok, bytesSent),
+        onAbort(fn) {
+          onAbort = fn;
         },
       };
     } catch (err) {
@@ -379,4 +410,34 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
     checkDisk,
     startBackup,
   };
+}
+
+/**
+ * Send an accepted backup as the HTTP response (application/gzip attachment), streamed out of the compressed
+ * dump. Resolves when the response has ended, failed or been cut off by the ceiling; `finish` is always called.
+ */
+export async function sendBackup(b: Extract<BackupStart, { ok: true }>, res: ServerResponse): Promise<void> {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/gzip');
+  res.setHeader('Content-Disposition', `attachment; filename="${b.filename}"`);
+  res.setHeader('Content-Length', String(b.blob.size));
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  let sent = 0;
+  const src = Readable.fromWeb(b.blob.stream() as unknown as WebReadableStream<Uint8Array>);
+  src.on('data', (c: Uint8Array) => {
+    sent += c.length;
+  });
+  b.onAbort(() => {
+    src.destroy();
+    res.destroy();
+    return sent;
+  });
+  try {
+    await pipeline(src, res);
+    b.finish(true, sent);
+  } catch {
+    b.finish(false, sent);
+    res.destroy();
+  }
 }

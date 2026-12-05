@@ -10,7 +10,10 @@ import { gunzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { housekeepingEnvFrom } from '../src/env.js';
-import { HOUSEKEEPING, backupFilename, createHousekeeping, nextRunAfter, type HousekeepingDeps } from '../src/persistence/housekeeping.js';
+import { HOUSEKEEPING, backupFilename, createHousekeeping, nextRunAfter, sendBackup, type HousekeepingDeps } from '../src/persistence/housekeeping.js';
+import http from 'node:http';
+import net from 'node:net';
+import { randomBytes } from 'node:crypto';
 import { createPersistence, type PersistenceService } from '../src/persistence/index.js';
 
 const DAY = 86_400_000;
@@ -299,6 +302,78 @@ describe('backup gate', { timeout: 120_000 }, () => {
       expect.stringMatching(/^\[backup\] ok 5 \d+$/),
       expect.stringMatching(/^\[backup\] refused too_soon 0 \d+$/),
     ]);
+  });
+
+  it('a failed dump does not start the 10-minute gap: the next attempt is allowed (and still 409 while one runs)', async () => {
+    let t = NOW;
+    let fail = true;
+    const fake = {
+      driver: 'pglite' as const,
+      sql: { query: async () => [], write: async () => [] },
+      databaseBytes: async () => 1024,
+      dumpDataDir: async () => {
+        await new Promise((r) => setTimeout(r, 20));
+        if (fail) throw new Error('disk read failed');
+        return new Blob([new Uint8Array([0x1f, 0x8b, 9])]);
+      },
+    };
+    const q = quietLog();
+    const h = createHousekeeping({ persistence: fake, dataDir: null, options: { pruneTriviaDays: 0, pruneSessions: true, diskWarnPct: 70 }, log: q.log, now: () => t, freemem: () => 8 * 1024 ** 3 });
+    const failing = h.startBackup();
+    expect(await h.startBackup()).toMatchObject({ ok: false, refusal: 'busy', status: 409 }); // concurrent: still 409
+    await expect(failing).rejects.toThrow('disk read failed');
+    t += 1000;
+    fail = false;
+    const ok = await h.startBackup(); // not 429: the failed dump did not count
+    expect(ok.ok).toBe(true);
+    if (ok.ok) ok.finish(true, 3);
+    t += 1000;
+    expect(await h.startBackup()).toMatchObject({ ok: false, refusal: 'too_soon', status: 429 }); // a completed one does
+    expect(q.lines.map((l) => l.msg)).toEqual([
+      expect.stringMatching(/^\[backup\] refused busy 0 \d+$/),
+      expect.stringMatching(/^\[backup\] failed error 0 \d+$/),
+      expect.stringMatching(/^\[backup\] ok 3 \d+$/),
+      expect.stringMatching(/^\[backup\] refused too_soon 0 \d+$/),
+    ]);
+  });
+
+  it('a stalled reader is cut off at the ceiling: the stream is destroyed and the flag cleared', async () => {
+    const payload = randomBytes(32 * 1024 * 1024); // far more than the socket buffers hold
+    const fake = {
+      driver: 'pglite' as const,
+      sql: { query: async () => [], write: async () => [] },
+      databaseBytes: async () => 1024,
+      dumpDataDir: async () => new Blob([payload]),
+    };
+    const q = quietLog();
+    const h = createHousekeeping({ persistence: fake, dataDir: null, options: { pruneTriviaDays: 0, pruneSessions: true, diskWarnPct: 70 }, log: q.log, freemem: () => 8 * 1024 ** 3, backupMaxStreamMs: 400 });
+    let sending: Promise<void> | null = null;
+    const server = http.createServer((_req, res) => {
+      sending = (async () => {
+        const b = await h.startBackup();
+        if (b.ok) await sendBackup(b, res);
+      })();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const port = (server.address() as AddressInfo).port;
+    // A client that sends the request and never reads the body.
+    const sock = net.connect(port, '127.0.0.1');
+    sock.pause();
+    const closed = new Promise<void>((r) => sock.once('close', () => r()));
+    sock.on('error', () => undefined);
+    sock.write('GET /backup HTTP/1.1\r\nHost: x\r\n\r\n');
+    const t0 = Date.now();
+    while (!sending) await new Promise((r) => setTimeout(r, 10));
+    expect(await Promise.race([sending, new Promise((r) => setTimeout(() => r('hung'), 5000))])).not.toBe('hung');
+    expect(Date.now() - t0).toBeLessThan(4000);
+    sock.resume(); // drain what was buffered; the server side is gone
+    await Promise.race([closed, new Promise((r) => setTimeout(r, 5000))]);
+    expect(sock.destroyed || sock.readableEnded).toBe(true);
+    expect(q.lines.some((l) => /^\[backup\] failed timeout \d+ \d+$/.test(l.msg))).toBe(true);
+    // The flag is cleared: the next attempt is not 409 (it is 429: that dump completed).
+    expect(await h.startBackup()).toMatchObject({ ok: false, refusal: 'too_soon', status: 429 });
+    sock.destroy();
+    await new Promise((r) => server.close(r));
   });
 
   it('a temp-dir PGlite: database bytes = the data directory, a real dump restores into a fresh database', async () => {

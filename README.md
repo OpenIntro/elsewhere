@@ -1753,7 +1753,7 @@ With `ADMIN_TOKEN` set, send `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-
 | `DELETE /api/admin/build/nature/:id` | make one cleared bush / rock grow back now |
 | `DELETE /api/admin/build/nature/profiles/:profileId` | restore everything a profile cleared |
 | `GET /api/admin/disk` (`?dryRun=1`) | how full the volume is, the database's size, rows and oldest row per table, the tidy-up settings and last run; `dryRun=1` (only `1`) adds what tonight's tidy-up would delete, deleting nothing |
-| `GET /api/admin/backup` | the whole world as `elsewhere-<UTC yyyymmdd-hhmm>.tar.gz` (built-in database only; 501 on Postgres: use `pg_dump`; 409 while one runs; 429 more than once per 10 minutes; 503 when free memory is short) |
+| `GET /api/admin/backup` | the whole world as `elsewhere-<UTC yyyymmdd-hhmm>.tar.gz` (built-in database only; 501 on Postgres: use `pg_dump`; 409 while one runs; 429 within 10 minutes of a completed one (a failed dump does not count); 503 when free memory is short; a download not finished within 5 minutes is cut off) |
 
 Players report a built piece (e.g. a rude sign) with the remove tool → Report on someone else's
 piece; it goes through the normal report flow against the builder's profile, with the piece and its
