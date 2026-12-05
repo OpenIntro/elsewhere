@@ -32,7 +32,8 @@ import { myHome } from '../build/homes.js';
 import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
-import { UpdatePill } from './UpdatePill.js';
+import { UpdatePill, useUpdatePillShown } from './UpdatePill.js';
+import { useUpdateStore } from '../net/buildInfo.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
 import { SnowInviteToast } from './SnowInviteToast.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
@@ -173,8 +174,11 @@ function useMyLocation() {
 function TopBar() {
   const locId = useMyLocation();
   const loc = LOCATIONS.find((l) => l.id === locId);
+  // Brief VR: while the update pill shows, phones make room for it on the one row (ui.css "Brief VR: top bar").
+  const update = useUpdatePillShown();
+  const confirming = useUpdateStore((s) => s.confirming) && update;
   return (
-    <header className="topbar" data-testid="hud-status">
+    <header className="topbar" data-testid="hud-status" data-update-pill={update ? '' : undefined} data-update-confirm={confirming ? '' : undefined}>
       <div className="topbar__brand">
         <span className="topbar__mark">Elsewhere</span>
         <span className="topbar__place" aria-live="polite">
@@ -182,7 +186,7 @@ function TopBar() {
         </span>
       </div>
       <div className="topbar__status">
-        <UpdatePill />
+        <UpdatePill shown={update} />
         <ConnectionPill />
         <WorldClock />
         <OnlineCount />

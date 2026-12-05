@@ -130,7 +130,7 @@ Database changes apply themselves when the server starts. Players are disconnect
 seconds of the restart and reconnect on their own.
 
 **What players see after a deploy.** Open tabs reconnect as before; a few seconds later a small pill in the
-top bar says **Elsewhere was updated · Reload**. Nothing reloads by itself: the pill waits while a player has a
+top bar says **Elsewhere was updated · Reload** (on phones, a round reload button beside ✕). Nothing reloads by itself: the pill waits while a player has a
 panel open, is typing in the chat or is building, and Reload is always their tap (✕ hides it). If the new
 version can no longer talk to an old tab at all (a protocol change), that tab shows "Elsewhere was updated.
 Please reload to keep playing." with a Reload button instead of trying again. Check the new build is live
