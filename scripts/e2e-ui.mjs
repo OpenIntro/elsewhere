@@ -104,21 +104,15 @@ async function goInteract(page, id, resultSelector, tries = 6) {
   let hopped = null;
   for (let i = 0; i < tries; i++) {
     await closeSheet(page);
-    const ground = await query(page, 'worldToScreen', it.position.x, it.position.z);
-    const inView = ground && ground.x > 50 && ground.x < vp.width - 50 && ground.y > 110 && ground.y < vp.height - 130;
-    if (inView) {
-      for (const dy of [0, 8, 16, 24, 32, 40]) {
-        const pk = await query(page, 'pick', ground.x, ground.y - dy, 'mouse');
-        if (pk?.kind === 'interactable' && pk.id === id && (await onCanvas(page, ground.x, ground.y - dy))) {
-          await page.mouse.click(ground.x, ground.y - dy);
-          try {
-            if (typeof resultSelector === 'function') await resultSelector();
-            else await page.waitForSelector(resultSelector, { timeout: 15000 });
-            return;
-          } catch {
-            break;
-          }
-        }
+    const at = await pickPoint(page, it, vp);
+    if (at) {
+      await page.mouse.click(at.x, at.y);
+      try {
+        if (typeof resultSelector === 'function') await resultSelector();
+        else await page.waitForSelector(resultSelector, { timeout: 15000 });
+        return;
+      } catch {
+        /* walk closer and try again */
       }
     }
     // Walk toward it (closer each try, within its interaction radius), roof-aware; a hop that cannot get
@@ -132,12 +126,28 @@ async function goInteract(page, id, resultSelector, tries = 6) {
     } catch (err) {
       const s = await snapshot(page);
       const d = s ? Math.hypot(s.local.x - it.position.x, s.local.z - it.position.z) : Infinity;
-      if (d > radius) throw new Error(`could not reach ${id}: ${err?.message ?? err}`);
-      hopped = `${String(err?.message ?? err).split(' (')[0]}; within its ${radius.toFixed(1)} m radius`;
+      // Cycle 10 QA: the hop aims at the thing's centre and wants a walkable tap within 3 m of it; round the
+      // fountain (basin 3.0 m + the player's 0.4 m) there is none, so the hop gives up wherever its last walk
+      // ended (4.66 m from the centre, radius 4.6, in one QA run). A thing on screen and under the pointer is
+      // reachable as a player reaches it: the next try clicks it (the click walks there).
+      const clickNext = d > radius && (await pickPoint(page, it, vp));
+      if (d > radius && !clickNext) throw new Error(`could not reach ${id}: ${err?.message ?? err}`);
+      hopped = `${String(err?.message ?? err).split(' (')[0]}; ${clickNext ? `${d.toFixed(2)} m from it, on screen to click` : `within its ${radius.toFixed(1)} m radius`}`;
     }
     await page.waitForTimeout(300);
   }
   throw new Error(`could not reach/interact with ${id}${hopped ? ` (${hopped}; no click on it opened ${typeof resultSelector === 'string' ? resultSelector : 'its result'})` : ''}`);
+}
+/** The screen point where a click picks interactable `it` (on the canvas, in view), or null. */
+async function pickPoint(page, it, vp) {
+  const ground = await query(page, 'worldToScreen', it.position.x, it.position.z);
+  const inView = ground && ground.x > 50 && ground.x < vp.width - 50 && ground.y > 110 && ground.y < vp.height - 130;
+  if (!inView) return null;
+  for (const dy of [0, 8, 16, 24, 32, 40]) {
+    const pk = await query(page, 'pick', ground.x, ground.y - dy, 'mouse');
+    if (pk?.kind === 'interactable' && pk.id === (it.id ?? it) && (await onCanvas(page, ground.x, ground.y - dy))) return { x: ground.x, y: ground.y - dy };
+  }
+  return null;
 }
 /** Click another player in the 3D view (opens the player card through the player menu). */
 /** True if a click at (x, y) would land on the 3D canvas rather than on UI. */

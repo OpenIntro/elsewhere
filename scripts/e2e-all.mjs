@@ -84,7 +84,9 @@ const SUITES = [
   { name: 'update', script: 'scripts/e2e-update.mjs', port: ['UPDATE_PORT', 2716], shots: 'UPDATE_SHOTS', ifExists: true },
   { name: 'takedown', script: 'scripts/e2e-takedown.mjs', port: ['TAKEDOWN_PORT', 2717], shots: 'TAKEDOWN_SHOTS', ifExists: true },
   { name: 'disk', script: 'scripts/e2e-disk.mjs', port: ['DISK_PORT', 2720], ifExists: true },
-  { name: 'seasonlook', script: 'scripts/e2e-seasonlook.mjs', port: ['SEASONLOOK_PORT', 2722], shots: 'SEASONLOOK_SHOTS', ifExists: true },
+  // No `shots` key: SEASONLOOK_SHOTS switches that suite to a screenshot-only run (checks skipped, about an hour of
+  // waiting for in-game noons), so setting it here made every e2e:all pass report seasonlook as 0/0 (cycle 10 QA).
+  { name: 'seasonlook', script: 'scripts/e2e-seasonlook.mjs', port: ['SEASONLOOK_PORT', 2722], ifExists: true },
   { name: 'seedhouse', script: 'scripts/e2e-seedhouse.mjs', port: ['SEEDHOUSE_PORT', 2723], shots: 'SEEDHOUSE_SHOTS', ifExists: true },
   { name: 'seats', script: 'scripts/e2e-seats.mjs', port: ['SEATS_PORT', 2725], ifExists: true },
   { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
