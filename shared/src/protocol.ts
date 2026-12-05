@@ -257,6 +257,12 @@ export const C2S = {
   gathering: 'gathering',
   /** Brief TD: take down all of my own holiday pieces (wreaths, holiday trees) in one go. */
   buildTakeDownSeasonal: 'build_take_down_seasonal',
+  /** Brief SD: take today's seed packet at the Seed House box. */
+  gardenTake: 'garden_take',
+  /** Brief SD: plant my packet in a free plot. */
+  gardenPlant: 'garden_plant',
+  /** Brief SD: water a planted plot (once per plant per garden day). */
+  gardenWater: 'garden_water',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -443,6 +449,9 @@ export interface C2SPayloads {
   [C2S.mod]: ModActionPayload;
   [C2S.gathering]: GatheringPayload;
   [C2S.buildTakeDownSeasonal]: BuildTakeDownSeasonalPayload;
+  [C2S.gardenTake]: GardenTakePayload;
+  [C2S.gardenPlant]: GardenPlotPayload;
+  [C2S.gardenWater]: GardenPlotPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -545,6 +554,10 @@ export const S2C = {
   gatheringResult: 'gathering_result',
   /** Brief GA: "starting now" note, to each online profile that said "I'll come". */
   gatheringStarting: 'gathering_starting',
+  /** Brief SD: the garden as this player may see it (on join, on change, after each of their requests). */
+  garden: 'garden',
+  /** Brief SD: the answer to this player's own garden request. */
+  gardenResult: 'garden_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -913,6 +926,8 @@ export interface S2CPayloads {
   [S2C.gatherings]: GatheringsPayload;
   [S2C.gatheringResult]: GatheringResultPayload;
   [S2C.gatheringStarting]: GatheringStartingPayload;
+  [S2C.garden]: GardenPayload;
+  [S2C.gardenResult]: GardenResultPayload;
 }
 
 // ---------------------------------------------------------------------------
@@ -1385,4 +1400,60 @@ export interface HomeHelperResultPayload {
   ok: boolean;
   reason?: HomeHelperRefusal;
   text: string;
+}
+
+// ---------------------------------------------------------------------------
+// Brief SD: the Seed House garden (server/src/garden). Never in any frame: a planter id, a waterer id,
+// a count of waterers, or a time of watering (R14).
+// ---------------------------------------------------------------------------
+
+export type GardenFlowerKind = 'snowdrop' | 'crocus' | 'daffodil' | 'tulip' | 'sunflower' | 'aster';
+export type GardenStage = 'seed' | 'sprout' | 'bud' | 'flower';
+export interface GardenTakePayload {
+  reqId: number;
+}
+export interface GardenPlotPayload {
+  reqId: number;
+  plotId: string;
+}
+export interface GardenPlotView {
+  /** 'garden_plot_1' … 'garden_plot_6' (the station ids). */
+  id: string;
+  /** null = empty. */
+  stage: GardenStage | null;
+  kind: GardenFlowerKind | null;
+  /** Only in the copy sent to the planter: this one is yours. Never sent to anyone else. */
+  mine?: true;
+  /** Only in the copy sent to a player who watered it this garden day. */
+  wateredByMe?: true;
+}
+export interface GardenPayload {
+  /** GARDEN_ENABLED. */
+  enabled: boolean;
+  /** Only plots that are in service (R7 start-up skip). */
+  plots: GardenPlotView[];
+  /** The packet this player holds (taken, not yet planted), else null. */
+  packet: GardenFlowerKind | null;
+  /** May this player take a packet now (server's garden day). */
+  canTake: boolean;
+}
+export type GardenError =
+  | 'rate_limited'
+  | 'too_far'
+  | 'paused'
+  | 'banned'
+  | 'bad_request'
+  | 'not_found'
+  | 'already_taken'
+  | 'no_packet'
+  | 'already_planted'
+  | 'plot_taken'
+  | 'plot_empty'
+  | 'already_watered';
+export interface GardenResultPayload {
+  reqId: number;
+  action: 'take' | 'plant' | 'water';
+  ok: boolean;
+  error?: GardenError;
+  text?: string;
 }

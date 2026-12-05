@@ -49,6 +49,9 @@ const ACTION_FOR: Record<C2SType, string | null> = {
   [C2S.mod]: 'mod', // Brief MO: the server's per-profile mod bucket
   [C2S.gathering]: null, // Brief GA: the server keys its own buckets per profile / action (list is free) and answers every refusal
   [C2S.buildTakeDownSeasonal]: 'build', // Brief TD: one server build token per call
+  [C2S.gardenTake]: null, // Brief SD: the server keys its per-profile garden bucket and answers every refusal
+  [C2S.gardenPlant]: null, // Brief SD (as above)
+  [C2S.gardenWater]: null, // Brief SD (as above)
 };
 
 interface Bucket {

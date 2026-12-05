@@ -9,6 +9,7 @@ import { createBuilding, type BuildingService } from './building/index.js';
 import { createChat, type ChatService } from './chat/index.js';
 import { createCollective, type CollectiveService } from './collective/index.js';
 import { ENV } from './env.js';
+import { createGarden, type GardenService } from './garden/index.js';
 import { createGatherings, type GatheringsService } from './gatherings/index.js';
 import { createGazette, type GazetteService } from './gazette/index.js';
 import { createHomes, linkModeration, type HomesService } from './homes/index.js';
@@ -43,6 +44,8 @@ export interface ServerServices {
   gatherings: GatheringsService;
   /** Brief DW: disk report, warnings, nightly tidy-up and the backup download (admin routes only; not a room hook). */
   housekeeping: Housekeeping;
+  /** Brief SD: the Seed House garden (C2S.gardenTake / gardenPlant / gardenWater; S2C.garden). */
+  garden: GardenService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -112,10 +115,13 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief GA: gatherings (activity_notes board 'gatherings' + world kv); reads homes' pins; its hooks run last.
   const gatherings = createGatherings({ persistence, moderation, homes, memory, worldId: collective.worldId, options: ENV.gatherings });
   await gatherings.load();
+  // Brief SD: the Seed House garden (world kv / sets only); reads the weather's resolved phase; its hooks run last.
+  const garden = createGarden({ persistence, moderation, memory, weather, options: ENV.garden, worldId: collective.worldId });
+  await garden.load();
   // Brief DW: disk watch + nightly tidy-up (timers unref'd; stopped in index.ts shutdown).
   const housekeeping = createHousekeeping({ persistence, dataDir: ENV.dataDir, databaseUrl: ENV.databaseUrl, options: ENV.housekeeping });
   housekeeping.start();
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings] };
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, garden, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings, garden] };
   return current;
 }
 

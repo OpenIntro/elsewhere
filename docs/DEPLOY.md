@@ -256,6 +256,8 @@ Wipe them all with `curl -X DELETE -H "Authorization: Bearer <ADMIN_TOKEN>" http
 | `BUILD_UPSTAIRS=0` | Switches stairs and upper storeys off. |
 | `DAY_LENGTH_MINUTES=48` | Length of an in-world day in real minutes. |
 
+`fly secrets set GARDEN_ENABLED=0` is the Seed House garden's off switch: packets, planting and watering stop and the plots stay as they are.
+
 The full list is in `.env.example` and the README's "Environment variables" section.
 
 ## What `fly.toml` sets

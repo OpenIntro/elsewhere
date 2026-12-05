@@ -225,6 +225,13 @@ export const TEMPLATES = {
     headlines: ['A Gathering at {Place}', '{count} Came to {Place}'],
     bodies: ['{count} people gathered at {place}.'],
   },
+  /** Brief SD: the first flower of a kind in a season in the Seed House garden — the kind and a count only (no names, ever). */
+  garden_bloom: {
+    id: 'garden_bloom',
+    section: 'town_news',
+    headlines: ['The First {Kind} of {Season}', 'In Flower at the Seed House'],
+    bodies: ['The first {kind} of {season} opened in the Seed House garden, watered by {count} residents.'],
+  },
   numbers: {
     id: 'numbers',
     section: 'by_the_numbers',

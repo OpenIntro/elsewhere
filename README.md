@@ -136,6 +136,9 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
 | `GATHERING_LEAD_MINUTES` | `15` | The earliest start a gathering may have, in minutes from now. Tests: `1`. |
 | `GATHERING_DURATION_MINUTES` | `60` | How long a gathering lasts (attendance is counted during it). Tests: `2`. |
+| `GARDEN_ENABLED` | on | The Seed House garden: `0`/`false` = no packets, planting or watering (every request is answered `paused`, the panels say the garden is resting); the plots and what grows in them stay. The operator's off switch. |
+| `GARDEN_DAY_MS` | `86400000` | Tests only: the garden day's length in ms (minimum `60000`; anything smaller or not a number is ignored with a warning; a warning in production when set). |
+| `GARDEN_MIN_PROFILE_AGE_MINUTES` | `30` | A waterer counts towards a flower only when their profile is older than this (they may still water). Tests: `1`. |
 | `BUILD_ID` | (unset: read `client/dist/build-id.txt`; `dev` if absent) | Tests only: pretend the served client is this build (1-40 of `A-Z a-z 0-9 . _ -`; anything else is ignored). Shown as `buildId` in `/api/health`. |
 | `DISK_WARN_PCT` | `70` | Brief DW: one `[disk]` warning line a day when the volume is fuller than this (1..99); a second, louder line above 85 % (fixed). |
 | `PRUNE_TRIVIA_DAYS` | (unset = off) | Brief DW: delete significance-0 World Memory events (trivia) older than this many days, nightly 02:30–04:30 UTC in small batches. Minimum `14`; anything smaller or not a whole number is refused with one boot warning and pruning stays off. Significant events are never deleted. |
@@ -1510,6 +1513,41 @@ nothing is pre-seeded, the empty list says so, and counts are real answers.
   time; A is a registered moderator; 6 named checks; 13 to 20 minutes, since it waits for a real start and end). Screenshots in
   `docs/screenshots/gatherings/` (`GATHERINGS_SHOTS`).
 
+### The Seed House garden
+
+Cycle 10, Brief SD (stage 1). Six shared plots and a seed box stand just outside House 4's front fence, left of
+its garden path. Everything that grows there was planted and watered by real players: nothing is seeded, empty
+plots are honest, and keepers never water.
+
+- **Take a packet.** At the seed box, **Take a packet**: one packet per profile per garden day, of a flower that
+  suits the season (snowdrops and crocuses in winter, daffodils and tulips in spring, sunflowers in summer,
+  asters in autumn; the kind follows the weather's season, admin forces included). An unplanted packet keeps
+  until the end of the next day.
+- **Plant it** in any empty plot (**Plant here**). One plant per profile at a time, one plant per plot.
+- **Water** any planted plot once a day (yours or anyone's). Each garden day on which a plant was watered moves
+  it one stage when the day ends: seed, sprout, bud. A bud opens only once **at least two different people**
+  have watered it (profiles younger than 30 minutes may water, and the day counts, but they are not counted as
+  one of the two). A plant left three whole days without water withers and the plot is free again; a flower goes
+  to seed five days after it opened.
+- **Garden day.** One real day by the server's clock (UTC), the same for everyone.
+- **Privacy.** Nobody sees who planted or who watered a plant, how many people watered it or when: a plot shows
+  its flower and its stage, and "yours" / "you watered it today" only to you. The first flower of each kind in
+  each season puts one line in the Gazette ("The first tulips of spring opened in the Seed House garden, watered
+  by 3 residents."): a count, never a name.
+- **Rules (server).** `C2S.gardenTake` / `gardenPlant` / `gardenWater`, each answered with `S2C.gardenResult`
+  and then your own `S2C.garden`. Checked on the server: your position (on the ground, within reach of the box
+  or plot), not banned or build-banned, the per-profile `garden` rate limit (6, then one per 10 s; a refusal
+  counts towards the automatic chat mute like every other limit). `GARDEN_ENABLED=0` pauses it.
+- **Built pieces.** A plot with a live built piece within 1 m when the server starts is left out of service (a
+  covered seed box pauses the garden); move the piece and restart to bring it back.
+- **Storage** (no migration): world kv `garden:plot:<plot>`, `garden:held`, `garden:first_blooms`; world set
+  `garden:packet:<day>`.
+- **World data.** The seven stations are new interactables, so `worldDataHash` changes (by design). Colliders,
+  fences, nature, clearable nature and the click-to-move grid are unchanged (pinned by
+  `shared/test/gardenStations.test.ts`).
+- **Tests.** `shared/test/gardenStations.test.ts`, `server/test/garden.test.ts`, `server/test/gazette.test.ts`
+  (the bloom line), `client/test/garden.test.ts`.
+
 ## Weather and seasons
 
 Cycle 08w. **The server decides, every client hears.** The world has one season, from the server's UTC
@@ -1779,6 +1817,11 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 10 (Brief SD, the Seed House garden):** the rules are unit-tested over real persistence with a short
+  test day. Not verified: a garden over real days on the live world, how the plants read on a real phone screen,
+  WebKit / iPhone Safari. A plot covered by a piece built after the server started stays in service until the next
+  restart.
 
 - **Cycle 09 rain (Brief RA):** checked only in headless Chromium with software WebGL (SwiftShader; desktop and
   Pixel 7 emulation). Not verified: rain on real phones (the cost of the streaks and of a wet-ground recolour

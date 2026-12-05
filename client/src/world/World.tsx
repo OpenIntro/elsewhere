@@ -50,6 +50,7 @@ import { Snowfall } from './Snowfall.js';
 import { Terrain } from './Terrain.js';
 import { Unknown } from './Unknown.js';
 import { Water } from './Water.js';
+import { Garden } from './Garden.js'; // Brief SD: the Seed House garden (after the first S2C.garden)
 
 export interface WorldProps {
   /** Kept for API compatibility; the world uses its own per-quality terrain resolution. */
@@ -254,6 +255,7 @@ export function World(_props: WorldProps) {
       <Cutaway fill />
       <Mechanisms />
       <Nature shadows={shadows} density={Q.density} />
+      <Garden />
       <Lamps maxLights={Q.pointLights} density={Q.density} />
       <WinterLights />
       <Fountain density={Q.density} />
