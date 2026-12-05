@@ -496,6 +496,39 @@ shared/test/fixtures server/test/fixtures` is empty. `scripts/qa-probes-08.mjs` 
 `scripts/qa-phone-08.mjs` (390x844 / 844x390 prompts, one WebGL context at tiers phone and safe, 12/12): see Not
 verified, Cycle 08 (QA notes). Typecheck clean; `npm test` 1,600 passed (3 skipped) in 144 files.
 
+**Cycle 09 tree (VR, TD, DW, TW, RA; QA on `cycle9-qa`).** Forty-three suites, one at a time, from the merged tip
+c161de4, on a 4-CPU machine shared with one read-only agent. **Run 1, harness defaults** (load average 1.2-6.2,
+median 3.3; 2h 58m): 39 of 43 green, 295/304 checks. `festive-build` 0/5 was stale: the harness's summer pin
+(Brief TW R8) hid the snowman it builds; the suite now names `SEASON_FORCE=winter` (5/5 since, every run).
+`rain` 5 compared where two 12 m walks stop, which click-to-move scatters by up to 0.06 m (it stops within
+0.12 m of its goal, frame-dependent); it now asserts what rain could change (0 corrections, prediction = server,
+an identical walkable grid of 513 cells along the route) and reports the end distance: 5 of 5 runs since.
+`activities` 9 (A never reaches the anvil: "timed out waiting for stage 1") failed in 2 of 4 runs at load 3.5-4,
+and `build2` 12 (B's hop to the cleared rock ends tapping its own spot) in 3 of 4 runs including run 2 and in 2
+traced runs (the target is behind House 1's roof from B's camera; the hop helper then has no tap that
+makes progress): both written up in the backlog, test-side as far as seen. **Run 2, `E2E_WEATHER=on SEASON_FORCE=spring WEATHER_FORCE=rain:0.8`**,
+after the fixes (load 1.3-6.0, median 3.3; 3h 1m): 40 of 43 green, 300/304. `phone` 2-3 ("UI covers" a build
+target) passed 2 of 2 reruns with the same settings (load 3.2); `update` 1 timed out waiting for a `load` event
+it listened for after pressing Reload (2 runs of 6), now waits for the navigation the script counts (3 of 3
+since); `build2` 12 as above. With `E2E_WEATHER=on SEASON_PHASE_FORCE=deep_winter WEATHER_FORCE=snow:0.8
+WEATHER_FORCE_COVER=0.6` only a subset ran (see Not verified, Cycle 09 (QA notes)). `e2e:seasons` 5/5 in 8 runs;
+its recolour step took 0.1-0.2 ms (budget 6 ms) in 7 and 2 ms in one (load 3.9), the ground pass 0.3-1.7 ms. `smoke-two-clients`
+pass; `e2e-player` 14/14; `e2e-ui` 13/15 then 16/16 (the failed run could not reach the post office mailbox, as in
+cycle 08); server-integration (save, restart, position save, kill -9) all four phases pass; 40 load clients with
+`--spread-addresses`: 0 corrections in 2 runs (18,120 moves each), and with a server restart mid-run the browser
+client was back within 5 s (its only console errors the two refused connections); the bots have no rejoin logic.
+A deploy rehearsal on the local production build: two pages (desktop, Pixel 7), the client rebuilt with one
+changed file (build id 61f26fb4f06c → dcbc4d32b7cb), server restarted on it: the pill on both pages within 2.1 s,
+no page navigated by itself; Reload: both on the new bundle, no pill. `perf:baseline` (summer pin, SwiftShader):
+within the committed reference in all four views (visible build triangles equal; whole-frame calls 549 / 687 / 158
+/ 215 measured, 547 / 687 / 150 / 212 after holding the world's share). `--tier phone` / `--tier safe`: 548 / 322
+calls in the default view, the same as cycle 08; programs 48 / 38; `--phase deep_winter` and `--phase spring` add
+no program, call or triangle at either tier; `--weather rain:1` adds one program and one call on phone (the rain
+layer) and nothing on safe. `git diff 5f2c464 -- shared/src/world shared/test/fixtures server/test/fixtures` is
+empty. `scripts/qa-probes-09.mjs` (abuse probes) and `scripts/qa-phone-09.mjs` (prompts, pill and spring rain at
+390x844 / 844x390, 15/15): see Not verified, Cycle 09 (QA notes). Typecheck clean; `npm test` 1,772 passed (3 skipped) in 154 files on the QA tip
+(246 s), and green in 3 earlier full runs during QA (240-250 s).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
@@ -1756,7 +1789,8 @@ These were not checked, or were checked only in a limited way:
   (`npm run e2e:update`, `BUILD_ID` standing in for a new client) in headless Chromium (desktop and Pixel 7
   emulation). Not verified: a real Fly deploy (whether the new `index.html` is served at once; Fly's proxy does not
   cache, but this was never observed) and the pill on the live world; the pill and card layout in WebKit / iPhone
-  Safari and with real safe-area insets; phones narrower than 380 px (the pill then reads "Updated · Reload", untried).
+  Safari and with real safe-area insets. Since cycle 09 QA, screens up to 440 px wide read "Updated · Reload"
+  (at 390-430 px the full label ran under the "Elsewhere" wordmark); seen at 390x844 and on Pixel 7 emulation only.
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;
@@ -1845,6 +1879,57 @@ These were not checked, or were checked only in a limited way:
     a rebuild made 3x slower fails it. The full `npm test` still has tests that time out at vitest's 5 s under heavy
     load (shared terrain / meadow / margins / helpers / roof outline, `client/test/mapLabels.test.ts`); not in this
     brief.
+- **Cycle 09 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
+  in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or on a real Fly deploy.
+  - *Fixed on `cycle9-qa`:* a listed moderator's own `mod` flood no longer counts towards the general auto-mute
+    (cycle 08 finding; anyone else's flood still does, a moderator whose session no longer verifies too); one burst
+    of refusals now gives one automatic mute, not several (a 30-request take-down burst gave two `chat_mute`
+    sanctions and two notices, a 60-message chat burst six); the update pill's short label now applies up to 440 px.
+  - *Abuse probes* (`node scripts/qa-probes-09.mjs [--only td,wx,pr,mo,dw,vr,wet]`, own production servers): every
+    one held. TD: a guest with no pieces and a profile with only a crate get `removed 0`; 7 junk payloads (array,
+    string, null, huge / negative `reqId`, keys naming another owner) answer `ok, removed 0` and touch nothing; a
+    burst of 30: 8 answered (the one tree removed), 22 `rate_limited`, the refusals reach the auto-mute (one mute),
+    nobody else's pieces change; a take-down after leaving is ignored. Weather admin: `monsoon` / `7` → 400,
+    `rain:2` clamps to 1, reset clears a forced phase, `RAIN_ENABLED=0` refuses rain (400) and sends overcast with
+    wetness 0, env `WEATHER_FORCE=rain:0.8` with rain off is ignored with a warning. Readings: `precip` `hail`, `1`
+    and an object are dropped (the reading kept), `rain` kept, a 10 KB field 413 like any other. DW: with no
+    `ADMIN_TOKEN` both admin routes are 404; with one, no / wrong / near-miss tokens 401; 45 disk reports at once
+    from one address: 1 answered, 44 `429`; two concurrent backups 200 / 409, a third a minute later 429 with
+    Retry-After; the backup holds neither the admin token nor the session secret; restored into a fresh directory
+    (a second restore into it refused) the server boots with the same 4 pieces; `BACKUP_MAX_MB=1` 413; the memory
+    guard refuses (413) with the server held at about 1.1 GB RSS by a preload; `PRUNE_TRIVIA_DAYS=0`, `-3`, `abc`
+    leave pruning off with one warning. VR: `/api/health` carries `buildId` (= `client/dist/build-id.txt`); a
+    `BUILD_ID` with `../`, a space, 200 characters, `;` or empty is ignored; after a mismatching restart a page shows
+    the pill and does not navigate by itself in 2 minutes. MO: a listed moderator's 30 `mod` actions give 6 then
+    `rate_limited` and no mute; a registered non-moderator's are refused and muted once. Wetness: with the weather
+    model on (spring, a seed raining at intensity 0.51) a connected page's wetness went 0.35 → 0.40 after 176 s in
+    the same session with 0 rejoins, kind and intensity unchanged; a protocol client saw the same.
+  - *Phones* (`node scripts/qa-phone-09.mjs`, Pixel 7 emulation at 390x844 and 844x390, 15/15): with the readings
+    prompt and the take-down note both due, the readings prompt shows alone; the take-down note gets its turn after
+    it is answered; the update pill (one line) and then a gathering start note show with nothing over the joystick,
+    jump, camera buttons or bottom nav, and every control's centre hits that control. Spring rain at tier phone: the
+    layer after 8 s, 600 particles, one WebGL context, no context loss; at tier safe no layer. Seen in its shots: after
+    a restart the place-name banner ("Town Square", fading) draws over the take-down note for a moment (cosmetic).
+  - *1 March:* `e2e:weather`, `e2e:seasons` and `e2e:rain` with every Node process's clock moved to
+    2027-03-01 10:00 UTC (a `Date` preload; the browsers kept the real date): the server's payload says spring and
+    not festive, seasons 5/5, rain 5/5 (a page 86 days behind the server still rains, dries and walks right); weather
+    5/6, its check 1 (the page's server clock within 250 ms) failing only because the browser was not moved. The
+    phase on that date is `early_spring` at progress 0. Not tried: a real machine clock crossing midnight on 28
+    February.
+  - *Deep winter subset* (`E2E_WEATHER=on SEASON_PHASE_FORCE=deep_winter WEATHER_FORCE=snow:0.8
+    WEATHER_FORCE_COVER=0.6`): `snow` 5/5, `winterlights` 5/5, `seasons` 5/5, `takedown` 5/5, `phone` 11/11,
+    `arrival` 5/5; `weather` 4/6 because the outer phase force reached its server (it clears every other force;
+    fixed on `cycle9-qa`, 6/6 then with these settings and with defaults). Load 1.3-5.6. The full `e2e:all` was not
+    run with these settings.
+  - *Seasons and rain screenshots* (docs/screenshots/seasons, rain; desktop and phone), looked at, not restyled: the
+    Town Square looks nearly the same in every phase (mostly paving; planters and the flower cart do not change);
+    the meadow shots are all taken near 17:00 golden hour, which hides the phases' colours; deep winter without snow
+    reads as a hay-coloured field rather than winter, with snow cover it reads as winter; late winter's snowdrops are
+    white dots too small to read on a phone; spring looks like summer. Daytime rain shows thin streaks on desktop and
+    almost none on a phone, under hard sunlit shadows that contradict it; rain at dusk reads well (dark, wet sheen).
+  - *Timing:* the slowest named unit tests (stairsRoute, joinLimits, meadow, helpers, margins, roofOutline, terrain,
+    mapLabels) took at most 2.2 s of vitest's 5 s in 3 full runs (250 / 240 / 249 s, load about 5 during them): about
+    2.3x slack.
 - **Cycle 08 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
   in WebKit / Safari, on hosted Postgres or behind the real Fly proxy.
   - *Abuse probes* (`node scripts/qa-probes-08.mjs [--only ip,mo,pr,ga,rl,rs,ga2]`, own production servers): every
