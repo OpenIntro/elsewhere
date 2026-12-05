@@ -5,19 +5,27 @@
  *                   tables, the oldest event and the last 7 days' events, as one readable line + numbers.
  *  - warnings:      checked at boot + 60 s, then every 6 h; each kind at most once per UTC day; plain
  *                   `console.warn` lines starting `[disk]` (volume above DISK_WARN_PCT, louder above 85 %,
- *                   more than 4,000 events in the last 7 days: the Gazette reads at most 5,000 per issue).
+ *                   more than 4,000 events in the last 7 days: a busy week, a growing table).
+ *  - memory (MM):   the Node process's memory against the machine's (MEMORY_LIMIT_MB, else the cgroup's
+ *                   memory.max, else os.totalmem()), sampled every 60 s: peak since boot and peak this week (ISO
+ *                   week, UTC; kept in world_kv `housekeeping:memory_week`, rewritten at most once an hour, when
+ *                   the week turns and at a clean shutdown, so a deploy does not reset it). The `memory` block of
+ *                   disk(), one `[memory]` line a day beside the disk check, one warning a UTC day above
+ *                   MEMORY_WARN_PCT. MEMORY_PROFILE=1 adds `[memory] step=…` lines for scripts/memory-profile.mjs.
  *  - pruning:       one run per night in 02:30-04:30 UTC, batches of 500 with a 200 ms pause, at most 60 s
  *                   (continues the next night). Trivia = significance-0 world events older than
  *                   PRUNE_TRIVIA_DAYS (off unless set, minimum 14); sessions that expired or were revoked more
  *                   than 30 days ago (PRUNE_SESSIONS, on). No other table is ever pruned.
  *  - backup():      PGlite only: a gzip tarball of the whole data directory, built in memory by PGlite and
  *                   streamed out once; one at a time, at most one per 10 minutes, refused when the directory
- *                   is larger than BACKUP_MAX_MB or the memory it needs would not fit (1 GB machine).
+ *                   is larger than BACKUP_MAX_MB or the memory it needs would not fit: rss + 2 × the directory
+ *                   above 0.85 × the machine's memory (Brief MM; 870 MB on a 1 GB machine).
  *
  * Reads and writes go through `persistence.sql` (writes are tracked by flush()); the dump through
  * `persistence.backup()` (R12). Not a room hook: created in services.ts, started there, stopped at shutdown.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
@@ -46,8 +54,15 @@ export const HOUSEKEEPING = {
   sessionsDeadMs: 30 * DAY,
   triviaMinDays: 14,
   backupGapMs: 10 * MINUTE,
-  memoryCeilingBytes: 850 * MB,
+  /** Brief MM: a backup must fit under this share of the machine's memory (rss + 2 × the directory). */
+  memoryCeilingShare: 0.85,
   walkCap: 20_000,
+  /** Brief MM: memory sampling, the weekly peak's row and how often it may be rewritten. */
+  memorySampleMs: MINUTE,
+  memoryProfileSampleMs: 1000,
+  memoryWeekKey: 'housekeeping:memory_week',
+  memoryWeekWriteMs: HOUR,
+  memoryWarnPct: 80,
 } as const;
 
 /** The tables the report counts (exact COUNT(*)). */
@@ -62,6 +77,12 @@ export interface HousekeepingOptions {
   pruneSessions: boolean;
   /** BACKUP_MAX_MB. */
   backupMaxMb: number;
+  /** Brief MM: MEMORY_WARN_PCT (default 80). */
+  memoryWarnPct?: number;
+  /** Brief MM: MEMORY_LIMIT_MB (tests: pretend the machine has this much; null/unset = read it). */
+  memoryLimitMb?: number | null;
+  /** Brief MM: MEMORY_PROFILE=1: `[memory] step=…` lines for scripts/memory-profile.mjs (never a route). */
+  memoryProfile?: boolean;
 }
 
 export interface HousekeepingDeps {
@@ -76,6 +97,11 @@ export interface HousekeepingDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Tests: the resident set size the memory guard reads (default process.memoryUsage().rss). */
   rss?: () => number;
+  /** Tests (Brief MM): the whole process.memoryUsage() (its rss is replaced by `rss` when that is given). */
+  usage?: () => NodeJS.MemoryUsage;
+  /** Tests (Brief MM): where the machine's memory is read (defaults /sys/fs/cgroup/memory.max, os.totalmem). */
+  cgroupMemoryMax?: string;
+  totalmem?: () => number;
   /** Tests: where warnings and the run lines go (default console.warn / console.log). */
   warn?: (line: string) => void;
   log?: (line: string) => void;
@@ -131,6 +157,31 @@ export interface DiskReport {
     lastRun: PruneRun | null;
   };
   backup: { maxMb: number; running: boolean; lastFinishedAt: number | null };
+  /** Brief MM: the Node process's memory against the machine's (appended). */
+  memory: MemoryReport;
+}
+
+/** Brief MM: the Node process's memory (never Postgres's), bytes. */
+export interface MemoryReport {
+  /** MEMORY_LIMIT_MB, else the cgroup's memory.max when it is a number, else os.totalmem(). */
+  machineBytes: number;
+  rss: number;
+  heapUsed: number;
+  heapTotal: number;
+  external: number;
+  arrayBuffers: number;
+  peakSinceBoot: number;
+  /** The highest rss seen this ISO week (UTC), across restarts. */
+  weekPeak: number;
+  /** Monday 00:00 UTC of this week (ms). */
+  weekStart: number;
+  warnPct: number;
+  /** One readable line for the owner. */
+  line: string;
+  /** Where machineBytes came from. */
+  machineSource?: 'MEMORY_LIMIT_MB' | 'cgroup' | 'os';
+  /** disk() only: would a backup pass the memory guard right now (rss + 2 × directory <= 0.85 × machine). */
+  backupFitsNow?: boolean;
 }
 
 export interface BackupRefusal {
@@ -150,6 +201,10 @@ export interface BackupReady {
 
 export interface Housekeeping {
   disk(): Promise<DiskReport>;
+  /** Brief MM: the memory block now (a fresh sample; no backupFitsNow, which needs the directory size). */
+  memory(): MemoryReport;
+  /** Brief MM: one sampler step (the 60 s timer): peaks, the weekly row, the warning. Exposed for tests. */
+  sampleMemory(): Promise<MemoryReport>;
   pruneDryRun(): Promise<PruneCounts>;
   /** `requester`: the caller's rate-limit key, for the log line (never a token). */
   backup(requester?: string): Promise<BackupReady | BackupRefusal>;
@@ -202,6 +257,47 @@ export function diskLine(r: Omit<DiskReport, 'line' | 'warnings'>): string {
   parts.push(`Last 7 days: ${thousands(r.eventsLast7Days)} events.`);
   parts.push(`Pruning: trivia ${r.pruning.triviaDays ? `older than ${r.pruning.triviaDays} days` : 'off'}, sessions ${r.pruning.sessions ? 'on' : 'off'}.`);
   return parts.join(' ');
+}
+
+/** Brief MM: Monday 00:00 UTC of the ISO week holding `ms`. */
+export function weekStartOf(ms: number): number {
+  const d = new Date(ms);
+  const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return midnight - ((d.getUTCDay() + 6) % 7) * DAY;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Brief MM: "Memory: 512 MB of 1.0 GB (51 %); peak this week 640 MB (since Mon 30 Nov, 00:00 UTC); …". */
+export function memoryLine(r: Omit<MemoryReport, 'line'>): string {
+  const pct = (b: number) => Math.round((b / r.machineBytes) * 100);
+  const ws = new Date(r.weekStart);
+  const parts = [
+    `Memory: ${formatBytes(r.rss)} of ${formatBytes(r.machineBytes)} (${pct(r.rss)} %);`,
+    `peak this week ${formatBytes(r.weekPeak)} (since Mon ${ws.getUTCDate()} ${MONTHS[ws.getUTCMonth()]}, 00:00 UTC);`,
+    `JavaScript heap ${formatBytes(r.heapUsed)}, outside the heap ${formatBytes(r.external)} (the Node process only).`,
+  ];
+  if (r.backupFitsNow !== undefined) parts.push(r.backupFitsNow ? 'A backup would fit now.' : `A backup would not fit now (needs rss + 2 × the database directory under ${formatBytes(HOUSEKEEPING.memoryCeilingShare * r.machineBytes)}).`);
+  return parts.join(' ');
+}
+
+/**
+ * Brief MM: the machine's memory. MEMORY_LIMIT_MB when set (> 0), else the cgroup v2 limit when the file holds a
+ * number (never more than os.totalmem(): a limit above the machine means none), else os.totalmem().
+ */
+export function machineMemory(limitMb: number | null | undefined, cgroupFile = '/sys/fs/cgroup/memory.max', totalmem: () => number = os.totalmem): { bytes: number; source: 'MEMORY_LIMIT_MB' | 'cgroup' | 'os' } {
+  if (limitMb && Number.isFinite(limitMb) && limitMb > 0) return { bytes: Math.round(limitMb * MB), source: 'MEMORY_LIMIT_MB' };
+  const total = totalmem();
+  try {
+    const raw = fs.readFileSync(cgroupFile, 'utf8').trim();
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw);
+      if (n > 0 && n < total) return { bytes: n, source: 'cgroup' };
+    }
+  } catch {
+    /* no cgroup v2 file: not in a limited container */
+  }
+  return { bytes: total, source: 'os' };
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +356,10 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
   const { persistence, options } = deps;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const usage = (): NodeJS.MemoryUsage => {
+    const u = deps.usage ? deps.usage() : process.memoryUsage();
+    return deps.rss ? { ...u, rss: deps.rss() } : u;
+  };
   const rss = deps.rss ?? (() => process.memoryUsage().rss);
   const warn = deps.warn ?? ((l: string) => console.warn(l));
   const log = deps.log ?? ((l: string) => console.log(l));
@@ -278,6 +378,98 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
   const timers: NodeJS.Timeout[] = [];
   let backupRunning = false;
   let lastBackupAt: number | null = null;
+
+  // Brief MM: memory.
+  const machine = machineMemory(options.memoryLimitMb, deps.cgroupMemoryMax, deps.totalmem);
+  const memoryWarnPct = options.memoryWarnPct ?? HOUSEKEEPING.memoryWarnPct;
+  const ceiling = () => HOUSEKEEPING.memoryCeilingShare * machine.bytes;
+  let peakSinceBoot = 0;
+  let week = { weekStart: weekStartOf(now()), peak: 0 };
+  let weekLoad: Promise<void> | null = null;
+  let weekLoaded = false;
+  let weekWrittenAt: number | null = null;
+  let weekWritten = { weekStart: 0, peak: 0 };
+  let memoryWarnedOn: string | null = null;
+  let memoryLineOn: string | null = null;
+
+  /** Fold one sample into the peaks (memory only). */
+  function takeSample(): { u: NodeJS.MemoryUsage; turned: boolean } {
+    const u = usage();
+    const ws = weekStartOf(now());
+    let turned = false;
+    peakSinceBoot = Math.max(peakSinceBoot, u.rss);
+    if (ws !== week.weekStart) {
+      turned = week.weekStart < ws;
+      if (turned) week = { weekStart: ws, peak: u.rss };
+    } else week.peak = Math.max(week.peak, u.rss);
+    return { u, turned };
+  }
+
+  function memoryReport(u: NodeJS.MemoryUsage): MemoryReport {
+    const base: Omit<MemoryReport, 'line'> = {
+      machineBytes: machine.bytes,
+      rss: u.rss,
+      heapUsed: u.heapUsed,
+      heapTotal: u.heapTotal,
+      external: u.external,
+      arrayBuffers: u.arrayBuffers,
+      peakSinceBoot,
+      weekPeak: Math.max(week.peak, u.rss),
+      weekStart: week.weekStart,
+      warnPct: memoryWarnPct,
+      machineSource: machine.source,
+    };
+    return { ...base, line: memoryLine(base) };
+  }
+
+  /** The stored weekly peak, read once (a restart within the week keeps it). */
+  function loadWeek(): Promise<void> {
+    weekLoad ??= (async () => {
+      try {
+        const stored = await persistence.worldState.getKv<{ weekStart?: unknown; peak?: unknown }>(HOUSEKEEPING.memoryWeekKey);
+        const ws = Number(stored?.weekStart);
+        const peak = Number(stored?.peak);
+        if (stored && ws === week.weekStart && Number.isFinite(peak) && peak > 0) {
+          week.peak = Math.max(week.peak, peak);
+          weekWritten = { weekStart: ws, peak };
+        }
+      } catch (err) {
+        console.error('[memory] reading the weekly peak failed', err);
+      }
+      weekLoaded = true;
+    })();
+    return weekLoad;
+  }
+
+  /** Rewrite the weekly row: when the week turns, the first time, or an hour after the last write (if it grew). */
+  function writeWeek(force: boolean): Promise<void> | null {
+    const t = now();
+    const changed = week.weekStart !== weekWritten.weekStart || week.peak > weekWritten.peak;
+    if (!changed) return null;
+    if (!force && weekWrittenAt !== null && t - weekWrittenAt < HOUSEKEEPING.memoryWeekWriteMs) return null;
+    weekWrittenAt = t;
+    weekWritten = { ...week };
+    // setKv starts its tracked write synchronously, so a shutdown's flush() waits for it.
+    return persistence.worldState.setKv(HOUSEKEEPING.memoryWeekKey, { weekStart: week.weekStart, peak: week.peak }).catch((err: unknown) => console.error('[memory] saving the weekly peak failed', err));
+  }
+
+  async function sampleMemory(): Promise<MemoryReport> {
+    await loadWeek();
+    const { u, turned } = takeSample();
+    await writeWeek(turned || weekWrittenAt === null);
+    const r = memoryReport(u);
+    const today = isoDay(now());
+    if ((u.rss / machine.bytes) * 100 > memoryWarnPct && memoryWarnedOn !== today) {
+      memoryWarnedOn = today;
+      warn(
+        `[memory] the server uses ${formatBytes(u.rss)} of ${formatBytes(machine.bytes)} (${Math.round((u.rss / machine.bytes) * 100)} %; warning above ${memoryWarnPct} %). Read GET /api/admin/disk; DEPLOY.md "If the machine runs out of memory" says what to do (scaling costs money and is the owner's call).`,
+      );
+    }
+    return r;
+  }
+
+  const profileLine = (step: string, u: NodeJS.MemoryUsage = usage()) =>
+    log(`[memory] step=${step} rss=${u.rss} heapUsed=${u.heapUsed} heapTotal=${u.heapTotal} external=${u.external} arrayBuffers=${u.arrayBuffers}`);
 
   const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 
@@ -304,6 +496,9 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
       q<{ ts: unknown }>('SELECT MIN(ts)::float8 AS ts FROM world_events'),
       eventsLast7Days(),
     ]);
+    const mem = await sampleMemory();
+    // Postgres: no backup route (501), so never "fits".
+    const backupFitsNow = dir !== null && mem.rss + 2 * dir.bytes <= ceiling();
     const base = {
       at: now(),
       driver,
@@ -315,6 +510,7 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
       eventsLast7Days: last7,
       pruning: { triviaDays, sessions: options.pruneSessions, lastRun },
       backup: { maxMb: options.backupMaxMb, running: backupRunning, lastFinishedAt: lastBackupAt },
+      memory: { ...mem, backupFitsNow, line: memoryLine({ ...mem, backupFitsNow }) },
     } as const;
     return { ...base, tables: [...tables], line: diskLine({ ...base, tables: [...tables] }), warnings: warningsFor(volume, last7).map((w) => w.line) };
   }
@@ -336,7 +532,7 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
     if (last7 > HOUSEKEEPING.eventsWarn7d) {
       out.push({
         kind: 'events',
-        line: `[disk] the last 7 days hold ${thousands(last7)} events (more than ${thousands(HOUSEKEEPING.eventsWarn7d)}): the Gazette reads at most 5,000 events per issue, so a busy week may lose its latest events.`,
+        line: `[disk] the last 7 days hold ${thousands(last7)} events (more than ${thousands(HOUSEKEEPING.eventsWarn7d)}): a busy week. The Gazette reads them all (in pages), but the table grows; PRUNE_TRIVIA_DAYS keeps it small.`,
       });
     }
     return out;
@@ -351,6 +547,11 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
       warnedOn.set(w.kind, today);
       warn(w.line);
       logged.push(w.line);
+    }
+    // Brief MM: the memory line once a UTC day, beside the disk check (its warning is the sampler's).
+    if (memoryLineOn !== today) {
+      memoryLineOn = today;
+      log(`[memory] ${(await sampleMemory()).line}`);
     }
     return logged;
   }
@@ -455,12 +656,12 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
         };
       }
       const r0 = rss();
-      if (r0 + 2 * dir.bytes > HOUSEKEEPING.memoryCeilingBytes) {
+      if (r0 + 2 * dir.bytes > ceiling()) {
         return {
           refused: 'memory',
           status: 413,
           code: 'bad_request',
-          message: `Not enough memory for a backup right now: the server uses ${formatBytes(r0)} and the backup needs about ${formatBytes(2 * dir.bytes)} more (limit ${formatBytes(HOUSEKEEPING.memoryCeilingBytes)}). Try again when fewer people are on.`,
+          message: `Not enough memory for a backup right now: the server uses ${formatBytes(r0)} and the backup needs about ${formatBytes(2 * dir.bytes)} more (limit ${formatBytes(ceiling())}). Try again when fewer people are on.`,
         };
       }
       log(`[backup] started for ${requester} (directory ${formatBytes(dir.bytes)}, rss ${formatBytes(r0)})`);
@@ -516,6 +717,8 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
 
   return {
     disk,
+    memory: () => memoryReport(takeSample().u),
+    sampleMemory,
     pruneDryRun,
     backup,
     tick,
@@ -536,10 +739,24 @@ export function createHousekeeping(deps: HousekeepingDeps): Housekeeping {
       const prune = setInterval(() => void safe('pruning', tick()), HOUSEKEEPING.tickMs);
       prune.unref();
       timers.push(prune);
+      // Brief MM: memory every 60 s (every second, with a step line, under MEMORY_PROFILE=1).
+      if (options.memoryProfile) profileLine('services');
+      void safe('memory sample', sampleMemory());
+      const sampler = setInterval(() => {
+        void safe('memory sample', sampleMemory());
+        if (options.memoryProfile) profileLine('sample');
+      }, options.memoryProfile ? HOUSEKEEPING.memoryProfileSampleMs : HOUSEKEEPING.memorySampleMs);
+      sampler.unref();
+      timers.push(sampler);
     },
     stop() {
       stopping = true;
       for (const t of timers.splice(0)) clearTimeout(t);
+      // Brief MM: keep this week's peak across a clean restart (persistence.close() flushes this write).
+      if (weekLoaded && weekWrittenAt !== null) {
+        takeSample();
+        void writeWeek(true);
+      }
     },
   };
 }

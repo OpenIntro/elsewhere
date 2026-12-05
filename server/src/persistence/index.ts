@@ -108,6 +108,11 @@ export interface WorldEventRepository {
   list(query: WorldMemoryQuery): Promise<WorldEvent[]>;
   /** Events with from <= ts < to (for gazette compilation), oldest first. */
   range(from: number, to: number): Promise<WorldEvent[]>;
+  /**
+   * Brief MM (R8): one page of events with from <= ts < to and id > afterId (null = from the start), in id order,
+   * at most `limit`. The Gazette folds a whole week page by page (no 5,000 cap); same order as range().
+   */
+  rangePage(from: number, to: number, afterId: string | null, limit: number): Promise<WorldEvent[]>;
   count(kind?: WorldEventKind): Promise<number>;
   /** Oldest event ts, or null. */
   firstTs(): Promise<number | null>;
@@ -396,6 +401,9 @@ export function createPersistence(opts: PersistenceOptions = { dataDir: 'memory:
     },
     async range(from, to) {
       return (await q('SELECT * FROM world_events WHERE ts >= $1 AND ts < $2 ORDER BY id ASC LIMIT 5000', [from, to])).map(rowToEvent);
+    },
+    async rangePage(from, to, afterId, limit) {
+      return (await q('SELECT * FROM world_events WHERE ts >= $1 AND ts < $2 AND ($3::text IS NULL OR id > $3) ORDER BY id ASC LIMIT $4', [from, to, afterId, limit])).map(rowToEvent);
     },
     async count(kind) {
       const rows = kind ? await q<{ n: unknown }>('SELECT COUNT(*) AS n FROM world_events WHERE kind = $1', [kind]) : await q<{ n: unknown }>('SELECT COUNT(*) AS n FROM world_events');
