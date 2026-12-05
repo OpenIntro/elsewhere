@@ -10,7 +10,9 @@
  *
  * Steps (process.memoryUsage(): rss, heapUsed, heapTotal, external, arrayBuffers):
  *  - `modules`, `pglite open`, `migrations`: a separate Node process that loads the built persistence layer
- *    and opens the same data directory (the server does these inside persistence.init(), which logs nothing);
+ *    and opens a data directory (the server does these inside persistence.init(), which logs nothing): for the
+ *    fresh world another empty one (the server's own boot is the first boot on its empty directory, as on a new
+ *    Fly volume), for the seeded world the seeded one before the server opens it (a restart);
  *  - from the server itself, only through its log (MEMORY_PROFILE=1: `[memory] step=… rss=…` once services are
  *    up, then a sample every second; never a route): `services`, `idle` (5 s later), `first room` (one protocol
  *    client joined), `pieces + home` (seeded world: a hut, two walls and a home placed through the real
@@ -161,7 +163,10 @@ async function profileWorld(kind) {
     const r = await persistenceSteps(dataDir, { n: SEED_EVENTS, from, to: now - 60_000 });
     log(`seeded ${r.at(-1)?.seeded} events in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
-  for (const s of await persistenceSteps(dataDir, null)) out.steps.push({ ...s, where: 'persistence process' });
+  // Fresh: the server's own boot is the first one on an empty directory (as on a new volume), so the separate
+  // process measures opening a second empty directory. Seeded: both open the seeded directory (a restart).
+  const stepsDir = kind === 'fresh' ? tempDir('elsewhere-memprof-fresh2-') : dataDir;
+  for (const s of await persistenceSteps(stepsDir, null)) out.steps.push({ ...s, where: 'persistence process' });
 
   const h = createServer({
     port: PORT,

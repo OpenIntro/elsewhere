@@ -1789,7 +1789,8 @@ These were not checked, or were checked only in a limited way:
   local production servers (`npm run e2e:memory`, unit tests). Not verified: the live Fly machine's memory, the
   weekly peak over a real week, whether `/sys/fs/cgroup/memory.max` holds a number on Fly (otherwise the machine's
   total is used, which on a 1 GB Fly machine is the same thing), a backup's memory on Fly, and the memory of a hosted
-  Postgres (the line counts the Node process only). The weekly peak is rewritten at most once an hour and at a clean
+  Postgres (the line counts the Node process only). Measured here: 300-370 MB on an existing world, but 490-700 MB
+(778 MB once) after the very first boot on an empty directory, until a restart or a backup. The weekly peak is rewritten at most once an hour and at a clean
   shutdown, so a crash can lose up to an hour's rise. A Gazette week with no significant event keeps every event of
   that week for its one "quiet" article (as before, but no longer capped at 5,000). With no planner statistics the
   paged read uses the `ts` index and sorts each page (each page reads the week's rows again; about 30 ms for 12,000

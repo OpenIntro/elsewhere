@@ -192,9 +192,9 @@ the database directory is larger than `BACKUP_MAX_MB` (300 MB) or the machine's 
 rely on Fly's snapshots. With a hosted database (`DATABASE_URL`) the route answers 501: use `pg_dump`.
 A backup needs roughly twice the database directory's size in free memory: the guard refuses it (413) when the
 server's memory plus twice the directory would pass 85 % of the machine (870 MB on the 1 GB machine). The disk
-report's memory line says beforehand whether one would fit now. Measured locally (below): about 330-380 MB in use
-with ten visitors, and a backup of a 60 MB directory peaking near 510 MB, so on 1 GB a backup fits until the
-directory is roughly 250 MB. If one is refused, retry at a quiet moment, or rely on a Fly volume snapshot. This has
+report's memory line says beforehand whether one would fit now. Measured locally (below): about 350-370 MB in use
+with ten visitors on an existing world, and a backup of a 60 MB directory peaking near 500 MB, so on 1 GB a backup
+fits until the directory is roughly 250 MB. If one is refused, retry at a quiet moment, or rely on a Fly volume snapshot. This has
 not been tried on the live machine.
 
 *Checking a backup on your computer* (from a checkout of this repository, after `npm ci`):
@@ -242,51 +242,56 @@ memory for a backup right now"). Otherwise do nothing. Above 80 % the log warns 
 look, not an emergency by itself.
 
 *Where the memory goes (measured).* `npm run build && npm run memory-profile` on the production build, three runs
-on 2026-12-05, on a 4-CPU, 16 GB development machine that was busy with other work the whole time (load average 19-24
-on 4 CPUs during every run, per run below). Fresh = an empty world; seeded = 12,000 world events this week plus a
-built hut made into a home. Ten visitors are ten protocol clients that join and stay. Numbers in MB, the range over
-the three runs; "peak" is the highest resident memory read from `/proc` every 100 ms while the step ran.
+on 2026-12-05, on a 4-CPU, 16 GB development machine that was busy with other work the whole time (load average
+8-18 on 4 CPUs, per run below). Fresh = the server's very first boot on an empty directory (as on a new volume);
+seeded = a restart on a world holding 12,000 world events this week, then a hut built and made a home. Ten visitors
+are ten protocol clients that join and stay. Numbers in MB, the range over the three runs; "peak" is the highest
+resident memory read from `/proc` every 100 ms while the step ran.
 
 | World | Step | In use (rss) | Peak during the step | JavaScript heap used / reserved | Outside the heap (the database) |
 |---|---|---|---|---|---|
-| fresh | services up (boot done) | 327-346 | – | 28 / 41-57 | 203 |
-| fresh | idle, nobody on | 308-328 | 309-328 | 29 / 41-57 | 203 |
-| fresh | 10 visitors | 347-360 | 356-370 | 30-35 / 61-62 | 203 |
-| fresh | Gazette compile | 347-360 | 347-360 | 30-36 / 61-62 | 203 |
-| fresh | disk report | 353-365 | 353-365 | 33-40 / 62 | 203 |
-| fresh | backup (4.4 MB file, 39 MB directory) | 387-398 | 443-454 | 27 / 62 | 203-256 |
-| seeded | services up (boot done) | 333-352 | – | 31 / 57 | 203 |
-| seeded | idle, nobody on | 310-328 | 310-328 | 33 / 57 | 203 |
-| seeded | hut + home built | 335-350 | 337-350 | 34-35 / 61 | 203 |
-| seeded | 10 visitors | 341-367 | 357-383 | 39-40 / 62 | 203 |
-| seeded | Gazette compile (12,019 events) | 347-371 | 348-372 | 43-44 / 65 | 203 |
-| seeded | disk report | 353-377 | 353-377 | 39-40 / 66 | 203 |
-| seeded | backup (7.3 MB file, 59 MB directory) | 392-423 | 484-508 | 28 / 63-64 | 210-285 |
+| fresh (first boot) | services up | 488-688 | – | 33-39 / 61-64 | 204-446 |
+| fresh (first boot) | idle, nobody on | 490-690 | 490-690 | 35-41 / 61-64 | 204-446 |
+| fresh (first boot) | 10 visitors | 492-693 | 492-693 | 34-39 / 46-68 | 204-446 |
+| fresh (first boot) | Gazette compile | 492-693 | 492-694 | 34-40 / 46-68 | 204-446 |
+| fresh (first boot) | disk report | 496-698 | 496-698 | 32-37 / 39-69 | 204-446 |
+| fresh (first boot) | backup (4.4 MB file, 39 MB directory) | 447-492 | 499-699 | 27-28 / 34-62 | 203-270 |
+| seeded (restart) | services up | 318-342 | – | 31 / 57 | 203 |
+| seeded (restart) | idle, nobody on | 304-341 | 304-342 | 33 / 57 | 203 |
+| seeded (restart) | hut + home built | 334-363 | 334-363 | 31-35 / 61 | 203 |
+| seeded (restart) | 10 visitors | 345-362 | 358-375 | 35-40 / 62 | 203 |
+| seeded (restart) | Gazette compile (12,019 events) | 350-367 | 350-367 | 40-44 / 65 | 203 |
+| seeded (restart) | disk report | 356-373 | 356-373 | 37-39 / 66 | 203 |
+| seeded (restart) | backup (7.3 MB file, 59 MB directory) | 391-416 | 482-501 | 28-29 / 63-64 | 210 |
 
 | Run | World | Load average before (1/5/15 min) | after | Highest ever (VmHWM) |
 |---|---|---|---|---|
-| 1 | fresh | 23.84 22.69 15.56 | 21.48 22.24 15.64 | 443 |
-| 1 | seeded | 21.48 22.24 15.64 | 19.30 21.59 15.70 | 489 |
-| 2 | fresh | 19.30 21.59 15.70 | 20.71 21.66 15.94 | 454 |
-| 2 | seeded | 20.71 21.66 15.94 | 19.88 21.34 16.07 | 484 |
-| 3 | fresh | 19.88 21.34 16.07 | 19.96 21.22 16.23 | 447 |
-| 3 | seeded | 19.96 21.22 16.23 | 19.11 20.86 16.32 | 507 |
+| 1 | fresh | 14.54 17.94 17.54 | 14.52 17.55 17.43 | 691 |
+| 1 | seeded | 14.52 17.55 17.43 | 13.90 17.02 17.25 | 491 |
+| 2 | fresh | 13.90 17.02 17.25 | 12.01 16.25 16.99 | 778 |
+| 2 | seeded | 12.01 16.25 16.99 | 10.16 15.32 16.65 | 482 |
+| 3 | fresh | 10.16 15.32 16.65 | 9.33 14.54 16.34 | 692 |
+| 3 | seeded | 9.33 14.54 16.34 | 8.46 13.74 16.00 | 500 |
 
-The database layer measured on its own (a separate Node process opening the same directory): loading the code
-39-40 MB; opening a **new, empty** world (the very first boot on a fresh volume) 444-500 MB, the highest point of
-any step; opening an existing world 289-294 MB, migrations +2-10 MB.
+The database layer measured on its own (a separate Node process): loading the code 39-40 MB; creating a new, empty
+world 491-526 MB; opening an existing world 292-299 MB, migrations +5-20 MB.
 
-*What it means.* About 200 MB of the server is the built-in database's working memory ("outside the heap"); it does
-not grow with visitors or with the 12,000 events. The game's own JavaScript heap is 30-45 MB. Ten visitors add about
-30-40 MB, a whole-week Gazette compile a few MB, a backup about twice its directory for a moment. The highest point
-seen was about 510 MB (a backup of the seeded world), well under the 800 MB line and the 870 MB backup ceiling. This
-is a development machine, not the Fly machine: the live numbers can differ (more visitors, a bigger world, a
-different kernel); that is why the server now keeps its own weekly peak.
+*What it means.* The database runs inside the server process. On an existing world (every restart and deploy after
+the first) it holds about 200 MB ("outside the heap") that does not grow with visitors or with the 12,000 events;
+the game's own JavaScript heap is 30-45 MB; the server sits at 300-370 MB, ten visitors add 30-40 MB, a whole-week
+Gazette compile a few MB, and a backup about twice its directory for a moment (peak about 500 MB). The **first boot
+on a new volume** is different: creating the database leaves up to about 450 MB outside the heap, so the server sits
+at 490-700 MB (one run reached 778 MB) until the next restart or the first backup gives most of it back. A week
+that starts with a brand-new world can therefore show a weekly peak near 800 MB without anything being wrong; read
+the line again the week after. Everything is under the 870 MB backup ceiling. This is a development machine, not
+the Fly machine: the live numbers can differ (more visitors, a bigger world, a different kernel); that is why the
+server now keeps its own weekly peak.
 
 *Heap cap: not recommended.* The JavaScript heap is about a tenth of the memory, so `--max-old-space-size` cannot
-save much: one run with a 128 MB cap (`MEMORY_PROFILE_NODE_OPTIONS=--max-old-space-size=128 node
-scripts/memory-profile.mjs --runs 1`, load average 18-20) lowered the in-use numbers by 20-35 MB and the backup peak
-to 457 MB, and adds the risk of the server stopping with "heap out of memory" on a busy day. `fly.toml` is left as
+save much: one earlier run with a 128 MB cap (`MEMORY_PROFILE_NODE_OPTIONS=--max-old-space-size=128 node
+scripts/memory-profile.mjs --runs 1`, load average 18-20; that run's fresh world was opened before the server
+started, so it compares with restarts) lowered the in-use numbers by 20-35 MB and the backup peak to 457 MB, and
+adds the risk of the server stopping with "heap out of memory" on a busy day. `fly.toml` is left as
 it is; if the weekly peak ever passes 800 MB, scaling (above) is the step, not a cap.
 
 **Moderation.** With `ADMIN_TOKEN` set, the admin tools are at `/api/admin/*`; send the token as
