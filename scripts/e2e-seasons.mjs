@@ -305,7 +305,11 @@ try {
     assert(s.snow.tier === 'phone', `B runs at tier ${s.snow.tier}`);
     const sl = s.seasonLook;
     for (const k of ['fruit0', 'fruit1']) assert(sl.templates[k].now !== sl.templates[k].baked, `${k}: no blossom`);
-    for (const k of ['oak0', 'birch0', 'pine0']) assert(sl.templates[k].now === sl.templates[k].baked, `${k} changed in spring`);
+    // Cycle 10 SL: with WINTER_LOOK 'cool' the forced spring (progress 0.5) keeps the fresh green on oak and
+    // birch; with 'warm' they are baked as in cycle 09. Pines never change.
+    const fresh = sl.winterLook === 'cool';
+    for (const k of ['oak0', 'birch0']) assert((sl.templates[k].now !== sl.templates[k].baked) === fresh, `${k} ${fresh ? 'not fresh' : 'changed'} in spring (winterLook ${sl.winterLook})`);
+    assert(sl.templates.pine0.now === sl.templates.pine0.baked, 'pine0 changed in spring');
     assert(sl.flowersVisible === sl.flowerMeshes && sl.flowerInstances.drawn === sl.flowerInstances.total, `flowers ${JSON.stringify(sl.flowerInstances)}, ${sl.flowersVisible}/${sl.flowerMeshes} meshes`);
     assert(sl.flowerInstances.total === summerSnapB.seasonLook.flowerInstances.total, 'flower capacity changed');
     const lost = await b.evaluate(() => window.__seasonsLost ?? -1);

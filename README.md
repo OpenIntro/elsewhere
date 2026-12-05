@@ -1574,9 +1574,9 @@ looks cold: the grass a pale frosted grey-green (never straw), oaks, birches and
 grey-brown, pines and bushes still green, and the daylight a little lower and cooler with bluer sky light
 (`seasonLight`: sun × 0.85 in deep and late winter, fading out across early spring). From 15 February the
 snowdrops cover half the wildflower spots (was a quarter) with petals 1.8 × their size, so the clumps show on a
-phone; every other phase draws the petals at their baked size and position exactly. March greens the grass week
-by week to a fresh yellow-green, and the oak, birch and fruit canopies turn a fresh yellow-green from March into the
-first half of April (back to summer green from mid-April; the fruit trees still blossom in April). Summer and
+phone; every other phase draws the petals at their baked size and position exactly. March greens the grass and
+the oak, birch and fruit canopies week by week to a fresh yellow-green, held through the first half of spring (to
+about 9 May) and back to summer green from about 16 May (the fruit trees still blossom in April). Summer and
 autumn are exactly as before. Still CPU only: vertex colours, the flower templates' petal positions (one upload
 per change) and multipliers on the existing lights; no new instance, light, shader program or draw call on any
 tier. **One switch:** `WINTER_LOOK` in `client/src/world/seasonLook.ts` (`'cool'`, the default). Setting it to
@@ -1828,13 +1828,15 @@ These were not checked, or were checked only in a limited way:
   were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;
   the cycle 09 shots in `docs/screenshots/seasons/` and `docs/screenshots/rain/` were taken near golden hour, so
   compare with care), never on a real phone or GPU. The owner's glance at a January or February noon on the Pixel
-  is the real test (`WINTER_LOOK = 'warm'` restores the cycle 09 look; `warm-town-square-deep-winter-*.jpg` shows
-  it). Known limits: in the Town Square itself spring and summer look the same at noon (the square's lawns are
-  untinted in spring, as `client/test/groundLook.test.ts` pins, and no deciduous tree is in the spawn view; the
-  green spring shows on the canopies, e.g. `woods-edge-spring-p0.2-*.jpg`); the rain streaks read on the phone
-  shot but are thin; the sun's rain factor is 0.7 r (the brief started at ≈ 0.65 r) so that rain 0.8 leaves the
-  noon sun at ≤ 40 %. `e2e:seasonlook` moves its server's clock to 13 April 2027 with a Node preload (the admin
-  phase always forces progress 0.5).
+  is the real test (`WINTER_LOOK = 'warm'` restores the cycle 09 look; `warm-town-square-deep-winter-*.jpg`,
+  `warm-cove-meadow-{deep-winter,spring}-*.jpg` show it). Known limits: in the Town Square spring shows on the
+  lawns only (the paving takes the same tint but barely changes, and no deciduous tree is in the spawn view); the
+  ground's fresh green is stronger than the brief's start (amount 0.5 of `FRESH_GROUND`, ≈ (0.94, 1.12, 0.6) ×
+  the baked grass at full share) because the brief's ≤ 0.35 did not read on a phone; two cycle 09 pins that held
+  mid-spring at summer's look (`client/test/groundLook.test.ts`, `e2e:seasons` check 3) now hold it only for
+  `'warm'`; the rain streaks read on the phone shot but are thin; the sun's rain factor is 0.7 r (the brief
+  started at ≈ 0.65 r) so that rain 0.8 leaves the noon sun at ≤ 40 %. `e2e:seasonlook` moves its server's clock
+  to 13 April 2027 with a Node preload (the admin phase always forces progress 0.5).
 
 - **Cycle 10 (Brief MQ, reports per profile, the seat-burst guard, the weather override log):** gathering reports
   now take the `report` bucket per profile, so a reconnect no longer gives a fresh allowance. **Player reports**

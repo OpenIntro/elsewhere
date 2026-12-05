@@ -276,6 +276,8 @@ const LOOKS = [
   ['late-winter', { phase: 'late_winter', cover: 0, weather: 'clear' }],
   ['early-spring', { phase: 'early_spring', cover: 0, weather: 'clear' }],
   ['spring-p0.2', { phase: null, cover: 0, weather: 'clear' }],
+  // The admin's forced spring (progress 0.5), the step cycle 09 pinned to summer's look.
+  ['spring', { phase: 'spring', cover: 0, weather: 'clear' }],
   ['summer', { phase: 'summer', cover: 0, weather: 'clear' }],
   ['rain-noon', { phase: null, cover: 0, weather: 'rain:0.8' }],
 ];

@@ -15,6 +15,7 @@ import {
   colourHash,
   flowerCount,
   flowerShare,
+  freshShare,
   groundTint,
   lookStep,
   petalScale,
@@ -362,7 +363,7 @@ describe('Brief SL: the cool look', () => {
     for (let i = 1; i < blue.length; i++) expect(blue[i]!).toBeLessThanOrEqual(blue[i - 1]! + 1e-12);
   });
 
-  it('green spring: oak / birch canopies greener (g − r larger) at spring 0.2 than at summer, the ground over early spring, back to baked from the forced midpoint', () => {
+  it('green spring: oak / birch canopies and the ground greener (g − r larger) than summer at spring 0.2 and at the forced midpoint 0.5, back to baked by 0.8', () => {
     const oak = buildTree('oak', 0);
     const birch = buildTree('birch', 0);
     const gr = (t: MarkedTemplate, kind: TemplateKind, ph: SeasonPhase, p: number) => {
@@ -372,17 +373,30 @@ describe('Brief SL: the cool look', () => {
       const i = t.mask.indexOf(MASK.canopy) * 3;
       return o[i + 1]! - o[i]!;
     };
-    expect(gr(oak, 'oak', 'spring', 0.2)).toBeGreaterThan(gr(oak, 'oak', 'summer', 0.5));
-    expect(gr(birch, 'birch', 'spring', 0.2)).toBeGreaterThan(gr(birch, 'birch', 'summer', 0.5));
+    const ground = (ph: SeasonPhase, p: number) => {
+      const c = tinted(GRASS[0]!, groundTint(ph, p));
+      return c[1]! - c[0]!;
+    };
+    const summerGround = GRASS[0]!.g - GRASS[0]!.r;
+    for (const p of [0.2, 0.5]) {
+      expect(gr(oak, 'oak', 'spring', p)).toBeGreaterThan(gr(oak, 'oak', 'summer', 0.5));
+      expect(gr(birch, 'birch', 'spring', p)).toBeGreaterThan(gr(birch, 'birch', 'summer', 0.5));
+      expect(ground('spring', p)).toBeGreaterThan(summerGround);
+    }
     expect(gr(oak, 'oak', 'early_spring', 0.9)).toBeGreaterThan(gr(oak, 'oak', 'summer', 0.5));
-    // The ground: fresh over early spring (rising); spring's ground is untinted as in cycle 09 (groundLook.test.ts).
-    const fresh = tinted(GRASS[0]!, groundTint('early_spring', 1));
-    expect(fresh[1]! - fresh[0]!).toBeGreaterThan(GRASS[0]!.g - GRASS[0]!.r);
-    expect(groundTint('spring', 0.2)).toEqual(NO_TINT);
-    // The server's forced phase sits at progress 0.5: from that step on, spring is summer-green (e2e:seasons check 3).
-    for (const p of [0.5, 0.6, 0.8, 1]) {
+    expect(ground('early_spring', 1)).toBeGreaterThan(summerGround);
+    // Fading: full through the step holding 0.5, less at 0.7, none from 0.8 on.
+    expect(freshShare('spring', 0.5)).toBe(1);
+    expect(freshShare('spring', 0.7)).toBeGreaterThan(0);
+    expect(freshShare('spring', 0.7)).toBeLessThan(1);
+    for (const p of [0.8, 0.9, 1]) {
       expect(templateLook('spring', p).canopy.oak).toEqual({ r: 1, g: 1, b: 1, amount: 0, abs: false });
-      expect(groundTint('spring', p).amount).toBe(0);
+      expect(groundTint('spring', p)).toEqual(NO_TINT);
+    }
+    // 'warm' keeps cycle 09's summer-green spring (canopies and ground) at every step.
+    for (const p of STEPS) {
+      expect(templateLook('spring', p, 'warm').canopy.oak).toEqual({ r: 1, g: 1, b: 1, amount: 0, abs: false });
+      expect(groundTint('spring', p, 'warm')).toEqual(NO_TINT);
     }
     // Fruit blossom as in cycle 09.
     for (const p of STEPS) {

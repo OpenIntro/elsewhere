@@ -19,8 +19,8 @@
  *   fruit canopies a bare-looking cool grey-brown (pines and bushes are not in the canopy mask: they stay
  *   green), a lower, cooler winter light (`seasonLight`, applied by env.ts), snowdrops at half the wildflowers
  *   with petals 1.8 × their size (`petalScale`: petal vertices rewritten about each head's centre, positions
- *   restored exactly in every other phase), and a fresh yellow-green spring: canopies over early spring and
- *   the first half of spring, the ground over early spring.
+ *   restored exactly in every other phase), and a fresh yellow-green spring: canopies and ground over early
+ *   spring and the first half of spring, gone by progress 0.8.
  * - 'warm': every table here is the cycle 09 table bit for bit (straw ground, warm dull canopies, snowdrops at
  *   a quarter at summer size, the early-spring canopy fresh at ≤ 0.4, no seasonal light): unit-tested against
  *   recorded cycle 09 outputs. Overturning the owner's taste call is this one line.
@@ -88,8 +88,13 @@ export function strawAmount(phase: SeasonPhase | null, progress: number): number
 
 /** Brief SL: frost, the multiplier the cool winter's grass is tinted with (pale grey-olive; multiply-only). */
 export const FROST = { r: 1, g: 1.2, b: 2.7 } as const;
-/** Brief SL: the fresh yellow-green of the young grass over early spring. */
-export const FRESH_GROUND = { r: 1.02, g: 1.1, b: 0.86 } as const;
+/** Brief SL: the fresh yellow-green of the young grass over early spring and the first half of spring. */
+export const FRESH_GROUND = { r: 0.88, g: 1.24, b: 0.2 } as const;
+/**
+ * Brief SL: the ground's fresh amount at full share. The brief's ≤ 0.35 at ≈ (1.02, 1.1, 0.86) did not read on a
+ * phone; tuned by screenshots (cycle 10 SL rework): at full share grass is drawn ≈ (0.94, 1.12, 0.6) × baked.
+ */
+export const FRESH_GROUND_MAX = 0.5;
 
 /** Brief SL (cool): the ground's frost amount (0..1): deep 0.8, late 0.7, fading to 0 over early spring. */
 export function frostAmount(phase: SeasonPhase | null, progress: number): number {
@@ -106,12 +111,18 @@ export function frostAmount(phase: SeasonPhase | null, progress: number): number
 }
 
 /**
- * Brief SL (cool): how far into the fresh green of spring (0..1): rising over early spring, then fading over the
- * first half of spring (0 from the step that holds progress 0.5, so the forced spring midpoint is summer-green).
+ * Brief SL (cool): how far into the fresh green of spring (0..1): rising over early spring, full through the
+ * first half of spring (the admin's forced spring, progress 0.5, reads step 4 of 8 = 0.57: full), then fading to
+ * 0 by progress 0.8 (cycle 10 SL rework; cycle 09 pinned that midpoint to summer's look).
  */
 export function freshShare(phase: SeasonPhase | null, progress: number): number {
   if (phase === 'early_spring') return q(progress);
-  if (phase === 'spring') return Math.max(0, 1 - q(progress) / 0.5);
+  if (phase === 'spring') {
+    const p = q(progress);
+    if (p < 0.6) return 1;
+    if (p >= 0.8) return 0;
+    return (0.8 - p) / 0.2;
+  }
   return 0;
 }
 
@@ -132,9 +143,9 @@ export function groundTint(phase: SeasonPhase | null, progress: number, look: Wi
     const amount = strawAmount(phase, progress);
     return amount > 0 ? { ...STRAW, amount } : NO_TINT;
   }
-  // The ground's fresh green rises over early spring only: spring's ground is untinted, as cycle 09's (pinned by
-  // client/test/groundLook.test.ts); the canopies carry the fresh green into the first half of spring.
-  const fresh = phase === 'early_spring' ? 0.35 * freshShare(phase, progress) : 0;
+  // The ground's fresh green follows the canopies: rising over early spring, held through the first half of
+  // spring, gone by progress 0.8 (Cycle 10 SL rework; client/test/groundLook.test.ts re-pinned for 'cool').
+  const fresh = FRESH_GROUND_MAX * freshShare(phase, progress);
   const t = combine(FROST, frostAmount(phase, progress), FRESH_GROUND, fresh);
   return t.amount > 0 ? t : NO_TINT;
 }

@@ -189,10 +189,22 @@ describe('the painter with a look', () => {
 });
 
 describe('seasonLook ground tint through the painter', () => {
-  it('groundTint is NO_TINT before a phase and in spring and summer (the table: client/test/seasonLook.test.ts)', () => {
-    for (const p of [null, 'spring', 'summer'] as const) {
-      for (const progress of [0, 0.5, 1]) expect(groundTint(p, progress)).toEqual(NO_TINT);
+  it('groundTint is NO_TINT before a phase and in summer; in spring only with the warm look (the table: client/test/seasonLook.test.ts)', () => {
+    for (const p of [null, 'summer'] as const) {
+      for (const progress of [0, 0.5, 1]) {
+        expect(groundTint(p, progress)).toEqual(NO_TINT);
+        expect(groundTint(p, progress, 'warm')).toEqual(NO_TINT);
+      }
     }
+    // Cycle 10 SL: with WINTER_LOOK 'cool' spring's ground carries the fresh green through its first half (the
+    // forced midpoint, progress 0.5, included) and is untinted again from progress 0.8; 'warm' keeps cycle 09's
+    // untinted spring exactly.
+    for (const progress of [0, 0.5, 1]) expect(groundTint('spring', progress, 'warm')).toEqual(NO_TINT);
+    for (const progress of [0, 0.5]) {
+      expect(groundTint('spring', progress, 'cool')).not.toEqual(NO_TINT);
+      expect(groundLookKey(look(0, groundTint('spring', progress, 'cool')))).not.toBe(groundLookKey(look(0)));
+    }
+    expect(groundTint('spring', 1, 'cool')).toEqual(NO_TINT);
     expect(groundLookKey(look(0.5, groundTint('deep_winter', 0.5)))).not.toBe(groundLookKey(look(0.5)));
   });
 });
