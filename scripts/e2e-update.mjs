@@ -185,6 +185,15 @@ async function geometry(page, what) {
     };
     const found = {};
     for (const [k, sel] of Object.entries(groups)) found[k] = [...document.querySelectorAll(sel)].map(rect).filter(Boolean);
+    // Cycle 09 QA: the brand box shrinks (min-width 0) but its text does not, so also take the place name's and the
+    // wordmark's drawn text extent (a Range over each), which is what the eye sees under the pill.
+    for (const el of document.querySelectorAll('.topbar__mark, .topbar__place')) {
+      if (!rect(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const q = range.getBoundingClientRect();
+      if (q.width >= 1) found.brand.push({ x: q.left, y: q.top, r: q.right, b: q.bottom });
+    }
     // The status row: every visible item on one line (the bar never wraps).
     const status = [...document.querySelectorAll('.topbar__status > *')].map(rect).filter(Boolean);
     const widths = [...document.querySelectorAll('.topbar__brand, .topbar__status > *')].map(

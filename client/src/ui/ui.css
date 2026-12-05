@@ -1457,12 +1457,12 @@ html[data-motion='reduced'] .placecard, html[data-motion='reduced'] .chat-peek {
 .update-pill__x:hover { background: var(--fill); color: var(--text); }
 .update-pill__short { display: none; }
 /* Narrow screens: the clock (and the online count) step aside while the pill shows, so the bar never wraps; the
-   smallest phones read "Updated · Reload". */
+   phones up to 440 px read "Updated · Reload" (cycle 09 QA: at 390-430 px the full label ran under the wordmark). */
 @media (max-width: 480px) {
   .topbar__status.has-update > .pill--clock, .topbar__status.has-update > [data-testid='hud-online'] { display: none; }
   .pill--update { gap: 6px; padding-left: 12px; }
 }
-@media (max-width: 380px) {
+@media (max-width: 440px) {
   .update-pill__full { display: none; }
   .update-pill__short { display: inline; }
 }
