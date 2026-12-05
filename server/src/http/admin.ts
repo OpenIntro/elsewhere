@@ -347,7 +347,7 @@ export function parseYetiAdminBody(raw: unknown): { force?: 'on' | 'off' | null;
  * `season` is one of SEASONS, `festive` a boolean. `{ reset: true }` clears every field.
  * Brief TW: `phase` is one of SEASON_PHASES (the middle of it) or `<phase>:0..1`, or null.
  */
-export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> | { reset: true } {
+export function parseWeatherAdminBody(body: unknown, rainEnabled: boolean = ENV.rain.enabled): Partial<WeatherOverride> | { reset: true } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new ApiFailure('bad_request', 'JSON object expected');
   const b = body as Record<string, unknown>;
   if (b.reset === true) return { reset: true };
@@ -355,8 +355,9 @@ export function parseWeatherAdminBody(body: unknown): Partial<WeatherOverride> |
   if (b.weather !== undefined) {
     if (b.weather === null) out.weather = null;
     else {
-      const w = typeof b.weather === 'string' ? parseWeatherForce(b.weather, CONFIG.weather.rainEnabled) : null;
-      if (!w) throw new ApiFailure('bad_request', 'weather must be clear, overcast or snow, optionally with :0..1 (rain is not built yet), or null');
+      // Brief RA: `rain` / `rain:0.8` while rain is on; refused with RAIN_ENABLED=0.
+      const w = typeof b.weather === 'string' && b.weather.length <= 40 ? parseWeatherForce(b.weather, rainEnabled) : null;
+      if (!w) throw new ApiFailure('bad_request', `weather must be clear, overcast, snow${rainEnabled ? ' or rain' : ' (rain is switched off: RAIN_ENABLED=0)'}, optionally with :0..1, or null`);
       out.weather = w;
     }
   }

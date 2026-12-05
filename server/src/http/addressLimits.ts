@@ -16,6 +16,13 @@ import { clientIp, rateLimitKey, type RequestLike } from './clientIp.js';
 export const addressLimiter = new RateLimiter();
 
 /**
+ * The `@colyseus/core` versions whose matchmake routes are known to be served from the HTTP
+ * server's `request` listeners (what `guardClientAddresses` wraps). Upgrading Colyseus means
+ * re-running server/test/joinLimits.test.ts and adding the new version here once it passes.
+ */
+export const MATCHMAKE_GUARD_CHECKED = ['0.18.30'] as const;
+
+/**
  * Request header the upgrade guard writes the caller's rate-limit key into, for `onAuth` to read.
  * The name carries a per-process random part, so a client cannot send it itself.
  */
@@ -47,15 +54,18 @@ function isMatchmake(req: IncomingMessage): boolean {
  * Install on the HTTP server once Colyseus has bound its routes (after `listen()`):
  * - every websocket upgrade gets its address key in ADDRESS_KEY_HEADER;
  * - POST /matchmake/* takes a `matchmake` token per address, else 429 (Retry-After).
+ *
+ * Returns how many `request` listeners it took over. Colyseus 0.18 serves matchmake from one of
+ * them; 0 means matchmaking is not rate-limited (the caller logs an error; boot goes on).
  */
-export function guardClientAddresses(server: Server, trustProxy: boolean, limiter: RateLimiter = addressLimiter): void {
+export function guardClientAddresses(server: Server, trustProxy: boolean, limiter: RateLimiter = addressLimiter): { wrapped: number } {
   server.prependListener('upgrade', (req: IncomingMessage) => {
     req.headers[ADDRESS_KEY_HEADER] = addressKey(req, trustProxy);
   });
 
   const handlers = server.listeners('request') as ((req: IncomingMessage, res: ServerResponse) => void)[];
   server.removeAllListeners('request');
-  server.on('request', (req: IncomingMessage, res: ServerResponse) => {
+  server.on('request', function matchmakeGuard(req: IncomingMessage, res: ServerResponse) {
     if (isMatchmake(req)) {
       const wait = limiter.take(addressKey(req, trustProxy), 'matchmake');
       if (wait > 0) {
@@ -68,4 +78,5 @@ export function guardClientAddresses(server: Server, trustProxy: boolean, limite
     }
     for (const h of handlers) h.call(server, req, res);
   });
+  return { wrapped: handlers.length };
 }

@@ -13,6 +13,7 @@
 import { useEffect } from 'react';
 import { LOCATIONS, S2C, getInteractable, interiorAt, locationAt, worldTimeAt, type ObjectEvent, type Vec3 } from '@elsewhere/shared';
 import { net, sampleRemote } from '../net/index.js';
+import { renderWeather, useWeatherStore } from '../net/weather.js';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { runtime, type Pose } from '../state/runtime.js';
 import { useUiStore } from '../state/uiStore.js';
@@ -112,7 +113,9 @@ export function AudioDirector(): null {
         const portalAwake = game.world.portalAwake || !!game.objects['portal_arch']?.active;
         const px = lp.ready ? lp.x : 0;
         const pz = lp.ready ? lp.z : 2;
-        audio.setEnvironment({ hours: wt.hours, portalAwake, indoors: interiorAt({ x: px, z: pz }) ? 1 : 0 });
+        // Brief RA: the rain falling now (the server's weather, fade included) feeds the rain bed.
+        const rain = renderWeather(useWeatherStore.getState().payload, serverNow()).rainfall;
+        audio.setEnvironment({ hours: wt.hours, portalAwake, indoors: interiorAt({ x: px, z: pz }) ? 1 : 0, rain });
         audio.setAmbience(locationAt({ x: px, z: pz })?.ambience ?? null);
         const playing = useUiStore.getState().phase === 'playing' || lp.ready;
         audio.playMusic(playing ? moodFor(wt.hours, Math.hypot(px - UNKNOWN.x, pz - UNKNOWN.z)) : 'none');

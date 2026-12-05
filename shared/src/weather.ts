@@ -15,8 +15,8 @@ export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
 export const SEASONS: readonly Season[] = ['winter', 'spring', 'summer', 'autumn'];
 
 /**
- * What the sky does. `rain` is part of the model but is never produced while
- * CONFIG.weather.rainEnabled is false (it is turned into `overcast`); no client renders it this cycle.
+ * What the sky does. `rain` (Brief RA, cycle 09) is never produced while rain is off
+ * (CONFIG.weather.rainEnabled, the server's RAIN_ENABLED): it is turned into `overcast` then.
  */
 export type WeatherKind = 'clear' | 'overcast' | 'snow' | 'rain';
 export const WEATHER_KINDS: readonly WeatherKind[] = ['clear', 'overcast', 'snow', 'rain'];
@@ -35,7 +35,7 @@ export interface WeatherParams {
   slotMs: number;
   /** Slots per front: the kind is fixed for a whole front, the intensity varies per slot. */
   slotsPerFront: number;
-  /** CONFIG.weather.rainEnabled (false this cycle). */
+  /** Rain on: CONFIG.weather.rainEnabled and the server's RAIN_ENABLED (off: rain fronts are overcast). */
   rain: boolean;
   /** Season of a moment (default seasonAt); the server passes a forced season here (SEASON_FORCE). */
   seasonOf?: (ms: number) => Season;
@@ -96,6 +96,9 @@ export function weatherAt(nowMs: number, p: WeatherParams): WeatherSample & { sl
   const season = (p.seasonOf ?? seasonAt)(frontStart);
   let kind = frontKind(p.seed, front, season);
   if (kind === 'rain' && !p.rain) kind = 'overcast';
+  // Brief RA: showers — inside a rain front some slots are dry (overcast). Only rain fronts draw this label,
+  // so every other front (all of winter) is exactly as before.
+  else if (kind === 'rain' && draw(p.seed, `shower:${slot}`) < CONFIG.weather.showerDryChance) kind = 'overcast';
   const range = CONFIG.weather.intensity[kind];
   const u = draw(p.seed, `slot:${slot}`);
   const intensity = kind === 'clear' ? 0 : range.min + (range.max - range.min) * u * u;
@@ -151,9 +154,9 @@ export interface WeatherOverride {
 }
 
 /**
- * Parse a weather force string: 'clear' | 'overcast' | 'snow' | 'snow:0.8' | 'overcast:0.5'.
- * Intensity clamped to 0..1 (default 1; `clear` always 0). 'rain…' and anything else → null
- * (the caller logs a warning and ignores it) while rain is disabled.
+ * Parse a weather force string: 'clear' | 'overcast' | 'snow' | 'snow:0.8' | 'overcast:0.5' | 'rain' | 'rain:0.8'.
+ * Intensity clamped to 0..1 (default 1; `clear` always 0). 'rain…' while rain is off, and anything else →
+ * null (the caller logs a warning and ignores it, or refuses it).
  */
 export function parseWeatherForce(raw: string | undefined | null, rainEnabled: boolean): WeatherSample | null {
   if (typeof raw !== 'string') return null;
@@ -259,4 +262,42 @@ export function parseSeasonPhaseForce(raw: string | undefined | null): SeasonPha
     progress = clamp(n, 0, 1);
   }
   return { phase, progress };
+}
+
+// ---------------------------------------------------------------------------
+// Cycle 09 (Brief RA): spring showers — wet ground. Pure, deterministic, visual only.
+// ---------------------------------------------------------------------------
+
+/** How far back wetnessAt replays (wet ground dries from 1 in 1 / dryPerHour ≈ 1.5 h, so 12 h is plenty). */
+export const WETNESS_LOOKBACK_HOURS = 12;
+
+/** One step of the wetness model: `hours` of weather `w` from `wet`, clamped to 0..1. Pure. */
+export function wetnessStep(wet: number, w: WeatherSample, hours: number): number {
+  const c = CONFIG.weather.wetness;
+  const next = w.kind === 'rain' ? wet + c.wetPerHour * clamp(w.intensity, 0, 1) * hours : wet - c.dryPerHour * hours;
+  return clamp(next, 0, 1);
+}
+
+/**
+ * 0..1 wet ground at `nowMs`, visual only: replays the slots of the last WETNESS_LOOKBACK_HOURS from 0, like
+ * snowCoverAt: + CONFIG.weather.wetness.wetPerHour × intensity while it rains, − dryPerHour otherwise,
+ * clamped to 0..1 at every step, the current slot counted up to `nowMs`. `sampleAt` replaces the model's
+ * weather (the server passes a forced weather: as if it had held for the whole lookback). With rain off
+ * (`p.rain` false) the model never rains, so the ground stays dry. Pure, deterministic, < 1 ms.
+ */
+export function wetnessAt(nowMs: number, p: WeatherParams, sampleAt?: (ms: number) => WeatherSample): number {
+  let t = nowMs - WETNESS_LOOKBACK_HOURS * HOUR_MS;
+  let wet = 0;
+  while (t < nowMs) {
+    const end = Math.min((weatherSlot(t, p.slotMs) + 1) * p.slotMs, nowMs);
+    wet = wetnessStep(wet, sampleAt ? sampleAt(t) : weatherAt(t, p), (end - t) / HOUR_MS);
+    t = end;
+  }
+  return wet;
+}
+
+/** Wetness on the CONFIG.weather.wetness.quantum grid (what the payload carries). */
+export function quantizeWetness(w: number): number {
+  const q = CONFIG.weather.wetness.quantum;
+  return Number((Math.round(clamp(w, 0, 1) / q) * q).toFixed(4));
 }

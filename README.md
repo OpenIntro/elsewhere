@@ -122,7 +122,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
 | `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
-| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow` or `rain`, or with an intensity `snow:0.6` / `rain:0.8`. Holds that weather until unset. `rain` is refused with a warning while `RAIN_ENABLED=0`. |
 | `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
 | `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
 | `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
@@ -130,6 +130,8 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
+| `RAIN_ENABLED` | on | Rain (spring showers, Brief RA): `0`/`false` = no rain anywhere — a rain front is sent as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, the admin route refuses rain. |
+| `RAIN_PHONE_PARTICLES` | off | `1`/`true`: phones draw falling rain streaks (at most 600). Off by default: phones still show rain by the wet ground, the grey sky and the HUD weather chip. `WEATHER_PHONE_PARTICLES=0` beats it. |
 | `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
 | `GATHERINGS_ENABLED` | on | Gatherings ("What's on"): `0`/`false` = no posting and no list; the panel says gatherings are paused. Stored gatherings stay. |
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
@@ -241,7 +243,7 @@ the module URL differently), there is simply no pill. Checked by `npm run e2e:up
 | `npm run build && npm run e2e:built-interiors` | built interiors: own production server (port `BINT_PORT`, default 2641, fresh temp data dir), a desktop and a phone (touch) browser; a 4 x 4 hut (doorway, window wall, house roof, bed, rug, table + lamp, a picture on a far wall and one on a camera-facing wall) and a two-storey hut built and furnished through the real UI; 11 named checks — walking in opens the room (camera-side walls cut, roof gone) while the other player outside sees it whole, the cut follows four camera rotations, the camera-side picture hides with its wall while the far picture and the furniture stay, doorway hysteresis (≤ 1 toggle in 3 s on the threshold), everything back within 1 s of walking out, the phone player gets it by tap-to-move, the upper storey of the two-storey hut hidden from its ground floor, a table lamp placed on a table seen through a cut wall, draw calls inside = outside = before the feature (`BINT_BASELINE_DRAWCALLS`, 19), zero console errors. Screenshots with `BINT_SHOTS=<dir>` |
 | `node scripts/build-screenshots2.mjs [devUrl] [serverUrl]` | stages showcase houses through the real server path on a scratch dev server and shoots the round-2 views (houses day/night, sign close-ups, the interior, palette, storey control, clear offer) → `docs/screenshots/build/` |
 | `node scripts/build-screenshots.mjs [devUrl]` | builds a cottage through the real UI (dev client) and shoots palette / valid + refused ghost / the cottage by day and night on desktop and phones → `docs/screenshots/build/` (`SHOTS_ADMIN_TOKEN` clears leftovers of an earlier run) |
-| `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building") |
+| `npm run build && npx tsx --conditions=source scripts/build-scale.mts [--pieces 2000] [--bots 30] [--tokens <file>]` | seeds N pieces through the real server path and measures join, bytes, render cost and server timing (numbers under "Player building"). Seeders and walkers join with guest tokens through the server's normal limits (`scripts/lib/guestTokens.mjs`, no bypass): first run against a fresh server creates guests at the server's guest rate (about 1 per 5 s after the first 10); later runs reuse them. This script starts its own server on a fresh data dir each run, so here every run creates its 38 guests again (about 2.5 min) |
 | `node scripts/interior-screenshots.mjs [devUrl]` | every interior day/night on desktop and phone + exteriors at night + the four camera rotations → `docs/screenshots/interiors/` (dev client; uses `?inside=`) |
 | `npm run build && npm run e2e:phone` | phone layout: own production server (port `PHONE_PORT`, default 2642, fresh temp data dir), desktop A + Pixel 7 B rotated to 915x412 (touch); 11 named checks — collapsed landscape build strip coverage (≤ 20% area / ≤ 25% height), a hut built only through the strip (storey control, roof tool, signpost words) seen identically by A, ghost within 0.5 m of a tap with the camera focus shifted (solved independently from the published camera), tap-to-move with the piano peeking, Report from the strip (server list), no overlapping controls at 915x412 / 844x390 / 390x844, portrait piano peek ≤ 40% height with B and the piano uncovered within 1 s, notes heard by A, handle peek ↔ full and the camera easing back, notice board going full on typing, desktop dock / piano rects identical to `docs/screenshots/phone/before.json`, zero console errors. `PHONE_MODE=before` measures an older build; screenshots to `docs/screenshots/phone/` |
 | `npm run build && npm run e2e:blank` | never a blank page on a phone: own production server (port `BLANK_PORT`, default 2702, fresh temp data dir), Pixel 10 Pro XL class phone (412x915, DPR 3.5, touch), failures injected in the page; 11 named checks — avatar-preview WebGL context refused: flat preview with the reason, "Try 3D again", guest still finishes onboarding; "Try 3D again" brings the 3D preview back; preview context lost and restored; world context lost while playing and restored; world WebGL refused: error screen with the message and a working "Try again"; localStorage throwing; the world starts at graphics mode Phone (pixel ratio ≤ 2, ≤ 2.5 MP, no MSAA, shadow map ≤ 512); a world context lost and not restored shows the graphics diagnostics and "Try again" brings the world back in Safe mode; WebGL refused even in Safe: the error screen says reload / close other tabs; a remembered step-down shows the one-per-page "simpler graphics" notice, which opens Settings → Display, and picking Auto while Auto is already selected clears the memory and remounts the world at Phone; no uncaught page errors. `BLANK_ONLY=1,3` runs only those checks; screenshots to `docs/screenshots/blank/` |
@@ -265,12 +267,15 @@ the module URL differently), there is simply no pill. Checked by `npm run e2e:up
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers2` | helpers stage 2, furnishing a propped house: own production server (port `HELPERS2_PORT`, default 2695); A's 4 x 4 hut on the slope (walls on a stone foundation, four floor tiles, house roof) is staged with A's own token on a staging server and made home, and B is invited and accepts there; then the real server runs 4 named checks — B (Pixel 7, touch) places a bed and a rug on A's floor and A's card says "Added by B for you", A removes the floor tile under the bed (the bed goes on both clients, B gets "… took down a floor that held one of your pieces …"), A uninvites B and removes B's rug (gone on both), zero console errors. Logic: `shared/test/helpers2.test.ts` (incl. the 500-sequence property test and the `directDependents` fixture), `server/test/helpers2.test.ts`. `HELPERS2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:update` | "Elsewhere was updated" (Brief VR): own production server (port `UPDATE_PORT`, default 2716), restarted with `BUILD_ID` to stand in for deploys; desktop A + Pixel 7 B; 5 named checks — the pill within 10 s of a new build, `/api/health` `buildId`; it waits while a panel is open or in build mode; Reload is a real reload and a matching build shows none; a protocol bump simulated at the wire (`page.route` rewrites the join's `protocolVersion`) gives the reload screen and no further join for 20 s; no pill on first load or a same-build reconnect, the 8 px rule at nine phone sizes with a live toast, zero console errors. Logic: `client/test/buildInfo.test.ts`, `server/test/buildId.test.ts`. `UPDATE_CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:tidy` | cycle 08 leftovers (Brief LO): own production server (port `TIDY_PORT`, default 2723, fresh temp data dir, a moderator account via `MODERATOR_PROFILES`); a Pixel 7 page A and a desktop page B; 4 named checks — no visible name label intersects the readings prompt (`data-label-shield`) and B's label is back within 1 s of "No thanks"; a second finger's tap on Wave while A's card of B opens (100 / 200 / 300 ms after the first lift, and with animations slowed tenfold through CDP), every pointer's down / up / click logged, the first finger's click never reaches the card, the card's entry animation ≤ 150 ms, a tap 200 ms after it settles waves; the finger that opened the card presses nothing on it (6 taps); zero console errors. Logic: `client/test/labelShield.test.ts`. `TIDY_CLIENT_DIST` serves another client build |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
 | `node scripts/e2e-player.mjs` | movement, camera, click/tap-to-move, collision, remote smoothness, server restart reconnection, touch controls (spawns its own server on `E2E_SERVER_PORT`, default 2604, and a Vite dev client on `E2E_VITE_PORT`, default 5184; `E2E_CLIENT_DIST=client/dist` serves the production build from that server instead of Vite) |
 | `E2E_ADMIN_TOKEN=... node scripts/e2e-ui.mjs [url]` | full UI flow incl. panels, settings persistence, mute/block, mailbox, items, register/login, Gazette (~12-15 min) |
-| `npx tsx --conditions=source scripts/load-clients.mts --clients 40 --server <url>` | headless protocol clients random-walking (load test tool) |
+| `npx tsx --conditions=source scripts/load-clients.mts --clients 40 --server <url> [--tokens <file>]` | headless protocol clients random-walking (load test tool). Bots join with guest tokens through the server's normal limits (`scripts/lib/guestTokens.mjs`, no bypass, no trusted address): first run against a fresh server creates guests at the server's guest rate (about 1 per 5 s after the first 10); later runs reuse them (cache `--tokens`, default `e2e-results/guest-tokens-<host>-<port>.json`, checked with `GET /api/profile`). Every 429 (guest, profile check, matchmake) is waited out for the server's `Retry-After` and counted in the output (`limits`) |
+
+**Upgrading Colyseus:** the matchmake rate limit wraps the request listener Colyseus installs on its HTTP server (`server/src/http/addressLimits.ts`), which depends on Colyseus internals. After changing the `@colyseus/core` version, re-run `npx vitest run server/test/joinLimits.test.ts` and, when it passes, add the new version to `MATCHMAKE_GUARD_CHECKED` in that file (the test fails until you do). At start the server logs `[address] matchmake guard installed (wrapped N)`; N = 0 logs an error: matchmaking is then not rate-limited.
 
 Browser scripts need Playwright with Chromium available to `require('playwright')`.
 
@@ -552,7 +557,8 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
   graphics mode and why (auto / chosen / stepped-down), quality (Low / Medium / High); pixel ratio used
   and the device's, drawing size in device pixels, screen size in CSS pixels rounded to 10; phone or
   desktop; browser family and major version (parsed on the device; the user-agent string is never
-  sent); WebGL 1 or 2, MSAA on / off, shadow map size; the graphics chip name **only if ticked**
+  sent); WebGL 1 or 2, MSAA on / off, shadow map size; what was falling on screen while the frames were
+  measured (`precip`: `none`, `snow` or `rain`; Brief RA — the admin summary groups by it too); the graphics chip name **only if ticked**
   (≤ 120 characters). The values are read from the existing collectors (`perf.ts`, `gfxTier.ts`,
   `gfxDiagnostics.ts`).
 - **What the server keeps.** The reading plus the hour it arrived (rounded down) and the game version.
@@ -568,7 +574,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 - **Reading them (owner).** Never shown in any client:
 
   ```sh
-  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser
+  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser × precip
   curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf?since=0&limit=500"
   # wipe every stored reading
   curl -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf"
@@ -583,7 +589,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
   string), and Safari / WebKit (documented to report a generic "Apple GPU" and coarser timers) — no
   real phone and no WebKit browser were available. Frame times are `performance.now()` deltas wherever
   they come from. Tests: `shared/test/perfReading.test.ts`, `client/test/perfReport.test.ts`,
-  `server/test/perfReadings.test.ts`, `npm run e2e:readings` (port 2710, five checks).
+  `server/test/perfReadings.test.ts`, `npm run e2e:readings` (port 2710, six checks; check 6 is the second offer over two visits and no third).
 
 ## Controls
 
@@ -1467,8 +1473,8 @@ nothing: there is no real-world weather service and nothing is stored.
   changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
 - **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
   the ground, are a building rule; see Player building.)
-- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
-  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+- **Rain** (cycle 09, Brief RA): spring showers; see "Rain" below. `RAIN_ENABLED=0` sends a rain front as
+  `overcast`, refuses `WEATHER_FORCE=rain` with a warning, and the admin route refuses it.
 
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
@@ -1491,7 +1497,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: applicati
   -d '{"reset":true}' https://<host>/api/admin/weather
 ```
 
-Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+Fields: `weather` (`clear` / `overcast` / `snow` / `rain`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
 `festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
 what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
 
@@ -1688,6 +1694,40 @@ client: `client/src/net/yeti.ts`, `client/src/world/Yeti.tsx`, `client/src/world
   WEATHER_FORCE_COVER=0.6`, `WEATHER_FORCE=clear`, `BUILD_RANGE=400` and an `ADMIN_TOKEN`; `YETI_SHOTS`,
   `YETI_CLIENT_DIST`). Screenshots: `docs/screenshots/yeti/`.
 
+### Rain (cycle 09)
+
+(Brief RA, stage 1: spring showers. `shared/src/weather.ts`, `server/src/weather`, client
+`client/src/world/{Snowfall.tsx,snowCover.ts,env.ts,Terrain.tsx}`, `client/src/audio/rain.ts`.)
+
+- **The server decides, the same for everyone.** Rain comes from the season tables like every other
+  weather (rain fronts: spring 30 %, summer 8 %, autumn 20 %, winter none); inside a rain front each 30-minute slot is a **shower** or a dry spell: a slot is dry (sent as
+  `overcast`) when its own hash draw is below `CONFIG.weather.showerDryChance` (0.35). Winter is
+  unchanged to the byte (its table has no rain). `RAIN_ENABLED=0` sends every rain slot as `overcast`.
+- **Wet ground.** The server replays the last 12 hours of slots: rain wets the ground at
+  `2 × intensity` per hour, anything else dries it at 0.67 per hour (about 1.5 hours from soaked to dry),
+  clamped 0..1 and sent as `wetness` in steps of 0.05 (only while above 0). A forced rain (env or admin)
+  wets and dries the same way from the moment it is forced.
+- **What you see.** Rain falls in the same layer as snow (one `Points` draw, the same shader with a
+  `uRain` switch: thin fast streaks instead of flakes; switching between snow and rain never compiles
+  anything), at most 2,400 streaks on High. **Phones draw no streaks unless `RAIN_PHONE_PARTICLES=1`**
+  (then at most 600, not before 8 s after the first frame); Safe never. Every tier shows rain by the
+  **wet ground** (darker and a little bluer, the plaza and paths most; the same CPU colour pass as the snow
+  cover, no shader or draw call), a **grey, misty sky** (CPU only) and the HUD weather chip ("Light rain",
+  "Rain", "Heavy rain"). Settings → Display → **Falling snow and rain** turns the streaks off.
+- **What you hear.** A soft rain hiss on the ambience bus while it rains, muffled indoors, silent when it
+  stops (Web Audio noise, no sound files).
+- **Visual only.** Walking, jumping, building and where you can go never read rain (`e2e:rain` check 5).
+- **Phone readings** say what was falling while the frames were measured (`precip`).
+- Measured (headless SwiftShader, `perf:baseline --views town_square --tier <t>` with and without
+  `--weather rain:0.8`, 1,982 pieces; no real phone): Phone, streaks off (the default) 565 → 566 frame
+  calls, 2.391M → 2.397M triangles, 52 → 52 programs; Phone with `RAIN_PHONE_PARTICLES=1` 567 calls,
+  2.400M triangles, 53 programs (the layer's one); Safe 309 → 309 calls, 1.170M → 1.171M triangles,
+  41 → 41 programs (call and triangle differences are the walking keepers' noise). One canvas, one WebGL
+  context: rain adds none. In `e2e:rain`, the streaks off / on change the desktop frame by exactly 1 call.
+- Tests: `shared/test/showers.test.ts`, `shared/test/weather.test.ts`, `server/test/weather.test.ts`,
+  `client/test/rain.test.ts`, `npm run e2e:rain` (port `RAIN_PORT`, 2719; five checks, three server starts
+  for the phone switches). Screenshots with `RAIN_SHOTS=docs/screenshots/rain`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
@@ -1803,6 +1843,19 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 
 These were not checked, or were checked only in a limited way:
 
+- **Cycle 09 (Brief LO, cycle 08 leftovers):** checked only in headless Chromium (Pixel 7 emulation and a desktop
+  page, synthetic CDP touches), not on a real phone or in WebKit / iPhone Safari. *Second tap on an opening card:*
+  the cause was the card's 380 ms slide-in (40 px): a quick second tap met the card's background, or went down and
+  up on different elements so its click landed on their common parent, not on the button. The follow-up-click
+  swallow was not the cause (keyed to the opening pointer; the second finger's click always passed). Fix: the
+  player card's entry animation is 140 ms (`ui.css` `.sheet--player`); a tap within those 140 ms can still miss,
+  by design. *Label shields:* name labels (speakers' too; bubbles are not affected) are hidden where they
+  intersect an element marked `data-label-shield` (today only the readings prompt), read at most every 250 ms, so a
+  label can overlap the prompt for up to 250 ms while it moves. *Readings second offer:* shown and expiring in a
+  real browser over two visits, and no third over a third visit of 60 s (`e2e:readings` check 6). *Load scripts:*
+  they join with real session tokens and honour every 429 (no limit is loosened); a first run against a fresh server
+  takes about 2.5 minutes for 40 guests. `build-scale.mts` starts its own fresh server each run, so it recreates its
+  guests every time.
 - **Cycle 09 (Brief VR, "Elsewhere was updated"):** checked only in headless Chromium (desktop and Pixel 7
   emulation at nine phone sizes). Not seen in WebKit / iPhone Safari: whether `import.meta.url` there names
   the entry chunk (expected; the page's own entry `<script>` tag is the second source, and if neither yields an
@@ -1955,7 +2008,10 @@ These were not checked, or were checked only in a limited way:
   counters), never by listening.
 - **The online count is per room instance**: with more than 50 players there are several
   instances and each shows its own count.
-- **Rain and snow weather are placeholders** (typed, not rendered).
+- **Rain (Brief RA) was only seen under headless SwiftShader and Pixel 7 emulation**: the streaks, the wet
+  ground and the rain sound were never looked at or listened to on a real phone or GPU (the rain bed was
+  checked through the Web Audio graph and unit tests only). Phone rain streaks are off by default
+  (`RAIN_PHONE_PARTICLES`); their cost on a real phone is not measured.
 - **Menu boards (Brief MN):** no currency exists; charging prices would need one (owner decision, D4).
   Orders are free and prices are display text only. The orderer's item name is shown only to the orderer
   (and counted in the builder's tally); others see only the cup or parcel in hand.
@@ -1966,7 +2022,9 @@ These were not checked, or were checked only in a limited way:
   25-30 s joined in about 0.6 s, with 0 movement corrections; the server used about 7% of one
   core and about 465 MB RSS (mostly PGlite) with 50 clients. Clients and server shared one machine
   and one network; there was no test with 20-50 real browsers on real hardware or over a real
-  network.
+  network. Since cycle 09 (Brief LO) the clients join with guest session tokens under the production limits: 40
+  clients took about 151 s to join against a fresh server (30 guest-creation 429s honoured) and about 3 s from the
+  token cache, 0 corrections.
 - The Docker image was built and run once in the development sandbox, but only with build-time
   proxy/CA settings injected into a scratch copy of the Dockerfile (the sandbox's network needs
   them) and with the base image pulled from `public.ecr.aws/docker/library/node:22-bookworm-slim`

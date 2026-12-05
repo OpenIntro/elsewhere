@@ -22,6 +22,7 @@ import { AmbiencePlayer } from './ambiencePlayer.js';
 import { AudioGraph, type BusLevels, type GraphStats } from './graph.js';
 import type { Mood } from './musicPlan.js';
 import { MusicPlayer } from './musicPlayer.js';
+import { RainBed } from './rain.js';
 import { playSfxOn, type SfxName, type SfxOptions } from './sfx.js';
 import { DEFAULT_CAMERA_YAW } from './spatial.js';
 
@@ -36,6 +37,8 @@ export interface AudioEnvironment {
   portalAwake: boolean;
   /** 0..1 inside a walk-in building (muffled outdoor ambience). */
   indoors?: number;
+  /** Brief RA: 0..1 rain falling now (the server's weather, fade included): the rain bed. */
+  rain?: number;
 }
 
 export interface AudioDebugInfo {
@@ -48,6 +51,8 @@ export interface AudioDebugInfo {
   ambienceKey: AmbienceKey | null;
   sfxCounts: Record<string, number>;
   recent: { name: string; t: number }[];
+  /** Brief RA: the rain bed's nodes exist (it rains, or did within the last seconds). */
+  rainBed: boolean;
 }
 
 export interface AudioManager {
@@ -85,6 +90,7 @@ class WebAudioManager implements AudioManager {
   private graph: AudioGraph | null = null;
   private music: MusicPlayer | null = null;
   private amb: AmbiencePlayer | null = null;
+  private rainBed: RainBed | null = null;
   private failed = false;
   private unlocked = false;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -131,6 +137,7 @@ class WebAudioManager implements AudioManager {
     this.music = new MusicPlayer(g, seed, { startWithRest: true });
     this.amb = new AmbiencePlayer(g);
     this.amb.start(g.now + 0.2);
+    this.rainBed = new RainBed(g); // Brief RA: the rain bed (no nodes until it rains)
     if (this.track !== 'none') {
       this.music.setMood(this.track);
       this.music.start(g.now + 0.5);
@@ -148,6 +155,7 @@ class WebAudioManager implements AudioManager {
       this.lastMix = mix;
       this.amb?.update(mix);
       this.amb?.tick(g.now + 1.2);
+      this.rainBed?.update(this.env.rain ?? 0, this.env.indoors ?? 0);
       this.music?.schedule(g.now + 4);
     } catch (err) {
       console.warn('[audio] tick failed', err);
@@ -232,9 +240,11 @@ class WebAudioManager implements AudioManager {
     this.music?.stop();
     this.music?.dispose();
     this.amb?.stop();
+    this.rainBed?.stop();
     this.graph?.killAll();
     this.music = null;
     this.amb = null;
+    this.rainBed = null;
     this.active = false;
   }
 
@@ -255,6 +265,7 @@ class WebAudioManager implements AudioManager {
       ambienceKey: this.key,
       sfxCounts: { ...this.sfxCounts },
       recent: [...this.recent],
+      rainBed: this.rainBed?.active ?? false,
     };
   }
 

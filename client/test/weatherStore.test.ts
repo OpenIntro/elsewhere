@@ -68,7 +68,29 @@ describe('renderWeather', () => {
       particlesOnPhones: false,
       phase: null,
       phaseProgress: 0,
+      // Cycle 09 (Brief RA): rain falling, wet ground and the phones' rain switch — off before a payload.
+      rainfall: 0,
+      wetness: 0,
+      rainParticlesOnPhones: false,
     });
+  });
+
+  it('Brief RA: rain fades like snow; wetness and the phone rain switch come from the payload', () => {
+    const p = payload({ kind: 'rain', intensity: 0.6, from: { kind: 'snow', intensity: 0.8 }, wetness: 0.45, rainParticlesOnPhones: false });
+    const half = renderWeather(p, T0 + RAMP / 2);
+    expect(half.rainfall).toBeCloseTo(0.3, 9);
+    expect(half.snowfall).toBeCloseTo(0.4, 9);
+    expect(half.overcast).toBeCloseTo(0.7, 9);
+    expect(half.wetness).toBe(0.45);
+    expect(half.rainParticlesOnPhones).toBe(false);
+    const end = renderWeather(p, T0 + RAMP);
+    expect(end.rainfall).toBeCloseTo(0.6, 9);
+    expect(end.snowfall).toBe(0);
+    // Old servers (no fields): dry ground, and the brief's gate (`!== false`) lets phones draw rain.
+    const old = renderWeather(payload({ kind: 'rain', intensity: 0.6 }), T0 + RAMP);
+    expect(old.wetness).toBe(0);
+    expect(old.rainParticlesOnPhones).toBe(true);
+    expect(renderWeather(payload({ wetness: 3 }), T0).wetness).toBe(1);
   });
 
   it('fades from `from` to the current state over rampMs (0 → 1, clamped)', () => {
@@ -194,6 +216,10 @@ describe('HUD weather label', () => {
     expect(weatherLabel('snow', 0.25)).toBe('Light snow');
     expect(weatherLabel('snow', 0.6)).toBe('Snow');
     expect(weatherLabel('snow', 1)).toBe('Heavy snow');
+    // Brief RA: rain, by intensity (the HUD chip shows rain truthfully on every tier, phones included).
+    expect(weatherLabel('rain', 0.3)).toBe('Light rain');
+    expect(weatherLabel('rain', 0.6)).toBe('Rain');
+    expect(weatherLabel('rain', 0.8)).toBe('Heavy rain');
     let label = '';
     function Probe(): null {
       label = useWeatherLabel();

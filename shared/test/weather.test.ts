@@ -103,16 +103,22 @@ describe('weatherAt', () => {
     expect(weatherAt(w.slotStart, params())).toEqual(weatherAt(w.slotEnd - 1, params()));
   });
 
-  it('a front holds its kind for slotsPerFront slots; intensities stay in range', () => {
+  // Cycle 09 (Brief RA), updated on purpose: a rain front's slots may be dry (overcast showers); every other
+  // front still holds one kind for all its slots.
+  it('a front holds its kind for slotsPerFront slots (rain fronts: rain or dry showers); intensities stay in range', () => {
     const per = W.slotsPerFront;
     let changesInsideFront = 0;
+    let showerFronts = 0;
     let intensityVaries = 0;
     for (let f = 0; f < 500; f++) {
       const frontStart = (100_000 + f) * per * SLOT;
       const first = weatherAt(frontStart, params());
+      const kinds = new Set<WeatherKind>();
+      for (let s = 0; s < per; s++) kinds.add(weatherAt(frontStart + s * SLOT, params()).kind);
+      if (kinds.size > 1 && [...kinds].every((k) => k === 'rain' || k === 'overcast')) showerFronts++;
       for (let s = 1; s < per; s++) {
         const w = weatherAt(frontStart + s * SLOT, params());
-        if (w.kind !== first.kind) changesInsideFront++;
+        if (w.kind !== first.kind && !(kinds.has('rain') && (w.kind === 'rain' || w.kind === 'overcast') && (first.kind === 'rain' || first.kind === 'overcast'))) changesInsideFront++;
         if (w.intensity !== first.intensity) intensityVaries++;
       }
       for (let s = 0; s < per; s++) {
@@ -124,6 +130,7 @@ describe('weatherAt', () => {
       }
     }
     expect(changesInsideFront).toBe(0);
+    expect(showerFronts).toBeGreaterThan(0);
     expect(intensityVaries).toBeGreaterThan(100);
   });
 
@@ -140,9 +147,15 @@ describe('weatherAt', () => {
       const p = params({ seasonOf: forced(s), rain: false });
       for (let f = 0; f < 4_000; f++) expect(weatherAt(f * W.slotsPerFront * SLOT, p).kind).not.toBe('rain');
     }
+    // Cycle 09 (Brief RA), updated on purpose: a rain front may be dry in some slots (showers), so count the
+    // fronts with rain in any slot (≈ 0.3 × (1 − 0.35³) of 2,000 ≈ 574).
     const wet = params({ seasonOf: forced('spring'), rain: true });
     let rain = 0;
-    for (let f = 0; f < 2_000; f++) if (weatherAt(f * W.slotsPerFront * SLOT, wet).kind === 'rain') rain++;
+    for (let f = 0; f < 2_000; f++) {
+      let any = false;
+      for (let s = 0; s < W.slotsPerFront; s++) if (weatherAt((f * W.slotsPerFront + s) * SLOT, wet).kind === 'rain') any = true;
+      if (any) rain++;
+    }
     expect(rain).toBeGreaterThan(400);
   });
 

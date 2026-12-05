@@ -29,6 +29,10 @@
  *     user agent; DELETE wipes; second server start without ADMIN_TOKEN and with PERF_READINGS_ENABLED=0 → admin
  *     404, reading route 404, Settings shows no "Send this reading"
  *  5. Every request both pages made went to the game's own origin; zero console errors (planned restart excepted)
+ *  6. (cycle 09, Brief LO) The second offer in a browser: a fresh Pixel 7 page with
+ *     `?gfx=test&perfPromptMs=20000&perfPromptCloseMs=5000` (server restarted with readings on): the prompt
+ *     shows (`offered:1`), is left unanswered and closes by itself; reload and play → offered once more
+ *     (`offered:2`), left again; reload and play 60 s → never a third time; zero console errors
  *
  * Env: READINGS_PORT, READINGS_DATA_DIR, READINGS_CLIENT_DIST (or CLIENT_DIST: serve another client build),
  * READINGS_SHOTS (dir for screenshots), READINGS_VERBOSE=1, E2E_RESULT.
@@ -582,6 +586,70 @@ try {
     assert(pageErrors.length === 0, `console / page errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     const perfPosts = all.filter((r) => r.url.includes('/api/perf-reading')).length;
     return `${all.length} requests (A ${all.filter((r) => r.label === 'A').length}, B ${all.filter((r) => r.label === 'B').length}), all to ${ORIGIN}; ${perfPosts} to /api/perf-reading; 0 console errors`;
+  });
+
+  // Brief LO (cycle 09): the second offer, seen in a browser across visits.
+  await check('6. Pixel 7, ?gfx=test&perfPromptMs=20000&perfPromptCloseMs=5000: the prompt shows, is left unanswered and closes by itself; reload and play → offered once more, left again; reload and play 60 s → never a third time', async () => {
+    // Readings back on (check 4 left the server with them off); A and B are done, so they go first.
+    await ctxA.close().catch(() => undefined);
+    await ctxB.close().catch(() => undefined);
+    outage = true;
+    await server.stop();
+    server = serverWith();
+    await server.start();
+    outage = false;
+    const ctx = await browser.newContext({ ...devices['Pixel 7'] });
+    await ctx.addInitScript(`try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`);
+    const c = await ctx.newPage();
+    c.__touch = true;
+    const errs0 = pageErrors.length;
+    watch(c, 'C(phone)');
+    const url = `${BASE}/?autojoin=1&gfx=test&perfPromptMs=20000&perfPromptCloseMs=5000`;
+    const key = () => c.evaluate(() => localStorage.getItem('elsewhere.perfPrompt.v1'));
+    const visits = [];
+    /** One visit that offers: the prompt shows (offer n written), nobody answers, it closes by itself. */
+    const offered = async (n) => {
+      await waitSnap(c, ready, `C ready (visit ${visits.length + 1})`);
+      const t0 = Date.now();
+      await c.waitForSelector('[data-testid=perf-prompt]', { timeout: 180_000 });
+      const shownAfter = (Date.now() - t0) / 1000;
+      const k = await key();
+      assert(new RegExp(`^offered:${n}:\\d+$`).test(k ?? ''), `visit ${visits.length + 1}: key ${k} (want offered:${n})`);
+      const s1 = (await snap(c)).perfReading;
+      assert(s1.prompt === 'shown', `visit ${visits.length + 1}: ${JSON.stringify(s1)}`);
+      // Left unanswered: it closes by itself after ~5 s.
+      const t1 = Date.now();
+      await c.waitForSelector('[data-testid=perf-prompt]', { state: 'detached', timeout: 30_000 });
+      const closedAfter = (Date.now() - t1) / 1000;
+      const s2 = (await snap(c)).perfReading;
+      assert(s2.prompt === 'expired', `visit ${visits.length + 1}: after closing ${JSON.stringify(s2)}`);
+      assert((await key()) === k, `visit ${visits.length + 1}: closing by itself changed the key: ${await key()}`);
+      visits.push(`visit ${visits.length + 1}: shown after ${shownAfter.toFixed(0)} s (played ${Math.round(s1.playedMs / 1000)} s), key offered:${n}, closed by itself after ${closedAfter.toFixed(1)} s (${s2.prompt})`);
+    };
+    await c.goto(url);
+    await offered(1);
+    await c.reload();
+    await offered(2);
+    await c.reload();
+    await waitSnap(c, ready, 'C ready (visit 3)');
+    const t2 = Date.now();
+    let playing = 0;
+    while (Date.now() - t2 < 60_000) {
+      assert((await c.$('[data-testid=perf-prompt]')) === null, `a third offer after ${((Date.now() - t2) / 1000).toFixed(0)} s`);
+      const s = await snap(c);
+      if (s?.ui?.phase === 'playing' && s.connection === 'connected') playing++;
+      await sleep(1000);
+    }
+    const s3 = (await snap(c)).perfReading;
+    const k3 = await key();
+    assert(s3.prompt === 'none' && !s3.due, `visit 3: ${JSON.stringify(s3)}`);
+    assert(/^offered:2:\d+$/.test(k3 ?? ''), `visit 3: key ${k3}`);
+    assert(playing >= 50, `visit 3: playing (connected) in only ${playing} of ~60 one-second looks`);
+    await ctx.close().catch(() => undefined);
+    const errs = pageErrors.slice(errs0);
+    assert(errs.length === 0, `console errors: ${errs.slice(0, 5).join(' | ')}`);
+    visits.push(`visit 3: 60 s of play (playing and connected at ${playing} one-second looks), no prompt (state ${s3.prompt}, key offered:2)`);
+    return `${visits.join('; ')}; 0 console errors`;
   });
 } catch (err) {
   record('script', false, String(err?.stack ?? err));

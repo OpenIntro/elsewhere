@@ -80,14 +80,21 @@ export interface RenderedWeather {
    */
   phase: SeasonPhase | null;
   phaseProgress: number;
+  /** Brief RA: 0..1 rain falling now, fade included: rain intensity blended from→to. */
+  rainfall: number;
+  /** Brief RA: 0..1 wet ground (the payload's; weatherNow() eases it over ~30 s). */
+  wetness: number;
+  /** Brief RA: the server lets phones draw rain streaks (RAIN_PHONE_PARTICLES; absent = true, as the brief's gate). */
+  rainParticlesOnPhones: boolean;
 }
 
 function blankRendered(): RenderedWeather {
-  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false, phase: null, phaseProgress: 0 };
+  return { known: false, season: 'winter', festive: false, kind: 'clear', intensity: 0, mix: 1, snowfall: 0, overcast: 0, snowCover: 0, particlesOnPhones: false, phase: null, phaseProgress: 0, rainfall: 0, wetness: 0, rainParticlesOnPhones: false };
 }
 
 const snowOf = (s: WeatherSample): number => (s.kind === 'snow' ? clamp(s.intensity, 0, 1) : 0);
-/** Overcast, snow (and, once built, rain) all dim the sky by their intensity. */
+const rainOf = (s: WeatherSample): number => (s.kind === 'rain' ? clamp(s.intensity, 0, 1) : 0);
+/** Overcast, snow and rain all dim the sky by their intensity. */
 const overcastOf = (s: WeatherSample): number => (s.kind === 'clear' ? 0 : clamp(s.intensity, 0, 1));
 
 /** Pure core of weatherNow (unit tested): no store, no clock. */
@@ -110,6 +117,9 @@ export function renderWeather(p: WeatherPayload | null, serverNowMs: number, out
   out.particlesOnPhones = p.particlesOnPhones;
   out.phase = p.phase ?? null;
   out.phaseProgress = typeof p.phaseProgress === 'number' ? clamp(p.phaseProgress, 0, 1) : 0;
+  out.rainfall = rainOf(p.from) + (rainOf(to) - rainOf(p.from)) * mix;
+  out.wetness = typeof p.wetness === 'number' ? clamp(p.wetness, 0, 1) : 0;
+  out.rainParticlesOnPhones = p.rainParticlesOnPhones !== false;
   return out;
 }
 
@@ -118,6 +128,8 @@ const COVER_EASE_PER_MS = 1 / 30_000;
 const rendered = blankRendered();
 let easedCover: number | null = null;
 let easedAt = 0;
+/** Brief RA: wet ground eases like the cover (full range in ~30 s; the ground paints it on a 0.05 grid). */
+let easedWet: number | null = null;
 
 /** What to draw this frame (non-React; reuses one object; dev overrides applied). */
 export function weatherNow(): RenderedWeather {
@@ -130,8 +142,14 @@ export function weatherNow(): RenderedWeather {
     const step = Math.max(0, t - easedAt) * COVER_EASE_PER_MS;
     easedCover = easedCover < target ? Math.min(target, easedCover + step) : Math.max(target, easedCover - step);
   }
+  if (easedWet === null || !rendered.known) easedWet = rendered.wetness;
+  else {
+    const step = Math.max(0, t - easedAt) * COVER_EASE_PER_MS;
+    easedWet = easedWet < rendered.wetness ? Math.min(rendered.wetness, easedWet + step) : Math.max(rendered.wetness, easedWet - step);
+  }
   easedAt = t;
   rendered.snowCover = easedCover;
+  rendered.wetness = easedWet;
   if (weatherDevOverrides.festive !== null) rendered.festive = weatherDevOverrides.festive;
   return rendered;
 }
@@ -190,7 +208,7 @@ export function weatherLabel(kind: WeatherKind, intensity: number): string {
     case 'overcast':
       return 'Overcast';
     case 'rain':
-      return 'Rain';
+      return intensity < 0.4 ? 'Light rain' : intensity >= 0.75 ? 'Heavy rain' : 'Rain';
     default:
       return 'Clear';
   }
@@ -208,6 +226,7 @@ net.onLifecycle((e) => {
   if (e === 'joined') {
     received = 0;
     easedCover = null;
+    easedWet = null;
     useWeatherStore.getState().set(null);
   }
 });

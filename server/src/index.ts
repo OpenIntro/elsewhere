@@ -58,7 +58,9 @@ async function main(): Promise<void> {
 
   await server.listen(ENV.port);
   // After listen(): Colyseus binds its matchmake routes then. Per-address join limits + join address.
-  guardClientAddresses(transport.server!, ENV.trustProxy);
+  const guard = guardClientAddresses(transport.server!, ENV.trustProxy);
+  console.log(`[address] matchmake guard installed (wrapped ${guard.wrapped})`);
+  if (guard.wrapped === 0) console.error('[address] matchmake guard found no request listener — matchmaking is NOT rate-limited (check the Colyseus version)');
   console.log(`[elsewhere] listening on http://localhost:${ENV.port} (client: ${fs.existsSync(ENV.clientDist) ? ENV.clientDist : 'not built'})`);
 
   const shutdown = async () => {

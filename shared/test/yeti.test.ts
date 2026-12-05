@@ -244,6 +244,16 @@ describe('yetiShouldBePresent (rule P)', () => {
     expect(yetiShouldBePresent(true, w('winter', 'overcast', 0), null, true)).toBe(false);
     expect(yetiShouldBePresent(true, w('winter', 'snow', 0), null, true)).toBe(true);
   });
+  it('rain (Brief RA) is not snow: it never brings the yeti, never keeps it, and does not drive it off snow that lies', () => {
+    // Rain without snow on the ground: never arrives, and leaves once the snow is gone.
+    expect(yetiShouldBePresent(false, w('winter', 'rain', 0), null, true)).toBe(false);
+    expect(yetiShouldBePresent(true, w('winter', 'rain', gone), null, true)).toBe(false);
+    // Snow still lying in winter: rain falling on it changes nothing (the rule keys on season and snow).
+    expect(yetiShouldBePresent(false, w('winter', 'rain', on), null, true)).toBe(true);
+    expect(yetiShouldBePresent(true, w('winter', 'rain', between), null, true)).toBe(true);
+    // Spring showers: never.
+    expect(yetiShouldBePresent(true, w('spring', 'rain', 0), null, true)).toBe(false);
+  });
   it('hysteresis: between the two covers it keeps its state', () => {
     expect(yetiShouldBePresent(true, w('winter', 'clear', between), null, true)).toBe(true);
     expect(yetiShouldBePresent(false, w('winter', 'clear', between), null, true)).toBe(false);

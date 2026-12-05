@@ -78,6 +78,18 @@ describe('readingFrom', () => {
     expect(readingFrom(inputs({ tier: null, diag: { ...diag, tier: null } }), false)).toBeNull();
   });
 
+  it('Brief RA: precip (what the falling layer drew over the measured frames) is sent and listed in the preview', () => {
+    for (const precip of ['none', 'snow', 'rain'] as const) {
+      const r = readingFrom({ ...inputs(), precip }, false)!;
+      expect(r.precip).toBe(precip);
+      expect(cleanPerfReading(r)).toEqual(r);
+      const rows = readingRows(r);
+      expect(rows.map((x) => x.key).sort()).toEqual(Object.keys(r).sort());
+      expect(rows.find((x) => x.key === 'precip')!.value).toBe({ none: 'Nothing', snow: 'Snow', rain: 'Rain' }[precip]);
+    }
+    expect('precip' in readingFrom(inputs(), false)!).toBe(false);
+  });
+
   it('the preview lists every field sent, with its value', () => {
     const r = readingFrom(inputs(), true)!;
     const rows = readingRows(r);

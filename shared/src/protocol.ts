@@ -962,7 +962,7 @@ export interface WeatherPayload {
   season: Season;
   /** The winter-lights period (1 Dec – 6 Jan UTC, or FESTIVE_FORCE / admin override). */
   festive: boolean;
-  /** What is falling now (after the ramp). `rain` is never sent this cycle. */
+  /** What is falling now (after the ramp). `rain` only while rain is on (Brief RA, RAIN_ENABLED). */
   kind: WeatherKind;
   /** 0..1 strength of `kind`. */
   intensity: number;
@@ -987,6 +987,16 @@ export interface WeatherPayload {
   phase?: SeasonPhase;
   /** Brief TW: 0..1 progress inside `phase` (2 decimals). */
   phaseProgress?: number;
+  /**
+   * Brief RA: 0..1 wet ground (shared/src/weather.ts `wetnessAt`, on the CONFIG.weather.wetness.quantum grid;
+   * visual only). Absent: dry (old servers, rain off, or no wetness).
+   */
+  wetness?: number;
+  /**
+   * Brief RA: RAIN_PHONE_PARTICLES — phone clients may draw falling rain (only when `particlesOnPhones` too).
+   * Absent: old servers / rain off (nothing to draw); false: sky, wet ground and sound only on phones.
+   */
+  rainParticlesOnPhones?: boolean;
 }
 
 // ---------------------------------------------------------------------------
