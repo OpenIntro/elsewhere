@@ -27,8 +27,10 @@
  *  5. a keyboard walk across the Cove Meadow at spring ends at the same server position (±0.05 m) as the
  *     same walk at summer, zero corrections; zero console / page errors on every page
  *
- * With SEASONS_SHOTS (e.g. docs/screenshots/seasons): a no-snow deep_winter day, late_winter, spring and
- * autumn on the meadow (desktop), and spring on the Pixel 7.
+ * With SEASONS_SHOTS (e.g. docs/screenshots/seasons): every phase from one spot by the densest snowdrop
+ * clumps, between the Town Hall and the Cafe with oaks and birches behind (a no-snow deep_winter day,
+ * late_winter, spring, autumn; desktop page D), and deep_winter and spring on the Pixel 7 (B; it may stop a
+ * few metres short of the spot, still among the same trees).
  * Env: SEASONS_PORT, SEASONS_SHOTS (default none), SEASONS_CLIENT_DIST (serve another client build),
  * SEASONS_VERBOSE=1, E2E_RESULT.
  */
@@ -36,7 +38,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assert, hopToward, keyboardWalk, query, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, hopToward, keyboardWalk, press, query, sleep, snap, waitSnap, zoomOut } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -80,7 +82,7 @@ async function check(name, fn) {
     for (const [label, page] of Object.entries(pages)) if (page && !page.isClosed()) await shot(page, `fail-${name.split('.')[0]}-${label}`);
   }
 }
-const counters = { A: { corrections: 0 }, B: { corrections: 0 }, C: { corrections: 0 } };
+const counters = { A: { corrections: 0 }, B: { corrections: 0 }, C: { corrections: 0 }, D: { corrections: 0 } };
 function watch(page, label) {
   page.on('pageerror', (e) => pageErrors.push(`${label} pageerror: ${e.message}`));
   page.on('console', (m) => {
@@ -181,6 +183,8 @@ const LANE = { x: -42.3, z: 18.6 };
 const WALK_FROM = { x: -61.5, z: 31 };
 const WALK_TO = { x: -61.5, z: 43 };
 const WALK_STAGE = { x: -61.5, z: 41 };
+/** Screenshots: by the densest snowdrop clumps, between the Town Hall and the Cafe (snapshot().seasonLook.hot). */
+const SHOT_SPOT = { x: 15, z: -24 };
 async function meadowWalk(page, label) {
   await hopToward(page, WALK_FROM, 0.6, 240_000);
   await sleep(800);
@@ -275,8 +279,6 @@ try {
       }
     });
     assert(!mem || (!mem.pending && !mem.faults), `tier trouble recorded: ${JSON.stringify(mem)}`);
-    await sleep(1000);
-    await shot(b, 'spring-phone');
     return `tier phone; extras placed at build in ${L.buildMs} ms; extras placed ${L.extrasPlaced} (${JSON.stringify(L.placed)}), shown ${L.extrasShown} (${JSON.stringify(L.shown)}), drawn ${L.extrasDrawn}; programs ${p0} unchanged; calls spring − deep_winter per switch ${pairs.diffs.join(', ')} (median ${pairs.median}); triangles ${pairs.triFrom} → ${pairs.triTo}; 0 context losses; tier memory ${JSON.stringify(mem)}`;
   });
 
@@ -318,12 +320,36 @@ try {
   });
 
   if (SHOTS) {
-    // The land through the year, from the meadow (A stands at the walk's end; WEATHER_FORCE=clear, cover 0).
-    await hopToward(a, { x: -59, z: 36 }, 0.6, 60_000).catch(() => undefined);
-    for (const [phase, name] of [['deep_winter', 'deep-winter-desktop'], ['late_winter', 'late-winter-desktop'], ['spring', 'spring-desktop'], ['autumn', 'autumn-desktop']]) {
-      await setPhase(phase, [a, 'A']);
+    // The land through the year (WEATHER_FORCE=clear, cover 0), all from one spot so each phase reads against
+    // its neighbours: the island's densest snowdrop clumps (snapshot().seasonLook.hot) between the Town Hall
+    // and the Cafe, with the oaks and birches that blossom and turn gold behind them. The view turned one step
+    // left and one zoom step out, so the clumps are in front and the canopies behind. First B (the Pixel 7, at
+    // the spawn since check 3), then, with B gone (no second player in the frame), a fresh desktop page D.
+    const toSpot = async (pg, label) => {
+      await hopToward(pg, SHOT_SPOT, 3, 600_000).catch((e) => log(`${label}: shot spot not reached: ${String(e.message).slice(0, 160)}`));
+      await zoomOut(pg, 1);
+      const yaw0 = (await snap(pg)).view.yaw;
+      await press(pg, '[data-testid=cam-rotate-left]');
+      await waitSnap(pg, (q) => Math.abs(q.view.yaw - yaw0) > 1, `${label}: view turned`, 15_000).catch(() => undefined);
       await sleep(1500);
-      await shot(a, name);
+    };
+    await toSpot(b, 'B');
+    for (const phase of ['deep_winter', 'spring']) {
+      await setPhase(phase, [b, 'B']);
+      await sleep(1500);
+      await shot(b, `${phase.replace('_', '-')}-phone`);
+    }
+    await b.context().close();
+    delete pages.B;
+    const d = await newPage('D', { viewport: { width: 1440, height: 900 } });
+    await d.goto(`${BASE}/?autojoin=1`);
+    await waitSnap(d, ready, 'D joined', 180_000);
+    log(`hotspots ${JSON.stringify((await snap(d)).seasonLook.hot)}`);
+    await toSpot(d, 'D');
+    for (const phase of ['deep_winter', 'late_winter', 'spring', 'autumn']) {
+      await setPhase(phase, [d, 'D']);
+      await sleep(1500);
+      await shot(d, `${phase.replace('_', '-')}-desktop`);
     }
   }
 } catch (err) {
