@@ -1084,6 +1084,18 @@ before and after; `docs/perf/festive-build-tiers.json`): High +11,600 triangles 
 +11, Safe +5,836 / +11; one program more on every tier — the garden lamp's glow, first used by the
 lantern (without lanterns: 0).
 
+**Taking them down (cycle 09, Brief TD).** The owner's ruling stands: holiday pieces stay after 6 January
+for as long as their owners leave them ("It could be kind of funny if they end up leaving them"), and none
+can be put up after it. Nothing reminds you, nothing asks, nothing comes down on its own. If you do want
+yours down, the remove tool shows **Take down my holiday pieces (N)** — all year, only while you have at
+least one wreath or holiday tree of your own up. Press it once ("Take down N? Press again"), then again
+within six seconds, and the server (`C2S.buildTakeDown`) takes down your own wreaths and holiday trees —
+the pieces you placed, never a helper's or anyone else's — each through exactly the rules of a single
+remove (yours; nothing of yours resting on it; nobody sitting on it; bans as for a remove). Up to 40 per
+press ("Press again to take down the rest."); string lights, lanterns and snowmen are not included. One
+toast tells you how many came down and why any stayed; nobody else is told anything. Rate-limited per
+person (two presses, then one every 30 s, each also one token of the build limit).
+
 ## Cove Meadow (new land)
 
 Cycle 05 adds real land to build on: **Cove Meadow**, a gently rolling, empty headland on the

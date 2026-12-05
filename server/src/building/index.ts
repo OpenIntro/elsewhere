@@ -77,6 +77,8 @@ import {
   type BuildRefusal,
   type BuildRemovePayload,
   type BuildResultPayload,
+  type BuildTakeDownPayload,
+  type BuildTakeDownResultPayload,
   type BuildSnapshotPayload,
   type CollisionWorld,
   type HelperHome,
@@ -206,6 +208,12 @@ export interface BuildingService extends RoomHooks {
   load(): Promise<void>;
   place(ctx: RoomContext, sessionId: string, payload: BuildPlacePayload): Promise<void>;
   remove(ctx: RoomContext, sessionId: string, payload: BuildRemovePayload): Promise<void>;
+  /**
+   * Brief TD: take down the caller's OWN festive pieces (wreath, holiday tree) in one go — only ever when the
+   * owner asks (C2S.buildTakeDown); nothing reminds, nags or removes them by itself. Each piece goes through
+   * the same rules as `remove` (removalPlan ok, nobody seated on it); refused ones are skipped and counted.
+   */
+  takeDownSeasonal(ctx: RoomContext, sessionId: string, payload: BuildTakeDownPayload): Promise<void>;
   /** Teleport the player to the Town Square (rate limiting is done by the caller). */
   unstuck(ctx: RoomContext, sessionId: string): void;
   /** The homes a profile helps with (server/src/homes/helpers.ts); read fresh at every placement. */
@@ -351,7 +359,7 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   const repo: PieceRepository = createPieceRepository(persistence, worldId);
   const ws = persistence.forWorld(worldId);
   const index = new PieceIndex<PieceRecord>();
-  const limiter = new RateLimiter({ build: opts.rate }, now);
+  const limiter = new RateLimiter({ build: opts.rate, buildTakeDown: CONFIG.rateLimits.buildTakeDown }, now); // Brief TD: its own per-profile bucket
   const rooms = new Set<RoomContext>();
   /** Brief LD: when each session last climbed a ladder (one climb per climb's length). */
   const lastClimb = new Map<string, number>();
@@ -749,6 +757,16 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
         ctx.error(sid, 'internal', 'Something went wrong', C2S.menuOrder);
       });
     });
+    // Brief TD: take down my holiday pieces. A joined player; anything but a plain object is ignored.
+    room.onMessage(C2S.buildTakeDown, (client: { sessionId: string }, raw: unknown) => {
+      const sid = client.sessionId;
+      if (!ctx.getPlayer(sid)) return;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      service.takeDownSeasonal(ctx, sid, raw as BuildTakeDownPayload).catch((err: unknown) => {
+        console.error('[building] build_take_down handler failed', err);
+        ctx.error(sid, 'internal', 'Something went wrong', C2S.buildTakeDown);
+      });
+    });
   }
 
   const service: BuildingService = {
@@ -1103,6 +1121,79 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       result(ctx, sid, reqId, 'remove', null, { pieceId: p.id });
       changed({ removed: gone });
       notifyCascade(profile.displayName, profile.id, p, gone);
+      service.relocateStranded(gone);
+      service.dropPerched(gone);
+      await dropMenuTallies(gone); // Brief MN
+    },
+
+    async takeDownSeasonal(ctx, sid, m) {
+      const reqId = typeof m?.reqId === 'number' && Number.isFinite(m.reqId) ? m.reqId : 0;
+      const profile = ctx.getProfile(sid);
+      if (!ctx.getPlayer(sid) || !profile) return;
+      const answer = (r: Omit<BuildTakeDownResultPayload, 'reqId'>) => ctx.send(sid, S2C.buildTakeDownResult, { reqId, ...r });
+      // Its own per-profile bucket, and one token of the build bucket (as one remove).
+      const wait = limiter.take(profile.id, 'buildTakeDown') || limiter.take(profile.id, 'build');
+      if (wait > 0) {
+        ctx.send(sid, S2C.rateLimited, { action: C2S.buildTakeDown, retryInMs: wait });
+        moderation.noteRateLimited(ctx, sid, C2S.buildTakeDown);
+        return answer({ ok: false, reason: 'rate_limited', removed: 0, skipped: 0, text: `Give it a moment — try again in ${Math.max(1, Math.ceil(wait / 1000))}s.` });
+      }
+      // (Sanctions: exactly as `remove` — R7.) The caller's OWN festive pieces only, top storey first, then by id.
+      const mine = index
+        .ownedBy(profile.id)
+        .filter((p) => PIECES[p.kind]?.seasonal === 'festive')
+        .sort((a, b) => b.level - a.level || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      if (!mine.length) return answer({ ok: false, reason: 'none', removed: 0, skipped: 0, text: 'You have no holiday pieces up.' });
+      const CAP = 40;
+      const ids: string[] = [];
+      const gone: PieceRecord[] = [];
+      const cascades: { p: PieceRecord; gone: PieceRecord[] }[] = [];
+      let held = 0;
+      let seated = 0;
+      let capped = 0;
+      let taken = 0;
+      for (const p of mine) {
+        if (taken >= CAP) {
+          capped++;
+          continue;
+        }
+        // The same rules as `remove`, against the index as it stands after the pieces before it went.
+        const plan = removalPlan(index, profile.id, p.id);
+        if (!plan.ok) {
+          held++;
+          continue;
+        }
+        if (seatedOn(p.id).length) {
+          seated++;
+          continue;
+        }
+        const these = plan.ids.map((id) => index.get(id)).filter((q): q is PieceRecord => !!q);
+        for (const q of these) if (q.id !== p.id) for (const s of seatedOn(q.id)) standUp(s.ctx, s.sid);
+        for (const q of these) removeLive(q.id);
+        ids.push(...plan.ids);
+        gone.push(...these);
+        if (these.length > 1) cascades.push({ p, gone: these });
+        taken++;
+      }
+      const skipped = held + seated + capped;
+      const parts: string[] = [];
+      if (taken) parts.push(`Took down ${taken === 1 ? '1 holiday piece' : `${taken} holiday pieces`}.`);
+      if (held) parts.push(held === 1 ? '1 piece holds something up; remove that first.' : `${held} pieces hold something up; remove those first.`);
+      if (seated) parts.push(seated === 1 ? 'Someone is sitting on 1 piece; try again later.' : `Someone is sitting on ${seated} pieces; try again later.`);
+      if (capped) parts.push('Press again to take down the rest.');
+      const text = parts.join(' ');
+      if (!ids.length) return answer({ ok: true, removed: 0, skipped, text });
+      try {
+        await repo.remove(ids);
+      } catch (err) {
+        for (const q of gone) addLive(q);
+        console.error('[building] take-down delete failed', err);
+        return answer({ ok: false, reason: 'internal', removed: 0, skipped: mine.length, text: 'Could not take them down just now. Try again in a moment.' });
+      }
+      broadcastAll((c) => c.broadcast(S2C.buildRemoved, { ids, by: 'owner' }));
+      answer({ ok: true, removed: taken, skipped, text });
+      changed({ removed: gone });
+      for (const c of cascades) notifyCascade(profile.displayName, profile.id, c.p, c.gone);
       service.relocateStranded(gone);
       service.dropPerched(gone);
       await dropMenuTallies(gone); // Brief MN

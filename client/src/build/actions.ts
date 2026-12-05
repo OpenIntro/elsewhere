@@ -41,6 +41,7 @@ import {
   stackOnto,
   validatePlacement,
   yawOfRot,
+  type BuildTakeDownResultPayload,
   type C2SPayloads,
   type PieceKind,
   type PieceRecord,
@@ -638,6 +639,40 @@ export function removePiece(id: string): boolean {
   if (!sendBuild(C2S.buildRemove, { reqId: ++reqSeq, id })) return false;
   const st = useBuildStore.getState();
   st.set({ pending: st.pending + 1, selected: null });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Brief TD: take down my holiday pieces — only when the owner presses it (two taps in the remove panel).
+// Nothing here reminds, asks or removes anything by itself.
+// ---------------------------------------------------------------------------
+
+/** Brief TD: how many festive pieces (wreaths, holiday trees) `profileId` itself placed and still has up. */
+export function takeDownCount(index: { ownedBy(ownerId: string): readonly { kind: PieceKind }[] }, profileId: string | null | undefined): number {
+  if (!profileId) return 0;
+  let n = 0;
+  for (const p of index.ownedBy(profileId)) if (PIECES[p.kind]?.seasonal === 'festive') n++;
+  return n;
+}
+
+/** The last answer to a take-down this tab sent (for `snapshot().takeDown`). */
+let lastTakeDown: BuildTakeDownResultPayload | null = null;
+let takeDownSent = 0;
+net.on(S2C.buildTakeDownResult, (r) => {
+  lastTakeDown = r;
+  // A rate-limit refusal is already told by the S2C.rateLimited toast (ui/bridge); everything else through the queue.
+  if (r.reason === 'rate_limited') return;
+  toasts.push({ level: 'info', text: r.text, ttlMs: 5000 });
+});
+registerDebugSection('takeDown', () => ({ count: takeDownCount(pieces.index, myId()), sent: takeDownSent, last: lastTakeDown ? { ...lastTakeDown } : null }));
+
+/** Send C2S.buildTakeDown (the server lists your own festive pieces and removes each through the rules of `remove`). */
+export function takeDown(): boolean {
+  if (!takeDownCount(pieces.index, myId())) return false;
+  if (!net.send(C2S.buildTakeDown, { reqId: ++reqSeq })) return false;
+  bucket.take(); // one token of the build bucket, as the server takes
+  takeDownSent++;
+  useBuildStore.getState().set({ selected: null });
   return true;
 }
 
