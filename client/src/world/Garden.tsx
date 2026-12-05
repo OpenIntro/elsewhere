@@ -9,9 +9,10 @@
  * `info().programs` does not change; no light; nothing casts a shadow (no depth program); nothing is built
  * before the first S2C.garden (never in the world's first frame); ≤ 4 draw calls, ≤ 2,000 triangles.
  */
-import { useEffect, useMemo } from 'react';
-import { Color, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { useEffect, useMemo, useRef } from 'react';
+import { Color, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry, type Group } from 'three';
 import { STATIONS, groundHeight, type GardenFlowerKind, type GardenPlotView, type Vec2 } from '@elsewhere/shared';
+import { registerDebugQuery, registerDebugSection } from '../net/debug.js';
 import { useGardenStore } from '../net/garden.js';
 import { GeoBuilder, T, box, cone, cyl, ico } from './geom.js';
 import { barkMaterial } from './materials.js';
@@ -49,6 +50,8 @@ export const HEAD_COLOR: Readonly<Record<GardenFlowerKind, string>> = {
 };
 /** Overall plant size per kind (sunflowers stand tall, snowdrops low). */
 const KIND_SCALE: Readonly<Record<GardenFlowerKind, number>> = { snowdrop: 0.8, crocus: 0.75, daffodil: 1.05, tulip: 1.0, sunflower: 1.9, aster: 1.0 };
+/** Everything a little larger than life, so a bed reads at the game's camera distance on a phone (cycle 10 SD). */
+const PLANT_SCALE = 1.45;
 /** Head size on top of that. */
 const HEAD_SCALE: Readonly<Record<GardenFlowerKind, number>> = { snowdrop: 0.75, crocus: 0.95, daffodil: 1.15, tulip: 1.0, sunflower: 1.35, aster: 1.0 };
 
@@ -131,7 +134,7 @@ export function plantInstances(plots: readonly Pick<GardenPlotView, 'id' | 'stag
       const z = spot.position.z - lx * sn + lz * cs;
       const turn = spot.yaw + k * 2.1;
       _q.setFromAxisAngle(_up, turn);
-      const size = KIND_SCALE[v.kind!] * (0.92 + 0.08 * k);
+      const size = PLANT_SCALE * KIND_SCALE[v.kind!] * (0.92 + 0.08 * k);
       const at = (s: number, sy = s) => new Matrix4().compose(new Vector3(x, y, z), _q, new Vector3(s, sy, s));
       if (v.stage === 'seed') {
         // A little mound of fresh earth.
@@ -213,10 +216,52 @@ export function Garden() {
   return synced ? <GardenMeshes /> : null;
 }
 
+/** What is mounted (snapshot().gardenMeshes; browser suites: no mesh before the first S2C.garden, the budget). */
+const live: { set: GardenMeshSet | null; group: Group | null; mountedAt: number | null; hidden: boolean } = {
+  set: null,
+  group: null,
+  mountedAt: null,
+  // Test tooling: a page that sets window.__ELSEWHERE_GARDEN_HIDDEN__ before load draws the garden hidden until
+  // gardenHide(false) (the perf check: programs / calls of one view without and then with the garden).
+  hidden: typeof window !== 'undefined' && (window as unknown as { __ELSEWHERE_GARDEN_HIDDEN__?: boolean }).__ELSEWHERE_GARDEN_HIDDEN__ === true,
+};
+registerDebugSection('gardenMeshes', () => {
+  const list = live.set ? [live.set.base, live.set.leaves, live.set.buds, live.set.heads].filter((m): m is InstancedMesh => !!m) : [];
+  const shown = list.filter((m) => m.visible && m.count > 0);
+  return {
+    mounted: !!live.set,
+    mountedAt: live.mountedAt,
+    meshes: list.length,
+    drawn: live.hidden ? 0 : shown.length,
+    instances: shown.reduce((n, m) => n + m.count, 0),
+    triangles: Math.round(shown.reduce((n, m) => n + triangles(m.geometry) * m.count, 0)),
+    sameMaterial: list.every((m) => m.material === barkMaterial),
+    castShadow: list.some((m) => m.castShadow),
+    hidden: live.hidden,
+  };
+});
+/** Test tooling (perf: the same view with and without the garden). */
+registerDebugQuery('gardenHide', (hide: boolean) => {
+  live.hidden = !!hide;
+  if (live.group) live.group.visible = !live.hidden;
+  return live.hidden;
+});
+
 function GardenMeshes() {
   const plots = useGardenStore((s) => s.plots);
   const meshes = useMemo(buildGardenMeshes, []);
+  const group = useRef<Group>(null);
   useEffect(() => updateGardenMeshes(meshes, plots), [plots, meshes]);
+  useEffect(() => {
+    live.set = meshes;
+    live.group = group.current;
+    live.mountedAt = performance.now();
+    if (group.current) group.current.visible = !live.hidden;
+    return () => {
+      live.set = null;
+      live.group = null;
+    };
+  }, [meshes]);
   useEffect(
     () => () => {
       for (const m of [meshes.base, meshes.leaves, meshes.buds, meshes.heads]) {
@@ -228,7 +273,7 @@ function GardenMeshes() {
     [meshes],
   );
   return (
-    <group name="garden">
+    <group name="garden" ref={group}>
       {meshes.base ? <primitive object={meshes.base} /> : null}
       <primitive object={meshes.leaves} />
       <primitive object={meshes.buds} />

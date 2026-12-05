@@ -63,6 +63,7 @@
     "e2e:update": "node scripts/e2e-update.mjs",
     "e2e:takedown": "node scripts/e2e-takedown.mjs",
     "e2e:disk": "node scripts/e2e-disk.mjs",
+    "e2e:seedhouse": "node scripts/e2e-seedhouse.mjs",
     "e2e:seats": "node scripts/e2e-seats.mjs",
     "e2e:memory": "node scripts/e2e-memory.mjs",
     "memory-profile": "node scripts/memory-profile.mjs",

@@ -39,7 +39,9 @@ export const useGardenStore = create<GardenState>((set) => ({
 const st = () => useGardenStore.getState();
 
 /** Apply one S2C.garden (pure on the store; unit tested). */
+let syncedAt: number | null = null;
 export function applyGarden(p: GardenPayload): void {
+  if (!st().synced && syncedAt === null) syncedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   st().set({
     synced: true,
     enabled: p.enabled !== false,
@@ -138,8 +140,10 @@ registerDebugSection('garden', () => {
   const s = st();
   return {
     synced: s.synced,
+    /** performance.now() of the first S2C.garden of this page (the meshes mount only after it). */
+    syncedAt,
     enabled: s.enabled,
-    plots: s.plots.map((p) => ({ id: p.id, stage: p.stage, kind: p.kind })),
+    plots: s.plots.map((p) => ({ id: p.id, stage: p.stage, kind: p.kind, mine: p.mine, wateredByMe: p.wateredByMe })),
     packet: s.packet,
     canTake: s.canTake,
     last: s.result ? { reqId: s.result.reqId, action: s.result.action, ok: s.result.ok, ...(s.result.error ? { error: s.result.error } : {}) } : null,

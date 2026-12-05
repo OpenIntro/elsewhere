@@ -347,6 +347,34 @@ describe('watering and growth', { timeout: 120_000 }, () => {
   });
 });
 
+describe('the browser suite’s story (e2e:seedhouse), in server time', { timeout: 120_000 }, () => {
+  it('two plants side by side: A’s flowers with A and B; B’s, watered only by A, stays a bud through a fresh guest’s watering and a later join', async () => {
+    const s = await setup({ options: { minProfileAgeMinutes: 1 } });
+    const a = await s.join('Ash');
+    const b = await s.join('Birch');
+    await s.take(a);
+    await s.take(b);
+    expect(await s.plant(a, 'garden_plot_1')).toMatchObject({ ok: true });
+    expect(await s.plant(b, 'garden_plot_2')).toMatchObject({ ok: true });
+    for (let d = 0; d < 3; d++) {
+      expect(await s.water(b, 'garden_plot_1')).toMatchObject({ ok: true });
+      expect(await s.water(a, 'garden_plot_1')).toMatchObject({ ok: true });
+      expect(await s.water(a, 'garden_plot_2')).toMatchObject({ ok: true });
+      await s.days(1);
+    }
+    expect(plot(s, a, 'garden_plot_1')?.stage).toBe('flower');
+    expect(plot(s, a, 'garden_plot_2')?.stage).toBe('bud');
+    await s.days(1);
+    expect(await s.water(a, 'garden_plot_2')).toMatchObject({ ok: true });
+    const c = await s.join('Cedar', 'garden_plot_2', 0);
+    expect(plot(s, c, 'garden_plot_2')?.stage).toBe('bud');
+    expect(await s.water(c, 'garden_plot_2')).toMatchObject({ ok: true });
+    await s.days(1);
+    expect(plot(s, a, 'garden_plot_2')?.stage).toBe('bud');
+    expect(plot(s, c, 'garden_plot_2')?.stage).toBe('bud');
+  });
+});
+
 describe('growPlot (pure)', () => {
   const rules = { witherDays: 3, flowerDays: 5, minWaterers: 2 };
   const base = (): PlotRecord => ({ plantId: 'x', kind: 'tulip', stage: 'seed', planterId: 'p', plantedDay: 10, lastWaterDay: null, waterDays: 0, grownDays: 0, waterers: [], wateredToday: { day: 10, ids: [] }, flowerDay: null });

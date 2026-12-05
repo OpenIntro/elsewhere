@@ -372,6 +372,7 @@ export function createGarden(deps: GardenDeps): GardenService {
       const res = growPlot(plots.get(id) ?? null, d, rules);
       if (!res.changed) continue;
       const before = plots.get(id) ?? null;
+      if (before && !res.rec) console.log(`[garden] ${id} ${before.stage === 'flower' ? 'went to seed' : 'withered'} (day ${d}; planted ${before.plantedDay}, last watered ${before.lastWaterDay ?? 'never'}, ${before.stage})`);
       plots.set(id, res.rec);
       await savePlot(id);
       if (res.bloomed && before) await recordBloom(res.rec ?? before, id);
