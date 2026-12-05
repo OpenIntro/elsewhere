@@ -77,16 +77,96 @@ export async function cameraSettled(page, timeout = 4_000) {
   }
 }
 
+/** Cycle 10 (Brief TS): a hop tap must bring the walker at least this much nearer the target (m, server positions). */
+export const HOP_PROGRESS = 0.25;
+/** The nudge looks for a tap that makes progress within this many metres of the aim point. */
+export const NUDGE_RING = 3;
+/** Taps (or roof routes) in a row that end no nearer the target than the best so far before the hop gives up. */
+export const HOP_STALLS = 4;
+
+/**
+ * Brief TS: the tap near screen point (x, y) that makes progress towards `target`. Candidates are (x, y)
+ * itself, then rings of ground points round the spot it aims at (0.35 m … NUDGE_RING m). A candidate counts
+ * only when its tap walks (on the canvas, picks nothing, not on a closed roof, walkable ground or a ground
+ * storey's floor) and where that walk ends is at least `HOP_PROGRESS` m nearer the target than the walker
+ * (`here`): never the walker's own spot. The nearest ring with such a tap wins; within it, the tap whose walk
+ * ends nearest the target. One page round trip. Returns { best: { x, y, d } | null, roofs: [ids of closed
+ * roofs met by taps that would otherwise have made progress] }.
+ */
+export async function progressNudge(page, x, y, target, here, kind = page.__touch ? 'touch' : 'mouse') {
+  const vp = page.viewportSize();
+  return page.evaluate(
+    ([x, y, target, here, kind, W, H, PROG, RING]) => {
+      const Q = (n, ...a) => {
+        try {
+          return window.__ELSEWHERE__.query(n, ...a) ?? null;
+        } catch {
+          return null;
+        }
+      };
+      const ground = (px, py) => {
+        const sg = Q('storeyFromScreen', px, py);
+        return sg && !sg.level ? sg : Q('groundFromScreen', px, py);
+      };
+      const roofs = new Set();
+      const centre = ground(x, y);
+      for (const r of [0, 0.35, 0.7, 1.1, 1.6, 2.2, RING]) {
+        const n = r === 0 ? 1 : r < 1.5 ? 8 : 12;
+        let best = null;
+        for (let k = 0; k < n; k++) {
+          let p = { x, y };
+          if (r > 0) {
+            if (!centre) break;
+            const th = (k / n) * 2 * Math.PI + (r * 0.7) % 1; // rings turned against each other
+            p = Q('worldToScreen', centre.x + Math.cos(th) * r, centre.z + Math.sin(th) * r);
+            if (!p) continue;
+          }
+          if (!(p.x > 6 && p.y > 6 && p.x < W - 6 && p.y < H - 6)) continue;
+          const g = ground(p.x, p.y);
+          if (!g) continue;
+          const d = Math.hypot(g.x - target.x, g.z - target.z);
+          if (d > here - PROG || (best && d >= best.d)) continue;
+          const roof = Q('roofFromScreen', p.x, p.y);
+          if (roof) {
+            roofs.add(roof.id);
+            continue;
+          }
+          if (!Q('isWalkable', g.x, g.z) || Q('pick', p.x, p.y, kind) || document.elementFromPoint(p.x, p.y)?.tagName !== 'CANVAS') continue;
+          best = { x: p.x, y: p.y, d };
+        }
+        if (best) return { best, roofs: [...roofs] };
+      }
+      return { best: null, roofs: [...roofs] };
+    },
+    [x, y, target, here, kind, vp.width, vp.height, HOP_PROGRESS, NUDGE_RING],
+  );
+}
+
+/** Brief TS: the message a hop that cannot make progress throws (never a bare `last null`). */
+export function hopGaveUp(local, target, roofs) {
+  const d = Math.hypot(local.x - target.x, local.z - target.z);
+  return `hop gave up at (${local.x.toFixed(2)}, ${local.z.toFixed(2)}), ${d.toFixed(2)} m from target (${target.x.toFixed(2)}, ${target.z.toFixed(2)}): every tap within ${NUDGE_RING} m hit a roof (${[...roofs].join(', ') || 'none'}) or made no progress`;
+}
+
 /** Click/tap-to-move in hops towards a far target (the camera follows), until within `near`. */
 export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
   const vp = page.viewportSize();
   const t0 = Date.now();
   let last = null;
+  // Brief TS: the best distance reached so far, and how many hops in a row have not improved on it by HOP_PROGRESS.
+  let bestD = Infinity;
+  let stalled = 0;
+  const roofsSeen = new Set();
   // A panel the caller left open is theirs; one that opens during the walk was opened by a hop tap.
   const panel0 = (await snap(page))?.ui?.panel ?? null;
   while (Date.now() - t0 < timeout) {
     const s = await snap(page);
-    if (Math.hypot(s.local.x - target.x, s.local.z - target.z) < near) return s;
+    const dNow = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+    if (dNow < near) return s;
+    if (dNow <= bestD - HOP_PROGRESS) {
+      bestD = dNow;
+      stalled = 0;
+    } else if (last && ++stalled >= HOP_STALLS) throw new Error(`${hopGaveUp(s.local, target, roofsSeen)} (${HOP_STALLS} hops in a row ended no nearer than ${bestD.toFixed(2)} m; last ${JSON.stringify(last)})`);
     // A hop tap landed on someone or something (a profile, a sign, a seat card…) and opened its panel:
     // close it, as a player would — left open it covers the screen and blocks the next taps.
     const opened = s.ui?.panel ?? null;
@@ -122,34 +202,32 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
     if (!(await onCanvas(page, x, y))) y -= 40;
     // A tap on a person or a thing would open / use it instead of walking: tap beside it, like a player would.
     const kind = page.__touch ? 'touch' : 'mouse';
-    // Where a tap walks on the ground storey is a ground-storey floor's top where the ray meets one (cycle 07
-    // QA D1: a house on a stone foundation), else the ground: of the spots beside it that walk, the one whose
-    // walk ends nearest the target (the target's own spot when nothing is there).
-    let nudge = null;
-    // (16 px steps too: on a phone 24 px is most of a metre, and aimed at the floor's top the target sits
-    // nearer a thing's pick anchor than its ground projection did.)
-    for (const [dx, dy] of [[0, 0], [0, 16], [16, 0], [-16, 0], [0, -16], [0, 24], [24, 0], [-24, 0], [0, -24], [0, 40], [40, 0], [-40, 0], [0, -40]]) {
-      const sg = await query(page, 'storeyFromScreen', x + dx, y + dy);
-      const g = sg && !sg.level ? sg : await query(page, 'groundFromScreen', x + dx, y + dy);
-      // Not a point on a closed roof either: that tap walks to the building's door (Brief QL), and every retry would.
-      if (g && (await query(page, 'isWalkable', g.x, g.z)) && !(await query(page, 'pick', x + dx, y + dy, kind)) && !(await roofAt(page, x + dx, y + dy)) && (await onCanvas(page, x + dx, y + dy))) {
-        const d = Math.hypot(g.x - target.x, g.z - target.z);
-        if (!nudge || d < nudge.d - 1e-6) nudge = { dx, dy, d };
-        if (dx === 0 && dy === 0) break;
-      }
-    }
+    // Cycle 10 (Brief TS): the nudge must make progress. Of the taps within NUDGE_RING m of the aim point that
+    // walk, the one whose walk ends nearest the target, and only if that is at least HOP_PROGRESS m nearer
+    // than the walker is now (progressNudge). Before, it took the "free" spot nearest the target even when
+    // that was the walker's own spot (e2e:build2 12: the target behind House 1's roof from B's phone camera)
+    // and tapped it until the timeout, so the roof detour below never ran.
+    const { best: nudge, roofs } = await progressNudge(page, x, y, target, dNow, kind);
+    for (const r of roofs) roofsSeen.add(r);
+    let planned = !!nudge;
     if (nudge) {
-      x += nudge.dx;
-      y += nudge.dy;
+      x = nudge.x;
+      y = nudge.y;
     } else if (await roofAt(page, x, y)) {
       // Brief QL: the target is behind (or under) a closed roof from here. Go round it: the free screen point
       // whose walk ends nearest the target, if that is nearer than where the player stands; only when there
       // is none (the target is under the roof) in through the building's door.
-      if (await roofRoute(page, s, x, y, target, kind)) continue;
+      const r0 = await roofAt(page, x, y);
+      if (r0?.id) roofsSeen.add(r0.id);
+      if (await roofRoute(page, s, x, y, target, kind)) {
+        last = { roofRoute: [Math.round(x), Math.round(y)] };
+        continue;
+      }
       const d = await roofDetour(page, s, target, kind);
       if (d) {
         x = d.x;
         y = d.y;
+        planned = true;
       }
     }
     // Inside a room (a walk-in or a built one), a tap whose ray meets the room's far wall or furniture stays
@@ -166,6 +244,7 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
           x = f.x;
           y = f.y;
           indoor = null;
+          planned = true;
         }
       }
     }
@@ -194,8 +273,12 @@ export async function hopToward(page, target, near = 1.5, timeout = 150_000) {
         x = best.x;
         y = best.y;
         indoor = null;
+        planned = true;
       }
     }
+    // Brief TS: no tap within reach makes progress (not the nudge, not a way round a roof, not out of a room):
+    // say so, instead of tapping the same spot until the timeout.
+    if (!planned) throw new Error(`${hopGaveUp(s.local, target, roofsSeen)} (aim (${Math.round(x)}, ${Math.round(y)}); last ${JSON.stringify(last)})`);
     last = { tap: [Math.round(x), Math.round(y)], ground: await query(page, 'groundFromScreen', x, y), pick: await query(page, 'pick', x, y, kind), ...(indoor ? { indoor } : {}) };
     await tapOrClick(page, x, y);
     await sleep(300);

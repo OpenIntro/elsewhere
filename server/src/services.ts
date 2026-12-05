@@ -22,6 +22,7 @@ import { createModeratorTools, type ModeratorTools } from './moderation/moderato
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
 import { createWeather, type WeatherService } from './weather/index.js';
+import { logEnvOverrideAtBoot } from './weather/overrideLog.js';
 
 export interface ServerServices {
   persistence: PersistenceService;
@@ -97,6 +98,7 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   });
   // Brief WS: deterministic weather seeded by the persisted world id (or WEATHER_SEED); created before the links below (BL's seasonal gate reads it); its hooks run last.
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
+  await logEnvOverrideAtBoot(persistence, ENV.weather.override); // Brief MQ: one `source: 'env'` entry in the weather override log when env forces are set
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
   // Brief RS: a same-session resume (the client's time-sync resync, at most 1/s per session) gets the pushes it may have missed, to that session only.

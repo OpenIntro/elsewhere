@@ -363,6 +363,8 @@ async function hop(page, target, near = 1.2, timeout = 180_000, reached = null) 
   throw new Error(`could not hop to (${target.x.toFixed(1)}, ${target.z.toFixed(1)}); at (${last?.x?.toFixed(2)}, ${last?.z?.toFixed(2)}) in ${where(last ?? { x: 0, z: 0 })}`);
 }
 
+/** How the last useThing on a page ended (Brief TS diagnosis of check 9). */
+const howUsed = new WeakMap();
 /** Walk next to an interactable (inside its building) and click / tap it; wait for the panel (if any). */
 async function useThing(page, id, { panel = null, approach = null, done = null, timeout = 60_000 } = {}) {
   const it = getInteractable(id);
@@ -372,9 +374,14 @@ async function useThing(page, id, { panel = null, approach = null, done = null, 
   await hopToward(page, goal, 1.3, 240_000, panel);
   const t0 = Date.now();
   let lastErr = '';
+  let tries = 0;
   while (Date.now() - t0 < timeout) {
     // A hop click that landed on the thing itself already used it (click-to-interact).
-    if (panel && (await page.$(`[data-testid=${panel}]`))) return;
+    if (panel && (await page.$(`[data-testid=${panel}]`))) {
+      howUsed.set(page, tries ? `click on ${id}` : `a hop tap opened ${panel}`);
+      return;
+    }
+    tries++;
     const y = (interior?.floorY ?? 0) + 0.7;
     const p = await query(page, 'worldToScreen', it.position.x, it.position.z, y);
     if (p && (await onCanvas(page, p.x, p.y))) {
@@ -393,6 +400,7 @@ async function useThing(page, id, { panel = null, approach = null, done = null, 
         if (!panel) return;
         try {
           await page.waitForSelector(`[data-testid=${panel}]`, { timeout: 25_000 });
+          howUsed.set(page, `click on ${id}`);
           return;
         } catch {
           lastErr = `panel ${panel} did not open`;
@@ -403,7 +411,54 @@ async function useThing(page, id, { panel = null, approach = null, done = null, 
   }
   throw new Error(`could not use ${id}: ${lastErr}`);
 }
-const online = async (page) => Number((await page.textContent('[data-testid=player-count]').catch(() => '0')) ?? '0');
+/**
+ * Cycle 10 (Brief TS), check 9: one piece of work at a Workshop station, done and confirmed. `panel-project`
+ * is also what the Town project board (the sawhorses, `station_workshop_project`, by the Workshop door on the
+ * way in) opens, and opening the board does no work: a hop tap that lands on it on the way to the anvil or the
+ * kiln opened the panel, `useThing` took that for arriving, and the stage never advanced (cycle 09 QA: "timed
+ * out waiting for stage 1 on A", 2 of 4 runs). So the work counts only when the server's answer to this
+ * client's own work shows in the panel (`project-message`: "You hammer a fitting…", "…moves on to stage…",
+ * "…is finished!"). Opened anything else, the client closes it and uses the station again (at most twice),
+ * and the check's detail says so.
+ */
+async function workAt(page, id, approach, notes) {
+  const label = page === a ? 'A' : 'B';
+  for (let k = 0; k < 3; k++) {
+    await useThing(page, id, { panel: 'panel-project', ...(approach ? { approach } : {}) });
+    let said = '';
+    const worked = await waitFor(async () => {
+      said = ((await page.textContent('[data-testid=project-message]').catch(() => null)) ?? '').trim();
+      return /^You (cut timber|fire a batch of glass|hammer a fitting)|moves on to stage|is finished!/.test(said) || said || 'no message yet';
+    }, `${label}: the server's answer to the work at ${id}`, 6_000).then(() => /^You |moves on to stage|is finished!/.test(said), () => false);
+    if (worked) return;
+    const s = await snap(page);
+    notes.push(`${label}: ${howUsed.get(page) ?? 'useThing'} opened panel-project without work at ${id} (${said ? `"${said}"` : 'no message: the project board'}) at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}); used ${id} again`);
+    log(notes.at(-1));
+    await closePanel(page);
+    await sleep(CONFIG.activities.projectCooldownMs + 500);
+  }
+  throw new Error(`${label} could not work at ${id}: ${notes.filter((n) => n.startsWith(label)).join('; ')}`);
+}
+
+/**
+ * Cycle 10 (Brief TS), check 9's diagnosis: for each client, where it stands (and how far from its station),
+ * the open project panel's text (the server's answer to the interaction: a contribution, "done your share",
+ * a refusal…), the project as the client has it, the prompt target and the last world taps; and the server
+ * log lines about the Workshop.
+ */
+async function projectDiag() {
+  const one = async (label, page, id) => {
+    const s = await snap(page).catch(() => null);
+    const it = getInteractable(id);
+    const text = ((await page.textContent('[data-testid=panel-project]').catch(() => null)) ?? '(no panel)').replace(/\s+/g, ' ').trim().slice(0, 240);
+    const l = s?.local;
+    return `${label} (${howUsed.get(page) ?? '?'}) at (${l?.x?.toFixed(2)}, ${l?.z?.toFixed(2)}) ${l && it ? `${Math.hypot(l.x - it.position.x, l.z - it.position.z).toFixed(2)} m from ${id}` : ''} in ${l ? where(l) : '?'}, target ${JSON.stringify(s?.target ?? null)}, project ${JSON.stringify(s?.activities?.project ?? null)}, panel "${text}", taps ${JSON.stringify((s?.taps ?? []).slice(-4))}`;
+  };
+  const logs = serverHandle.logs().filter((x) => /workshop|project|activit|interact|refus|error/i.test(x)).slice(-12);
+  return `${await one('A', a, 'station_workshop_anvil')} | ${await one('B', b, 'station_workshop_kiln')} | server: ${logs.join(' / ') || '(nothing about the Workshop)'}`;
+}
+
+const online = async (page) =>Number((await page.textContent('[data-testid=player-count]').catch(() => '0')) ?? '0');
 
 // ---------------------------------------------------------------------------
 // Run
@@ -545,22 +600,25 @@ try {
   });
 
   await check('9. both work on the town project; both see the stage advance and the finished project appear outside', async () => {
-    await Promise.all([useThing(a, 'station_workshop_anvil', { panel: 'panel-project', approach: interiorAnchor('workshop', 'anvil').position }), useThing(b, 'station_workshop_kiln', { panel: 'panel-project', approach: interiorAnchor('workshop', 'kiln').position })]);
-    await waitSnap(a, (s) => s.activities?.project?.stage >= 1, 'stage 1 on A', 20_000);
+    const notes = [];
+    await Promise.all([workAt(a, 'station_workshop_anvil', interiorAnchor('workshop', 'anvil').position, notes), workAt(b, 'station_workshop_kiln', interiorAnchor('workshop', 'kiln').position, notes)]);
+    await waitSnap(a, (s) => s.activities?.project?.stage >= 1, 'stage 1 on A', 20_000).catch(async (err) => {
+      throw new Error(`${err.message.split('; last')[0]}; ${await projectDiag()}`);
+    });
     await waitSnap(b, (s) => s.activities?.project?.stage >= 1, 'stage 1 on B', 20_000);
     const stage1 = (await act(a)).project;
     await shot(a, 'e2e-workshop-stage1-A');
     await sleep(CONFIG.activities.projectCooldownMs + 500);
     await closePanel(a);
     await closePanel(b);
-    await Promise.all([useThing(a, 'station_workshop_anvil', { panel: 'panel-project' }), useThing(b, 'station_workshop_kiln', { panel: 'panel-project' })]);
+    await Promise.all([workAt(a, 'station_workshop_anvil', null, notes), workAt(b, 'station_workshop_kiln', null, notes)]);
     await waitSnap(a, (s) => s.activities?.project?.completed?.includes('square_lanterns') && s.activities.outdoor.includes('square_lanterns'), 'A: finished + lanterns outside', 30_000);
     await waitSnap(b, (s) => s.activities?.project?.completed?.includes('square_lanterns') && s.activities.outdoor.includes('square_lanterns'), 'B: finished + lanterns outside', 30_000);
     await waitFor(async () => !!(await b.$('[data-testid=project-done-square_lanterns]')), 'B panel lists the finished project', 15_000);
     await shot(b, 'e2e-workshop-done-B');
     await closePanel(a);
     await closePanel(b);
-    return `stage ${stage1.stage}/${stage1.stages} then finished; next: ${(await act(a)).project.projectId}`;
+    return `stage ${stage1.stage}/${stage1.stages} then finished; next: ${(await act(a)).project.projectId}${notes.length ? `; ${notes.join('; ')}` : ''}`;
   });
 
   await check('10. online count stays exactly 2 with keepers on duty', async () => {

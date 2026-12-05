@@ -10,7 +10,8 @@
  *  - Messages: C2S.gathering (post / rsvp / unrsvp / cancel / list / report), registered on each Colyseus
  *    room from onPlayerJoin (the menu-order pattern), so WorldRoom is not edited. Every refusal is answered
  *    with S2C.gatheringResult. Post / rsvp / unrsvp / cancel use the per-PROFILE `gathering` bucket; report
- *    the per-session `report` bucket of moderation; list is answered at most once a second per session.
+ *    the `report` rule of moderation keyed per PROFILE (`report:<profileId>`, cycle 10 Brief MQ: a reconnect
+ *    does not refill it; strikes stay per session); list is answered at most once a second per session.
  *  - Posting rules: GATHERINGS_ENABLED; profile age ≥ GATHERING_MIN_PROFILE_AGE_MINUTES (profile createdAt);
  *    not chat-muted, not banned or build-banned; title sanitized → non-empty → ≤ 48 → filtered (a title that
  *    is only masked words is refused); place in GATHERING_PLACES; 'home' only for the poster's own home while
@@ -423,7 +424,7 @@ export function createGatherings(deps: GatheringsDeps): GatheringsService {
   }
 
   async function report(ctx: RoomContext, sid: string, pid: string, m: Record<string, unknown>): Promise<void> {
-    if (moderation.rateLimiter.take(sid, 'report') > 0) {
+    if (moderation.rateLimiter.take(`report:${pid}`, 'report') > 0) {
       moderation.noteRateLimited(ctx, sid, 'report');
       return refuse(ctx, sid, 'report', pid, 'rate_limited');
     }

@@ -89,6 +89,12 @@ export const CONFIG = {
      * dozens of clients); new guest profiles from tokenless joins also take an `auth` token.
      */
     matchmake: { capacity: 60, refillPerSecond: 1 },
+    /**
+     * Cycle 10 (Brief MQ): the seat-burst guard, per address, taken after `matchmake` on the same POST.
+     * Each POST reserves a seat for COLYSEUS_SEAT_RESERVATION_TIME (15 s), so at most about 10 + 15 × 0.5 ≈ 17
+     * reservations per address are outstanding at once: one address cannot fill a room's maxClientsPerRoom (50).
+     */
+    matchmakeBurst: { capacity: 10, refillPerSecond: 0.5 },
     /** Reading a mailbox / misc cheap requests. */
     mailRead: { capacity: 6, refillPerSecond: 1 },
     /** Block/mute/unblock/unmute. */

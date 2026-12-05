@@ -7,6 +7,10 @@
  *
  * The compile cursor (end of the last compiled period) is persisted, so after
  * a restart the next issue picks up exactly where the last one ended.
+ *
+ * Brief MM: an issue reads the WHOLE period, in pages of GAZETTE_PAGE events (rangePage, id order), folding the
+ * counts on the way; only the events of the kinds buildArticles reads (GAZETTE_KINDS) are kept for it. For a
+ * period of at most 5,000 events the issue is exactly what the old single read (range(), 5,000 cap) produced.
  */
 import { randomBytes } from 'node:crypto';
 import {
@@ -21,6 +25,7 @@ import {
   type GazetteIssue,
   type ItemId,
   type WorldEvent,
+  type WorldEventKind,
 } from '@elsewhere/shared';
 import type { MemoryService } from '../memory/index.js';
 import type { PersistenceService } from '../persistence/index.js';
@@ -61,6 +66,45 @@ interface Draft {
   weight: number;
   locationId?: WorldEvent['locationId'];
 }
+
+/**
+ * Brief MM: every kind buildArticles reads with byKind (unit-tested against its source). compileIssue keeps only
+ * these events for it; the counts it reports (events, residents, places, significance) are folded over every event.
+ */
+export const GAZETTE_KINDS = [
+  'portal_awakened',
+  'fountain_transformed',
+  'bell_chorus',
+  'secret_found',
+  'milestone',
+  'structure_roofed',
+  'building_named',
+  'home_made',
+  'first_build',
+  'project_completed',
+  'project_stage',
+  'poll_closed',
+  'nets_mended',
+  'notice_pinned',
+  'guestbook_signed',
+  'piano_played',
+  'hearth_lit',
+  'gathering',
+  'gathering_held',
+  'dance_party',
+  'player_first_visit',
+  'player_returned',
+  'fountain_touched',
+  'bell_rung',
+  'sat_together',
+  'mail_sent',
+  'item_picked_up',
+  'garden_bloom', // Brief SD
+] as const satisfies readonly WorldEventKind[];
+const GAZETTE_KIND_SET: ReadonlySet<string> = new Set(GAZETTE_KINDS);
+
+/** Brief MM: events read per page when an issue folds its period. */
+export const GAZETTE_PAGE = 1000;
 
 /** Pure: build articles from events (exported for tests). */
 export function buildArticles(events: readonly WorldEvent[], clock: ClockParams, extras: { bellRings?: number } = {}): GazetteArticle[] {
@@ -182,7 +226,11 @@ export function createGazette(persistence: PersistenceService, options: GazetteO
       return;
     }
     const from = (await persistence.worldState.getKv<number>(CURSOR_KEY)) ?? 0;
-    const significant = (await persistence.events.range(from, now() + 1)).filter((e) => e.significance >= 1).length;
+    // Brief MM: counted page by page, stopping as soon as there are enough.
+    let significant = 0;
+    count: for await (const page of pages(from, now() + 1)) {
+      for (const e of page) if (e.significance >= 1 && ++significant >= earlyEvents) break count;
+    }
     if (significant < earlyEvents || earlyTimer) return;
     earlyTimer = setTimeout(() => {
       void compileDue()
@@ -197,20 +245,84 @@ export function createGazette(persistence: PersistenceService, options: GazetteO
     earlyTimer.unref();
   }
 
+  /** Brief MM: the period's events, one page at a time (id order, as range() read them). */
+  async function* pages(from: number, to: number): AsyncGenerator<WorldEvent[]> {
+    let after: string | null = null;
+    for (;;) {
+      const page = await persistence.events.rangePage(from, to, after, GAZETTE_PAGE);
+      if (page.length) yield page;
+      if (page.length < GAZETTE_PAGE) return;
+      after = page[page.length - 1]!.id;
+    }
+  }
+
+  /**
+   * Brief MM: fold a period page by page. Counts cover every event; `kept` holds only GAZETTE_KINDS events;
+   * `quiet` holds every event while none is significant (a quiet issue cites them all) and is dropped at the
+   * first significant one; `witness` is the first significant event of a kind buildArticles does not read.
+   */
+  async function foldPeriod(from: number, to: number) {
+    let count = 0;
+    let secrets = 0;
+    let maxSignificance = 0;
+    let keptSignificant = false;
+    let witness: WorldEvent | null = null;
+    let quiet: WorldEvent[] | null = [];
+    const visitors = new Set<string>();
+    const places = new Map<string, number>();
+    const kept: WorldEvent[] = [];
+    for await (const page of pages(from, to)) {
+      for (const e of page) {
+        count++;
+        for (const a of e.actors) visitors.add(a.profileId);
+        if (e.kind === 'secret_found') secrets++;
+        if (e.locationId) places.set(e.locationId, (places.get(e.locationId) ?? 0) + 1);
+        if (e.significance > maxSignificance) maxSignificance = e.significance;
+        if (GAZETTE_KIND_SET.has(e.kind)) {
+          kept.push(e);
+          if (e.significance >= 1) keptSignificant = true;
+        } else if (e.significance >= 1 && !witness) witness = e;
+        if (quiet) {
+          if (e.significance >= 1) quiet = null;
+          else quiet.push(e);
+        }
+      }
+    }
+    return { count, secrets, maxSignificance, keptSignificant, witness, quiet, visitors, places, kept };
+  }
+
   async function compileIssue(periodStart: number, periodEnd: number): Promise<GazetteIssue | null> {
-    const events = await persistence.events.range(periodStart, periodEnd);
+    const fold = await foldPeriod(periodStart, periodEnd);
     await persistence.worldState.setKv(CURSOR_KEY, periodEnd);
-    if (events.length < CONFIG.gazette.minEventsForIssue) return null;
+    if (fold.count < CONFIG.gazette.minEventsForIssue) return null;
     const bell = (await persistence.worldState.loadObjects()).find((o) => o.id === 'bell_town_hall');
     const prevBell = (await persistence.worldState.getKv<number>(BELL_SNAPSHOT_KEY)) ?? 0;
     const bellRings = bell ? Math.max(0, bell.value - prevBell) : 0;
     if (bell) await persistence.worldState.setKv(BELL_SNAPSHOT_KEY, bell.value);
     const clock = options.clock();
-    const articles = buildArticles(events, clock, { bellRings });
+    let articles: GazetteArticle[];
+    if (fold.quiet) {
+      // No significant event: buildArticles' quiet issue cites every event of the period.
+      articles = buildArticles(fold.quiet, clock, { bellRings });
+    } else {
+      // The witness only tells buildArticles the period was significant (its kind is never read).
+      const events = fold.keptSignificant || !fold.witness ? fold.kept : [...fold.kept, fold.witness];
+      // "By the Numbers" is the one article that counts every event: rendered again from the fold.
+      const facts: string[] = [`${fold.visitors.size} resident(s) took part.`];
+      if (bellRings > 0) facts.push(`The bell rang ${bellRings} time(s).`);
+      if (fold.secrets) facts.push(`${fold.secrets} secret(s) found.`);
+      const busiest = [...fold.places].sort((a, b) => b[1] - a[1])[0];
+      if (busiest && fold.places.size > 1) facts.push(`Busiest place: ${placeName(busiest[0])} (${busiest[1]} recorded moments).`);
+      const vars = { count: fold.count, n: facts.join(' ') };
+      const numbers = TEMPLATES.numbers;
+      articles = buildArticles(events, clock, { bellRings }).map((a) =>
+        a.templateId === numbers.id ? { ...a, headline: render(pick(numbers.headlines, numbers.id), vars), body: render(pick(numbers.bodies, `${numbers.id}#`), vars) } : a,
+      );
+    }
     const latest = await persistence.gazette.latest();
     const issueNumber = (latest?.issueNumber ?? 0) + 1;
     const t = worldTimeAt(periodEnd, clock);
-    const mood = events.some((e) => e.significance >= 2) ? 'Big news' : events.some((e) => e.significance >= 1) ? 'Island notes' : 'A quiet stretch';
+    const mood = fold.maxSignificance >= 2 ? 'Big news' : fold.maxSignificance >= 1 ? 'Island notes' : 'A quiet stretch';
     const issue: GazetteIssue = {
       id: `gz_${String(issueNumber).padStart(5, '0')}_${randomBytes(3).toString('hex')}`,
       issueNumber,
@@ -220,10 +332,10 @@ export function createGazette(persistence: PersistenceService, options: GazetteO
       title: `Vol. ${1 + Math.floor((issueNumber - 1) / 100)}, No. ${issueNumber} — ${mood}, world-day ${t.day}`,
       articles,
       stats: {
-        uniqueVisitors: new Set(events.flatMap((e) => e.actors.map((a) => a.profileId))).size,
-        eventsRecorded: events.length,
+        uniqueVisitors: fold.visitors.size,
+        eventsRecorded: fold.count,
         bellRings,
-        secretsFound: events.filter((e) => e.kind === 'secret_found').length,
+        secretsFound: fold.secrets,
       },
     };
     await persistence.gazette.save(issue);

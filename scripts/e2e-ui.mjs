@@ -15,6 +15,7 @@
  */
 import { createRequire } from 'node:module';
 import { resultFile } from './lib/report.mjs';
+import { hopToward } from './lib/browser.mjs';
 
 async function loadPlaywright() {
   try {
@@ -91,13 +92,16 @@ async function closeSheet(page) {
 }
 /**
  * Real input: click the interactable in the 3D view (the player walks there and
- * interacts). If it is off-screen, click the ground toward it first.
+ * interacts). If it is not on screen yet, walk toward it first with the shared,
+ * roof-aware hop (scripts/lib/browser.mjs hopToward: it goes round a closed roof
+ * instead of clicking it, which walks to that building's door; cycle 10 Brief TS).
  */
-async function goInteract(page, id, resultSelector, tries = 30) {
+async function goInteract(page, id, resultSelector, tries = 6) {
   const it = await query(page, 'interactable', id);
   if (!it) throw new Error(`no interactable ${id}`);
   const vp = page.viewportSize();
   await closeChat(page);
+  let hopped = null;
   for (let i = 0; i < tries; i++) {
     await closeSheet(page);
     const ground = await query(page, 'worldToScreen', it.position.x, it.position.z);
@@ -117,20 +121,23 @@ async function goInteract(page, id, resultSelector, tries = 30) {
         }
       }
     }
-    // Walk toward it: click the ground part-way from me to the target.
-    const s = await snapshot(page);
-    const me = await query(page, 'worldToScreen', s.local.x, s.local.z);
-    if (!me || !ground) throw new Error('cannot project positions');
-    const dx = ground.x - me.x;
-    const dy = ground.y - me.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const step = Math.min(len, Math.min(vp.width, vp.height) * 0.3);
-    const tx = Math.max(60, Math.min(vp.width - 60, me.x + (dx / len) * step));
-    const ty = Math.max(120, Math.min(vp.height - 140, me.y + (dy / len) * step));
-    await page.mouse.click(tx, ty);
-    await page.waitForTimeout(1600);
+    // Walk toward it (closer each try, within its interaction radius), roof-aware; a hop that cannot get
+    // there says why. A thing you cannot stand on (the fountain's basin) stops the hop at its edge: within
+    // the radius that is arriving, and the next try clicks it.
+    const radius = it.radius ?? 2.4;
+    const near = Math.max(1.2, radius * [0.9, 0.7, 0.55][Math.min(i, 2)]);
+    try {
+      const s = await hopToward(page, it.position, near, 150_000);
+      hopped = `hopped to (${s.local.x.toFixed(1)}, ${s.local.z.toFixed(1)}), ${Math.hypot(s.local.x - it.position.x, s.local.z - it.position.z).toFixed(1)} m from it`;
+    } catch (err) {
+      const s = await snapshot(page);
+      const d = s ? Math.hypot(s.local.x - it.position.x, s.local.z - it.position.z) : Infinity;
+      if (d > radius) throw new Error(`could not reach ${id}: ${err?.message ?? err}`);
+      hopped = `${String(err?.message ?? err).split(' (')[0]}; within its ${radius.toFixed(1)} m radius`;
+    }
+    await page.waitForTimeout(300);
   }
-  throw new Error(`could not reach/interact with ${id}`);
+  throw new Error(`could not reach/interact with ${id}${hopped ? ` (${hopped}; no click on it opened ${typeof resultSelector === 'string' ? resultSelector : 'its result'})` : ''}`);
 }
 /** Click another player in the 3D view (opens the player card through the player menu). */
 /** True if a click at (x, y) would land on the 3D canvas rather than on UI. */
