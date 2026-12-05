@@ -1709,16 +1709,24 @@ client: `client/src/net/yeti.ts`, `client/src/world/Yeti.tsx`, `client/src/world
   startles and shakes the snow off, and kicks a harmless flurry of snow back at the thrower only (if within
   10 m; at most one flurry every 15 s). It never throws first, never at anyone else, and none of this counts
   towards a Gazette snowball fight. Every wave is validated and rate-limited by the server (3 at once, then
-  one per 5 s per profile; repeated limit hits count towards the automatic chat mute as everywhere).
+  one per 5 s per profile; repeated limit hits count towards the automatic chat mute as everywhere, but a
+  player's own client never sends faster than that, so pressing E again and again only shows "Not yet").
 - **Cost:** a fixed small step per server tick whoever is on, and one ~250-byte message per new leg or mood.
   On a phone: one mesh (≤ 500 triangles, the existing solid material, no shadow), created no earlier than 8 s
-  after the first frame and only once it is out: 1 draw call, no new shader program. On desktop: body and
+  after the first frame and only once it is out: 1 draw call, no new shader program; for a wave the mesh
+  swaps to a pre-built pose of the same triangles with its right arm raised overhead. On desktop: body and
   waving arm (≤ 900 triangles, 2 draw calls, shadow) plus its last 24 footprints in the snow (1 instanced
   draw call).
 - Admin (with `ADMIN_TOKEN`): `GET /api/admin/yeti` (its payload, force, waypoint, stranded, last wave, and `cost`: µs per
-  tick hook call and per state-machine step, memory-only; `?reset=1` zeroes them after reading);
-  `POST /api/admin/yeti { "force": "on" | "off" | null, "goTo": "<waypoint id>" }` (memory-only; `goTo`
-  sinks it where it is and raises it at that waypoint; an unknown id is a 400).
+  tick hook call and per state-machine step, memory-only; the GET changes nothing);
+  `POST /api/admin/yeti { "force": "on" | "off" | null, "goTo": "<waypoint id>", "resetCost": true }`
+  (memory-only; `goTo` sinks it where it is and raises it at that waypoint; an unknown id is a 400;
+  `resetCost` must be exactly `true` and zeroes the cost counters after the answer, which carries them as
+  they were, for a measurement window).
+- Waving is limited on both sides with the same shared numbers: the server's per-profile bucket
+  (`CONFIG.rateLimits.yeti`) and its gaps, and a client mirror (`yetiWaveWaitMs`) that sends nothing while
+  the last wave is unanswered, the yeti is busy or in a gap, or the bucket would be empty; the prompt then
+  says "Not yet". Only an empty bucket is a moderation strike, so mashing E never mutes a real player's chat.
 - `YETI_ENABLED=0` turns it off; `YETI_FORCE=on|off` overrides the season rule. The e2e harness starts every
   suite's server with `YETI_ENABLED=0` unless the suite sets it or the run has `E2E_YETI=on`.
 - Tests: `shared/test/yeti.test.ts`, `server/test/yeti.test.ts`, `client/test/yetiClient.test.ts`,

@@ -7,7 +7,8 @@
  *
  *  - `high`: ≤ 900 triangles in two meshes — the body (left arm included) and the right arm, built around
  *    its shoulder pivot so it can swing up for a wave (2 draw calls).
- *  - `phone` / `safe`: ≤ 500 triangles, one mesh (the wave is a whole-body rock).
+ *  - `phone` / `safe`: ≤ 500 triangles, one mesh. For a wave the mesh swaps to `wave`: the same parts (the
+ *    same triangle count, still one draw call) with the right arm raised overhead.
  *  - Footprints (high only): one small flat oval, drawn instanced (≤ YETI_FOOTPRINTS).
  */
 import type { BufferGeometry } from 'three';
@@ -31,7 +32,11 @@ export interface YetiGeometry {
   body: BufferGeometry;
   /** High tier only: the right arm, built around YETI_SHOULDER (the mesh is placed there). */
   arm: BufferGeometry | null;
+  /** Phone tier only: the body with its right arm raised (the wave pose), the same triangles as `body`. */
+  wave: BufferGeometry | null;
 }
+/** The phone wave pose's right-arm lift (rad about the shoulder): nearly straight up, so it reads at phone size. */
+export const YETI_PHONE_WAVE_LIFT = 2.75;
 
 /** Triangles in a geometry (non-indexed or indexed). */
 export function triangleCount(g: BufferGeometry): number {
@@ -52,6 +57,18 @@ function addArm(B: GeoBuilder, side: 1 | -1, hi: boolean): void {
 /** Build the yeti for a tier. Pure (no scene access); the same geometry for every yeti draw. */
 export function buildYetiGeometry(tier: Tier): YetiGeometry {
   const hi = tier === 'high';
+  const body = buildBody(hi, 0);
+  let arm: BufferGeometry | null = null;
+  if (hi) {
+    const A = new GeoBuilder(0x7e72);
+    addArm(A, 1, true);
+    arm = A.build().get('b')!;
+  }
+  return { body, arm, wave: hi ? null : buildBody(false, YETI_PHONE_WAVE_LIFT) };
+}
+
+/** The body (with the right arm in it on phones, lifted by `lift` rad about its shoulder). */
+function buildBody(hi: boolean, lift: number): BufferGeometry {
   const B = new GeoBuilder(0x7e71);
   const o = { ao: false, jitter: 0.02 };
   // Legs (short, thick) and wide blue-grey feet.
@@ -83,15 +100,8 @@ export function buildYetiGeometry(tier: Tier): YetiGeometry {
   B.add('b', ico(0.06, 0), MOUTH, T(0, 1.89, 0.53, 0, 0, 0, 1.7, 0.5, 0.6), { ao: false, jitter: 0 });
   // Arms: the left in the body; the right in the body too on phones, else its own mesh.
   B.at(T(-YETI_SHOULDER[0], YETI_SHOULDER[1], YETI_SHOULDER[2]), () => addArm(B, -1, hi));
-  if (!hi) B.at(T(YETI_SHOULDER[0], YETI_SHOULDER[1], YETI_SHOULDER[2]), () => addArm(B, 1, hi));
-  const body = B.build().get('b')!;
-  let arm: BufferGeometry | null = null;
-  if (hi) {
-    const A = new GeoBuilder(0x7e72);
-    addArm(A, 1, true);
-    arm = A.build().get('b')!;
-  }
-  return { body, arm };
+  if (!hi) B.at(T(YETI_SHOULDER[0], YETI_SHOULDER[1], YETI_SHOULDER[2], 0, 0, lift), () => addArm(B, 1, hi));
+  return B.build().get('b')!;
 }
 
 /** One footprint: a flat, slightly darker oval pressed into the snow (unit length along +Z). */

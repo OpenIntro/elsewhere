@@ -9,11 +9,12 @@
  *    InstancedMesh (+1 call while snow lies; ≤ YETI_FOOTPRINTS).
  *  - phone / safe: one mesh (1 draw call, ≤ 500 triangles), no shadow, no footprints.
  * Gestures are transforms only: a waddling walk (bob, roll, lean), breathing at rest, a head-tilt lean when
- * curious, the right arm waving (a whole-body rock on phones), a shake when startled, sinking / rising.
+ * curious, the right arm waving (on phones the one mesh swaps to its arm-raised pose, with a sway), a shake
+ * when startled, sinking / rising.
  */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
-import { Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3 } from 'three';
+import { Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type BufferGeometry } from 'three';
 import { CONFIG, YETI_LABEL, groundHeight, spaceAt, type YetiPayload } from '@elsewhere/shared';
 import { audio } from '../audio/index.js';
 import { useCurrentTier, type GfxTier } from '../game/gfxTier.js';
@@ -47,12 +48,16 @@ interface Built {
   arm: Mesh | null;
   prints: InstancedMesh | null;
   triangles: number;
+  /** Phones: the body at rest and its arm-raised wave pose (the same triangles; one of them is drawn). */
+  poses: { rest: BufferGeometry; wave: BufferGeometry } | null;
 }
 
 const stats = {
   created: false,
   createdAtMs: null as number | null,
   createdAfterFirstFrameMs: null as number | null,
+  /** Ms after the first frame that the yeti was first present (up) on this page: from then on the gate decides. */
+  firstPresentAfterFirstFrameMs: null as number | null,
   tier: null as GfxTier | null,
   gate: 'first-frame' as ReturnType<typeof yetiMountGate>,
   triangles: 0,
@@ -62,6 +67,9 @@ const stats = {
   drawsLastFrame: 0,
   prints: 0,
   gesture: '' as string,
+  /** The renderer's program count before and after the one render that first drew the yeti (e2e: it adds none). */
+  programsBeforeFirstDraw: null as number | null,
+  programsAfterFirstDraw: null as number | null,
 };
 
 /** e2e measurement only (`query('yetiMeasureHidden', on)`): draw the frame without the yeti, to compare. */
@@ -96,6 +104,7 @@ export function Yeti() {
   const built = useRef<Built | null>(null);
   const tier = useCurrentTier();
   const gl = useThree((s) => s.gl);
+  const programsPrevFrame = useRef(0);
   const firstFrameAt = useRef<number | null>(null);
   const anim = useRef({ yaw: 0, yawInit: false, walked: 0, lastX: 0, lastZ: 0, moodStart: 0, moodSeq: -1, mood: 'rest' as string, swing: 0 });
   const prints = useRef<Print[]>([]);
@@ -153,7 +162,10 @@ export function Yeti() {
       const b = built.current;
       if (b) {
         b.root.removeFromParent();
-        b.body.geometry.dispose();
+        if (b.poses) {
+          b.poses.rest.dispose();
+          b.poses.wave.dispose();
+        } else b.body.geometry.dispose();
         b.arm?.geometry.dispose();
         b.prints?.geometry.dispose();
         built.current = null;
@@ -198,21 +210,31 @@ export function Yeti() {
       printsMesh.onBeforeRender = count;
     }
     const tris = triangleCount(geo.body) + (geo.arm ? triangleCount(geo.arm) : 0);
-    return { tier: t, root, body, arm, prints: printsMesh, triangles: tris };
+    return { tier: t, root, body, arm, prints: printsMesh, triangles: tris, poses: geo.wave ? { rest: geo.body, wave: geo.wave } : null };
   }
 
   useFrame(({ clock }) => {
     stats.drawsLastFrame = stats.drawsThisFrame;
     stats.drawsThisFrame = 0;
+    if (stats.programsAfterFirstDraw === null) {
+      const n = gl.info.programs?.length ?? 0;
+      if (stats.drawsLastFrame > 0 && built.current) {
+        stats.programsBeforeFirstDraw = programsPrevFrame.current;
+        stats.programsAfterFirstDraw = n;
+      } else programsPrevFrame.current = n;
+    }
     const nowPerf = performance.now();
     if (firstFrameAt.current === null) firstFrameAt.current = nowPerf;
     const since = nowPerf - firstFrameAt.current;
     const y = yetiNow();
+    if (y && stats.firstPresentAfterFirstFrameMs === null) stats.firstPresentAfterFirstFrameMs = Math.round(since);
     if (!built.current) {
       const gate = yetiMountGate({ tier, present: !!y, msSinceFirstFrame: since });
       stats.gate = gate;
       if (gate !== 'open' || !group.current) return;
       const b = create(tier);
+      stats.programsBeforeFirstDraw = null;
+      stats.programsAfterFirstDraw = null;
       built.current = b;
       group.current.add(b.root);
       if (b.prints) group.current.add(b.prints);
@@ -272,7 +294,7 @@ export function Yeti() {
       armSwing = Math.sin(ph) * 0.35;
     } else if (a.mood === 'wave') {
       if (b.arm) armLift = 2.45 + Math.sin(mt * 9) * 0.32;
-      else roll = Math.sin(mt * 8) * 0.16;
+      else roll = Math.sin(mt * 8) * 0.07; // phones: the arm-raised pose, swaying
       lean = -0.04;
       bob = Math.abs(Math.sin(mt * 4)) * 0.03;
     } else if (a.mood === 'curious') {
@@ -296,6 +318,10 @@ export function Yeti() {
     root.position.set(y.x, g + bob - sink, y.z);
     root.rotation.set(lean, a.yaw + yawJitter, roll, 'YXZ');
     root.scale.set(1, breathe, 1);
+    if (b.poses) {
+      const pose = gesture === 'wave' ? b.poses.wave : b.poses.rest;
+      if (b.body.geometry !== pose) b.body.geometry = pose;
+    }
     if (b.arm) {
       // Positive z-rotation lifts the right arm out to the side and up.
       a.swing += (armLift - a.swing) * 0.25;

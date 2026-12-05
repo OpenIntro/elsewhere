@@ -23,6 +23,12 @@ import {
   yetiPoseAt,
   yetiShouldBePresent,
   yetiSpotClear,
+  yetiBusyUntil,
+  yetiWaveGateAnswered,
+  yetiWaveGateNew,
+  yetiWaveGateSent,
+  yetiWaveWaitMs,
+  YETI_WAVE_CLIENT,
   type Season,
   type Vec2,
   type WeatherKind,
@@ -263,5 +269,56 @@ describe('yetiShouldBePresent (rule P)', () => {
     expect(yetiShouldBePresent(true, w('winter', 'snow', 1), 'off', true)).toBe(false);
     expect(yetiShouldBePresent(true, w('winter', 'snow', 1), 'on', false)).toBe(false);
     expect(yetiShouldBePresent(true, w('winter', 'snow', 1), null, false)).toBe(false);
+  });
+});
+
+describe('the client wave gate (mirrors the server limits; combined QA rework)', () => {
+  const R = CONFIG.rateLimits.yeti;
+  const Y = CONFIG.yeti;
+  const rest = (serverTime: number): YetiPayload => ({ phase: 'roaming', fromX: 0, fromZ: 0, toX: 0, toZ: 0, startAt: 0, endAt: 0, yaw: 0, mood: 'rest', moodSeq: 1, moodUntil: serverTime + 60_000, serverTime });
+
+  it('starts empty: the first wave waits one (slower) refill', () => {
+    const g = yetiWaveGateNew(0);
+    const first = yetiWaveWaitMs(g, 0, 0, rest(0));
+    expect(first).toBe(Math.ceil(1000 / (R.refillPerSecond * YETI_WAVE_CLIENT.refillFactor)));
+    expect(yetiWaveWaitMs(g, first, first, rest(first))).toBe(0);
+  });
+  it('nothing while the last wave is unanswered (until the answer or the timeout)', () => {
+    let g = yetiWaveGateSent({ ...yetiWaveGateNew(0), tokens: 3 }, 0);
+    expect(yetiWaveWaitMs(g, 100, 100, rest(100))).toBeGreaterThan(0);
+    expect(yetiWaveWaitMs(g, YETI_WAVE_CLIENT.answerTimeoutMs, YETI_WAVE_CLIENT.answerTimeoutMs, rest(0))).toBe(0);
+    g = yetiWaveGateAnswered(g, 200, 200, { ok: false, reason: 'too_far' });
+    expect(yetiWaveWaitMs(g, 200, 200, rest(200))).toBe(0);
+  });
+  it('an answered wave: the per-profile gap here, the global gap for everyone (from the payload too)', () => {
+    let g = yetiWaveGateSent({ ...yetiWaveGateNew(0), tokens: 3 }, 0);
+    g = yetiWaveGateAnswered(g, 100, 100, { ok: true });
+    expect(yetiWaveWaitMs(g, 100 + Y.wavePerProfileMs - 1, 0, rest(0))).toBeGreaterThan(0);
+    expect(yetiWaveWaitMs(g, 100 + Y.wavePerProfileMs, 100 + Y.wavePerProfileMs, rest(0))).toBe(0);
+    // Someone else's wave seen in the payload: busy until its start + waveGapMs (server clock).
+    const other: YetiPayload = { ...rest(1000), mood: 'wave', moodUntil: 1000 + Y.waveMs };
+    expect(yetiBusyUntil(other)).toBe(1000 + Y.waveGapMs);
+    const fresh = { ...yetiWaveGateNew(0), tokens: 3 };
+    expect(yetiWaveWaitMs(fresh, 0, 1500, other)).toBe(1000 + Y.waveGapMs - 1500);
+    expect(yetiWaveWaitMs(fresh, 0, 1000 + Y.waveGapMs, other)).toBe(0);
+  });
+  it('busy and rate_limited answers hold it back; it never sends faster than the server bucket allows', () => {
+    let g = yetiWaveGateAnswered(yetiWaveGateSent({ ...yetiWaveGateNew(0), tokens: 3 }, 0), 50, 50, { ok: false, reason: 'busy' });
+    expect(yetiWaveWaitMs(g, 50 + Y.waveGapMs - 1, 0, rest(0))).toBeGreaterThan(0);
+    g = yetiWaveGateAnswered(g, 100, 100, { ok: false, reason: 'rate_limited' });
+    expect(g.tokens).toBe(0);
+    expect(yetiWaveWaitMs(g, 100 + 1000 / R.refillPerSecond - 1, 0, rest(0))).toBeGreaterThan(0);
+    // Ten minutes of pressing every 100 ms (each answered at once, never ok): never more sends than the
+    // server's bucket allows by the same instant (capacity + refill × elapsed).
+    let h = yetiWaveGateNew(0);
+    let sent = 0;
+    for (let t = 0; t <= 600_000; t += 100) {
+      if (yetiWaveWaitMs(h, t, t, rest(t)) === 0) {
+        h = yetiWaveGateAnswered(yetiWaveGateSent(h, t), t, t, { ok: false, reason: 'too_far' });
+        sent++;
+        expect(sent).toBeLessThanOrEqual(R.capacity + (t / 1000) * R.refillPerSecond);
+      }
+    }
+    expect(sent).toBeGreaterThan(50);
   });
 });

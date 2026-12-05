@@ -21,6 +21,10 @@ import {
   yetiNeighbours,
   yetiPoseAt,
   yetiSpotClear,
+  yetiWaveGateAnswered,
+  yetiWaveGateNew,
+  yetiWaveGateSent,
+  yetiWaveWaitMs,
   yetiWaypoint,
   type ChatMessage,
   type PieceKind,
@@ -475,6 +479,65 @@ describe('waving (rules I2, I3) and never a player (rule N)', { timeout: 60_000 
     expect([...(welcome?.blocked ?? []), ...(welcome?.muted ?? [])]).toEqual([]);
     const names = (await s.w.persistence.sql.query<{ display_name: string }>('SELECT display_name FROM profiles')).map((r) => r.display_name);
     expect(names.some((n) => /yeti/i.test(n))).toBe(false);
+  });
+
+  it('at exactly the client gate\'s cadence for 60 s (two players mashing): zero strikes, no mute, one keepsake each', async () => {
+    const s = await setup({ seed: 12 });
+    s.goTo('cove_mid');
+    for (const nb of yetiNeighbours('cove_mid')) for (const p of hut(mid('cove_mid', nb).x, mid('cove_mid', nb).z)) s.index.add(p);
+    const at = wp('cove_mid');
+    const ada = await s.w.join('Ada', at.x, at.z + 4);
+    const bo = await s.w.join('Bo', at.x + 1.5, at.z + 4.5);
+    const gates = new Map([ada, bo].map((sid) => [sid, yetiWaveGateNew(s.w.clock.t)]));
+    const reasons: string[] = [];
+    // Both press every 100 ms for 60 s; a wave goes out only when the shared gate says 0, as net/yeti.ts does.
+    const end = s.w.clock.t + 60_000;
+    while (s.w.clock.t < end) {
+      for (const sid of [ada, bo]) {
+        const g = gates.get(sid)!;
+        if (yetiWaveWaitMs(g, s.w.clock.t, s.w.clock.t, s.payload()) > 0) continue;
+        gates.set(sid, yetiWaveGateSent(g, s.w.clock.t));
+        const r = s.wave(sid)!;
+        reasons.push(r.ok ? 'ok' : r.reason!);
+        gates.set(sid, yetiWaveGateAnswered(gates.get(sid)!, s.w.clock.t, s.w.clock.t, r));
+      }
+      s.run(100);
+    }
+    expect(reasons.filter((r) => r === 'ok').length).toBeGreaterThanOrEqual(4);
+    expect(reasons).not.toContain('rate_limited');
+    expect(s.strikes).toEqual([]);
+    expect(s.w.received(ada, 'rate_limited')).toEqual([]);
+    expect(s.w.received(bo, 'rate_limited')).toEqual([]);
+    const sanctions = Number((await s.w.persistence.sql.query<{ n: unknown }>('SELECT COUNT(*) AS n FROM sanctions'))[0]!.n);
+    expect(sanctions).toBe(0);
+    for (const sid of [ada, bo]) expect(s.w.ctx.getProfile(sid)!.inventory.filter((i) => i === 'yeti_tuft'), sid).toHaveLength(1);
+  });
+
+  it('busy refusals (global gap, per-profile cooldown) are never strikes; a flood ignoring the gate is still rate limited, and only those strike', async () => {
+    const s = await setup({ seed: 13 });
+    s.goTo('cove_mid');
+    for (const nb of yetiNeighbours('cove_mid')) for (const p of hut(mid('cove_mid', nb).x, mid('cove_mid', nb).z)) s.index.add(p);
+    const at = wp('cove_mid');
+    const ada = await s.w.join('Ada', at.x, at.z + 4);
+    const bo = await s.w.join('Bo', at.x + 1.5, at.z + 4.5);
+    expect(s.wave(ada)).toMatchObject({ ok: true });
+    s.run(1000);
+    expect(s.wave(bo)).toMatchObject({ ok: false, reason: 'busy' }); // the global gap
+    s.run(C.waveGapMs);
+    expect(s.wave(ada)).toMatchObject({ ok: false, reason: 'busy' }); // Ada's own cooldown
+    expect(s.strikes).toEqual([]);
+    // A scripted flood (QA's probe: 50 waves in 60 s, one per 1.2 s, ignoring the gate).
+    s.run(30_000);
+    const by: Record<string, number> = {};
+    for (let i = 0; i < 50; i++) {
+      const r = s.wave(bo)!;
+      const k = r.ok ? 'ok' : r.reason!;
+      by[k] = (by[k] ?? 0) + 1;
+      s.run(1200);
+    }
+    expect(by.rate_limited).toBeGreaterThan(0);
+    expect(s.strikes).toHaveLength(by.rate_limited!);
+    expect(s.w.ctx.getProfile(bo)!.inventory.filter((i) => i === 'yeti_tuft')).toHaveLength(1);
   });
 
   it('sends the same payload to every room, to a joiner and through sendTo (resync)', async () => {

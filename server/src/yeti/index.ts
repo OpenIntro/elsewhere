@@ -116,7 +116,7 @@ export interface YetiService extends RoomHooks {
   /** Brief SF's seam: the yeti as a snowball target. */
   snowTarget(): YetiSnowTarget;
   adminState(): YetiAdminState;
-  /** Zero the tick-cost counters (admin GET ?reset=1, for a measurement window). */
+  /** Zero the tick-cost counters (admin POST {resetCost: true}, for a measurement window). */
   resetCost(): void;
   /** Admin (memory-only): force presence; `goTo` sinks it where it is and raises it at that waypoint. Throws on an unknown id. */
   setAdmin(o: { force?: 'on' | 'off' | null; goTo?: string }): YetiAdminState;
@@ -603,6 +603,9 @@ export function createYeti(deps: YetiDeps): YetiService {
       const pid = me?.profileId || ctx.getProfile(sid)?.id;
       if (!me || !pid) return;
       if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw as { action?: unknown }).action !== 'wave') return refuse(ctx, sid, 'bad_request');
+      // Only an empty token bucket is a moderation strike (repeated ones auto-mute chat). Every later refusal
+      // (absent, indoors, too_far, and `busy`: the global gap or the per-profile cooldown) answers quietly:
+      // the client mirrors these limits (shared `yetiWaveWaitMs`), so a real player never earns a strike.
       const wait = limiter.take(pid, 'yeti');
       if (wait > 0) {
         ctx.send(sid, S2C.rateLimited, { action: C2S.yeti, retryInMs: Math.max(1, Math.ceil(wait)) });

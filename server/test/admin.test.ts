@@ -65,6 +65,25 @@ async function player(name: string, token?: string): Promise<P> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('admin tools (ADMIN_TOKEN)', { timeout: 60_000 }, () => {
+  it('Brief YT: GET /api/admin/yeti is read-only; POST { resetCost: true } (strictly true) zeroes the tick-cost window', async () => {
+    const first = await rest('/api/admin/yeti', { token: ADMIN });
+    expect(first.status).toBe(200);
+    const since = first.body.cost.sinceMs as number;
+    await sleep(5);
+    // The old GET switch does nothing now.
+    expect((await rest('/api/admin/yeti?reset=1', { token: ADMIN })).status).toBe(200);
+    expect((await rest('/api/admin/yeti', { token: ADMIN })).body.cost.sinceMs).toBe(since);
+    for (const resetCost of [false, 'true', 1, null, {}]) {
+      expect((await rest('/api/admin/yeti', { method: 'POST', token: ADMIN, body: { resetCost } })).status, JSON.stringify(resetCost)).toBe(400);
+    }
+    expect((await rest('/api/admin/yeti', { token: ADMIN })).body.cost.sinceMs).toBe(since);
+    expect((await rest('/api/admin/yeti', { method: 'POST', body: { resetCost: true } })).status).toBe(401);
+    const reset = await rest('/api/admin/yeti', { method: 'POST', token: ADMIN, body: { resetCost: true } });
+    expect(reset.status).toBe(200);
+    const after = (await rest('/api/admin/yeti', { token: ADMIN })).body.cost;
+    expect(after.sinceMs).toBeGreaterThan(since);
+  });
+
   it('rejects missing or wrong admin tokens', async () => {
     expect((await rest('/api/admin/reports')).status).toBe(401);
     expect((await rest('/api/admin/reports', { token: 'nope' })).status).toBe(401);

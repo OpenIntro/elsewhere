@@ -11,7 +11,21 @@
  * Read-only `snapshot().yeti` for the e2e suite.
  */
 import { create } from 'zustand';
-import { C2S, S2C, yetiEmergence, yetiPoseAt, type YetiMood, type YetiPayload, type YetiPhase, type YetiResultPayload } from '@elsewhere/shared';
+import {
+  C2S,
+  S2C,
+  yetiEmergence,
+  yetiPoseAt,
+  yetiWaveGateAnswered,
+  yetiWaveGateNew,
+  yetiWaveGateSent,
+  yetiWaveWaitMs,
+  type YetiMood,
+  type YetiPayload,
+  type YetiPhase,
+  type YetiResultPayload,
+  type YetiWaveGate,
+} from '@elsewhere/shared';
 import { serverNow } from '../state/gameStore.js';
 import { useUiStore } from '../state/uiStore.js';
 import { net } from './connection.js';
@@ -103,6 +117,7 @@ net.on(S2C.yeti, (p) => {
 const recentResults: (YetiResultPayload & { n: number })[] = [];
 let resultN = 0;
 net.on(S2C.yetiResult, (r) => {
+  if (r.action === 'wave') gate = yetiWaveGateAnswered(gate, performance.now(), serverNow(), r);
   st().set({ result: { ...r, at: Date.now() } });
   recentResults.push({ action: r.action, ok: r.ok, ...(r.reason ? { reason: r.reason } : {}), text: r.text, ...(r.keepsake ? { keepsake: true } : {}), n: ++resultN });
   if (recentResults.length > 16) recentResults.shift();
@@ -110,10 +125,29 @@ net.on(S2C.yetiResult, (r) => {
   if (r.text && r.reason !== 'bad_request') useUiStore.getState().notify('info', r.text, r.keepsake ? 5000 : 3000);
 });
 
+/**
+ * The server's wave limits, mirrored (shared `yetiWaveWaitMs`): no wave while the last one is unanswered,
+ * while the yeti is busy or in its gaps, or faster than the server's bucket refills — so pressing E or the
+ * action button again and again never earns a real player a rate-limit strike (or, at eight, a chat mute).
+ */
+let gate: YetiWaveGate = yetiWaveGateNew(performance.now());
+let held = 0;
+
+/** Ms until a wave may go out from this client (0: now). The prompt reads "Not yet" while it is above 0. */
+export function yetiWaveWait(): number {
+  return yetiWaveWaitMs(gate, performance.now(), serverNow(), st().payload);
+}
+
 export const yetiActions = {
-  /** Wave at the yeti (the server decides whether it waves back). False when nothing was sent. */
+  /** Wave at the yeti (the server decides whether it waves back). False when nothing was sent (not yet, or offline). */
   wave(): boolean {
-    return net.send(C2S.yeti, { action: 'wave' });
+    if (yetiWaveWait() > 0) {
+      held++;
+      return false;
+    }
+    if (!net.send(C2S.yeti, { action: 'wave' })) return false;
+    gate = yetiWaveGateSent(gate, performance.now());
+    return true;
   },
 };
 
@@ -129,6 +163,9 @@ registerDebugSection('yeti', () => {
     result: st().result,
     results: recentResults.slice(),
     resultN,
+    /** The wave gate: ms until a wave may go out, and presses it held back. */
+    waveWaitMs: yetiWaveWait(),
+    held,
   };
 });
 
