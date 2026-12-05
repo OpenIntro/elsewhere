@@ -139,17 +139,39 @@ void main() {
   gl_FragColor = vec4(uColor, a);
 }`;
 
+/** Brief SL: the layer's shader sources, exported for the unit test that hashes them (they never change). */
+export const SNOWFALL_SHADER: Readonly<{ vertex: string; fragment: string }> = Object.freeze({ vertex: VERT, fragment: FRAG });
+
 /** Flake colour by day and after dark (never brighter than the scene around it at night). */
 const DAY = new Color(0.95, 0.97, 1.0);
 const NIGHT = new Color(0.4, 0.44, 0.58);
-/** Brief RA: rain streaks, grey-blue by day and after dark (blended in by `uRain`). */
-const RAIN_DAY = new Color(0.7, 0.76, 0.86);
+/**
+ * Brief RA: rain streaks, grey-blue by day and after dark (blended in by `uRain`). Brief SL: the day colour is
+ * darker and bluer so the streaks read against a sunlit ground (was 0.7, 0.76, 0.86).
+ */
+export const RAIN_DAY = new Color(0.45, 0.52, 0.62);
 const RAIN_NIGHT = new Color(0.3, 0.34, 0.44);
-/** Snow's opacity; rain's is × 0.6. */
+/** Snow's opacity; rain's is × RAIN_OPACITY (Brief SL: 0.9, was 0.6). */
 const OPACITY = 0.9;
+export const RAIN_OPACITY = 0.9;
+/** Brief SL: on tier `phone` only, rain streaks are drawn this much larger (blended in by `uRain`; snow unchanged). */
+export const RAIN_PHONE_SIZE = 1.4;
 const tmpRain = new Color();
 /** Flake diameter in metres (drawn in screen pixels: × camera zoom × pixel ratio). */
 const FLAKE_M = 0.12;
+
+/**
+ * The layer's colour (written into `colour`), opacity and point size for a tier, the eased `uRain`, the night
+ * share and the snow's point size. Pure but for `colour`. With uRain 0 it is exactly the snow look (cycle 08w).
+ * Brief SL: rain streaks darker and bluer by day (RAIN_DAY), opacity × RAIN_OPACITY, and on tier `phone` only
+ * a point size × RAIN_PHONE_SIZE, each blended in by uRain.
+ */
+export function layerLook(tier: GfxTier, uRain: number, night: number, snowSize: number, colour: Color): { opacity: number; size: number } {
+  colour.copy(DAY).lerp(NIGHT, night);
+  if (!(uRain > 0)) return { opacity: OPACITY, size: snowSize };
+  colour.lerp(tmpRain.copy(RAIN_DAY).lerp(RAIN_NIGHT, night), uRain);
+  return { opacity: OPACITY * (1 - (1 - RAIN_OPACITY) * uRain), size: tier === 'phone' ? snowSize * (1 + (RAIN_PHONE_SIZE - 1) * uRain) : snowSize };
+}
 
 interface Layer {
   points: Points;
@@ -330,12 +352,10 @@ export function Snowfall() {
     (u.uBox!.value as Vector3).set(side, 18, side);
     (u.uCenter!.value as Vector3).set(env.focus.x, env.focus.y + 7, env.focus.z);
     u.uSway!.value = settings.reducedMotion ? 0 : 1;
-    u.uSize!.value = Math.max(1.5, Math.min(9, FLAKE_M * (camera.zoom || 30) * gl.getPixelRatio()));
-    (u.uColor!.value as Color).copy(DAY).lerp(NIGHT, env.night);
-    if (s.rain > 0) {
-      (u.uColor!.value as Color).lerp(tmpRain.copy(RAIN_DAY).lerp(RAIN_NIGHT, env.night), s.rain);
-      u.uOpacity!.value = OPACITY * (1 - 0.4 * s.rain);
-    } else u.uOpacity!.value = OPACITY;
+    const size = Math.max(1.5, Math.min(9, FLAKE_M * (camera.zoom || 30) * gl.getPixelRatio()));
+    const look = layerLook(tier, s.rain, env.night, size, u.uColor!.value as Color);
+    u.uSize!.value = look.size;
+    u.uOpacity!.value = look.opacity;
   });
 
   return <group name="snowfall-layer" ref={group} />;

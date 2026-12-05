@@ -8,10 +8,10 @@ import { net } from '../src/net/connection.js';
 import { useWeatherStore, weatherNow } from '../src/net/weather.js';
 import { EMPTY_DIAGNOSTICS, type GfxDiagnostics } from '../src/game/gfxDiagnostics.js';
 import { readingFrom, readingRows, type ReadingInputs } from '../src/ui/perfReport.js';
-import { applyWeather, env, weatherLook } from '../src/world/env.js';
+import { applyWeather, env, rainLight, weatherLook } from '../src/world/env.js';
 import { NO_TINT, WET_COOL, WET_DARKEN, groundColour, groundLookKey } from '../src/world/snowCover.js';
 import { groundTint } from '../src/world/seasonLook.js';
-import { RAIN_EASE_S, easeRain, precipMode, precipNow, rainTarget } from '../src/world/Snowfall.js';
+import { RAIN_DAY, RAIN_EASE_S, RAIN_OPACITY, RAIN_PHONE_SIZE, easeRain, precipMode, precipNow, rainTarget } from '../src/world/Snowfall.js';
 
 describe('the sky in rain (CPU only)', () => {
   it('server rain: dims like overcast (rain is in overcast) and adds rain; no rain field when dry', () => {
@@ -27,7 +27,7 @@ describe('the sky in rain (CPU only)', () => {
     expect(weatherLook({ kind: 'rain', intensity: 0.8 }, { overcast: 0, snowfall: 0 })).toEqual(weatherLook(null, { overcast: 0.8, snowfall: 0, rainfall: 0.8 }));
     expect(weatherLook({ kind: 'rain', intensity: 0 }, { overcast: 0, snowfall: 0 })).toEqual({ haze: 0, snow: 0 });
   });
-  it('rain: a cooler, darker sky, denser haze, dimmer sun and sky light than the same overcast without rain', () => {
+  it('rain: a cooler, darker sky, denser haze and a dimmer sun than the same overcast without rain; a little more sky light (Brief SL)', () => {
     const set = () => {
       env.night = 0;
       env.sunIntensity = 2;
@@ -44,7 +44,8 @@ describe('the sky in rain (CPU only)', () => {
     applyWeather({ ...overcast, rain: 0.8 });
     expect(env.fogDensity).toBeGreaterThan(dry.fog);
     expect(env.sunIntensity).toBeLessThan(dry.sun);
-    expect(env.hemiIntensity).toBeLessThan(dry.hemi);
+    // Brief SL (rain by day): the sky's flat light rises a little (× (1 + 0.1 r); cycle 09 had × (1 − 0.12 r)).
+    expect(env.hemiIntensity).toBeGreaterThan(dry.hemi);
     const lum = (c: { r: number; g: number; b: number }) => c.r + c.g + c.b;
     expect(lum(env.bgTop)).toBeLessThan(lum(dry.top) + 1e-9);
     expect(lum(env.fogColor)).toBeLessThan(lum(dry.fogC));
@@ -176,5 +177,62 @@ describe('wet ground on a season-tinted ground (Brief TW tints × Brief RA wetne
           if (tint !== NO_TINT) expect(groundLookKey({ cover: 0, tint, wetness: wet })).not.toBe(groundLookKey({ cover: 0, tint, wetness: 0 }));
         }
     expect(tinted).toBeGreaterThan(10); // late winter, early spring and autumn really tint
+  });
+});
+
+describe('Brief SL: rain by day', () => {
+  const set = () => {
+    env.night = 0;
+    env.sunIntensity = 2;
+    env.hemiIntensity = 1;
+    env.fogColor.set('#c0c8d0');
+    env.bgTop.set('#6a9ad8');
+    env.bgBottom.set('#a8c8e8');
+  };
+  it('sun × (1 − 0.7 r), sky light × (1 + 0.1 r), shadow strength 1 − 0.7 r at r = 0, 0.5, 1', () => {
+    expect(rainLight(0)).toEqual({ sun: 1, sky: 1, shadow: 1 });
+    const h = rainLight(0.5);
+    expect(h.sun).toBeCloseTo(0.65, 12);
+    expect(h.sky).toBeCloseTo(1.05, 12);
+    expect(h.shadow).toBeCloseTo(0.65, 12);
+    const f = rainLight(1);
+    expect(f.sun).toBeCloseTo(0.3, 12);
+    expect(f.sky).toBeCloseTo(1.1, 12);
+    expect(f.shadow).toBeCloseTo(0.3, 12);
+    expect(rainLight(3)).toEqual(rainLight(1));
+    expect(rainLight(-1)).toEqual(rainLight(0));
+  });
+  it('applyWeather: the rain block uses those factors on top of the overcast haze; dry weather leaves the shadows at 1', () => {
+    for (const r of [0.5, 0.8, 1]) {
+      const haze = 0.45 * 0.6 * r;
+      set();
+      applyWeather({ haze, snow: 0 });
+      const dry = { sun: env.sunIntensity, hemi: env.hemiIntensity };
+      expect(env.shadowIntensity).toBe(1);
+      set();
+      applyWeather({ haze, snow: 0, rain: r });
+      expect(env.sunIntensity).toBeCloseTo(dry.sun * (1 - 0.7 * r), 12);
+      expect(env.hemiIntensity).toBeCloseTo(dry.hemi * (1 + 0.1 * r), 12);
+      expect(env.shadowIntensity).toBeCloseTo(1 - 0.7 * r, 12);
+    }
+    // r = 0.8 at noon (sun 2.9 × haze): ≤ 40 % of the clear sun, shadows ≤ 0.5 (the suite's numbers).
+    set();
+    env.sunIntensity = 2.9;
+    applyWeather({ haze: 0.45 * 0.6 * 0.8, snow: 0, rain: 0.8 });
+    expect(env.sunIntensity / 2.9).toBeLessThanOrEqual(0.4);
+    expect(env.shadowIntensity).toBeLessThanOrEqual(0.5);
+    // Snow and clear never touch the shadows.
+    set();
+    applyWeather({ haze: 0, snow: 1 });
+    expect(env.shadowIntensity).toBe(1);
+    set();
+    applyWeather({ haze: 0, snow: 0 });
+    expect(env.shadowIntensity).toBe(1);
+  });
+  it('streaks: darker and bluer by day, more opaque, larger on phones only', () => {
+    expect([RAIN_DAY.r, RAIN_DAY.g, RAIN_DAY.b]).toEqual([0.45, 0.52, 0.62]);
+    expect(RAIN_DAY.b).toBeGreaterThan(RAIN_DAY.r);
+    expect(RAIN_OPACITY).toBe(0.9);
+    expect(RAIN_PHONE_SIZE).toBeGreaterThan(1);
   });
 });

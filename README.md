@@ -1569,6 +1569,23 @@ that season's middle phase (`winter` → deep winter); `WEATHER_ENABLED=0` does 
 suites and `perf:baseline` run with `SEASON_PHASE_FORCE=summer` (`perf:baseline -- --phase <name>` measures
 another phase); `npm run e2e:seasons` (port `SEASONS_PORT`, 2718) checks the looks.
 
+**Seasons you can read** (cycle 10, Brief SL; `client/src/world/seasonLook.ts`). A January noon without snow now
+looks cold: the grass a pale frosted grey-green (never straw), oaks, birches and fruit trees a bare-looking cool
+grey-brown, pines and bushes still green, and the daylight a little lower and cooler with bluer sky light
+(`seasonLight`: sun × 0.85 in deep and late winter, fading out across early spring). From 15 February the
+snowdrops cover half the wildflower spots (was a quarter) with petals 1.8 × their size, so the clumps show on a
+phone; every other phase draws the petals at their baked size and position exactly. March greens the grass and
+the oak, birch and fruit canopies week by week to a fresh yellow-green, held through the first half of spring (to
+about 9 May) and back to summer green from about 16 May (the fruit trees still blossom in April). Summer and
+autumn are exactly as before. Still CPU only: vertex colours, the flower templates' petal positions (one upload
+per change) and multipliers on the existing lights; no new instance, light, shader program or draw call on any
+tier. **One switch:** `WINTER_LOOK` in `client/src/world/seasonLook.ts` (`'cool'`, the default). Setting it to
+`'warm'` and redeploying restores the cycle 09 look exactly (straw winter, snowdrops at a quarter and summer size,
+the cycle 09 spring, no seasonal light; unit-tested against recorded cycle 09 outputs). The Town Square's flower
+cart and window boxes are part of the town's merged building geometry and do not change with the seasons (planters
+are cycle 11's); the square changes through the light, the lawns around it and the rain.
+`npm run e2e:seasonlook` (port `SEASONLOOK_PORT`, 2722; noon screenshots with `SEASONLOOK_SHOTS`) checks the looks.
+
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`, `RAIN_ENABLED`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
@@ -1682,6 +1699,12 @@ tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:wint
   uniforms only and never compiles anything. Settings → Display → **Falling snow and rain** turns both off;
   `WEATHER_PHONE_PARTICLES=0` takes both off phones (they keep the sky, the wet ground and the sound).
 - **Sky:** rain dims like overcast, with a cooler, darker sky and a slightly denser haze. CPU only.
+- **Rain by day** (cycle 10, Brief SL): a noon shower looks like rain. The sun goes in (× (1 − 0.7 r), about 39 %
+  of the clear noon sun at rain 0.8), the sky's flat light rises a little (× (1 + 0.1 r)), and shadows soften
+  almost away (the key light's `shadow.intensity` = 1 − 0.7 r, a uniform value: nothing recompiles). The streaks
+  are darker and bluer by day and more opaque (× 0.9 instead of × 0.6), and on tier Phone 1.4 × larger. Uniform
+  values and constants only: the layer's shader sources are unchanged (a unit test hashes them) and snow looks
+  exactly as before.
 - **Wet ground:** the paths and the plaza darken and turn a little cooler while it rains (open ground less;
   nothing under water), through the same CPU recolour as the snow cover (1/16 steps, no shader, no draw call).
   The server replays the last 6 hours: about 40 minutes of steady rain (intensity 0.75; 30 at full
@@ -1800,6 +1823,20 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 10 (Brief SL, seasons you can read):** the cool winter, the snowdrops, the green spring and the noon rain
+  were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;
+  the cycle 09 shots in `docs/screenshots/seasons/` and `docs/screenshots/rain/` were taken near golden hour, so
+  compare with care), never on a real phone or GPU. The owner's glance at a January or February noon on the Pixel
+  is the real test (`WINTER_LOOK = 'warm'` restores the cycle 09 look; `warm-town-square-deep-winter-*.jpg`,
+  `warm-cove-meadow-{deep-winter,spring}-*.jpg` show it). Known limits: in the Town Square spring shows on the
+  lawns only (the paving takes the same tint but barely changes, and no deciduous tree is in the spawn view); the
+  ground's fresh green is stronger than the brief's start (amount 0.5 of `FRESH_GROUND`, ≈ (0.94, 1.12, 0.6) ×
+  the baked grass at full share) because the brief's ≤ 0.35 did not read on a phone; two cycle 09 pins that held
+  mid-spring at summer's look (`client/test/groundLook.test.ts`, `e2e:seasons` check 3) now hold it only for
+  `'warm'`; the rain streaks read on the phone shot but are thin; the sun's rain factor is 0.7 r (the brief
+  started at ≈ 0.65 r) so that rain 0.8 leaves the noon sun at ≤ 40 %. `e2e:seasonlook` moves its server's clock
+  to 13 April 2027 with a Node preload (the admin phase always forces progress 0.5).
 
 - **Cycle 10 (Brief MQ, reports per profile, the seat-burst guard, the weather override log):** gathering reports
   now take the `report` bucket per profile, so a reconnect no longer gives a fresh allowance. **Player reports**

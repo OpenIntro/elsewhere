@@ -6,13 +6,13 @@
  * the base commit's (hashes taken at 8aaa901, before the snow tops existed).
  */
 import { createHash } from 'node:crypto';
-import { MeshStandardMaterial } from 'three';
+import { Color, MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
 import { pieceGlassMaterial, pieceMaterial } from '../src/build/materials.js';
 import { currentTier, useGfxTier } from '../src/game/gfxTier.js';
 import { applyWeather, env, uniforms, weatherLook } from '../src/world/env.js';
 import * as W from '../src/world/materials.js';
-import { PHONE_DELAY_MS, SNOW_CAPS, snowGate, snowMayShow, snowParticleCount, type SnowGateInput } from '../src/world/Snowfall.js';
+import { PHONE_DELAY_MS, SNOWFALL_SHADER, SNOW_CAPS, layerLook, snowGate, snowMayShow, snowParticleCount, type SnowGateInput } from '../src/world/Snowfall.js';
 import { COVER_STEPS, MAX_BLEND, RECOLOUR_MIN_MS, SNOW_RGB, SnowCoverPainter, coverStep, quantiseCover, snowAmountAt } from '../src/world/snowCover.js';
 
 describe('falling snow: particle counts', () => {
@@ -347,5 +347,27 @@ describe('Brief RA: the creation gate with rain (same rules, density = max(snowf
     expect(snowParticleCount('high', Math.max(0, 1), false, true)).toBe(SNOW_CAPS.high);
     expect(snowParticleCount('phone', Math.max(0, 1), false, true)).toBe(600);
     expect(snowParticleCount('safe', 1, false, true)).toBe(0);
+  });
+});
+
+describe('Brief SL: the snowfall shaders never change; snow looks exactly as before', () => {
+  it('the layer shader sources hash to the cycle 09 value (uniform values and constants only)', () => {
+    const h = createHash('sha256').update(`${SNOWFALL_SHADER.vertex}\n----\n${SNOWFALL_SHADER.fragment}`).digest('hex');
+    expect(h).toBe('25a344448104b5f804d5a0e279824f49721434e0e3fd6fe9c573349fd6e113f1');
+  });
+  it('with uRain 0 every tier gets the snow uniforms (colour, opacity 0.9, size) as before; rain changes them', () => {
+    const c = new Color();
+    for (const tier of ['high', 'phone', 'safe'] as const) {
+      for (const night of [0, 0.4, 1]) {
+        expect(layerLook(tier, 0, night, 3.6, c)).toEqual({ opacity: 0.9, size: 3.6 });
+        const snow = new Color(0.95, 0.97, 1.0).lerp(new Color(0.4, 0.44, 0.58), night);
+        expect([c.r, c.g, c.b]).toEqual([snow.r, snow.g, snow.b]);
+      }
+    }
+    // Rain by day: darker, bluer streaks, opacity 0.9 × 0.9, bigger on phones only.
+    expect(layerLook('high', 1, 0, 3.6, c)).toEqual({ opacity: 0.9 * 0.9, size: 3.6 });
+    expect([c.r, c.g, c.b]).toEqual([0.45, 0.52, 0.62]);
+    expect(layerLook('phone', 1, 0, 3.6, c).size).toBeCloseTo(3.6 * 1.4, 9);
+    expect(layerLook('phone', 0.5, 0, 3.6, c).size).toBeCloseTo(3.6 * 1.2, 9);
   });
 });

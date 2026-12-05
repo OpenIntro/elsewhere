@@ -105,6 +105,11 @@ export interface MarkedTemplate {
   geo: BufferGeometry;
   mask: Uint8Array;
   shade: Float32Array;
+  /**
+   * Brief SL: each petal vertex's head centre (3 per vertex: the centroid of its part's vertices in the merged
+   * template; 0 for every other vertex), for the snowdrops' size (seasonLook.ts `scalePetals`).
+   */
+  centre: Float32Array;
 }
 const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 /** Record one part about to be added (its vertex count, class and base colour). */
@@ -117,21 +122,42 @@ export function templateMask(geo: BufferGeometry, m: PartMarks): MarkedTemplate 
   const n = (geo.attributes.position as BufferAttribute).count;
   const mask = new Uint8Array(n);
   const shade = new Float32Array(n);
+  const centre = new Float32Array(n * 3);
   const total = m.parts.reduce((s, p) => s + p.n, 0);
   if (total !== n) {
     if (import.meta.env?.DEV) console.warn(`[seasonLook] template parts ${total} ≠ vertices ${n}: not recoloured`);
-    return { geo, mask, shade };
+    return { geo, mask, shade, centre };
   }
   const col = (geo.attributes.color as BufferAttribute).array as Float32Array;
+  const pos = (geo.attributes.position as BufferAttribute).array as Float32Array;
   let i = 0;
   for (const p of m.parts) {
     const bl = Math.max(1e-6, lum(p.base.r, p.base.g, p.base.b));
+    const petal = p.cls === MASK.petalA || p.cls === MASK.petalB;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    if (petal) {
+      for (let k = 0; k < p.n; k++) {
+        cx += pos[(i + k) * 3]!;
+        cy += pos[(i + k) * 3 + 1]!;
+        cz += pos[(i + k) * 3 + 2]!;
+      }
+      cx /= Math.max(1, p.n);
+      cy /= Math.max(1, p.n);
+      cz /= Math.max(1, p.n);
+    }
     for (let k = 0; k < p.n; k++, i++) {
       mask[i] = p.cls;
       if (p.cls !== MASK.none) shade[i] = lum(col[i * 3]!, col[i * 3 + 1]!, col[i * 3 + 2]!) / bl;
+      if (petal) {
+        centre[i * 3] = cx;
+        centre[i * 3 + 1] = cy;
+        centre[i * 3 + 2] = cz;
+      }
     }
   }
-  return { geo, mask, shade };
+  return { geo, mask, shade, centre };
 }
 
 export function buildTree(kind: TreeKind, variant: number): MarkedTemplate {
@@ -342,7 +368,14 @@ function pathDist(x: number, z: number): number {
 function seasonTemplate(key: string, kind: TemplateKind | 'pine', variant: number, t: MarkedTemplate): void {
   const attr = t.geo.attributes.color as BufferAttribute;
   const colour = attr.array as Float32Array;
-  registerSeasonTemplate({ key, kind, variant, colour, baked: colour.slice(), mask: t.mask, shade: t.shade, upload: () => void (attr.needsUpdate = true) });
+  // Brief SL: flower templates also hand over their positions (the snowdrops' petal size).
+  const posAttr = t.geo.attributes.position as BufferAttribute;
+  const position = posAttr.array as Float32Array;
+  const petals =
+    kind === 'flowers'
+      ? { position, baked: position.slice(), centre: t.centre, upload: () => void (posAttr.needsUpdate = true), bounds: () => t.geo.computeBoundingSphere() }
+      : undefined;
+  registerSeasonTemplate({ key, kind, variant, colour, baked: colour.slice(), mask: t.mask, shade: t.shade, upload: () => void (attr.needsUpdate = true), ...(petals ? { petals } : {}) });
 }
 
 registerDebugSection('seasonLook', seasonLookSnapshot);

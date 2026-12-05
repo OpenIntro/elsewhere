@@ -97,6 +97,8 @@ export function Lighting({ shadows, mapSize }: { shadows: boolean; mapSize: numb
         sc.updateProjectionMatrix();
       }
       s.castShadow = shadows;
+      // Brief SL: rain softens the shadows (1 dry). A uniform value in three 0.187 (shadowIntensity): no recompile.
+      s.shadow.intensity = env.shadowIntensity;
     }
     const h = hemi.current;
     if (h) {
