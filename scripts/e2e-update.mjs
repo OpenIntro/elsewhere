@@ -28,18 +28,23 @@
  *     attempt for 20 s (net.stats.joins unchanged, no matchmake request recorded, still the same document: no
  *     automatic reload); A (not routed) reconnects normally with no screen and no pill. B's Reload (still
  *     routed) → the first join of the fresh page is refused too → the screen again, zero joins; unrouted → joins.
- *  5. No pill on a first load or on a reconnect to the same build (from checks 1, 3 and 4); with the pill
- *     showing (BUILD_ID=other-build-3) on B at 360x800, 393x851, 412x915, 412x839, 390x844, 800x360, 844x390,
- *     863x360 and 915x412 each pill button is inside the screen, elementFromPoint at its centre is itself,
- *     and it is >= 8 px from every other control (the other top-bar pills, camera buttons, joystick, jump and
- *     action buttons, toasts, chat preview, bottom nav) and from the other pill button; the label is "Updated ·
- *     Reload" at 360 px wide; zero console errors (connection-refused lines while the server is down, and B's
- *     refused matchmake responses in check 4, set aside and counted).
+ *  5. No pill on a first load or on a reconnect to the same build (from checks 1, 3 and 4). Then every top-bar
+ *     pill at once: the server restarts with BUILD_ID=other-build-3 in winter with snow lying (Snow play's pill;
+ *     B switches Snow play on) and B reloads with the readings prompt's wait shortened. Desktop A (full pill) and
+ *     B at 360x800, 390x844, 393x851, 412x839, 412x915, 800x360, 844x390, 863x360 and 915x412, each with a live
+ *     whisper toast: the update buttons, the clock, the count and Snow play are on ONE row, inside the screen,
+ *     no pair overlapping and >= 8 px apart, >= 8 px from the wordmark when it shows; nothing in the bar overlaps
+ *     or reaches into the camera buttons, the toast area, a toast or the readings prompt (controls keep 8 px);
+ *     on phones the update buttons are squares the other pills' height with their words as accessible names;
+ *     the update pill is a label shield covering both buttons and no name label shows over it. Zero console
+ *     errors (connection-refused lines while the server is down, and B's refused matchmake responses in check
+ *     4, set aside and counted). UPDATE_SHOTS=<dir> saves a screenshot per viewport.
  *
  * Env: UPDATE_PORT, UPDATE_CLIENT_DIST (serve another client build; the static server refuses paths containing
  * `.claude`; CLIENT_DIST also passes through), UPDATE_VERBOSE=1, E2E_RESULT.
  */
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Client } from '@colyseus/sdk';
@@ -72,6 +77,11 @@ const PILL = '[data-testid=update-pill]';
 const RELOAD = '[data-testid=update-reload]';
 const DISMISS = '[data-testid=update-dismiss]';
 const STALE = '[data-testid=update-stale]';
+const SNOW = '[data-testid=hud-snowplay]';
+/** Winter with snow lying and nothing falling (Snow play's pill shows; as e2e:snowplay sets it). */
+const SNOW_ENV = { WEATHER_ENABLED: '1', SEASON_FORCE: 'winter', WEATHER_FORCE: 'clear', WEATHER_FORCE_COVER: '0.6', FESTIVE_FORCE: 'off' };
+/** Screenshots of the top bar per viewport (check 5): UPDATE_SHOTS=<dir> (e.g. docs/screenshots/update). */
+const SHOTS = process.env.UPDATE_SHOTS ? path.resolve(process.env.UPDATE_SHOTS) : null;
 
 const pageErrors = [];
 const setAside = { refused: 0, matchmake4xx: 0 };
@@ -139,49 +149,147 @@ async function rejoined(page, before, label, timeout = 60_000) {
   return waitSnap(page, (s) => connected(s) && s.net.joins > before, `${label} rejoined`, timeout);
 }
 
-async function layout(page) {
+/** Separation between two rectangles (>= 0 when apart; the larger of the horizontal and vertical gaps). */
+const sep = (p, q) => Math.max(q.x - p.r, p.x - q.r, q.y - p.b, p.y - q.b);
+
+/** The top bar and everything it must stay clear of, measured in the page. */
+async function barLayout(page) {
   return page.evaluate(() => {
     const rect = (el) => {
+      if (!el) return null;
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
-      if (r.width < 1 || r.height < 1 || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return null;
+      if (r.width < 1 || r.height < 1 || cs.display === 'none' || cs.visibility === 'hidden') return null;
       return { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, r: Math.round(r.right * 10) / 10, b: Math.round(r.bottom * 10) / 10 };
     };
     const centreIs = (el, r) => {
       const hit = document.elementFromPoint((r.x + r.r) / 2, (r.y + r.b) / 2);
       return !!hit && (hit === el || el.contains(hit));
     };
-    const reloadEl = document.querySelector('[data-testid=update-reload]');
-    const dismissEl = document.querySelector('[data-testid=update-dismiss]');
-    const reload = reloadEl ? rect(reloadEl) : null;
-    const dismiss = dismissEl ? rect(dismissEl) : null;
-    const groups = {
-      topbar: '.topbar__status > :not([data-testid=update-pill]), .topbar__status > :not([data-testid=update-pill]) button',
-      camera: '[data-testid=camera-buttons] > *',
-      joystick: '[data-testid=joystick]',
-      jump: '[data-testid=touch-jump]',
-      action: '[data-testid=touch-action]',
-      toasts: '.toast, [data-testid=toast], [data-testid=letter-toast], [data-testid=gfx-notice]',
-      chatPeek: '[data-testid=chat-peek]',
-      nav: 'nav.nav, nav.nav button',
+    const ids = [
+      ['update-reload', '[data-testid=update-reload]', true],
+      ['update-dismiss', '[data-testid=update-dismiss]', true],
+      ['clock', '[data-testid=hud-clock]', false],
+      ['count', '[data-testid=hud-online]', false],
+      ['snow', '[data-testid=hud-snowplay]', true],
+    ];
+    const items = [];
+    const missing = [];
+    for (const [id, sel, control] of ids) {
+      const el = document.querySelector(sel);
+      const r = rect(el);
+      if (!r) missing.push(id);
+      else items.push({ id, control, ...r, centre: centreIs(el, r), name: el.getAttribute('aria-label') ?? el.textContent.trim() });
+    }
+    // Anything else showing in the status group (a connection pill) is part of the row too.
+    for (const el of document.querySelectorAll('.topbar__status > :not([data-testid=update-pill])')) {
+      const r = rect(el);
+      const t = el.getAttribute('data-testid');
+      if (r && !['hud-clock', 'hud-online', 'hud-snowplay'].includes(t)) items.push({ id: t ?? el.className, control: true, ...r, centre: true, name: '' });
+    }
+    const brandEl = document.querySelector('.topbar__brand');
+    const brand = rect(brandEl);
+    const mark = rect(document.querySelector('.topbar__mark'));
+    const group = (sel) => [...document.querySelectorAll(sel)].map(rect).filter(Boolean);
+    const camera = group('[data-testid=camera-buttons] > *');
+    const toasts = group('.toasts > *, [data-testid=toast], [data-testid=letter-toast], [data-testid=gfx-notice], [data-testid=snow-invite-toast], [data-testid=gathering-toast]');
+    const prompt = rect(document.querySelector('[data-testid=perf-prompt]'));
+    const others = {
+      joystick: group('[data-testid=joystick]'),
+      jump: group('[data-testid=touch-jump]'),
+      action: group('[data-testid=touch-action]'),
+      chatPeek: group('[data-testid=chat-peek]'),
+      nav: group('nav.nav button'),
     };
-    const found = {};
-    for (const [k, sel] of Object.entries(groups)) found[k] = [...document.querySelectorAll(sel)].map(rect).filter(Boolean);
+    const toastsBox = document.querySelector('[data-testid=toasts]');
+    const toastTop = toastsBox ? Math.round(toastsBox.getBoundingClientRect().top * 10) / 10 : null;
+    const pillEl = document.querySelector('[data-testid=update-pill]');
+    const pill = rect(pillEl);
+    const shield = !!pillEl && pillEl.hasAttribute('data-label-shield');
+    // Name labels drawn over the update pill (the shield hides them).
+    const labelsOver = pill
+      ? [...document.querySelectorAll('[data-testid=world-overlay] .ew-actor')]
+          .map((root) => {
+            const label = root.querySelector('.ew-label');
+            if (!label) return null;
+            const r = label.getBoundingClientRect();
+            const shown = !label.classList.contains('ew-off') && Number(getComputedStyle(root).opacity) > 0.02 && Number(getComputedStyle(label).opacity) > 0.02;
+            const over = r.left < pill.r && r.right > pill.x && r.top < pill.b && r.bottom > pill.y;
+            return shown && over ? root.dataset.actor : null;
+          })
+          .filter(Boolean)
+      : [];
+    let minPair = Infinity;
+    for (let i = 0; i < items.length; i++)
+      for (let j = i + 1; j < items.length; j++) minPair = Math.min(minPair, Math.max(items[j].x - items[i].r, items[i].x - items[j].r, items[j].y - items[i].b, items[i].y - items[j].b));
     return {
       W: innerWidth,
       H: innerHeight,
       scrollW: document.documentElement.scrollWidth,
-      reload,
-      dismiss,
-      reloadCentre: reload ? centreIs(reloadEl, reload) : false,
-      dismissCentre: dismiss ? centreIs(dismissEl, dismiss) : false,
-      label: reloadEl?.textContent ?? '',
-      found,
+      items,
+      missing,
+      brand,
+      mark,
+      camera,
+      cameraTop: camera.length ? Math.min(...camera.map((c) => c.y)) : null,
+      toasts,
+      prompt,
+      others,
+      toastTop,
+      pill,
+      shield,
+      labelsOver,
+      minPair,
     };
   });
 }
-/** Separation between two rectangles (>= 0 when apart; the larger of the horizontal and vertical gaps). */
-const sep = (p, q) => Math.max(q.x - p.r, p.x - q.r, q.y - p.b, p.y - q.b);
+
+/** Every rule the top bar must keep; returns the broken ones (empty = all kept). */
+function barProblems(L, tag, { compact }) {
+  const out = [];
+  const say = (m) => out.push(`${tag}: ${m}`);
+  if (L.missing.length) say(`not showing: ${L.missing.join(', ')}`);
+  if (L.scrollW > L.W) say(`page scrolls sideways (${L.scrollW} > ${L.W})`);
+  const tops = L.items.map((i) => i.y);
+  if (Math.max(...tops) - Math.min(...tops) > 2) say(`not one row: tops ${L.items.map((i) => `${i.id}@${i.y}`).join(' ')}`);
+  for (const i of L.items) {
+    if (i.x < 0 || i.y < 0 || i.r > L.W || i.b > L.H) say(`${i.id} off screen ${JSON.stringify(i)}`);
+    if (i.control && !i.centre) say(`elementFromPoint at ${i.id}'s centre is something else`);
+  }
+  for (let a = 0; a < L.items.length; a++)
+    for (let c = a + 1; c < L.items.length; c++) {
+      const d = sep(L.items[a], L.items[c]);
+      if (d < 7.95) say(`${L.items[a].id} and ${L.items[c].id} only ${d.toFixed(1)} px apart`);
+    }
+  if (L.brand) for (const i of L.items) if (sep(L.brand, i) < 7.95) say(`${i.id} ${sep(L.brand, i).toFixed(1)} px from the wordmark ${JSON.stringify(L.brand)}`);
+  const clearOf = (list, what, min) => {
+    for (const q of list) for (const i of L.items) {
+      const d = sep(i, q);
+      if (d < (i.control ? min : 0.05)) say(`${i.id} ${d.toFixed(1)} px from ${what} ${JSON.stringify(q)}`);
+    }
+  };
+  clearOf(L.camera, 'a camera button', 8);
+  clearOf(L.toasts, 'a toast', 8);
+  if (L.prompt) clearOf([L.prompt], 'the readings prompt', 8);
+  for (const [k, list] of Object.entries(L.others)) clearOf(list, k, 8);
+  if (L.toastTop !== null) for (const i of L.items) if (i.b > L.toastTop - (i.control ? 8 : 0)) say(`${i.id} reaches into the toast area (bottom ${i.b}, toasts from ${L.toastTop})`);
+  const reload = L.items.find((i) => i.id === 'update-reload');
+  const x = L.items.find((i) => i.id === 'update-dismiss');
+  if (reload && !/^Elsewhere was updated: reload$/.test(reload.name)) say(`Reload's accessible name "${reload.name}"`);
+  if (x && !/^Hide until the next update$/.test(x.name)) say(`✕'s accessible name "${x.name}"`);
+  const pillH = Math.min(...L.items.filter((i) => i.id === 'clock' || i.id === 'count').map((i) => i.b - i.y));
+  for (const btn of [reload, x]) {
+    if (!btn) continue;
+    const bw = btn.r - btn.x;
+    const bh = btn.b - btn.y;
+    if (bh < pillH - 0.5) say(`${btn.id} is ${bh} px tall, under the other pills' ${pillH}`);
+    if (compact && (bw < bh - 0.5 || bw > bh + 0.5)) say(`${btn.id} is not the compact square (${bw}x${bh})`);
+  }
+  if (!L.shield) say('the update pill has no data-label-shield');
+  if (L.pill && reload && x && (reload.x < L.pill.x || x.r > L.pill.r || reload.y < L.pill.y || reload.b > L.pill.b)) say('the shield rectangle does not cover both pill buttons');
+  if (L.labelsOver.length) say(`name labels showing over the update pill: ${L.labelsOver.join(', ')}`);
+  return out;
+}
 
 let browser = null;
 let a = null;
@@ -190,6 +298,7 @@ const noPillEvidence = [];
 
 try {
   log(`data dir ${server.dataDir}; server ${BASE}${clientDist.CLIENT_DIST ? `; client ${clientDist.CLIENT_DIST}` : ''}`);
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   await server.start();
   browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, suite: 'update' });
   const LOW_GFX = `try { if (!localStorage.getItem('elsewhere.settings.v1')) localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`;
@@ -402,80 +511,102 @@ try {
     return notes.join('; ');
   });
 
-  await check('5. No pill on a first load or a reconnect to the same build; the pill passes the 8 px rule at the nine phone sizes (360x800 and 915x412 included); zero console errors', async () => {
+  await check('5. No pill on a first load or a reconnect to the same build; with every top-bar pill showing (update, clock, count, Snow play) the top bar is one row at the nine phone sizes: no pair overlapping, >= 8 px between them, clear of the wordmark, camera buttons, toast area, toasts and the readings prompt; the label shield covers the update pill; zero console errors', async () => {
     const notes = [...noPillEvidence];
     assert(noPillEvidence.length >= 3, `no-pill evidence incomplete: ${noPillEvidence.join(' | ')}`);
-    const jb = await joinsOf(b);
-    await redeploy({ BUILD_ID: 'other-build-3' });
-    await rejoined(b, jb, 'B', 30_000);
+    // Winter with snow lying (Snow play's pill shows), the update pill (a differing build id), and on B the
+    // readings prompt (its 5-minute wait shortened, as e2e:readings does) — every top-bar pill at once.
+    const ja = await joinsOf(a);
+    await redeploy({ BUILD_ID: 'other-build-3', ...SNOW_ENV });
+    await rejoined(a, ja, 'A', 30_000);
+    await b.goto(`${BASE}/?autojoin=1&perfPromptMs=1500&perfPromptCloseMs=600000`);
+    await waitSnap(b, connected, 'B joined (snow)', 120_000);
     outage = false;
     await waitPill(b, true, 10_000, 'B other-build-3');
+    await waitPill(a, true, 10_000, 'A other-build-3');
+    await b.locator(SNOW).waitFor({ timeout: 15_000 });
+    await sleep(700);
+    if ((await b.locator(SNOW).getAttribute('aria-pressed')) !== 'true') await b.locator(SNOW).tap();
+    await sleep(800);
+    assert((await b.locator(SNOW).getAttribute('aria-pressed')) === 'true', 'Snow play did not switch on');
+    // The prompt needs 300 rendered frames as well as the shortened play time.
+    await b.locator('[data-testid=perf-prompt]').waitFor({ timeout: 90_000 });
+    notes.push('Snow play on; the readings prompt showing');
+    // Desktop A: the full pill, one row with the wordmark.
+    const LA = await barLayout(a);
+    const probA = barProblems(LA, 'A 1440x900', { compact: false });
     const sizes = [
       [360, 800],
-      [393, 851],
-      [412, 915],
-      [412, 839],
       [390, 844],
+      [393, 851],
+      [412, 839],
+      [412, 915],
       [800, 360],
       [844, 390],
       [863, 360],
       [915, 412],
     ];
     const rows = [];
-    const mins = [];
-    const problems = [];
-    // A live toast and chat preview on B at every size: a whisper from a protocol client holding A's session
-    // token (the real server path, as e2e:jumpbutton stages it).
+    const problems = [...probA];
     const tokenA = await a.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
     const sidB = (await snap(b)).sessionId;
     const whisperer = await new Client(BASE.replace(/^http/, 'ws')).joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, token: tokenA });
     whisperer.onMessage('*', () => undefined);
     const withToast = [];
-    for (const [w, h] of sizes) {
-      await b.setViewportSize({ width: w, height: h });
-      whisperer.send('whisper', { to: sidB, text: `Over here (${w}x${h})` });
-      await b.locator('[data-testid=toast]').first().waitFor({ timeout: 3000 }).catch(() => undefined);
-      await sleep(900);
-      const L = await layout(b);
+    const withPrompt = [];
+    // Pass 1: the readings prompt up (a chat preview would make it wait, so no whispers yet). Pass 2: a live
+    // whisper toast and chat preview at every size.
+    for (const [pass, w, h] of ['prompt', 'toast'].flatMap((q) => sizes.map(([x, y]) => [q, x, y]))) {
       const tag = `${w}x${h}`;
-      if (L.found.toasts.length) withToast.push(tag);
-      if (!L.reload || !L.dismiss) {
-        problems.push(`${tag}: pill not visible`);
-        continue;
+      await b.setViewportSize({ width: w, height: h });
+      if (pass === 'toast') {
+        whisperer.send('whisper', { to: sidB, text: `Over here (${tag})` });
+        await b.locator('[data-testid=toast]').first().waitFor({ timeout: 3000 }).catch(() => undefined);
       }
-      if (!L.reloadCentre || !L.dismissCentre) problems.push(`${tag}: elementFromPoint at a pill button's centre is something else`);
-      for (const r of [L.reload, L.dismiss]) if (r.x < 0 || r.y < 0 || r.r > L.W || r.b > L.H) problems.push(`${tag}: pill outside the screen ${JSON.stringify(r)}`);
-      if (L.scrollW > L.W) problems.push(`${tag}: page scrolls sideways (${L.scrollW} > ${L.W})`);
-      const inner = sep(L.reload, L.dismiss);
-      if (inner < 8) problems.push(`${tag}: Reload and ✕ only ${inner} px apart`);
-      let min = Infinity;
-      let minWhat = '';
-      for (const [k, list] of Object.entries(L.found)) {
-        for (const q of list) {
-          for (const p of [L.reload, L.dismiss]) {
-            const d = sep(p, q);
-            if (d < min) [min, minWhat] = [d, k];
-            if (d < 8) problems.push(`${tag}: pill ${JSON.stringify(p)} is ${d} px from ${k} ${JSON.stringify(q)}`);
-          }
-        }
-      }
-      mins.push(`${tag} ${min.toFixed(1)} px (${minWhat}), inner ${inner.toFixed(1)} px`);
-      const narrow = w <= 380;
-      const want = narrow ? /^Updated · Reload$/ : /^Elsewhere was updated · Reload$/;
-      if (!want.test(L.label.trim())) problems.push(`${tag}: label "${L.label}"`);
-      const counts = Object.entries(L.found)
-        .filter(([, v]) => v.length)
-        .map(([k, v]) => `${k}:${v.length}`)
-        .join(' ');
-      rows.push(`${tag} "${L.label.trim()}" reload ${L.reload.x},${L.reload.y}–${L.reload.r},${L.reload.b} ✕ ${L.dismiss.x},${L.dismiss.y}–${L.dismiss.r},${L.dismiss.b} inner ${inner.toFixed(1)} px, nearest other control ${min.toFixed(1)} px (${minWhat}) [${counts}]`);
+      await sleep(900);
+      const L = await barLayout(b);
+      if (pass === 'toast' && L.toasts.length) withToast.push(tag);
+      if (pass === 'prompt' && L.prompt) withPrompt.push(tag);
+      problems.push(...barProblems(L, `${tag} (${pass})`, { compact: true }));
+      if (pass === 'prompt') rows.push(`${tag}: row ${L.items.map((i) => `${i.id} ${i.x}-${i.r}`).join(', ')} (y ${Math.min(...L.items.map((i) => i.y))}-${Math.max(...L.items.map((i) => i.b))}); nearest pair ${L.minPair.toFixed(1)} px; wordmark ${L.brand ? 'shown' : 'hidden'}; camera from ${L.cameraTop ?? '-'}; toast area from ${L.toastTop}; prompt ${L.prompt ? `${L.prompt.y}-${L.prompt.b}` : '-'}`);
+      if (SHOTS) await b.screenshot({ path: path.join(SHOTS, `topbar-${tag}${pass === 'toast' ? '-toast' : ''}.jpg`), type: 'jpeg', quality: 70 });
     }
     await whisperer.leave().catch(() => undefined);
     for (const r of rows) log(r);
-    assert(withToast.includes('360x800') && withToast.includes('915x412'), `no live toast measured at 360x800 / 915x412 (toasts at: ${withToast.join(', ')})`);
-    notes.push(`a live whisper toast was on screen at ${withToast.length}/${sizes.length} sizes (${withToast.join(', ')})`);
-    assert(problems.length === 0, problems.slice(0, 6).join(' | '));
+    assert(problems.length === 0, problems.slice(0, 8).join(' | '));
+    assert(withToast.length === sizes.length, `a live toast was measured only at ${withToast.join(', ')}`);
+    assert(withPrompt.length === sizes.length, `the readings prompt was measured only at ${withPrompt.join(', ')}`);
+    if (SHOTS) await a.screenshot({ path: path.join(SHOTS, 'topbar-desktop-1440x900.jpg'), type: 'jpeg', quality: 70 });
+    // The phone's "Unsent message · Reload anyway" at the narrowest size: the words show on the same one row (the
+    // clock and count step aside until the answer), no reload; "Keep playing" puts everything back.
+    await b.setViewportSize({ width: 360, height: 800 });
+    await sleep(700);
+    await b.evaluate(() => (window.__vrMarker = 2));
+    await b.locator('[data-testid=nav-chat]').tap();
+    await b.waitForSelector('[data-testid=chat-input]', { timeout: 10_000 });
+    await b.locator('[data-testid=chat-input]').fill('unsent from the phone');
+    await b.locator('[data-testid=chat-close]').tap();
+    await waitSnap(b, (q) => q.ui?.chatOpen === false && q.update?.unsentChars > 0, 'B chat closed with a draft', 5000);
+    await waitPill(b, true, 5000, 'B with a draft');
+    await sleep(800);
+    await b.locator(RELOAD).tap();
+    await sleep(1000);
+    assert((await b.evaluate(() => window.__vrMarker)) === 2, 'B reloaded with an unsent message');
+    const C = await barLayout(b);
+    const words = (await b.locator(RELOAD).textContent())?.trim();
+    const cp = barProblems({ ...C, missing: C.missing.filter((m) => m !== 'clock' && m !== 'count') }, '360x800 (asking)', { compact: false }).filter((m) => !/accessible name|compact square|under the other pills/.test(m));
+    assert(/^Unsent message · Reload anyway$/.test(words ?? ''), `B's words while asking: "${words}"`);
+    assert(C.missing.includes('clock') && C.missing.includes('count'), `clock/count still showing while asking (${C.missing.join(',')})`);
+    assert(cp.length === 0, cp.slice(0, 4).join(' | '));
+    if (SHOTS) await b.screenshot({ path: path.join(SHOTS, 'topbar-360x800-asking.jpg'), type: 'jpeg', quality: 70 });
+    await sleep(300);
+    await b.locator(DISMISS).tap();
+    await sleep(500);
+    const D = await barLayout(b);
+    assert(D.missing.length === 0 && barProblems(D, '360x800 (after Keep playing)', { compact: true }).length === 0, `after Keep playing: ${barProblems(D, '360x800', { compact: true }).join(' | ')} missing ${D.missing.join(',')}`);
+    notes.push(`360x800 asking "Unsent message · Reload anyway": one row ${C.items.map((i) => `${i.id} ${i.x}-${i.r}`).join(', ')}, no reload; Keep playing → the compact row again`);
     await b.setViewportSize(devices['Pixel 7'].viewport);
-    notes.push(`layout at ${sizes.length} sizes, centres hit, nearest other control: ${mins.join('; ')}`);
+    notes.push(`A 1440x900 full pill, one row; B at 9 sizes one row, every gap >= 8 px (smallest ${Math.min(...rows.map((r) => Number(/nearest pair ([\d.]+)/.exec(r)[1]))).toFixed(1)} px), clear of the wordmark, camera buttons, toast area and prompts; toasts live at ${withToast.length}/9, readings prompt at ${withPrompt.length}/9; shield covers the pill, no name label visible under it`);
     assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 5).join(' | ')}`);
     notes.push(`zero console errors (${setAside.refused} connection-refused lines during restarts and ${setAside.matchmake4xx} refused-matchmake lines in check 4 set aside)`);
     return notes.join('; ');

@@ -97,13 +97,20 @@ export interface UpdateState {
   /** The server build id whose pill the player hid with ✕ (memory only). */
   dismissedId: string | null;
   dismiss(): void;
+  /** The pill is asking "Unsent message · Reload anyway" (the top bar makes room for the words on phones). */
+  confirming: boolean;
+  setConfirming(on: boolean): void;
 }
 
 export const useUpdateStore = create<UpdateState>()((set, get) => ({
   serverBuildId: null,
   protocolStale: false,
   dismissedId: null,
-  dismiss: () => set({ dismissedId: get().serverBuildId }),
+  dismiss: () => set({ dismissedId: get().serverBuildId, confirming: false }),
+  confirming: false,
+  setConfirming: (confirming) => {
+    if (get().confirming !== confirming) set({ confirming });
+  },
 }));
 
 /** Called on every welcome (net/connection.ts). */
