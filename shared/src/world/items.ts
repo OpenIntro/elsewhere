@@ -28,7 +28,9 @@ export type ItemId =
   | 'candle_stub'
   // Brief MN: an order from a player's menu board (held only; never part of the collection).
   | 'order_cup'
-  | 'order_parcel';
+  | 'order_parcel'
+  // Brief YT: the snow yeti's once-only keepsake (collection only; never held, never tradeable).
+  | 'yeti_tuft';
 
 export interface ItemDef {
   id: ItemId;
@@ -62,6 +64,7 @@ export const ITEMS: Readonly<Record<ItemId, ItemDef>> = {
   candle_stub: { id: 'candle_stub', name: 'Candle Stub', description: 'Half a beeswax candle. Smells of honey.', shape: 'trinket', color: '#f1d27a' },
   order_cup: { id: 'order_cup', name: 'Cup', description: 'Something from a menu, in a cup. On the house.', shape: 'cup', color: '#e9dcc4' },
   order_parcel: { id: 'order_parcel', name: 'Parcel', description: 'Something from a menu, wrapped in paper. On the house.', shape: 'trinket', color: '#d9b98a' },
+  yeti_tuft: { id: 'yeti_tuft', name: 'Tuft of yeti fur', description: 'Soft, white and faintly cold. It never quite melts.', shape: 'trinket', color: '#f2f4f7' },
 };
 
 export type DiscoveryId =

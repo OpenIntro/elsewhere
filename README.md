@@ -140,6 +140,8 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `PRUNE_SESSIONS` | on | `0`/`false`: keep login sessions that expired, or were signed out, more than 30 days ago (on: delete them nightly; they can never be used again). |
 | `DISK_WARN_PCT` | `70` | The disk line in the log (at boot and daily) is a warning above this much of the volume used; above 85 % an error line every 6 h. |
 | `SNOWPLAY_ENABLED` | on | Snowball fights ("Snow play"): `0`/`false` = every throw refused (`no_snow`), the top-bar snowflake pill and the touch snowball button hidden. Nothing is stored either way. |
+| `YETI_ENABLED` | on | The wild [snow yeti](#the-snow-yeti): `0`/`false` = it never appears (waves refused `absent`). Nothing is stored either way. |
+| `YETI_FORCE` | (unset) | `on`: the yeti is out whatever the season and snow; `off`: never out. Unset: winter with snow on the ground (see the section). Memory-only `POST /api/admin/yeti` can override it. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -594,6 +596,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 | E | interact with the highlighted object |
 | Space | jump (a short hop forward; onto a crate, chest, barrel, table, desk, counter or dresser in front of you); while seated, stand up. Not while building |
 | G | wave |
+| E / action button at the snow yeti | wave at the [snow yeti](#the-snow-yeti) when it is within 10 m and you are both outdoors ("Wave · Snow yeti"; a thing or a person next to you wins the prompt). A tap or click on the yeti waves from up to 10 m; from farther away you walk to 6 m short of it first |
 | F | throw a snowball (only with [Snow play](#snow-play) on, while snow lies, at someone within 12 m who has it on too): at the nearest such person in front of you, else the nearest. The server decides the throw |
 | Double-tap the ground (touch) | jump toward the tapped point (onto a table, crate… there if it is within reach). The first tap still walks at once; a tap on a person, a thing or a seat is never part of a double-tap; not in build mode |
 | Jump button (touch) | the small round ↑ button just above where the round action button appears (on a landscape phone just left of it, tops level, clear of the camera buttons and the bottom nav; the same spot whether or not that button is showing): one tap hops forward the way you face, exactly like Space (onto a crate, table, counter…). Not in build mode, while seated, while a panel or the player menu is open, or when the server has jumping off (`PLAYER_JUMP=0`). While it shows in portrait, the chat preview line sits just above it instead of over it |
@@ -1637,6 +1640,52 @@ April – May, `summer` June – August, `autumn` September – November.
   frame is the same every run; `SNOWPLAY_SHOTS`, `SNOWPLAY_CLIENT_DIST`). The suite uses two debug queries,
   `query('snowballThrow', target)` (the card's client path) and `query('snowballForge', payload)` (a raw
   `C2S.snowball` from the page's socket), to show that the server refuses what the UI would not offer.
+
+### The snow yeti
+
+(Cycle 09, Brief YT. Server: `server/src/yeti/index.ts`; shared rules and waypoints: `shared/src/yeti.ts`;
+client: `client/src/net/yeti.ts`, `client/src/world/Yeti.tsx`, `client/src/world/yetiMesh.ts`.)
+
+- **One shy, white yeti** wanders the wild parts of the island in winter: the Woods, the slope out towards
+  The Unknown and the Cove Meadow. It is a **creature of the world, never a player**: it is in no player list
+  or count (the "here" pill, `/api/health`, the today card, admin players, door presence, gatherings, the
+  fountain), not on the map, never in the Gazette or World Memory, and it cannot be chatted to, whispered,
+  befriended, blocked or reported. Its label is a creature label: italic "Snow yeti" with a small "wild"
+  badge and no colour dot, shown within 18 m, never through a roof, and behind every person's label.
+- **The server decides everything.** One yeti per server process, stepped twice a second from the room ticks;
+  every client gets the same leg (from, to, start, end), facing and mood (`S2C.yeti`) and draws it at
+  `yetiPoseAt(payload, serverNow())`, so everyone sees it in the same place, including after a join or a
+  resync. It walks straight legs between 20 waypoints (two of them dens) at 1.3 m/s, rests 30–90 s at rest
+  spots off the paths, and checks each leg against built pieces first: it never comes within 3 m of a
+  piece, never enters a town building or anyone's home, and has no collider (you walk through it). If every
+  way from where it stands stays blocked for 10 minutes it sinks into the snow and rises at a clear den.
+  Nothing about it is stored: after a restart it rests at a rest spot chosen from the hour.
+- **When:** in winter while snow lies or falls; it walks back to a den and sinks into the snow when winter
+  ends or the snow is gone (and it is not snowing). The two rules the owner has not yet confirmed are single
+  constants in `shared/src/yeti.ts`: `YETI_RULES.winterOnly` (presence) and `YETI_RULES.flurryBack` (below).
+- **What it does:** when you come within 7 m it stops and turns to look at you for 3 s (at most once a minute
+  per person, once every 20 s overall). Wave at it (E, the action button, or a tap on it): it waves back if
+  you are outdoors within 12 m and it has not just answered (4 s between any two answers, 20 s for you). The
+  first time it waves back while you are within 6 m, a **Tuft of yeti fur** drifts down into your Things
+  (once per profile, ever; nothing else). With [Snow play](#snow-play) on you can throw a snowball at it: it
+  startles and shakes the snow off, and kicks a harmless flurry of snow back at the thrower only (if within
+  10 m; at most one flurry every 15 s). It never throws first, never at anyone else, and none of this counts
+  towards a Gazette snowball fight. Every wave is validated and rate-limited by the server (3 at once, then
+  one per 5 s per profile; repeated limit hits count towards the automatic chat mute as everywhere).
+- **Cost:** a fixed small step per server tick whoever is on, and one ~250-byte message per new leg or mood.
+  On a phone: one mesh (≤ 500 triangles, the existing solid material, no shadow), created no earlier than 8 s
+  after the first frame and only once it is out: 1 draw call, no new shader program. On desktop: body and
+  waving arm (≤ 900 triangles, 2 draw calls, shadow) plus its last 24 footprints in the snow (1 instanced
+  draw call).
+- Admin (with `ADMIN_TOKEN`): `GET /api/admin/yeti` (its payload, force, waypoint, stranded, last wave);
+  `POST /api/admin/yeti { "force": "on" | "off" | null, "goTo": "<waypoint id>" }` (memory-only; `goTo`
+  sinks it where it is and raises it at that waypoint; an unknown id is a 400).
+- `YETI_ENABLED=0` turns it off; `YETI_FORCE=on|off` overrides the season rule. The e2e harness starts every
+  suite's server with `YETI_ENABLED=0` unless the suite sets it or the run has `E2E_YETI=on`.
+- Tests: `shared/test/yeti.test.ts`, `server/test/yeti.test.ts`, `client/test/yetiClient.test.ts`,
+  `npm run e2e:yeti` (port `YETI_PORT`, 2721; `YETI_ENABLED=1 YETI_FORCE=on SEASON_FORCE=winter
+  WEATHER_FORCE_COVER=0.6`, `WEATHER_FORCE=clear`, `BUILD_RANGE=400` and an `ADMIN_TOKEN`; `YETI_SHOTS`,
+  `YETI_CLIENT_DIST`). Screenshots: `docs/screenshots/yeti/`.
 
 ## Moderation and admin
 

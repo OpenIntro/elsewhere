@@ -53,6 +53,8 @@ export const SFX_NAMES = [
   'land',
   // Brief SF: a snowball landing (a soft "pff").
   'snowball',
+  // Brief YT: the snow yeti's soft, low "hrrm" (it waves back; it is startled).
+  'yeti',
 ] as const;
 export type SfxName = (typeof SFX_NAMES)[number];
 
@@ -291,6 +293,16 @@ const RECIPES: Record<Exclude<SfxName, 'footstep' | ActivitySfx>, Recipe> = {
     // "Pff": a soft, breathy burst of packed snow, a little crunch on top.
     noise(v, g.noise('pink'), { t, attack: 0.003, decay: 0.14, peak: 0.55, filter: 'lowpass', freq: 1500, toFreq: 500 });
     noise(v, g.noise('white'), { t, attack: 0.001, decay: 0.05, peak: 0.18, filter: 'bandpass', freq: 3200, q: 1.4 });
+  },
+  yeti: (g, pos, o) => {
+    const v = voice(g, pos, o, { category: 'yeti', priority: 1, duration: 1.1, gain: 0.3, wet: 0.16, spatial: { ref: 4, max: 30 } });
+    if (!v) return;
+    const t = v.t0;
+    // "Hrrm": a soft, low, closed-mouth hum that falls a little, through a dark low-pass, with a breath of air.
+    const body = filter(v, 'lowpass', 380, 0.9);
+    partial(v, { type: 'sawtooth', freq: rand(92, 104), toFreq: 76, glideTime: 0.7, t, attack: 0.09, hold: 0.12, decay: 0.55, peak: 0.34, dest: body });
+    partial(v, { type: 'triangle', freq: rand(186, 200), toFreq: 150, glideTime: 0.6, t: t + 0.02, attack: 0.08, decay: 0.5, peak: 0.1, dest: body });
+    noise(v, g.noise('pink'), { t, attack: 0.06, decay: 0.45, peak: 0.1, filter: 'lowpass', freq: 520 });
   },
   sit: (g, pos, o) => {
     const v = voice(g, pos, o, { category: 'sit', priority: 1, duration: 0.6, gain: 0.26, wet: 0.1, spatial: { ref: 3, max: 16 } });

@@ -15,7 +15,7 @@ import { useUiStore } from '../state/uiStore.js';
 import { ELEVATION, ZOOM_MAX, ZOOM_MIN, cameraControls, cameraRuntime, useCameraStore } from './camera.js';
 import { DOUBLE_TAP_MS, DoubleTapDetector, UsedTapGuard, installInput, installPointer, routeWorldTap } from './input.js';
 import { jumpEnabled, noteTap, requestJump, tapLog } from './jumpState.js';
-import { installInteraction, interactWith, target, updateTargeting } from './interaction.js';
+import { YETI_TARGET_RADIUS, installInteraction, interactWith, target, updateTargeting, waveAtYeti } from './interaction.js';
 import { DeferredIndoorUse, indoorClick } from './indoorClick.js';
 import { swallowWorldTapClick } from './followUpClick.js';
 import { DestinationMarker, TargetIndicator } from './Markers.js';
@@ -80,7 +80,8 @@ export function PlayerSystems() {
         if (ui.playerMenu) ui.closePlayerMenu();
         if (useCameraStore.getState().free) cameraControls.recenter();
         const pick = pickAt(x, y, type);
-        const route = routeWorldTap({ building: false, pick: pick?.kind ?? null, pointerType: type, jump: jumpEnabled() }, worldTap, doubleTap);
+        // Brief YT: a tap on the yeti routes like a tap on a thing.
+        const route = routeWorldTap({ building: false, pick: pick ? (pick.kind === 'yeti' ? 'interactable' : pick.kind) : null, pointerType: type, jump: jumpEnabled() }, worldTap, doubleTap);
         if (route === 'jump') {
           // The second tap: stop the first tap's walk and hop toward the tapped point (onto a top there
           // if one is within reach; the server decides).
@@ -93,6 +94,19 @@ export function PlayerSystems() {
         }
         if (pick?.kind === 'player') {
           if (walkToPlayer(pick.sessionId, pick.at) === 'now') ui.openPlayerMenu(pick.sessionId, type === 'touch' ? 'touch' : 'pointer');
+          return;
+        }
+        if (pick?.kind === 'yeti') {
+          // Brief YT: near enough → wave; farther → walk to a spot 6 m short of it, then nothing more (it may
+          // have moved on; the prompt then offers Wave).
+          const lp = runtime.localPlayer;
+          const d = Math.hypot(pick.at.x - lp.x, pick.at.z - lp.z);
+          if (d <= YETI_TARGET_RADIUS) waveAtYeti();
+          else {
+            const k = (d - 6) / d;
+            noteTap('walk', walkTo({ x: lp.x + (pick.at.x - lp.x) * k, z: lp.z + (pick.at.z - lp.z) * k }, { level: 0 }));
+          }
+          if (type === 'touch') usedTap.used(worldTap, cameraRuntime);
           return;
         }
         if (pick?.kind === 'interactable') {
@@ -201,7 +215,7 @@ export function PlayerSystems() {
     registerDebugQuery('buildings', () => BUILDINGS.map((b) => ({ id: b.id, x: b.position.x, z: b.position.z, yaw: b.yaw, width: b.width, depth: b.depth })));
     registerDebugQuery('pick', (x: number, y: number, type?: string) => {
       const p = pickAt(x, y, type ?? 'mouse');
-      return p ? { kind: p.kind, id: p.kind === 'player' ? p.sessionId : p.target.id } : null;
+      return p ? { kind: p.kind, id: p.kind === 'player' ? p.sessionId : p.kind === 'yeti' ? 'yeti' : p.target.id } : null;
     });
 
     return () => {

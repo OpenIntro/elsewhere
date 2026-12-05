@@ -4,7 +4,8 @@
  *    (exactly the surface collision uses), refined by bisection.
  *  - worldToScreen: projection to client pixels.
  *  - pickAt: nearest interactable / remote player under a screen point
- *    (projected anchors within a touch-friendly pixel radius).
+ *    (projected anchors within a touch-friendly pixel radius). Brief YT: also the snow yeti (a creature,
+ *    never a player) at its render pose, anchors at 1.0 m and 1.9 m; players win close ties.
  * The active camera + canvas are registered by PlayerSystems.
  */
 import { Raycaster, Vector2, Vector3, type Camera } from 'three';
@@ -16,6 +17,7 @@ import { isHiddenIndoors, roofFade } from '../world/cutawayRuntime.js';
 import { runtime } from '../state/runtime.js';
 import { extraInteractables } from './extraInteractables.js';
 import { interactableAnchorY, interactableLevel } from './interaction.js';
+import { yetiTargetable } from '../net/yeti.js';
 
 export const view3d: { camera: Camera | null; canvas: HTMLElement | null } = { camera: null, canvas: null };
 
@@ -424,7 +426,7 @@ export function mountedAnchor(it: Interactable): { x: number; y: number; z: numb
   return { x: c.x, y: q.y + (m.y0 + m.y1) / 2, z: c.z };
 }
 
-export type Pick = { kind: 'interactable'; target: Interactable; px: number } | { kind: 'player'; sessionId: string; at: Vec2; px: number } | null;
+export type Pick = { kind: 'interactable'; target: Interactable; px: number } | { kind: 'player'; sessionId: string; at: Vec2; px: number } | { kind: 'yeti'; at: Vec2; px: number } | null;
 
 const scr = { x: 0, y: 0 };
 /** What is under a screen point (projected anchors). Players win close ties. */
@@ -467,6 +469,19 @@ export function pickAt(clientX: number, clientY: number, pointerType: string): P
       if (d < bestD) {
         bestD = d;
         best = { kind: 'interactable', target: it, px: d };
+      }
+    }
+  }
+  // Brief YT: the snow yeti (from the ground storey only; never under a closed roof).
+  const yeti = (lp.level ?? 0) === 0 ? yetiTargetable() : null;
+  if (yeti && !isHiddenIndoors(yeti.x, yeti.z)) {
+    const gy = groundHeight(yeti.x, yeti.z);
+    for (const h of [1.0, 1.9]) {
+      if (!worldToScreen(yeti.x, gy + h, yeti.z, scr)) continue;
+      const d = Math.hypot(scr.x - clientX, scr.y - clientY);
+      if (d < bestD) {
+        bestD = d;
+        best = { kind: 'yeti', at: { x: yeti.x, z: yeti.z }, px: d };
       }
     }
   }
