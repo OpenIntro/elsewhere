@@ -18,9 +18,11 @@
  *     payload; player-count 2 on both, /api/health players 2, /api/today onlineNow 2, admin players 2; its label
  *     is data-kind="creature"; no yeti on the map, in the Gazette (admin compile) or in World Memory
  *  2. Admin goTo a rest waypoint; A walks within 6 m: curious facing A within 3 s; B sees the same moodSeq
- *  3. A presses E at "Wave · Snow yeti": mood wave, the keepsake text, the tuft in Things; a second wave 25 s
- *     later waves back without a second tuft; B taps the yeti from ~20 m → walks closer, then the action
- *     button's "Wave" works; forged C2S.yeti from 30 m → too_far, from inside the Café → indoors, a burst →
+ *  3. A mashes E for 20 s at "Wave · Snow yeti": the first press waves (mood wave, the keepsake text, the tuft
+ *     in Things), the rest wait ("Not yet"): no rate_limited answer or S2C.rateLimited, no chat-mute notice,
+ *     the keepsake once; a second wave 25 s later waves back without a second tuft; B taps the yeti from ~20 m
+ *     → walks closer, then mashes the action button's "Wave" for 20 s (the same: answered, never limited or
+ *     muted); forged C2S.yeti from 30 m → too_far, from inside the Café → indoors, a burst →
  *     rate_limited (and S2C.rateLimited)
  *  4. A builds a hut across an edge (protocol client, A's token): over 90 s every sampled pose (admin GET each
  *     2 s) is walkable, outside interiors and ≥ 3 m from every piece, and the blocked edge is never walked;
@@ -42,6 +44,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
+import { Unpackr } from 'msgpackr';
 import { C2S, CONFIG, INTERACTABLES, PIECES, PieceIndex, ROOM_NAME, S2C, YETI_TEXT, footprintOf, groundHeight, interiorAnchor, interiorAt, isWalkable, protectedZoneAt, snowOutdoors, yetiPoseAt, yetiWaypoint } from '@elsewhere/shared';
 import { assert, hopToward, keyboardRoute, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
@@ -93,6 +96,22 @@ async function check(name, fn) {
   }
 }
 const corrections = { A: 0, B: 0 };
+/** Frames naming a rate limit (S2C.rateLimited or a rate_limited answer) or a chat mute reaching each page. */
+const frames = { A: { limited: 0, muted: 0 }, B: { limited: 0, muted: 0 } };
+/** The corrections themselves (S2C.correction decoded from the frame: the type, then its msgpack payload). */
+const correctionLog = { A: [], B: [] };
+const CORRECTION_TYPE = Buffer.concat([Buffer.from([0xa0 | 'correction'.length]), Buffer.from('correction')]);
+const unpackr = new Unpackr();
+function decodeCorrection(buf) {
+  const i = buf.indexOf(CORRECTION_TYPE);
+  if (i < 0) return { reason: 'undecoded' };
+  try {
+    const [c] = unpackr.unpackMultiple(buf.subarray(i + CORRECTION_TYPE.length));
+    return c && typeof c.reason === 'string' ? { reason: c.reason, x: c.x, z: c.z } : { reason: 'undecoded' };
+  } catch {
+    return { reason: 'undecoded' };
+  }
+}
 /** True while the server is down for a restart: the pages' failed loads and reconnects then are expected (as in e2e:build). */
 let restarting = false;
 function watch(page, label, key) {
@@ -105,7 +124,12 @@ function watch(page, label, key) {
   page.on('websocket', (ws) => {
     ws.on('framereceived', (f) => {
       const p = f.payload;
-      if (typeof p !== 'string' && p?.includes?.('correction')) corrections[key]++;
+      if (typeof p !== 'string' && p?.includes?.('correction')) {
+        corrections[key]++;
+        correctionLog[key].push({ t: Date.now(), ...decodeCorrection(p) });
+      }
+      if (p?.includes?.('rate_limited')) frames[key].limited++;
+      if (p?.includes?.('chat_muted')) frames[key].muted++;
     });
   });
 }
@@ -422,6 +446,58 @@ async function promptText(page) {
   if (!(await el.count())) return '';
   return ((await el.first().innerText().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim();
 }
+/** Until the page's wave gate (client/src/net/yeti.ts, the server's limits mirrored) lets a wave out. */
+const waveReady = (page, label) => waitSnap(page, (s) => s.yeti.waveWaitMs === 0, `${label}: the wave gate open`, 30_000);
+/**
+ * A real player mashing (combined QA): `press` every ~100 ms for `ms`. Returns what the page saw meanwhile —
+ * the presses, the labels shown, its local limiter's refusals, and the rate-limit / mute frames that reached it.
+ */
+async function mash(page, key, press, read, ms) {
+  const f0 = { ...frames[key] };
+  const s0 = await snap(page);
+  const labels = new Set();
+  let presses = 0;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await press();
+    presses++;
+    labels.add(await read());
+    await sleep(100);
+  }
+  const s1 = await snap(page);
+  const answers = s1.yeti.results.filter((r) => r.n > s0.yeti.resultN);
+  return {
+    presses,
+    labels: [...labels].filter(Boolean),
+    answers,
+    sent: s1.yeti.resultN - s0.yeti.resultN,
+    held: s1.yeti.held - s0.yeti.held,
+    localLimited: s1.net.limitedSends - s0.net.limitedSends,
+    limitedFrames: frames[key].limited - f0.limited,
+    mutedFrames: frames[key].muted - f0.muted,
+  };
+}
+function assertQuietMash(m, who) {
+  const detail = `${who}: ${JSON.stringify({ ...m, answers: m.answers.map((r) => (r.ok ? (r.keepsake ? 'ok+keepsake' : 'ok') : r.reason)) })}`;
+  assert(m.answers.length >= 1 && m.answers[0].ok, `no wave answered first: ${detail}`);
+  assert(!m.answers.some((r) => r.reason === 'rate_limited'), `a rate_limited answer: ${detail}`);
+  assert(m.limitedFrames === 0 && m.localLimited === 0, `rate limited while mashing: ${detail}`);
+  assert(m.mutedFrames === 0, `a chat-mute notice: ${detail}`);
+  assert(m.held > 0 && m.labels.some((l) => /Not yet/.test(l)), `the gate never held a press back / no "Not yet": ${detail}`);
+  return `${who} mashed ${m.presses}× in 20 s → ${m.sent} sent (${m.answers.map((r) => (r.ok ? (r.keepsake ? 'ok+keepsake' : 'ok') : r.reason)).join(', ')}), ${m.held} held, labels ${m.labels.map((l) => `"${l}"`).join(' / ')}; no rate limit, no mute`;
+}
+/** Back to about the default camera zoom (70) by the page's own controls (check 3 zooms the phone out to find it). */
+async function zoomHome(page) {
+  for (let i = 0; i < 8; i++) {
+    const z = (await snap(page)).camera?.zoomTarget;
+    if (typeof z !== 'number' || (z > 70 / 1.2 && z < 70 * 1.2)) return z;
+    const label = z < 70 ? 'Zoom in' : 'Zoom out';
+    if (page.__touch) await page.locator(`button[aria-label="${label}"]`).first().tap().catch(() => undefined);
+    else await page.keyboard.press(z < 70 ? 'Equal' : 'Minus');
+    await sleep(300);
+  }
+  return (await snap(page)).camera?.zoomTarget;
+}
 async function actionText(page) {
   const el = page.locator('[data-testid=touch-action]');
   if (!(await el.count())) return '';
@@ -554,11 +630,20 @@ try {
     const seq0 = st.payload.moodSeq;
     // Sample A's position and the yeti's payload while A walks in.
     const samples = [];
+    // B's payloads meanwhile (a mood can move on before a single read catches it: curious lasts 3 s).
+    const seenB = [];
     let walking = true;
     const sampler = (async () => {
       while (walking) {
         const s = await snap(a);
         samples.push({ t: Date.now(), x: s.local.x, z: s.local.z, mood: s.yeti.payload?.mood, seq: s.yeti.payload?.moodSeq, yaw: s.yeti.payload?.yaw, pose: s.yeti.pose });
+        await sleep(100);
+      }
+    })();
+    const samplerB = (async () => {
+      while (walking) {
+        const p = (await snap(b)).yeti.payload;
+        if (p) seenB.push({ seq: p.moodSeq, mood: p.mood });
         await sleep(100);
       }
     })();
@@ -569,8 +654,11 @@ try {
       while (Date.now() < until && !samples.some((x) => x.mood === 'curious' && x.seq > seq0)) await sleep(200);
       await sleep(400);
     } finally {
+      // Keep B's sampler on a moment longer, so B's copy of the newest mood is read too.
+      await sleep(1500);
       walking = false;
       await sampler;
+      await samplerB;
     }
     const within = samples.find((s) => s.pose && dist(s, s.pose) <= 6);
     const curious = samples.find((s) => s.mood === 'curious' && s.seq > seq0);
@@ -582,12 +670,16 @@ try {
     const want = Math.atan2(sa.local.x - curious.pose.x, sa.local.z - curious.pose.z);
     const off = Math.abs(wrap(curious.yaw - Math.atan2(curious.x - curious.pose.x, curious.z - curious.pose.z)));
     assert(off < 0.6, `facing ${curious.yaw.toFixed(2)} rad, A is at ${Math.atan2(curious.x - curious.pose.x, curious.z - curious.pose.z).toFixed(2)} rad from it (off ${off.toFixed(2)})`);
-    const sb = await waitSnap(b, (s) => s.yeti.payload?.moodSeq === curious.seq, 'B: the same moodSeq', 5000);
+    // B got the same mood event: it held that moodSeq as curious at some read (or holds it now).
+    const sbNow = (await snap(b)).yeti.payload;
+    const bSaw = seenB.find((x) => x.seq === curious.seq) ?? (sbNow?.moodSeq === curious.seq ? { seq: sbNow.moodSeq, mood: sbNow.mood } : null);
+    assert(bSaw && bSaw.mood === 'curious', `B never held moodSeq ${curious.seq} as curious: B read ${JSON.stringify(seenB.slice(-12))}`);
+    const sb = { yeti: { payload: { moodSeq: bSaw.seq } } };
     await shot(a, 'yeti-curious-desktop');
     return `curious ${lag >= 0 ? `${lag} ms after` : `${-lag} ms before`} A came within 6 m (noticed at 7 m); facing off by ${off.toFixed(2)} rad (A now at ${want.toFixed(2)}); moodSeq ${curious.seq} on A and B (B ${sb.yeti.payload.moodSeq}); admin mood ${ad.payload.mood}`;
   });
 
-  await check('3. A waves by E: wave + keepsake text + tuft in Things; 25 s later waves back, no second tuft; B taps from ~20 m, walks closer, "Wave" button works; forged too_far / indoors / rate_limited', async () => {
+  await check('3. A mashes E 20 s: one wave, keepsake once, no rate limit or mute; 25 s later waves back, no second tuft; B taps from ~20 m, walks closer, mashes "Wave" 20 s, never limited; forged too_far / indoors / rate_limited', async () => {
     const notes = [];
     // E at the prompt.
     const pr = await (async () => {
@@ -600,7 +692,8 @@ try {
       throw new Error(`A's prompt: "${await promptText(a)}"`);
     })();
     const n0 = (await ys(a)).resultN;
-    await a.keyboard.press('e');
+    // A mashes E for 20 s from the first press (combined QA): the first press waves; the rest wait quietly.
+    const mashA = mash(a, 'A', () => a.keyboard.press('e'), () => promptText(a), 20_000);
     const r1 = await answerAfter(a, n0, 'A wave');
     assert(r1.ok && r1.keepsake && r1.text === YETI_TEXT.keepsake, `A's wave: ${JSON.stringify(r1)}`);
     await waitSnap(a, (s) => s.yeti.payload?.mood === 'wave', 'A: the yeti waves', 5000);
@@ -609,6 +702,10 @@ try {
     await shot(a, 'yeti-wave-desktop');
     const toast = await a.locator('[data-testid=toast]', { hasText: 'tuft of white fur' }).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
     assert(toast, 'no keepsake toast on A');
+    const mA = await mashA;
+    notes.push(assertQuietMash(mA, 'A (E)'));
+    assert(mA.answers.filter((r) => r.keepsake).length === 1, `keepsakes while A mashed: ${mA.answers.filter((r) => r.keepsake).length}`);
+    assert(!(await a.locator('[data-testid=toast]', { hasText: /Give it a moment|muted/i }).count()), 'a rate-limit or mute toast on A');
     await a.click('[data-testid=nav-inventory]');
     await a.locator('[data-testid=panel-inventory]').waitFor({ timeout: 10_000 });
     const tuftTile = await a.locator('[data-testid=panel-inventory] .item-tile', { hasText: 'Tuft of yeti fur' }).count();
@@ -623,7 +720,7 @@ try {
       notes.push('(it had wandered: goTo again)');
       if (dist(W, (await snap(a)).local) > 6) await hopToward(a, A_NEAR, 0.8, 60_000);
     }
-    await waitSnap(a, () => true, 'A', 500);
+    await waveReady(a, 'A');
     const n1 = (await ys(a)).resultN;
     await a.keyboard.press('e');
     const r2 = await answerAfter(a, n1, 'A second wave');
@@ -662,14 +759,23 @@ try {
     }
     assert(/Wave/.test(act) && /Snow yeti/.test(act), `B's action button: "${act}"`);
     await sleep(Math.max(0, (await yetiAdmin()).lastWaveAt + CONFIG.yeti.waveGapMs + 200 - Date.now()));
+    await waveReady(b, 'B');
     const nb = (await ys(b)).resultN;
-    await b.locator('[data-testid=touch-action]').tap();
+    const tokenB = await b.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
+    const tuftsB = async () => ((await http('/api/profile', { token: tokenB })).body?.profile?.inventory ?? []).filter((i) => i === 'yeti_tuft').length;
+    const tuftsB0 = await tuftsB();
+    // B mashes the action button for 20 s from the first tap (combined QA).
+    const mashB = mash(b, 'B', () => b.locator('[data-testid=touch-action]').tap({ timeout: 2000 }).catch(() => undefined), () => actionText(b), 20_000);
     const r3 = await answerAfter(b, nb, 'B wave');
     assert(r3.ok, `B's wave: ${JSON.stringify(r3)}`);
     await waitSnap(b, (s) => s.yeti.payload?.mood === 'wave', 'B: the yeti waves at B', 5000);
     await sleep(600);
     await shot(b, 'yeti-wave-phone');
-    notes.push(`B tapped it from ${dB.toFixed(1)} m → walked to ${dB1.toFixed(1)} m; button "${act}" → ${r3.text}`);
+    const mB = await mashB;
+    notes.push(assertQuietMash(mB, 'B (action button)'));
+    const tuftsB1 = await tuftsB();
+    assert(tuftsB1 <= 1 && tuftsB1 - tuftsB0 === mB.answers.filter((r) => r.keepsake).length, `B's tufts ${tuftsB0} → ${tuftsB1}`);
+    notes.push(`B tapped it from ${dB.toFixed(1)} m → walked to ${dB1.toFixed(1)} m; button "${act}" → ${r3.text}; B's tufts ${tuftsB0} → ${tuftsB1}`);
     // Forged messages from C (a protocol client).
     C = C ?? (await new Proto('Cove').connect());
     const far = await C.walkTo(C_FAR, 0.4);
@@ -729,6 +835,7 @@ try {
     // Walk through it: back at its rest spot, A by the keys straight through, B by taps onto it.
     await goTo(REST);
     const c0 = { ...corrections };
+    const l0 = { A: correctionLog.A.length, B: correctionLog.B.length };
     const y = poseOf((await yetiAdmin()).payload);
     const la = (await snap(a)).local;
     const ux = (y.x - la.x) / dist(y, la);
@@ -750,13 +857,19 @@ try {
       await sampler;
     }
     const closestA = Math.min(...passA);
+    await zoomHome(b);
     await hopToward(b, y, 1.3, 120_000);
     const closestB = dist((await snap(b)).local, poseOf((await yetiAdmin()).payload) ?? y);
     await sleep(1500);
     const dc = { A: corrections.A - c0.A, B: corrections.B - c0.B };
     assert(closestA <= 0.6, `A passed ${closestA.toFixed(2)} m from the yeti at closest`);
-    assert(dc.A === 0 && dc.B === 0, `corrections while walking through it: ${JSON.stringify(dc)}`);
-    return `hut ${ids.length} walls at ${HUT_C.x},${HUT_C.z} across ${HUT_EDGE.join('–')}; from ${st.node}: ${n} samples over 90 s, nearest a wall ${minD.toFixed(2)} m, legs ${[...legs].join(' | ') || 'none'}; A walked through it (closest ${closestA.toFixed(2)} m), B to ${closestB.toFixed(2)} m; corrections A ${dc.A} B ${dc.B}`;
+    // Something solid in the way is answered with a `collision` correction (the server's resolveMovement moved
+    // the claimed step). A `speed` correction is the move budget (a starved page sending late steps under load),
+    // whatever stands there; anything not decoded counts as a collision.
+    const got = { A: correctionLog.A.slice(l0.A), B: correctionLog.B.slice(l0.B) };
+    const blocked = [...got.A, ...got.B].filter((c) => c.reason !== 'speed');
+    assert(blocked.length === 0, `corrections while walking through it: ${JSON.stringify(got)}`);
+    return `hut ${ids.length} walls at ${HUT_C.x},${HUT_C.z} across ${HUT_EDGE.join('–')}; from ${st.node}: ${n} samples over 90 s, nearest a wall ${minD.toFixed(2)} m, legs ${[...legs].join(' | ') || 'none'}; A walked through it (closest ${closestA.toFixed(2)} m), B to ${closestB.toFixed(2)} m; corrections A ${dc.A} B ${dc.B}${dc.A + dc.B ? ` (${[...got.A, ...got.B].map((c) => c.reason).join(', ')}: none a collision)` : ''}`;
   });
 
   await check('6. Snow play: A hits the yeti → startled, a flurry to A alone; a second hit within 15 s none; C (not playing) never targeted; no snowball fight in memory or the Gazette', async () => {
@@ -821,17 +934,30 @@ try {
     const dismissToasts = async (page) => {
       for (const x of await page.locator('[data-testid=toast] .toast__x').all()) await x.click().catch(() => undefined);
     };
-    const daylight = (page) =>
-      waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.hours >= 8.5 && s.meadow.clock.hours <= 15, 'daylight', 5 * 60_000).catch(() => log('screenshots: no daylight within 5 min; shooting anyway'));
+    /** Zoom the camera by n steps as a player does (n < 0: out): the phone's Zoom in / out button, the desktop's = / - keys. */
+    const zoomBy = async (page, n) => {
+      for (let i = 0; i < Math.abs(n); i++) {
+        if (page.__touch) await page.locator(`button[aria-label="${n > 0 ? 'Zoom in' : 'Zoom out'}"]`).first().tap().catch(() => undefined);
+        else await page.keyboard.press(n > 0 ? 'Equal' : 'Minus');
+        await sleep(250);
+      }
+      await waitSnap(page, (s) => Math.abs(s.camera.zoom - s.camera.zoomTarget) < 0.5, 'the zoom settles', 10_000).catch(() => undefined);
+      return (await snap(page)).camera.zoom;
+    };
+    const night = (page) =>
+      waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.hours >= 20.5 && s.meadow.clock.hours <= 22, 'night', 5 * 60_000).catch(() => log('screenshots: no night within 5 min; shooting anyway'));
+    const daylight = (page, until = 15) =>
+      waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.hours >= 8.5 && s.meadow.clock.hours <= until, 'daylight', 5 * 60_000).catch(() => log('screenshots: no daylight within 5 min; shooting anyway'));
     try {
       // Walking (two frames) and footprints: it walks the leg stones_north → stones_rest past A. Up at
       // stones_north it picks one of three neighbours, so goTo again until it picks stones_rest.
       const ROAM = yetiWaypoint('stones_north');
       const legAt = (k) => ({ x: ROAM.x + (W.x - ROAM.x) * k, z: ROAM.z + (W.z - ROAM.z) * k });
-      await Promise.all([hopToward(a, spotNear(3.2, { from: legAt(0.65), slack: [0, 0.3, 0.6, -0.3] }), 0.6, 120_000), hopToward(b, spotNear(9, { bearing: Math.PI / 2 + 0.3 }), 1, 120_000)]);
+      // A just south-east of the leg's middle: it walks past A, and its trail is in the middle of A's frame.
+      await Promise.all([hopToward(a, spotNear(1.8, { from: legAt(0.5), slack: [0, 0.3, -0.3, 0.6, -0.6] }), 0.5, 120_000), hopToward(b, spotNear(9, { bearing: Math.PI / 2 + 0.3 }), 1, 120_000)]);
       let walked = null;
       for (let tries = 0; tries < 10 && !walked; tries++) {
-        await daylight(a);
+        await daylight(a, 10.5); // early: the walk and its prints still in daylight
         await goTo('stones_north');
         let ad = await yetiAdmin();
         for (let i = 0; i < 40 && !ad.target; i++) {
@@ -852,8 +978,15 @@ try {
       if (walked) {
         log(`screenshots: ${walked}`);
         await waitSnap(a, (s) => s.yeti.pose && !s.yeti.pose.moving && s.yetiModel.prints >= 5, 'A: it arrives', 30_000);
+        // At once (it walks on after a rest): the trail in the middle of A's frame, closer in (the camera's
+        // own zoom) so the prints read as prints, not specks.
+        const z = await zoomBy(a, 2);
+        await dismissToasts(a);
         await sleep(400);
         await shot(a, 'yeti-footprints-desktop');
+        const sp = await snap(a);
+        log(`screenshots: footprints at zoom ${z.toFixed(0)}, ${sp.meadow?.clock?.hours?.toFixed(1)} h, ${sp.yetiModel.prints} prints, the yeti ${sp.yeti.pose ? dist(sp.yeti.pose, sp.local).toFixed(1) : '-'} m from A`);
+        await zoomBy(a, -2);
       } else log('screenshots: it never chose the leg to stones_rest in 10 tries; no walking shots');
       // Standing (desktop and phone) and reacting: A south-east of the rest spot, B west of it (far enough
       // from A that A's prompt is the yeti's).
@@ -867,6 +1000,7 @@ try {
       await shot(b, 'yeti-phone');
       const ad = await yetiAdmin();
       await sleep(Math.max(0, ad.lastWaveAt + CONFIG.yeti.waveGapMs + 300 - Date.now()));
+      await waveReady(a, 'A');
       const nw = (await ys(a)).resultN;
       await a.keyboard.press('e');
       const rw = await answerAfter(a, nw, 'A wave (shot)');
@@ -876,6 +1010,27 @@ try {
         await sleep(450);
         await shot(a, 'yeti-wave-near-desktop');
       } else log(`screenshots: the wave for the shot was refused (${rw.reason})`);
+      // B waving at night (Pixel 7, its own action button), zoomed in, mid-wave: the phone mesh's arm-up pose.
+      // B stands where A stood (south-east of the rest spot: the yeti up the middle of the screen); A steps away
+      // so B's button is the yeti's, not "Say hi".
+      await Promise.all([hopToward(a, A_STAGE, 1.2, 120_000), hopToward(b, spotNear(3.4, { slack: [0, 0.3, 0.6, -0.3] }), 0.6, 120_000)]).catch((e) => log(`screenshots: night spots: ${e.message}`));
+      await night(b);
+      await goTo(REST);
+      await waitSnap(b, (s) => s.yeti.pose && !s.yeti.pose.moving, 'B: it stands', 20_000);
+      const zb = await zoomBy(b, 2);
+      await sleep(Math.max(0, (await yetiAdmin()).lastWaveAt + CONFIG.yeti.waveGapMs + 300 - Date.now()));
+      await waveReady(b, 'B');
+      for (let i = 0; i < 40 && !/Wave/.test(await actionText(b)); i++) await sleep(150);
+      const nbw = (await ys(b)).resultN;
+      await b.locator('[data-testid=touch-action]').tap();
+      const rbw = await answerAfter(b, nbw, 'B wave (night shot)');
+      if (rbw.ok) {
+        // At once: the wave lasts 2.5 s.
+        await waitSnap(b, (s) => s.yetiModel.gesture === 'wave', 'B: the wave pose', 2500).catch(() => undefined);
+        await shot(b, 'yeti-waving-phone-night');
+        log(`screenshots: B's night wave at zoom ${zb.toFixed(0)}, ${(await snap(b)).meadow?.clock?.hours?.toFixed(1)} h, gesture ${(await snap(b)).yetiModel.gesture}`);
+      } else log(`screenshots: B's night wave was refused (${rbw.reason})`);
+      await zoomBy(b, -2);
     } catch (err) {
       log(`screenshots: ${err.message}`);
     }
@@ -911,6 +1066,7 @@ try {
     assert(sawLeaving && st.payload.phase === 'absent', `cover 0: leaving ${sawLeaving}, now ${JSON.stringify(st.payload)}`);
     await waitSnap(a, (s) => s.yeti.payload?.phase === 'absent' && !s.yetiModel.visible, 'A: gone', 10_000);
     await waitSnap(b, (s) => s.yeti.payload?.phase === 'absent' && !s.yetiModel.visible, 'B: gone', 10_000);
+    await waveReady(a, 'A');
     const n0 = (await ys(a)).resultN;
     await query(a, 'yetiWave');
     const r0 = await answerAfter(a, n0, 'A wave while absent');
@@ -981,10 +1137,13 @@ try {
     await sleep(2500);
     const m = await measure(b);
     perf.phone = m;
-    perf.phonePrograms = { lastBefore: lastBefore && { t: lastBefore.t, programs: lastBefore.programs }, firstWith: firstWith && { t: firstWith.t, programs: firstWith.programs }, next2s: after };
+    perf.phonePrograms = { lastBefore: lastBefore && { t: lastBefore.t, programs: lastBefore.programs }, firstWith: firstWith && { t: firstWith.t, programs: firstWith.programs }, next2s: after, beforeFirstDraw: (await snap(b)).yetiModel.programsBeforeFirstDraw, afterFirstDraw: (await snap(b)).yetiModel.programsAfterFirstDraw };
     assert(m.with.yetiDraws <= 1, `the yeti drew ${m.with.yetiDraws} calls in a frame on the phone`);
     assert(m.with.calls - m.without.calls <= 1, `frame calls with ${m.with.calls} vs without ${m.without.calls}`);
-    assert(m.with.programs === m.without.programs && progBefore !== null && progJustAfter === progBefore, `programs just before the yeti ${progBefore} (${lastBefore?.t} ms), as it is made ${progJustAfter} (${firstWith?.t} ms), then ${after.join(',')}; with ${m.with.programs}, without ${m.without.programs}`);
+    // Programs: the page counts them just before and just after the one render that first drew the yeti
+    // (frame-exact; the sampled counts around it also catch avatars and other things loading then, under load).
+    const pm = (await snap(b)).yetiModel;
+    assert(m.with.programs === m.without.programs && pm.programsBeforeFirstDraw !== null && pm.programsAfterFirstDraw === pm.programsBeforeFirstDraw, `programs just before its first draw ${pm.programsBeforeFirstDraw}, after it ${pm.programsAfterFirstDraw}; sampled: just before ${progBefore} (${lastBefore?.t} ms), as it is made ${progJustAfter} (${firstWith?.t} ms), then ${after.join(',')}; with ${m.with.programs}, without ${m.without.programs}`);
     // No extra WebGL context: the page's live contexts are just the world's before the mesh, with it and without it.
     const ctxBefore = early.filter((e) => !e.created).at(-1)?.contexts ?? null;
     assert(JSON.stringify(m.with.contexts) === '["world"]' && JSON.stringify(m.without.contexts) === '["world"]' && (ctxBefore === null || ctxBefore === '["world"]') && m.with.canvases === m.without.canvases, `contexts before ${ctxBefore}, with ${JSON.stringify(m.with.contexts)} (${m.with.canvases} canvases), without ${JSON.stringify(m.without.contexts)} (${m.without.canvases})`);

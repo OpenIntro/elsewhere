@@ -259,3 +259,77 @@ export function yetiNeighbours(id: string): string[] {
   }
   return out;
 }
+
+// --- The client's mirror of the server's wave limits (combined QA rework) ---------------------------------
+
+/**
+ * A client never sends a wave the server would count against the player: not while its last wave is
+ * unanswered, not while the yeti is (as far as this client knows) busy answering someone or inside the
+ * global gap, not inside its own per-profile gap, and never faster than the server's `CONFIG.rateLimits.yeti`
+ * bucket refills. The client's bucket starts empty and refills at `refillFactor` of the server's rate, so it
+ * never holds a token the server's bucket lacks when the wave arrives (network jitter < 10% of the gap).
+ * While it waits, the prompt says "Not yet" and E / the action button send nothing. A scripted client that
+ * ignores this is still refused `rate_limited` by the server (and only those refusals are moderation strikes).
+ */
+export const YETI_WAVE_CLIENT = { refillFactor: 0.9, answerTimeoutMs: 5000 } as const;
+
+export interface YetiWaveGate {
+  /** Tokens at `at` (client ms). */
+  tokens: number;
+  at: number;
+  /** Client ms the last wave went out while no answer has come back (null: answered). */
+  pendingSince: number | null;
+  /** Client ms until which this player's own per-profile gap runs (after an answered wave). */
+  mineUntil: number;
+  /** Server ms until which the yeti is busy (the global gap after the last wave this client knows of). */
+  busyUntilServer: number;
+  /** Client ms to hold off after a `busy` or `rate_limited` answer. */
+  holdUntil: number;
+}
+
+/** A fresh gate (page load): an empty bucket, so the first wave waits one refill. */
+export function yetiWaveGateNew(t: number): YetiWaveGate {
+  return { tokens: 0, at: t, pendingSince: null, mineUntil: 0, busyUntilServer: 0, holdUntil: 0 };
+}
+
+const clientRefillPerMs = (): number => (CONFIG.rateLimits.yeti.refillPerSecond * YETI_WAVE_CLIENT.refillFactor) / 1000;
+function gateTokens(g: YetiWaveGate, t: number): number {
+  return Math.min(CONFIG.rateLimits.yeti.capacity, g.tokens + Math.max(0, t - g.at) * clientRefillPerMs());
+}
+
+/** The server ms until which a payload says the yeti is busy with a wave (0 when it says nothing). */
+export function yetiBusyUntil(p: YetiPayload | null): number {
+  return p && p.phase !== 'absent' && p.mood === 'wave' ? p.moodUntil - CONFIG.yeti.waveMs + CONFIG.yeti.waveGapMs : 0;
+}
+
+/** Ms until this client may send a wave (0: now). `t` client ms, `serverMs` the server clock, `p` the latest payload. */
+export function yetiWaveWaitMs(g: YetiWaveGate, t: number, serverMs: number, p: YetiPayload | null): number {
+  let wait = 0;
+  if (g.pendingSince !== null && t - g.pendingSince < YETI_WAVE_CLIENT.answerTimeoutMs) wait = Math.max(wait, g.pendingSince + YETI_WAVE_CLIENT.answerTimeoutMs - t);
+  const tokens = gateTokens(g, t);
+  if (tokens < 1) wait = Math.max(wait, (1 - tokens) / clientRefillPerMs());
+  wait = Math.max(wait, g.mineUntil - t, g.holdUntil - t, Math.max(g.busyUntilServer, yetiBusyUntil(p)) - serverMs);
+  return Math.max(0, Math.ceil(wait));
+}
+
+/** The gate after sending a wave at `t` (only when `yetiWaveWaitMs` said 0). */
+export function yetiWaveGateSent(g: YetiWaveGate, t: number): YetiWaveGate {
+  return { ...g, tokens: Math.max(0, gateTokens(g, t) - 1), at: t, pendingSince: t };
+}
+
+/** The gate after the server's answer to a wave (`t` client ms, `serverMs` the server clock). */
+export function yetiWaveGateAnswered(g: YetiWaveGate, t: number, serverMs: number, r: { ok: boolean; reason?: string }): YetiWaveGate {
+  const out: YetiWaveGate = { ...g, pendingSince: null };
+  if (r.ok) {
+    out.mineUntil = t + CONFIG.yeti.wavePerProfileMs;
+    out.busyUntilServer = serverMs + CONFIG.yeti.waveGapMs;
+  } else if (r.reason === 'busy') {
+    out.holdUntil = t + CONFIG.yeti.waveGapMs;
+  } else if (r.reason === 'rate_limited') {
+    // The server's bucket is empty: start ours empty too, and wait one full refill.
+    out.tokens = 0;
+    out.at = t;
+    out.holdUntil = t + Math.ceil(1000 / CONFIG.rateLimits.yeti.refillPerSecond);
+  }
+  return out;
+}

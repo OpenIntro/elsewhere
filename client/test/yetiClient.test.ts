@@ -101,6 +101,21 @@ describe('model budgets', () => {
     }
   });
 
+  it('phone: the wave pose is the same one mesh with the right arm raised above the head (same triangles)', () => {
+    const ph = buildYetiGeometry('phone');
+    expect(ph.wave).not.toBeNull();
+    expect(buildYetiGeometry('high').wave).toBeNull();
+    expect(triangleCount(ph.wave!)).toBe(triangleCount(ph.body));
+    ph.body.computeBoundingBox();
+    ph.wave!.computeBoundingBox();
+    const rest = ph.body.boundingBox!;
+    const wave = ph.wave!.boundingBox!;
+    // The hand goes up past the head on the right (+X) side; the left side is unchanged.
+    expect(wave.max.y).toBeGreaterThan(rest.max.y + 0.15);
+    expect(wave.min.x).toBeCloseTo(rest.min.x, 5);
+    expect(wave.min.y).toBeCloseTo(rest.min.y, 5);
+  });
+
   it('a footprint is a small flat shape', () => {
     const f = buildFootprintGeometry();
     f.computeBoundingBox();

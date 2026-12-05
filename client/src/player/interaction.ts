@@ -33,7 +33,7 @@ import {
   YETI_LABEL,
   type Interactable,
 } from '@elsewhere/shared';
-import { yetiActions, yetiTargetable } from '../net/yeti.js';
+import { yetiActions, yetiTargetable, yetiWaveWait } from '../net/yeti.js';
 import { actions, net } from '../net/index.js';
 import { useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
@@ -100,6 +100,8 @@ export const YETI_SCORE_BONUS = 0.8;
 export const YETI_TARGET_RADIUS = 10;
 /** Brief YT: the prompt's interactable id for the yeti (never a real interactable or a player id). */
 export const YETI_TARGET_ID = 'yeti';
+/** The prompt's label while a wave would not be sent yet. */
+export const YETI_NOT_YET = 'Not yet';
 
 /** Pure: a candidate's score (lower wins): distance with a facing bias plus its kind's handicap. */
 export function targetScore(d: number, facing: number, bonus = 0): number {
@@ -277,7 +279,8 @@ export function updateTargeting(): void {
     target.z = y.z;
     target.y = groundHeight(y.x, y.z);
     target.height = 2.9;
-    ui.setPrompt({ interactableId: YETI_TARGET_ID, label: 'Wave', name: YETI_LABEL.name });
+    // Quiet "Not yet" while a wave would only be refused (its last wave unanswered, the yeti busy, the gaps).
+    ui.setPrompt({ interactableId: YETI_TARGET_ID, label: yetiWaveWait() > 0 ? YETI_NOT_YET : 'Wave', name: YETI_LABEL.name });
     ui.setPlayerPrompt(null);
   } else {
     target.kind = 'none';

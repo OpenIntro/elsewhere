@@ -27,7 +27,7 @@
  *   GET    /api/admin/disk?dryRun=1            volume, database size, rows per table, housekeeping (+ what a run would prune)
  *   GET    /api/admin/backup                   the whole world as a .tar.gz (PGlite only; 1 per 10 min; holds players' data)
  *   GET    /api/admin/yeti                     the snow yeti: payload, force, node, stranded, lastWaveAt (Brief YT)
- *   POST   /api/admin/yeti  { force?: 'on'|'off'|null, goTo?: <waypoint id> }   memory-only (goTo: sink here, rise there)
+ *   POST   /api/admin/yeti  { force?: 'on'|'off'|null, goTo?: <waypoint id>, resetCost?: true }   memory-only (goTo: sink here, rise there; resetCost: zero the tick-cost counters)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
@@ -310,18 +310,18 @@ export function createAdminRouter(): Router {
   // Brief YT: the snow yeti's state and the memory-only admin controls (force presence, goTo a waypoint).
   r.get(
     API.adminYeti,
-    route(async (req) => {
-      const state = services().yeti.adminState();
-      if (req.query.reset === '1') services().yeti.resetCost();
-      return state;
-    }),
+    // Read-only: it changes nothing (the tick-cost reset is a POST).
+    route(async () => services().yeti.adminState()),
   );
   r.post(
     API.adminYeti,
     route(async (req) => {
-      const body = parseYetiAdminBody(req.body);
-      const state = services().yeti.setAdmin(body);
-      console.log(`[admin] yeti ${JSON.stringify(body)}`);
+      const { resetCost, ...body } = parseYetiAdminBody(req.body);
+      const yeti = services().yeti;
+      // The answer carries the cost counters as they were; `resetCost` zeroes them after (a new window).
+      const state = body.force !== undefined || body.goTo !== undefined ? yeti.setAdmin(body) : yeti.adminState();
+      if (resetCost) yeti.resetCost();
+      console.log(`[admin] yeti ${JSON.stringify({ ...body, ...(resetCost ? { resetCost } : {}) })}`);
       return state;
     }),
   );
@@ -329,11 +329,15 @@ export function createAdminRouter(): Router {
   return r;
 }
 
-/** Brief YT: validate a POST API.adminYeti body (unknown waypoint, bad force, arrays → 400). */
-export function parseYetiAdminBody(raw: unknown): { force?: 'on' | 'off' | null; goTo?: string } {
+/** Brief YT: validate a POST API.adminYeti body (unknown waypoint, bad force, `resetCost` other than true, arrays → 400). */
+export function parseYetiAdminBody(raw: unknown): { force?: 'on' | 'off' | null; goTo?: string; resetCost?: true } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ApiFailure('bad_request', 'Body must be an object');
-  const b = raw as { force?: unknown; goTo?: unknown };
-  const out: { force?: 'on' | 'off' | null; goTo?: string } = {};
+  const b = raw as { force?: unknown; goTo?: unknown; resetCost?: unknown };
+  const out: { force?: 'on' | 'off' | null; goTo?: string; resetCost?: true } = {};
+  if (b.resetCost !== undefined) {
+    if (b.resetCost !== true) throw new ApiFailure('bad_request', 'resetCost must be true');
+    out.resetCost = true;
+  }
   if (b.force !== undefined) {
     if (b.force !== null && b.force !== 'on' && b.force !== 'off') throw new ApiFailure('bad_request', "force must be 'on', 'off' or null");
     out.force = b.force;
