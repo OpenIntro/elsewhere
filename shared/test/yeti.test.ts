@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONFIG,
+  INTERACTABLES,
   PATHS,
   PORTAL_ARCH,
   STANDING_STONES,
@@ -91,6 +92,23 @@ describe('yeti waypoints and edges (rule M2)', () => {
 
   it('rest waypoints are at least 3 m from the edge of every path', () => {
     for (const w of YETI_WAYPOINTS.filter((x) => x.kind === 'rest')) expect(pathEdgeDistance(w), w.id).toBeGreaterThanOrEqual(3);
+  });
+
+  it('no usable thing is within reach of a player standing in wave range of any rest waypoint', () => {
+    // A player in wave range stands within keepsakeRange of the yeti; a thing is usable from within its
+    // own radius. So every thing must be further than the sum from the rest waypoint, or its "Use" prompt
+    // could beat "Wave" while the yeti rests there.
+    const rests = YETI_WAYPOINTS.filter((x) => x.kind === 'rest');
+    expect(rests.length).toBeGreaterThanOrEqual(2);
+    for (const w of rests) {
+      for (const it of INTERACTABLES) {
+        const reach = CONFIG.yeti.keepsakeRange + (it.radius ?? CONFIG.interaction.radius);
+        expect(dist(w, it.position), `${w.id} vs ${it.id}`).toBeGreaterThan(reach);
+      }
+    }
+    // Both halves of the island keep somewhere to rest.
+    expect(rests.some((w) => w.z < 0)).toBe(true);
+    expect(rests.some((w) => w.z > 0)).toBe(true);
   });
 
   it('every edge joins two known waypoints, appears once and passes yetiLegClearStatic (never through the ring or near the arch)', () => {

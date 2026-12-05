@@ -9,7 +9,7 @@
  * YETI_ENABLED=1 YETI_FORCE=on SEASON_FORCE=winter WEATHER_FORCE_COVER=0.6 and an ADMIN_TOKEN; also
  * WEATHER_ENABLED=1 WEATHER_FORCE=clear FESTIVE_FORCE=off (no falling snow changes the frame) and
  * BUILD_RANGE=400 (A's protocol client builds a hut in the Cove Meadow from anywhere). With YETI_SHOTS the
- * world day is 4 minutes (DAY_LENGTH_MINUTES=4) so the night shot comes round. Client A: desktop 1440x900.
+ * world day is 4 minutes (DAY_LENGTH_MINUTES=4) so each shot can wait for daylight. Client A: desktop 1440x900.
  * Client B: Pixel 7 emulation (touch). C: a protocol client (a guest over the real socket, walking with
  * server-validated C2S.move). A's own session token also drives a short-lived protocol client for the hut.
  *
@@ -93,9 +93,12 @@ async function check(name, fn) {
   }
 }
 const corrections = { A: 0, B: 0 };
+/** True while the server is down for a restart: the pages' failed loads and reconnects then are expected (as in e2e:build). */
+let restarting = false;
 function watch(page, label, key) {
   page.on('pageerror', (e) => pageErrors.push(`${label} pageerror: ${e.message}`));
   page.on('console', (m) => {
+    if (restarting && /WebSocket|ERR_CONNECTION_REFUSED|Failed to load resource|Failed to fetch|net::|matchmake|reconnect|\[net\]/i.test(m.text())) return;
     if (m.type() === 'error') pageErrors.push(`${label} console.error: ${m.text()}`);
   });
   // Server corrections reaching this page (the frame names its message type).
@@ -282,29 +285,31 @@ function findPath(from, to, range) {
 
 // --- places ----------------------------------------------------------------------------------------------------
 const EMPTY = new PieceIndex();
-const REST = 'woods_glade';
+const REST = 'stones_rest';
 const W = yetiWaypoint(REST);
 assert(W && W.kind === 'rest', `${REST} is not a rest waypoint`);
 /** A thing you could use is in reach (its prompt would win over the yeti's, as it should). */
 const thingNear = (p) => INTERACTABLES.some((it) => Math.hypot(it.position.x - p.x, it.position.z - p.z) < (it.radius ?? CONFIG.interaction.radius) + 1.5);
 /** An open spot (a player fits with room to spare, outdoors) about `d` m from the yeti's rest spot towards the camera (SE). */
-function spotNear(d, { bearing = Math.PI / 4, slack = [0, -0.5, 0.5, -1, 1] } = {}) {
+function spotNear(d, { bearing = Math.PI / 4, slack = [0, -0.5, 0.5, -1, 1], from = W } = {}) {
   for (let k = 0; k < 40; k++) {
     for (const s of [1, -1]) {
       const b = bearing + s * k * 0.05;
       for (const dd of slack.map((k) => d + k)) {
-        const p = { x: W.x + Math.sin(b) * dd, z: W.z + Math.cos(b) * dd };
+        const p = { x: from.x + Math.sin(b) * dd, z: from.z + Math.cos(b) * dd };
         if (isWalkable(p, CONFIG.movement.playerRadius + 0.45) && snowOutdoors(EMPTY, p) && !interiorAt(p, 4) && !protectedZoneAt(p, 4) && !thingNear(p)) return { x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 };
       }
     }
   }
-  throw new Error(`no open spot ${d} m from ${REST}`);
+  throw new Error(`no open spot ${d} m from ${from.id ?? JSON.stringify(from)}`);
 }
 // The camera sits at +X +Z looking north-west: spots to the south-east keep the yeti up the screen.
 const A_STAGE = spotNear(13);
 const B_STAGE = spotNear(19.6);
 const A_NEAR = spotNear(3.8, { slack: [0, -0.3, -0.6, 0.3, 0.6] });
 const C_FAR = spotNear(30, { bearing: Math.PI / 2.4 });
+/** Beside the rest spot, a quarter turn from the stage (out of the way of B's walk in from the south-east). */
+const A_SIDE = spotNear(5, { bearing: (3 * Math.PI) / 4, slack: [0, 0.5, 1] });
 const CAFE_IN = interiorAnchor('cafe', 'table_2').position;
 // The hut: across the Cove Meadow edge cove_east–den_cove (open, buildable land); goTo cove_east leaves it one way out.
 const HUT_EDGE = ['cove_east', 'den_cove'];
@@ -395,6 +400,9 @@ async function yetiScreenPoint(page, kind) {
   for (const h of [1.4, 1.0, 1.9, 0.7, 2.2]) {
     const at = await query(page, 'worldToScreen', y.x, y.z, g + h);
     if (!at || at.x < 8 || at.y < 8 || at.x > vp.width - 8 || at.y > vp.height - 8) continue;
+    // A real tap there must reach the canvas, not a HUD pill or button over it.
+    const onCanvas = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', [at.x, at.y]);
+    if (!onCanvas) continue;
     const pk = await query(page, 'pick', at.x, at.y, kind);
     if (pk?.kind === 'yeti') return at;
   }
@@ -431,7 +439,8 @@ async function frameStats(page, n = 9) {
   }
   const med = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
   const s = await snap(page);
-  return { calls: med(calls), triangles: med(tris), programs: s.yetiModel.programs, yetiDraws: s.yetiModel.drawsLastFrame };
+  const canvases = await page.evaluate(() => document.querySelectorAll('canvas').length);
+  return { calls: med(calls), triangles: med(tris), programs: s.yetiModel.programs, yetiDraws: s.yetiModel.drawsLastFrame, contexts: s.contexts, canvases };
 }
 async function measure(page) {
   await query(page, 'yetiMeasureHidden', false);
@@ -446,7 +455,7 @@ async function measure(page) {
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 log(`server ${BASE}${baseEnv.CLIENT_DIST ? `; client ${baseEnv.CLIENT_DIST}` : ''}; shots ${SHOTS ?? 'none'}`);
-log(`stage A ${JSON.stringify(A_STAGE)} B ${JSON.stringify(B_STAGE)} near ${JSON.stringify(A_NEAR)} far ${JSON.stringify(C_FAR)}; hut at ${JSON.stringify(HUT_C)}`);
+log(`stage A ${JSON.stringify(A_STAGE)} side ${JSON.stringify(A_SIDE)} B ${JSON.stringify(B_STAGE)} near ${JSON.stringify(A_NEAR)} far ${JSON.stringify(C_FAR)}; hut at ${JSON.stringify(HUT_C)}`);
 await server.start();
 log(`data dir ${server.dataDir}`);
 const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, shots: SHOTS, suite: 'yeti' });
@@ -526,8 +535,6 @@ try {
     const playerLabels = await a.locator('.ew-label[data-kind="player"]').count();
     await sleep(800);
     await shot(a, 'yeti-label-desktop');
-    await shot(a, 'yeti-standing-desktop');
-    await shot(b, 'yeti-standing-phone');
     // The map, the Gazette, World Memory: no yeti.
     await a.click('[data-testid=nav-map]');
     await a.locator('[data-testid=panel-map]').waitFor({ timeout: 15_000 });
@@ -557,7 +564,9 @@ try {
     })();
     try {
       await hopToward(a, A_NEAR, 1.2, 120_000);
-      await waitSnap(a, (s) => s.yeti.payload?.mood === 'curious' && s.yeti.payload.moodSeq > seq0, 'A: the yeti curious', 8000);
+      // It may notice A (at 7 m) and look away again (3 s) before A has settled, so the sampler's record counts.
+      const until = Date.now() + 8000;
+      while (Date.now() < until && !samples.some((x) => x.mood === 'curious' && x.seq > seq0)) await sleep(200);
       await sleep(400);
     } finally {
       walking = false;
@@ -623,7 +632,9 @@ try {
     const tufts = (prof.body?.profile?.inventory ?? []).filter((i) => i === 'yeti_tuft').length;
     assert(tufts === 1, `tufts in A's profile: ${tufts}`);
     notes.push(`second wave → "${r2.text}", ${tufts} tuft`);
-    // B taps it from ~20 m (the yeti back at its rest spot first, so the distance is the staged one).
+    // B taps it from ~20 m (the yeti back at its rest spot first, so the distance is the staged one). A steps
+    // round to its side first: B stops ~6 m short on A's side, where "Say hi" to A would rightly win.
+    await hopToward(a, A_SIDE, 0.8, 60_000);
     await goTo(REST);
     await sleep(1500);
     const sb0 = await snap(b);
@@ -803,27 +814,68 @@ try {
     return `hit → mood seq ${seq0}→${st.payload.moodSeq} (B sees ${startled.yeti.payload.mood}); one flurry to A (${fl[0].id}); second hit 3.3 s later → ok, no flurry; C at ${cNear.x.toFixed(1)},${cNear.z.toFixed(1)} throw → ${rc.reason}, never targeted; snowball_fight events 0; Gazette ${issue ? issue.articles.map((x) => x.templateId).join(',') || 'empty' : 'no issue'}`;
   });
 
-  // Screenshots (shots only): its footprints while it walks, and the Woods by night.
+  // Screenshots (shots only). The camera follows the player and looks north-west from above, so a creature
+  // 10 m up the screen is often under a tree's crown: each shot stands the player 3-4 m south-east of it,
+  // and each waits for daylight (the shots' world day is 4 minutes).
   if (SHOTS) {
+    const dismissToasts = async (page) => {
+      for (const x of await page.locator('[data-testid=toast] .toast__x').all()) await x.click().catch(() => undefined);
+    };
+    const daylight = (page) =>
+      waitSnap(page, (s) => !!s.meadow?.clock && s.meadow.clock.hours >= 8.5 && s.meadow.clock.hours <= 15, 'daylight', 5 * 60_000).catch(() => log('screenshots: no daylight within 5 min; shooting anyway'));
     try {
-      // A a few metres from the glade, B to one side (in A's view, the yeti between them and the camera's sky).
-      await Promise.all([hopToward(a, spotNear(7), 0.8, 120_000), hopToward(b, spotNear(9, { bearing: Math.PI / 2 + 0.3 }), 1, 120_000)]);
-      // Up at the roam waypoint beside the glade: it pauses, then walks, printing its feet in the snow.
-      await goTo('glade_edge');
-      await waitSnap(a, (s) => s.yetiModel.prints >= 6 && s.yeti.pose?.moving, 'A: footprints', 90_000);
-      await sleep(400);
-      await shot(a, 'yeti-footprints-desktop');
-      await shot(a, 'yeti-walking-desktop');
-      await shot(b, 'yeti-walking-phone');
+      // Walking (two frames) and footprints: it walks the leg stones_north → stones_rest past A. Up at
+      // stones_north it picks one of three neighbours, so goTo again until it picks stones_rest.
+      const ROAM = yetiWaypoint('stones_north');
+      const legAt = (k) => ({ x: ROAM.x + (W.x - ROAM.x) * k, z: ROAM.z + (W.z - ROAM.z) * k });
+      await Promise.all([hopToward(a, spotNear(3.2, { from: legAt(0.65), slack: [0, 0.3, 0.6, -0.3] }), 0.6, 120_000), hopToward(b, spotNear(9, { bearing: Math.PI / 2 + 0.3 }), 1, 120_000)]);
+      let walked = null;
+      for (let tries = 0; tries < 10 && !walked; tries++) {
+        await daylight(a);
+        await goTo('stones_north');
+        let ad = await yetiAdmin();
+        for (let i = 0; i < 40 && !ad.target; i++) {
+          await sleep(250);
+          ad = await yetiAdmin();
+        }
+        if (ad.target !== REST) continue;
+        // Mid-stride and close to A (not looking at A: curious stops it for 3 s, then it walks on).
+        const s1 = await waitSnap(a, (s) => s.yeti.pose?.moving && s.yeti.payload?.mood === 'walk' && dist(s.yeti.pose, s.local) < 4.2, 'A: it walks past', 30_000);
+        await dismissToasts(a);
+        await shot(a, 'yeti-walking-desktop');
+        await sleep(300);
+        const s2 = await snap(a);
+        await shot(a, 'yeti-walking2-desktop');
+        const heading = Math.atan2(W.x - ROAM.x, W.z - ROAM.z);
+        walked = `walking frames at (${s1.yeti.pose.x.toFixed(2)}, ${s1.yeti.pose.z.toFixed(2)}) and (${s2.yeti.pose.x.toFixed(2)}, ${s2.yeti.pose.z.toFixed(2)}), facing ${s1.yeti.pose.yaw.toFixed(2)} / ${s2.yeti.pose.yaw.toFixed(2)} rad, its leg's heading ${heading.toFixed(2)} rad`;
+      }
+      if (walked) {
+        log(`screenshots: ${walked}`);
+        await waitSnap(a, (s) => s.yeti.pose && !s.yeti.pose.moving && s.yetiModel.prints >= 5, 'A: it arrives', 30_000);
+        await sleep(400);
+        await shot(a, 'yeti-footprints-desktop');
+      } else log('screenshots: it never chose the leg to stones_rest in 10 tries; no walking shots');
+      // Standing (desktop and phone) and reacting: A south-east of the rest spot, B west of it (far enough
+      // from A that A's prompt is the yeti's).
+      await Promise.all([hopToward(a, spotNear(3.2, { slack: [0, 0.3, 0.6, -0.3] }), 0.6, 120_000), hopToward(b, spotNear(5, { bearing: -Math.PI / 2, slack: [0, 0.5, 1, -0.5] }), 0.9, 120_000)]);
+      await daylight(a);
       await goTo(REST);
-      await waitSnap(a, (s) => s.snow?.night > 0.9, 'A: night', 5 * 60_000);
-      await goTo(REST);
-      await sleep(1500);
-      await shot(a, 'yeti-woods-night-desktop');
-      await waitSnap(a, (s) => s.snow?.night < 0.05, 'A: day', 5 * 60_000);
-      await goTo(REST);
-      await sleep(1500);
-      await shot(a, 'yeti-woods-day-desktop');
+      await waitSnap(a, (s) => s.yeti.pose && !s.yeti.pose.moving && ['rest', 'curious'].includes(s.yeti.payload?.mood), 'A: it stands', 20_000);
+      await sleep(3500); // curious looks for 3 s, then it rests
+      await dismissToasts(a);
+      await shot(a, 'yeti-standing-desktop');
+      await shot(b, 'yeti-phone');
+      const ad = await yetiAdmin();
+      await sleep(Math.max(0, ad.lastWaveAt + CONFIG.yeti.waveGapMs + 300 - Date.now()));
+      const nw = (await ys(a)).resultN;
+      await a.keyboard.press('e');
+      const rw = await answerAfter(a, nw, 'A wave (shot)');
+      if (rw.ok) {
+        await sleep(250);
+        await dismissToasts(a);
+        await sleep(450);
+        await shot(a, 'yeti-wave-near-desktop');
+      } else log(`screenshots: the wave for the shot was refused (${rw.reason})`);
     } catch (err) {
       log(`screenshots: ${err.message}`);
     }
@@ -836,11 +888,13 @@ try {
     const notes = [];
     const dataDir = server.dataDir;
     await C?.leave();
+    restarting = true;
     await server.stop();
     server = createServer(serverOpts(baseEnv, dataDir));
     await server.start();
     await waitSnap(a, (s) => s.connection === 'connected' && s.local?.ready && s.yeti.payload, 'A: back after the restart', 120_000);
     await waitSnap(b, (s) => s.connection === 'connected' && s.local?.ready && s.yeti.payload, 'B: back after the restart', 120_000);
+    restarting = false;
     let st = await yetiAdmin();
     assert(st.envForce === null && st.payload.phase !== 'absent', `without YETI_FORCE: ${JSON.stringify(st)}`);
     notes.push(`present without force (${st.payload.phase} at ${st.node})`);
@@ -877,9 +931,11 @@ try {
     assert(arrived && yetiWaypoint(arrived.node)?.kind === 'den', `cover 0.6: ${JSON.stringify(st)}`);
     notes.push(`cover 0.6 → rises at ${arrived.node}`);
     // Restart: at a rest waypoint, the same on A and B.
+    restarting = true;
     await server.restart();
     await waitSnap(a, (s) => s.connection === 'connected' && s.local?.ready && s.yeti.payload && s.yeti.payload.phase !== 'absent', 'A: back after the second restart', 120_000);
     await waitSnap(b, (s) => s.connection === 'connected' && s.local?.ready && s.yeti.payload && s.yeti.payload.phase !== 'absent', 'B: back after the second restart', 120_000);
+    restarting = false;
     st = await yetiAdmin();
     const [qa, qb] = [await ys(a), await ys(b)];
     assert(yetiWaypoint(st.node)?.kind === 'rest' && st.payload.phase === 'roaming', `after the restart: ${JSON.stringify(st)}`);
@@ -896,33 +952,46 @@ try {
     const tLoad = Date.now();
     while (Date.now() - tLoad < 120_000) {
       const s = await snap(b).catch(() => null);
-      if (s?.yetiModel) early.push({ created: s.yetiModel.created, gate: s.yetiModel.gate, programs: s.yetiModel.programs });
+      if (s?.yetiModel) early.push({ t: Date.now() - tLoad, created: s.yetiModel.created, gate: s.yetiModel.gate, programs: s.yetiModel.programs, contexts: JSON.stringify(s.contexts) });
       if (s?.yetiModel?.created) break;
-      await sleep(150);
+      await sleep(60);
+    }
+    // The programs over the 2 s after it was made (other things load then too, e.g. A's and C's avatars).
+    const after = [];
+    for (let i = 0; i < 10; i++) {
+      await sleep(200);
+      after.push((await snap(b)).yetiModel.programs);
     }
     const sb = await snap(b);
     assert(sb.yetiModel.created && sb.yetiModel.tier === 'phone', `B2's model: ${JSON.stringify(sb.yetiModel)}`);
     assert(sb.yetiModel.createdAfterFirstFrameMs >= 8000, `B2 made the yeti ${sb.yetiModel.createdAfterFirstFrameMs} ms after its first frame`);
     assert(early.some((e) => e.gate === 'too-soon') || early.some((e) => e.gate === 'first-frame'), `B2's gate never held it back: ${JSON.stringify(early.slice(0, 5))}`);
     assert(sb.yetiModel.triangles <= 500 && sb.yetiModel.meshes === 1, `B2's model: ${sb.yetiModel.triangles} triangles, ${sb.yetiModel.meshes} meshes`);
-    const progBefore = early.filter((e) => !e.created).at(-1)?.programs ?? null;
+    const lastBefore = early.filter((e) => !e.created).at(-1) ?? null;
+    const firstWith = early.find((e) => e.created) ?? null;
+    const progBefore = lastBefore?.programs ?? null;
+    const progJustAfter = firstWith?.programs ?? null;
     await waitSnap(b, joined, 'B2 joined', 120_000);
     // The yeti near B, so it is in view.
     const lb = (await snap(b)).local;
     if (dist(lb, W) > 12) await hopToward(b, B_STAGE, 1.5, 300_000);
     await goTo(REST);
-    await hopToward(b, spotNear(7), 1.2, 120_000);
+    // Only near enough to have it in view (a tap on the last metre can meet its own pick anchor or A's).
+    await hopToward(b, spotNear(7), 3, 120_000);
     await sleep(2500);
     const m = await measure(b);
     perf.phone = m;
-    perf.phoneProgramsBeforeYeti = progBefore;
+    perf.phonePrograms = { lastBefore: lastBefore && { t: lastBefore.t, programs: lastBefore.programs }, firstWith: firstWith && { t: firstWith.t, programs: firstWith.programs }, next2s: after };
     assert(m.with.yetiDraws <= 1, `the yeti drew ${m.with.yetiDraws} calls in a frame on the phone`);
     assert(m.with.calls - m.without.calls <= 1, `frame calls with ${m.with.calls} vs without ${m.without.calls}`);
-    assert(m.with.programs === m.without.programs && (progBefore === null || progBefore === m.with.programs), `programs before the yeti ${progBefore}, with ${m.with.programs}, without ${m.without.programs}`);
+    assert(m.with.programs === m.without.programs && progBefore !== null && progJustAfter === progBefore, `programs just before the yeti ${progBefore} (${lastBefore?.t} ms), as it is made ${progJustAfter} (${firstWith?.t} ms), then ${after.join(',')}; with ${m.with.programs}, without ${m.without.programs}`);
+    // No extra WebGL context: the page's live contexts are just the world's before the mesh, with it and without it.
+    const ctxBefore = early.filter((e) => !e.created).at(-1)?.contexts ?? null;
+    assert(JSON.stringify(m.with.contexts) === '["world"]' && JSON.stringify(m.without.contexts) === '["world"]' && (ctxBefore === null || ctxBefore === '["world"]') && m.with.canvases === m.without.canvases, `contexts before ${ctxBefore}, with ${JSON.stringify(m.with.contexts)} (${m.with.canvases} canvases), without ${JSON.stringify(m.without.contexts)} (${m.without.canvases})`);
     await shot(b, 'yeti-phone-near');
     await sleep(1000);
     assert(pageErrors.length === 0, `console errors: ${pageErrors.slice(0, 6).join(' | ')}`);
-    notes.push(`B2: mesh made ${sb.yetiModel.createdAfterFirstFrameMs} ms after its first frame (gates seen ${[...new Set(early.map((e) => e.gate))].join('/')}), ${sb.yetiModel.triangles} tris, 1 mesh; frame with/without: calls ${m.with.calls}/${m.without.calls}, triangles ${m.with.triangles}/${m.without.triangles}, programs ${progBefore} before → ${m.with.programs}/${m.without.programs}; yeti draws ${m.with.yetiDraws}; 0 console errors`);
+    notes.push(`B2: mesh made ${sb.yetiModel.createdAfterFirstFrameMs} ms after its first frame (gates seen ${[...new Set(early.map((e) => e.gate))].join('/')}), ${sb.yetiModel.triangles} tris, 1 mesh; frame with/without: calls ${m.with.calls}/${m.without.calls}, triangles ${m.with.triangles}/${m.without.triangles}, programs ${progBefore} just before it was made → ${progJustAfter} as it was (${firstWith?.t - lastBefore?.t} ms apart) → ${m.with.programs}/${m.without.programs} later with/without; contexts ${ctxBefore} before → ${JSON.stringify(m.with.contexts)}/${JSON.stringify(m.without.contexts)}, canvases ${m.with.canvases}/${m.without.canvases}; yeti draws ${m.with.yetiDraws}; 0 console errors`);
     return notes.join('; ');
   });
 } catch (err) {

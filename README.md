@@ -1656,7 +1656,8 @@ client: `client/src/net/yeti.ts`, `client/src/world/Yeti.tsx`, `client/src/world
   every client gets the same leg (from, to, start, end), facing and mood (`S2C.yeti`) and draws it at
   `yetiPoseAt(payload, serverNow())`, so everyone sees it in the same place, including after a join or a
   resync. It walks straight legs between 20 waypoints (two of them dens) at 1.3 m/s, rests 30–90 s at rest
-  spots off the paths, and checks each leg against built pieces first: it never comes within 3 m of a
+  spots off the paths (open ground with nothing usable within reach of anyone close enough to wave at it,
+  so its "Wave" prompt is never a coin toss with a sign or a lantern), and checks each leg against built pieces first: it never comes within 3 m of a
   piece, never enters a town building or anyone's home, and has no collider (you walk through it). If every
   way from where it stands stays blocked for 10 minutes it sinks into the snow and rises at a clear den.
   Nothing about it is stored: after a restart it rests at a rest spot chosen from the hour.

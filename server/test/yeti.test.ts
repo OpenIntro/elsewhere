@@ -4,8 +4,12 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
+  API,
+  C2S,
   CONFIG,
   PieceIndex,
+  S2C,
+  YETI_LABEL,
   YETI_RULES,
   YETI_TEXT,
   YETI_WAYPOINTS,
@@ -18,6 +22,7 @@ import {
   yetiPoseAt,
   yetiSpotClear,
   yetiWaypoint,
+  type ChatMessage,
   type PieceKind,
   type PieceLike,
   type Season,
@@ -420,6 +425,56 @@ describe('waving (rules I2, I3) and never a player (rule N)', { timeout: 60_000 
     expect([...s.w.state.players.values()].map((p) => p.name).sort()).toEqual(['Ada', 'Bo']);
     const profilesAfter = Number((await s.w.persistence.sql.query<{ n: unknown }>('SELECT COUNT(*) AS n FROM profiles'))[0]!.n);
     expect(profilesAfter).toBe(profilesBefore + 2);
+  });
+
+  it('chat, whisper, block, mute and report can never target it, whatever id or name is forged; no friend route exists; never in a presence or relations list', async () => {
+    const s = await setup({ seed: 5 });
+    s.goTo('cove_mid');
+    const at = wp('cove_mid');
+    const ada = await s.w.join('Ada', at.x, at.z + 5);
+    const bo = await s.w.join('Bo', at.x + 1, at.z + 5);
+    const adaPid = s.w.state.players.get(ada)!.profileId;
+    // Every id or name a client could forge for it.
+    const forged = ['yeti', 'Yeti', 'YETI', 'snow_yeti', 'Snow yeti', YETI_LABEL.name, YETI_LABEL.badge, 'creature', 'creature:yeti', 'npc:yeti', 'yeti_0', `${wp('cove_mid').x},${wp('cove_mid').z}`];
+    s.w.clearSent();
+    for (const id of forged) {
+      s.w.chat.handleWhisper(s.w.ctx, ada, { to: id, text: 'hello yeti' });
+      await s.w.moderation.block(s.w.ctx, ada, { target: id });
+      await s.w.moderation.block(s.w.ctx, ada, { profileId: id });
+      await s.w.moderation.mute(s.w.ctx, ada, { target: id });
+      await s.w.moderation.mute(s.w.ctx, ada, { profileId: id });
+      await s.w.moderation.report(s.w.ctx, ada, { target: id, reason: 'harassment' });
+      await s.w.moderation.report(s.w.ctx, ada, { target: '', profileId: id, reason: 'spam' });
+    }
+    // Each attempt is refused as "no such player" — 7 per forged id — and nothing is delivered or stored.
+    const errors = s.w.received(ada, 'error') as { code: string }[];
+    expect(errors).toHaveLength(forged.length * 7);
+    expect(errors.every((e) => e.code === 'not_found')).toBe(true);
+    expect(s.w.received(ada, 'chat')).toEqual([]);
+    expect(s.w.received(bo, 'chat')).toEqual([]);
+    expect(s.w.received(ada, 'moderation')).toEqual([]);
+    const rel = await s.w.persistence.relations.list(adaPid);
+    expect(rel.blocked).toEqual([]);
+    expect(rel.muted).toEqual([]);
+    expect(Number((await s.w.persistence.sql.query<{ n: unknown }>('SELECT COUNT(*) AS n FROM reports'))[0]!.n)).toBe(0);
+    // Chat that names it (@mentions are only text tokens each client matches to its own name): delivered to
+    // the two players and to no one else; nothing in chat ever comes from it.
+    s.w.clearSent();
+    s.w.chat.handleChat(s.w.ctx, ada, { channel: 'global', text: '@yeti @Snow hello yeti' });
+    expect((s.w.received(bo, 'chat').at(-1) as ChatMessage).text).toBe('@yeti @Snow hello yeti');
+    expect([...new Set(s.w.sent.filter((m) => m.type === 'chat').map((m) => m.to))].sort()).toEqual([ada, bo].sort());
+    expect(s.w.chat.recent().every((m) => m.fromName !== YETI_LABEL.name && m.from !== 'yeti')).toBe(true);
+    // No friend / befriend route exists anywhere in the protocol (so none can target it).
+    const routes = [...Object.values(C2S), ...Object.values(S2C), ...Object.values(API)].map(String);
+    expect(routes.filter((r) => /friend/i.test(r))).toEqual([]);
+    // Presence: only Ada and Bo, in the room state, on the profile lists and by name.
+    expect([...s.w.state.players.values()].map((p) => p.name).sort()).toEqual(['Ada', 'Bo']);
+    expect(s.w.ctx.getPlayer('yeti')).toBeUndefined();
+    expect(s.w.ctx.sessionForProfile('yeti')).toBeUndefined();
+    const welcome = s.w.received(ada, 'welcome').at(-1) as { blocked?: string[]; muted?: string[] } | undefined;
+    expect([...(welcome?.blocked ?? []), ...(welcome?.muted ?? [])]).toEqual([]);
+    const names = (await s.w.persistence.sql.query<{ display_name: string }>('SELECT display_name FROM profiles')).map((r) => r.display_name);
+    expect(names.some((n) => /yeti/i.test(n))).toBe(false);
   });
 
   it('sends the same payload to every room, to a joiner and through sendTo (resync)', async () => {

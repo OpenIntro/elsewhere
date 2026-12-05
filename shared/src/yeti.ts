@@ -43,14 +43,18 @@ export interface YetiWaypoint {
  * The yeti's waypoints. Placed in the Woods' wild interior (off the Fern Loop), on the slope between the
  * Woods and The Unknown (outside the stone ring, well away from the arch) and on the Cove Meadow's open
  * grass, plus two dens: the far (north-west) side of the Woods and the Cove Meadow's headland end.
+ * A `rest` waypoint (where it lingers 30-90 s) has no usable thing within keepsakeRange + that thing's
+ * radius, so a player close enough to wave is never offered a "Use" prompt instead; the Woods' leafy
+ * spots are all near something, so they are `roam` (short pauses) and the Woods' rests are on the open
+ * slope towards The Unknown.
  */
 export const YETI_WAYPOINTS: readonly YetiWaypoint[] = [
   // The Woods (its den on the far, western side).
   { id: 'den_woods', x: -48, z: -24, kind: 'den' },
-  { id: 'woods_glen', x: -45, z: -29, kind: 'rest' },
+  { id: 'woods_glen', x: -45, z: -29, kind: 'roam' },
   { id: 'woods_fern', x: -44, z: -22, kind: 'roam' },
   { id: 'woods_deep', x: -36, z: -33, kind: 'roam' },
-  { id: 'woods_heart', x: -34, z: -25, kind: 'rest' },
+  { id: 'woods_heart', x: -34, z: -25, kind: 'roam' },
   { id: 'woods_east', x: -24, z: -36, kind: 'roam' },
   { id: 'trail_fork', x: -18, z: -36, kind: 'roam' },
   // The wild land between the Woods and The Unknown (outside the stone ring, away from the arch).
@@ -59,9 +63,9 @@ export const YETI_WAYPOINTS: readonly YetiWaypoint[] = [
   { id: 'stones_rest', x: -6, z: -51, kind: 'rest' },
   { id: 'stones_north', x: -12, z: -51, kind: 'roam' },
   { id: 'glade_edge', x: -22, z: -52, kind: 'roam' },
-  { id: 'stones_west', x: -20, z: -61, kind: 'rest' },
+  { id: 'stones_west', x: -23, z: -62, kind: 'rest' },
   // A glade at the Woods' southern edge (few trees on the camera's side: it is easy to see there).
-  { id: 'woods_glade', x: -29, z: -49, kind: 'rest' },
+  { id: 'woods_glade', x: -29, z: -49, kind: 'roam' },
   // Cove Meadow (its den at the headland end, away from the trail).
   { id: 'den_cove', x: -51, z: 59, kind: 'den' },
   { id: 'cove_south', x: -59, z: 56, kind: 'rest' },
