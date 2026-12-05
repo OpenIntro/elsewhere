@@ -13,6 +13,18 @@
  * Quantised: a look **step** = phase + floor(progress × 8); each consumer recolours only when it changes.
  * At `summer` every template is its baked array exactly and every flower mesh is drawn at full count.
  * Brief RA never edits this file.
+ *
+ * Cycle 10 (Brief SL): seasons you can read. Behind ONE switch, `WINTER_LOOK` (R3):
+ * - 'cool' (default): winter ground and tufts frosted (`FROST`: pale grey-olive, never straw), oak / birch /
+ *   fruit canopies a bare-looking cool grey-brown (pines and bushes are not in the canopy mask: they stay
+ *   green), a lower, cooler winter light (`seasonLight`, applied by env.ts), snowdrops at half the wildflowers
+ *   with petals 1.8 × their size (`petalScale`: petal vertices rewritten about each head's centre, positions
+ *   restored exactly in every other phase), and a fresh yellow-green spring: canopies over early spring and
+ *   the first half of spring, the ground over early spring.
+ * - 'warm': every table here is the cycle 09 table bit for bit (straw ground, warm dull canopies, snowdrops at
+ *   a quarter at summer size, the early-spring canopy fresh at ≤ 0.4, no seasonal light): unit-tested against
+ *   recorded cycle 09 outputs. Overturning the owner's taste call is this one line.
+ * Summer and autumn are identical under both. Still CPU only: no program, light, instance or draw call.
  */
 import { Color } from 'three';
 import type { SeasonPhase } from '@elsewhere/shared';
@@ -40,6 +52,18 @@ const lin = (hex: string): [number, number, number] => {
 };
 
 // ---------------------------------------------------------------------------
+// The switch (R3)
+// ---------------------------------------------------------------------------
+
+export type WinterLook = 'cool' | 'warm';
+/**
+ * Brief SL, R3 (reversible committee call; the owner keeps a taste veto): 'cool' = the cool winter, green
+ * spring and visible snowdrops; 'warm' = the cycle 09 look exactly. Every table below takes it as its last
+ * argument (defaulting to this constant) so the tests can read both.
+ */
+export const WINTER_LOOK: WinterLook = 'cool';
+
+// ---------------------------------------------------------------------------
 // Ground
 // ---------------------------------------------------------------------------
 
@@ -62,10 +86,57 @@ export function strawAmount(phase: SeasonPhase | null, progress: number): number
   }
 }
 
+/** Brief SL: frost, the multiplier the cool winter's grass is tinted with (pale grey-olive; multiply-only). */
+export const FROST = { r: 1, g: 1.2, b: 2.7 } as const;
+/** Brief SL: the fresh yellow-green of the young grass over early spring. */
+export const FRESH_GROUND = { r: 1.02, g: 1.1, b: 0.86 } as const;
+
+/** Brief SL (cool): the ground's frost amount (0..1): deep 0.8, late 0.7, fading to 0 over early spring. */
+export function frostAmount(phase: SeasonPhase | null, progress: number): number {
+  switch (phase) {
+    case 'deep_winter':
+      return 0.8;
+    case 'late_winter':
+      return 0.7;
+    case 'early_spring':
+      return 0.7 * (1 - q(progress));
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Brief SL (cool): how far into the fresh green of spring (0..1): rising over early spring, then fading over the
+ * first half of spring (0 from the step that holds progress 0.5, so the forced spring midpoint is summer-green).
+ */
+export function freshShare(phase: SeasonPhase | null, progress: number): number {
+  if (phase === 'early_spring') return q(progress);
+  if (phase === 'spring') return Math.max(0, 1 - q(progress) / 0.5);
+  return 0;
+}
+
+/**
+ * Two multipliers blended by their amounts, as one multiplier at amount 1 (or the single one as it is): what
+ * the painter / recolour compute for c × (1 + (m1 − 1) a1) × (1 + (m2 − 1) a2) on a fully weighted vertex.
+ */
+function combine(m1: { r: number; g: number; b: number }, a1: number, m2: { r: number; g: number; b: number }, a2: number): { r: number; g: number; b: number; amount: number } {
+  if (!(a2 > 0)) return { r: m1.r, g: m1.g, b: m1.b, amount: Math.max(0, a1) };
+  if (!(a1 > 0)) return { r: m2.r, g: m2.g, b: m2.b, amount: a2 };
+  const f = (x: number, y: number) => (1 + (x - 1) * a1) * (1 + (y - 1) * a2);
+  return { r: f(m1.r, m2.r), g: f(m1.g, m2.g), b: f(m1.b, m2.b), amount: 1 };
+}
+
 /** The ground's season tint for a phase and its 0..1 progress (null = phase not known yet: none). */
-export function groundTint(phase: SeasonPhase | null, progress: number): GroundLook['tint'] {
-  const amount = strawAmount(phase, progress);
-  return amount > 0 ? { ...STRAW, amount } : NO_TINT;
+export function groundTint(phase: SeasonPhase | null, progress: number, look: WinterLook = WINTER_LOOK): GroundLook['tint'] {
+  if (look === 'warm' || phase === 'autumn' || phase === 'summer' || phase === null) {
+    const amount = strawAmount(phase, progress);
+    return amount > 0 ? { ...STRAW, amount } : NO_TINT;
+  }
+  // The ground's fresh green rises over early spring only: spring's ground is untinted, as cycle 09's (pinned by
+  // client/test/groundLook.test.ts); the canopies carry the fresh green into the first half of spring.
+  const fresh = phase === 'early_spring' ? 0.35 * freshShare(phase, progress) : 0;
+  const t = combine(FROST, frostAmount(phase, progress), FRESH_GROUND, fresh);
+  return t.amount > 0 ? t : NO_TINT;
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +182,21 @@ const abs = (hex: string, amount: number): PartLook => {
 
 const DULL = [0.72, 0.62, 0.5] as const;
 const FRESH = [1.05, 1.15, 0.85] as const;
+/**
+ * Brief SL (cool): the bare-looking cool grey-brown of oak, birch and fruit canopies in winter (multiply-only), one
+ * per kind so each baked green lands on a neutral grey-brown at the deep-winter amount (birch a little lighter).
+ */
+export const BARE = {
+  oak: { r: 1, g: 0.43, b: 1.76 },
+  birch: { r: 0.71, g: 0.49, b: 1.77 },
+  fruit: { r: 0.86, g: 0.34, b: 1.63 },
+} as const;
+/** Brief SL (cool): the canopies' fresh yellow-green in early spring and the first half of spring. */
+export const FRESH_CANOPY = { r: 1.2, g: 1.45, b: 0.6 } as const;
+/** Brief SL (cool): the canopies' bare amount (deep, late; fading over early spring) and fresh amount at full share. */
+const BARE_DEEP = 0.7;
+const BARE_LATE = 0.6;
+const FRESH_MAX = 0.6;
 const BLOSSOM_PINK = '#f2d6dc';
 const BLOSSOM_WHITE = '#f7f1ea';
 const AUTUMN = { oak: '#c98a3a', birch: '#d8b74a', fruit: '#d9822b' } as const;
@@ -132,7 +218,11 @@ export function blossomAmount(progress: number): number {
 const allPetals = (a: PartLook, b: PartLook) => [0, 1, 2, 3].map(() => [a, b] as const);
 
 /** What every recolourable template shows at a phase and progress (pure; summer = all NO_LOOK). */
-export function templateLook(phase: SeasonPhase | null, progress: number): TemplateLook {
+export function templateLook(phase: SeasonPhase | null, progress: number, look: WinterLook = WINTER_LOOK): TemplateLook {
+  if (look === 'cool') {
+    const cool = coolTemplateLook(phase, progress);
+    if (cool) return cool;
+  }
   const straw = strawAmount(phase, progress);
   const tuft = straw > 0 ? mul(STRAW.r, STRAW.g, STRAW.b, straw) : NO_LOOK;
   const none = { canopy: { oak: NO_LOOK, birch: NO_LOOK, fruit: NO_LOOK }, fruitDots: NO_LOOK, petals: allPetals(NO_LOOK, NO_LOOK), tuft };
@@ -175,19 +265,129 @@ export function templateLook(phase: SeasonPhase | null, progress: number): Templ
   }
 }
 
-/** Share of the wildflowers drawn (0 = flower meshes hidden; 1 = full count). */
-export function flowerShare(phase: SeasonPhase | null): number {
+/**
+ * Brief SL (cool): winter, early spring and spring; null = the cycle 09 look (summer, autumn, unknown).
+ * Tufts carry the ground's tint; fruit trees blossom in spring as before; petals as in cycle 09.
+ */
+function coolTemplateLook(phase: SeasonPhase | null, progress: number): TemplateLook | null {
+  if (phase !== 'deep_winter' && phase !== 'late_winter' && phase !== 'early_spring' && phase !== 'spring') return null;
+  const g = groundTint(phase, progress, 'cool');
+  const tuft = g.amount > 0 ? mul(g.r, g.g, g.b, g.amount) : NO_LOOK;
+  const fresh = FRESH_MAX * freshShare(phase, progress);
+  const bare = phase === 'deep_winter' ? BARE_DEEP : phase === 'late_winter' ? BARE_LATE : phase === 'early_spring' ? BARE_LATE * (1 - q(progress)) : 0;
+  const part = (kind: 'oak' | 'birch' | 'fruit'): PartLook => {
+    const c = combine(BARE[kind], bare, FRESH_CANOPY, fresh);
+    return c.amount > 0 ? mul(c.r, c.g, c.b, c.amount) : NO_LOOK;
+  };
+  const canopy = { oak: part('oak'), birch: part('birch'), fruit: part('fruit') };
+  switch (phase) {
+    case 'deep_winter':
+      return { canopy, fruitDots: canopy.fruit, petals: allPetals(NO_LOOK, NO_LOOK), tuft };
+    case 'late_winter':
+      return { canopy, fruitDots: canopy.fruit, petals: allPetals(abs(SNOWDROP, 1), abs(SNOWDROP_TIP, 1)), tuft };
+    case 'early_spring': {
+      const yellow = [abs(DAFFODIL[0], 1), abs(DAFFODIL[1], 1)] as const;
+      const purple = [abs(CROCUS[0], 1), abs(CROCUS[1], 1)] as const;
+      return { canopy, fruitDots: NO_LOOK, petals: [yellow, yellow, purple, purple], tuft };
+    }
+    default: {
+      const a = blossomAmount(progress);
+      return {
+        canopy: { oak: canopy.oak, birch: canopy.birch, fruit: a > 0 ? abs(BLOSSOM_PINK, a) : canopy.fruit },
+        fruitDots: a > 0 ? abs(BLOSSOM_WHITE, a) : NO_LOOK,
+        petals: allPetals(NO_LOOK, NO_LOOK),
+        tuft,
+      };
+    }
+  }
+}
+
+/** Share of the wildflowers drawn (0 = flower meshes hidden; 1 = full count). Cool: snowdrops at half. */
+export function flowerShare(phase: SeasonPhase | null, look: WinterLook = WINTER_LOOK): number {
   switch (phase) {
     case 'deep_winter':
       return 0;
     case 'late_winter':
-      return 0.25;
+      return look === 'cool' ? 0.5 : 0.25;
     case 'early_spring':
       return 0.6;
     case 'autumn':
       return 0.5;
     default:
       return 1; // spring, summer, unknown
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Brief SL: seasonal light and the snowdrops' size
+// ---------------------------------------------------------------------------
+
+export interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+/** Multipliers on the time-of-day palette: sun intensity and colour, sky (hemisphere) intensity and sky colour. */
+export interface SeasonLight {
+  sun: number;
+  sky: number;
+  sunTint: Rgb;
+  skyTint: Rgb;
+}
+export const NO_LIGHT: SeasonLight = Object.freeze({ sun: 1, sky: 1, sunTint: Object.freeze({ r: 1, g: 1, b: 1 }), skyTint: Object.freeze({ r: 1, g: 1, b: 1 }) });
+/** The full winter light: a lower, cooler sun and a slightly bluer sky light (shadows read a little blue). */
+export const WINTER_LIGHT: SeasonLight = Object.freeze({
+  sun: 0.85,
+  sky: 1,
+  sunTint: Object.freeze({ r: 0.93, g: 0.97, b: 1.06 }),
+  skyTint: Object.freeze({ r: 0.9, g: 0.97, b: 1.1 }),
+});
+
+/** How much of the winter light (0..1): 1 in deep and late winter, fading out across early spring, else 0. */
+export function winterLightAmount(phase: SeasonPhase | null, progress: number, look: WinterLook = WINTER_LOOK): number {
+  if (look === 'warm') return 0;
+  if (phase === 'deep_winter' || phase === 'late_winter') return 1;
+  if (phase === 'early_spring') return 1 - (Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0);
+  return 0;
+}
+
+/** Brief SL: the season's light (pure; NO_LIGHT outside winter / early spring and whenever the look is 'warm'). */
+export function seasonLight(phase: SeasonPhase | null, progress: number, look: WinterLook = WINTER_LOOK): SeasonLight {
+  const a = winterLightAmount(phase, progress, look);
+  if (!(a > 0)) return NO_LIGHT;
+  if (a >= 1) return WINTER_LIGHT;
+  const l = (x: number, y: number) => x + (y - x) * a;
+  const t = (x: Rgb, y: Rgb): Rgb => ({ r: l(x.r, y.r), g: l(x.g, y.g), b: l(x.b, y.b) });
+  return { sun: l(1, WINTER_LIGHT.sun), sky: l(1, WINTER_LIGHT.sky), sunTint: t(NO_LIGHT.sunTint, WINTER_LIGHT.sunTint), skyTint: t(NO_LIGHT.skyTint, WINTER_LIGHT.skyTint) };
+}
+
+/** Snowdrop petals at late winter (× their size, about each head's centre). */
+export const SNOWDROP_SCALE = 1.8;
+/** Brief SL: the wildflower petals' scale (1 everywhere but late winter, and always 1 with the 'warm' look). */
+export function petalScale(phase: SeasonPhase | null, _progress: number, look: WinterLook = WINTER_LOOK): number {
+  return look === 'cool' && phase === 'late_winter' ? SNOWDROP_SCALE : 1;
+}
+
+/**
+ * One flower template's positions: baked → out, petal vertices (MASK.petalA / petalB) scaled by `scale` about
+ * their head's centre (`centre`, 3 per vertex), every other vertex copied. Scale 1 = the baked array exactly.
+ */
+export function scalePetals(baked: Float32Array, mask: Uint8Array, centre: Float32Array, scale: number, out: Float32Array): void {
+  if (scale === 1) {
+    out.set(baked);
+    return;
+  }
+  for (let i = 0; i < mask.length; i++) {
+    const j = i * 3;
+    if (mask[i] === MASK.petalA || mask[i] === MASK.petalB) {
+      out[j] = centre[j]! + (baked[j]! - centre[j]!) * scale;
+      out[j + 1] = centre[j + 1]! + (baked[j + 1]! - centre[j + 1]!) * scale;
+      out[j + 2] = centre[j + 2]! + (baked[j + 2]! - centre[j + 2]!) * scale;
+    } else {
+      out[j] = baked[j]!;
+      out[j + 1] = baked[j + 1]!;
+      out[j + 2] = baked[j + 2]!;
+    }
   }
 }
 
@@ -274,11 +474,19 @@ export interface SeasonTemplate {
   baked: Float32Array;
   mask: Uint8Array;
   shade: Float32Array;
+  /**
+   * Brief SL, flower templates only: the geometry's `position` array, its baked copy, each vertex's petal-head
+   * centre (3 per vertex; Nature.tsx records them with the mask), one upload of the positions, and the
+   * template's bounding sphere recomputed (once per scale change).
+   */
+  petals?: { position: Float32Array; baked: Float32Array; centre: Float32Array; upload(): void; bounds(): void };
 }
 /** The bits of an InstancedMesh the flower share needs. */
 export interface FlowerMeshLike {
   visible: boolean;
   count: number;
+  /** Brief SL: recompute the mesh's bounds after its template's petals changed size. */
+  computeBoundingSphere?(): void;
 }
 interface FlowerSlot {
   mesh: FlowerMeshLike;
@@ -295,7 +503,29 @@ const state = {
   templatesRecoloured: 0,
   lastMs: 0,
   steps: 0,
+  /** Brief SL: the petal scale applied to the flower templates now. */
+  petalScale: 1,
+  /** Brief SL: the season light env.ts applied in its last frame (`noteSeasonLight`). */
+  light: NO_LIGHT as SeasonLight,
 };
+
+/** What the key and sky lights were given in env.ts's last frame (Brief SL; for the snapshot and the suite). */
+export interface SkyReading {
+  /** The time-of-day palette's sun intensity before the season and the weather (the clear value). */
+  sunBase: number;
+  /** The sun intensity after the season light and the weather (what Lighting.tsx gives the key light by day). */
+  sun: number;
+  /** The sky (hemisphere) light's intensity. */
+  sky: number;
+  /** The key light's shadow strength (Lighting.tsx: light.shadow.intensity). */
+  shadow: number;
+}
+let sky: SkyReading = { sunBase: 0, sun: 0, sky: 0, shadow: 1 };
+/** Brief SL: env.ts reports the season light it applied and the resulting light values (for the snapshot). */
+export function noteSeasonLight(l: SeasonLight, reading?: SkyReading): void {
+  state.light = l;
+  if (reading) sky = reading;
+}
 
 /** Nature.tsx: a new set of templates and flower meshes (on every rebuild): the next frame re-applies the look. */
 export function resetSeasonTemplates(): void {
@@ -303,6 +533,7 @@ export function resetSeasonTemplates(): void {
   flowerMeshes.length = 0;
   state.step = '-';
   state.share = 1;
+  state.petalScale = 1;
   job = null;
 }
 export function registerSeasonTemplate(t: SeasonTemplate): void {
@@ -327,7 +558,9 @@ function partsSig(look: TemplateLook, t: SeasonTemplate): string {
 const applied = new WeakMap<SeasonTemplate, string>();
 /** Templates whose colours differ from their baked array now. */
 const differs = new WeakSet<SeasonTemplate>();
-let job: { step: string; phase: SeasonPhase; look: TemplateLook; next: number; ms: number } | null = null;
+/** Brief SL: the petal scale each flower template's positions hold (absent = baked, 1). */
+const appliedScale = new WeakMap<SeasonTemplate, number>();
+let job: { step: string; phase: SeasonPhase; look: TemplateLook; scale: number; next: number; ms: number; resized?: boolean } | null = null;
 
 /**
  * One frame (Nature.tsx useFrame, never the world's first frame): when the look step changed, recolour the
@@ -345,9 +578,10 @@ export function seasonLookFrame(phase: SeasonPhase | null, progress: number, clo
       job = null;
       return false;
     }
-    job = { step, phase, look: templateLook(phase, progress), next: 0, ms: 0 };
+    job = { step, phase, look: templateLook(phase, progress), scale: petalScale(phase, progress), next: 0, ms: 0 };
   }
   const t0 = clock();
+  let resized = false;
   while (job.next < templates.length) {
     const t = templates[job.next++]!;
     if (t.kind === 'pine') continue;
@@ -360,17 +594,30 @@ export function seasonLookFrame(phase: SeasonPhase | null, progress: number, clo
       if (info) info.now = null;
       applied.set(t, sig);
     }
+    // Brief SL: the snowdrops' size (flower templates only; one position upload and one bounds pass per change).
+    if (t.petals && (appliedScale.get(t) ?? 1) !== job.scale) {
+      scalePetals(t.petals.baked, t.mask, t.petals.centre, job.scale, t.petals.position);
+      t.petals.upload();
+      t.petals.bounds();
+      appliedScale.set(t, job.scale);
+      const info = infoCache.get(t);
+      if (info) info.posNow = null;
+      resized = true;
+    }
     if (clock() - t0 >= SEASON_CHUNK_MS) break;
   }
   job.ms += clock() - t0;
+  if (resized) job.resized = true;
   if (job.next < templates.length) return false;
   const share = flowerShare(job.phase);
   for (const f of flowerMeshes) {
     f.mesh.visible = share > 0;
     f.mesh.count = share > 0 ? flowerCount(share, f.capacity) : f.capacity;
+    if (job.resized) f.mesh.computeBoundingSphere?.();
   }
   state.step = job.step;
   state.share = share;
+  state.petalScale = job.scale;
   state.templatesRecoloured = templates.filter((t) => differs.has(t)).length;
   state.lastMs = job.ms;
   state.steps++;
@@ -390,14 +637,37 @@ export function colourHash(a: Float32Array): string {
 }
 
 /** Per-template snapshot detail, hashed once (the current colours again only after the template is rewritten). */
-const infoCache = new WeakMap<SeasonTemplate, { kind: SeasonTemplate['kind']; vertices: number; masked: number; baked: string; now: string | null }>();
+const infoCache = new WeakMap<
+  SeasonTemplate,
+  {
+    kind: SeasonTemplate['kind'];
+    vertices: number;
+    masked: number;
+    baked: string;
+    now: string | null;
+    posBaked?: string;
+    posNow?: string | null;
+    /** Brief SL: the first canopy vertex's colour now (linear rgb, 4 decimals): a canopy sample for the suite. */
+    canopy?: number[];
+  }
+>();
 function templateInfo(t: SeasonTemplate) {
   let c = infoCache.get(t);
   if (!c) {
     c = { kind: t.kind, vertices: t.mask.length, masked: t.mask.reduce((s, m) => s + (m ? 1 : 0), 0), baked: colourHash(t.baked), now: null };
+    // Brief SL: flower templates also report their positions (baked and now), hashed the same way.
+    if (t.petals) {
+      c.posBaked = colourHash(t.petals.baked);
+      c.posNow = null;
+    }
     infoCache.set(t, c);
   }
-  if (c.now === null) c.now = colourHash(t.colour);
+  if (c.now === null) {
+    c.now = colourHash(t.colour);
+    const i = t.mask.indexOf(MASK.canopy);
+    if (i >= 0) c.canopy = [0, 1, 2].map((k) => Math.round(t.colour[i * 3 + k]! * 1e4) / 1e4);
+  }
+  if (t.petals && !c.posNow) c.posNow = colourHash(t.petals.position);
   return { ...c };
 }
 
@@ -418,5 +688,13 @@ export function seasonLookSnapshot() {
     flowerMeshes: flowerMeshes.length,
     flowerInstances: { drawn: flowerMeshes.reduce((s, f) => s + (f.mesh.visible ? f.mesh.count : 0), 0), total: capacity },
     templates: Object.fromEntries(templates.map((t) => [t.key, templateInfo(t)])),
+    // Brief SL:
+    winterLook: WINTER_LOOK,
+    /** The petal scale the flower templates hold now (1.8 at late winter with the cool look, else 1). */
+    petalScale: state.petalScale,
+    /** The season light env.ts applied in its last frame (multipliers; NO_LIGHT = none). */
+    light: { ...state.light, sunTint: { ...state.light.sunTint }, skyTint: { ...state.light.skyTint }, applied: state.light !== NO_LIGHT },
+    /** The light values env.ts produced in its last frame (sun before / after season and weather, sky, shadow). */
+    sky: { ...sky },
   };
 }

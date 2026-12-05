@@ -8,6 +8,7 @@ import { Color, Vector3 } from 'three';
 import { daylight, lightsShouldBeOn, phaseForHours, sunAngles, type DayPhase, type SeasonPhase } from '@elsewhere/shared';
 import type { GraphicsQuality } from '../state/settingsStore.js';
 import { weatherNow, type RenderedWeather } from '../net/weather.js';
+import { NO_LIGHT, noteSeasonLight, seasonLight, type SeasonLight } from './seasonLook.js';
 
 // ---------------------------------------------------------------------------
 // Weather seam
@@ -233,6 +234,11 @@ export const env = {
   /** Brief RA: 0..1 rain falling now (the Snowfall layer's rain share) and wet ground (eased). */
   rainfall: 0,
   wetness: 0,
+  /**
+   * Brief SL: the key light's shadow strength (1 dry; 1 − 0.7 r in rain), read once per frame by Lighting.tsx
+   * into `light.shadow.intensity` (a uniform in three 0.187: no recompile).
+   */
+  shadowIntensity: 1,
   /** The server's weather has arrived (or a dev override is in force): phone particles may be allowed. */
   weatherKnown: false,
   /** The server lets phone / safe clients draw falling snow (WEATHER_PHONE_PARTICLES). */
@@ -344,10 +350,31 @@ export function weatherLook(dev: WeatherState | null, rw: Pick<RenderedWeather, 
   return look;
 }
 
+/**
+ * Brief SL: the season's light on top of the time-of-day palette (before the weather): sun intensity and
+ * colour, sky light intensity and colour, multiplied. NO_LIGHT changes nothing (not even by rounding).
+ */
+export function applySeasonLight(l: SeasonLight): void {
+  if (l === NO_LIGHT) return;
+  env.sunIntensity *= l.sun;
+  env.sunColor.setRGB(env.sunColor.r * l.sunTint.r, env.sunColor.g * l.sunTint.g, env.sunColor.b * l.sunTint.b);
+  env.hemiIntensity *= l.sky;
+  env.hemiSky.setRGB(env.hemiSky.r * l.skyTint.r, env.hemiSky.g * l.skyTint.g, env.hemiSky.b * l.skyTint.b);
+}
+
+/** Brief SL: rain by day. The sun's factor, the sky light's factor and the shadow strength at rain r (0..1). */
+export function rainLight(r: number): { sun: number; sky: number; shadow: number } {
+  const x = Math.max(0, Math.min(1, r));
+  // The sun's 0.7 (the brief's start was ≈ 0.65): at rain 0.8 under the overcast haze, 0.65 leaves the sun at
+  // 42 % of the clear noon value; the acceptance asks ≤ 40 %.
+  return { sun: 1 - 0.7 * x, sky: 1 + 0.1 * x, shadow: 1 - 0.7 * x };
+}
+
 /** Apply a look on top of the time-of-day palette (CPU only: fog colour, sun, sky, hemisphere light). */
 export function applyWeather(look: WeatherLook): void {
   env.fogDensity = 1;
   env.wind = 0.5;
+  env.shadowIntensity = 1;
   const s = look.haze;
   if (s > 0) {
     env.fogDensity = 1 + s * 5;
@@ -372,14 +399,18 @@ export function applyWeather(look: WeatherLook): void {
   const r = look.rain ?? 0;
   if (r > 0) {
     // Brief RA: on top of the overcast haze, a cooler, darker grey-blue sky, a little denser haze, a dimmer sun
-    // and a slightly darker sky light (towards the night palette after dark, so nothing glows). CPU only.
+    // (towards the night palette after dark, so nothing glows). CPU only.
+    // Brief SL (rain by day): the sun goes in (× (1 − 0.7 r), was 1 − 0.3 r), the sky's flat light rises a
+    // little (× (1 + 0.1 r), was 1 − 0.12 r) and shadows soften almost away (env.shadowIntensity = 1 − 0.7 r).
     tmpC.set('#8d99a6').lerp(env.fogColor, 0.35 + env.night * 0.55);
     env.fogColor.lerp(tmpC, r * 0.6);
     env.fogDensity *= 1 + r * 0.8;
-    env.sunIntensity *= 1 - 0.3 * r;
+    const rl = rainLight(r);
+    env.sunIntensity *= rl.sun;
     env.bgTop.lerp(env.fogColor, r * 0.55).multiplyScalar(1 - 0.25 * r);
     env.bgBottom.lerp(env.fogColor, r * 0.6).multiplyScalar(1 - 0.2 * r);
-    env.hemiIntensity *= 1 - 0.12 * r;
+    env.hemiIntensity *= rl.sky;
+    env.shadowIntensity = rl.shadow;
   }
 }
 
@@ -429,7 +460,12 @@ export function updateEnvironment(timeOfDay: number, dt: number): void {
   env.wetness = rw.wetness;
   env.weatherKnown = rw.known || !!dev;
   env.particlesOnPhones = dev ? true : rw.particlesOnPhones;
+  // Brief SL: the season's light after the time-of-day palette and before the weather.
+  const sunBase = env.sunIntensity;
+  const light = seasonLight(env.seasonPhase, env.seasonPhaseProgress);
+  applySeasonLight(light);
   applyWeather(weatherLook(dev, rw));
+  noteSeasonLight(light, { sunBase, sun: env.sunIntensity, sky: env.hemiIntensity, shadow: env.shadowIntensity });
   uniforms.uSnowCover.value = env.snowCover;
 
   uniforms.uTime.value = env.time;
