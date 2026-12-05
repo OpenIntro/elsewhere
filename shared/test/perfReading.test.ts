@@ -93,3 +93,30 @@ describe('cleanPerfReading', () => {
     expect(cleanGpuName('  ANGLE (Google,   Vulkan) ')).toBe('ANGLE (Google, Vulkan)');
   });
 });
+
+describe('Brief RA: precip (what was falling while the frames were measured)', () => {
+  it('accepts none / snow / rain and lists the key once', () => {
+    for (const precip of ['none', 'snow', 'rain'] as const) expect(cleanPerfReading({ ...good, precip })).toEqual({ ...good, precip });
+    expect(PERF_READING_KEYS).toContain('precip');
+    expect(PERF_READING_KEYS.filter((k) => k === 'precip')).toHaveLength(1);
+  });
+
+  it('is optional: a reading without it is unchanged', () => {
+    expect(cleanPerfReading(good)).toEqual(good);
+    expect('precip' in cleanPerfReading(good)!).toBe(false);
+  });
+
+  it('unknown values are dropped (never refused, never echoed)', () => {
+    for (const precip of ['hail', 'RAIN', 'snow ', '', 1, true, null, ['rain'], { kind: 'rain' }, 'rain'.repeat(500)]) {
+      const r = cleanPerfReading({ ...good, precip });
+      expect(r, JSON.stringify(precip)).toEqual(good);
+      expect('precip' in r!).toBe(false);
+    }
+  });
+
+  it('still strips everything not on the allow-list, next to precip and the chip name', () => {
+    const r = cleanPerfReading({ ...good, precip: 'rain', gpu: 'Adreno (TM) 740', profileId: 'p_1', sessionId: 's_1', name: 'Ann', ip: '10.0.0.1', ua: 'Mozilla/5.0', at: Date.now(), weather: { kind: 'rain' }, place: 'town_square' });
+    expect(r).toEqual({ ...good, precip: 'rain', gpu: 'Adreno (TM) 740' });
+    for (const k of Object.keys(r!)) expect(PERF_READING_KEYS as readonly string[]).toContain(k);
+  });
+});

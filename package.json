@@ -62,6 +62,7 @@
     "e2e:update": "node scripts/e2e-update.mjs",
     "check:restore": "node scripts/restore-check.mjs",
     "e2e:seasons": "node scripts/e2e-seasons.mjs",
+    "e2e:rain": "node scripts/e2e-rain.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

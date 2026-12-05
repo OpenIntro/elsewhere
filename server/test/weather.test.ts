@@ -5,8 +5,8 @@
  */
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONFIG, S2C, festiveAt, seasonAt, seasonPhaseAt, snowCoverAt, weatherAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
-import { weatherEnvFrom } from '../src/env.js';
+import { CONFIG, S2C, festiveAt, quantizeWetness, seasonAt, seasonPhaseAt, snowCoverAt, weatherAt, wetnessAt, type S2CType, type WeatherOverride, type WeatherPayload } from '@elsewhere/shared';
+import { rainEnvFrom, weatherEnvFrom } from '../src/env.js';
 import { parseWeatherAdminBody } from '../src/http/admin.js';
 import type { RoomContext } from '../src/rooms/RoomContext.js';
 import { NO_OVERRIDE, createWeather, weatherChangeKey, type WeatherOptions, type WeatherService } from '../src/weather/index.js';
@@ -163,17 +163,27 @@ describe('weather service: delivery', () => {
     }
   });
 
-  it('never sends rain while it is disabled', () => {
+  // Cycle 09 (Brief RA), updated on purpose: rain is built; RAIN_ENABLED=0 (rainEnabled: false) is the off switch.
+  it('never sends rain while it is disabled (RAIN_ENABLED=0)', () => {
+    let springRain = 0;
     for (let i = 0; i < 400; i++) {
       const clock = clockAt(Date.UTC(2027, 3, 1) + i * SLOT * W.slotsPerFront);
-      expect(service(clock, {}, { season: 'spring' }).current().kind).not.toBe('rain');
+      const off = service(clock, { rainEnabled: false, rainParticlesOnPhones: true }, { season: 'spring' }).current();
+      expect(off.kind).not.toBe('rain');
+      expect(off.wetness).toBeUndefined();
+      expect(off.rainParticlesOnPhones).toBeUndefined();
+      if (service(clock, {}, { season: 'spring' }).current().kind === 'rain') springRain++;
     }
-    // Forcing rain is impossible at every entry point while rain is not built.
-    expect(weatherEnvFrom({ WEATHER_FORCE: 'rain' }, () => undefined).override.weather).toBeNull();
-    expect(() => parseWeatherAdminBody({ weather: 'rain:0.5' })).toThrow();
+    expect(springRain).toBeGreaterThan(40);
+    // Forcing rain is impossible at every entry point while rain is switched off.
+    expect(weatherEnvFrom({ WEATHER_FORCE: 'rain', RAIN_ENABLED: '0' }, () => undefined).override.weather).toBeNull();
+    expect(() => parseWeatherAdminBody({ weather: 'rain:0.5' }, false)).toThrow();
     // Even a hand-made override (a caller bypassing the parser) is turned into overcast.
-    const svc = service(clockAt(DEC), {}, { weather: { kind: 'rain', intensity: 0.4 } });
+    const svc = service(clockAt(DEC), { rainEnabled: false }, { weather: { kind: 'rain', intensity: 0.4 } });
     expect(svc.current()).toMatchObject({ kind: 'overcast', intensity: 0.4 });
+    // With rain on, the same forces are accepted.
+    expect(weatherEnvFrom({ WEATHER_FORCE: 'rain:0.8' }, () => undefined).override.weather).toEqual({ kind: 'rain', intensity: 0.8 });
+    expect(parseWeatherAdminBody({ weather: 'rain' }, true)).toEqual({ weather: { kind: 'rain', intensity: 1 } });
   });
 
   it('gate() follows the payload', () => {
@@ -211,9 +221,10 @@ describe('weather service: switches and precedence', () => {
     );
     expect(e).toEqual({ enabled: true, seed: undefined, slotMs: SLOT, particlesOnPhones: true, override: NO_OVERRIDE });
     expect(warnings).toHaveLength(7);
+    // Cycle 09 (Brief RA), updated on purpose: a forced rain is refused only with rain switched off.
     const rain: string[] = [];
-    weatherEnvFrom({ WEATHER_FORCE: 'rain:0.5' }, (m) => rain.push(m));
-    expect(rain[0]).toMatch(/rain is not built/);
+    weatherEnvFrom({ WEATHER_FORCE: 'rain:0.5', RAIN_ENABLED: '0' }, (m) => rain.push(m));
+    expect(rain[0]).toMatch(/RAIN_ENABLED=0/);
   });
 
   it('WEATHER_ENABLED=0: clear and no cover, season and festive unchanged; an explicit force still wins', () => {
@@ -355,7 +366,9 @@ describe('admin route (HTTP)', { timeout: 60_000 }, () => {
       expect(set.status).toBe(200);
       expect(set.body.payload).toMatchObject({ kind: 'snow', intensity: 0.8, snowCover: 0.6, festive: true, forced: true });
       expect(svc.weather.current()).toMatchObject({ kind: 'snow', snowCover: 0.6 });
-      expect((await s.call('POST', { weather: 'rain' }, ADMIN)).status).toBe(400);
+      // Cycle 09 (Brief RA), updated on purpose: rain is accepted (RAIN_ENABLED is on by default); junk is not.
+      expect((await s.call('POST', { weather: 'rain' }, ADMIN)).body.payload).toMatchObject({ kind: 'rain', intensity: 1 });
+      expect((await s.call('POST', { weather: 'hail' }, ADMIN)).status).toBe(400);
       expect((await s.call('POST', { cover: null }, ADMIN)).body.admin).toMatchObject({ cover: null, festive: true });
       const reset = await s.call('POST', { reset: true }, ADMIN);
       expect(reset.status).toBe(200);
@@ -585,5 +598,106 @@ describe('Brief TW: the season phase in the payload', () => {
       else process.env.ADMIN_TOKEN = saved;
       vi.resetModules();
     }
+  });
+});
+
+describe('Brief RA: rain, showers and wet ground in the payload', () => {
+  const quiet = () => undefined;
+  const SPRING = Date.UTC(2027, 3, 14, 9, 7);
+  const q = CONFIG.weather.wetness.quantum;
+
+  it('RAIN_ENABLED / RAIN_PHONE_PARTICLES: parsed in their own block (rain on, phone streaks OFF by default)', () => {
+    expect(rainEnvFrom({}, quiet)).toEqual({ enabled: true, particlesOnPhones: false });
+    expect(rainEnvFrom({ RAIN_ENABLED: '0', RAIN_PHONE_PARTICLES: '1' }, quiet)).toEqual({ enabled: false, particlesOnPhones: true });
+    expect(rainEnvFrom({ RAIN_ENABLED: 'false', RAIN_PHONE_PARTICLES: 'on' }, quiet)).toEqual({ enabled: false, particlesOnPhones: true });
+    const warnings: string[] = [];
+    expect(rainEnvFrom({ RAIN_ENABLED: 'maybe', RAIN_PHONE_PARTICLES: 'lots' }, (m) => warnings.push(m))).toEqual({ enabled: true, particlesOnPhones: false });
+    expect(warnings).toHaveLength(2);
+  });
+
+  it('the model payload carries the shared wetness (quantised; absent while dry) and the phone switch', () => {
+    const p = { seed: 'test-seed', slotMs: SLOT, slotsPerFront: W.slotsPerFront, rain: true, seasonOf: () => 'spring' as const };
+    let wetSeen = 0;
+    for (let i = 0; i < 300; i++) {
+      const t = SPRING + i * 1_234_567;
+      const got = service(clockAt(t), { rainParticlesOnPhones: false }, { season: 'spring' }).current();
+      const want = quantizeWetness(wetnessAt(t, p));
+      expect(got.wetness ?? 0).toBe(want);
+      if (want === 0) expect('wetness' in got).toBe(false);
+      else wetSeen++;
+      expect(got.rainParticlesOnPhones).toBe(false);
+      expect(got.kind).toBe(weatherAt(t, p).kind);
+    }
+    expect(wetSeen).toBeGreaterThan(20);
+  });
+
+  it('winter payloads are unchanged: no wetness, and the phone switch only when the server passes it', () => {
+    for (let i = 0; i < 100; i++) {
+      const t = DEC + i * 3_123_457;
+      const plain = service(clockAt(t)).current();
+      expect('wetness' in plain).toBe(false);
+      expect('rainParticlesOnPhones' in plain).toBe(false);
+      expect(plain.kind).not.toBe('rain');
+    }
+    expect(service(clockAt(DEC), { rainParticlesOnPhones: true }).current().rainParticlesOnPhones).toBe(true);
+  });
+
+  it('a forced rain at boot is wet ground already; an admin clear dries it at dryPerHour; rain wets, snow does not', () => {
+    const clock = clockAt(SPRING);
+    const svc = service(clock, { rainParticlesOnPhones: true }, { weather: { kind: 'rain', intensity: 0.8 }, season: 'spring' });
+    expect(svc.current()).toMatchObject({ kind: 'rain', intensity: 0.8, wetness: 1, rainParticlesOnPhones: true, forced: true });
+    svc.setAdminOverride({ weather: { kind: 'clear', intensity: 0 } });
+    expect(svc.current().wetness).toBe(1);
+    clock.advance(30 * 60_000);
+    svc.setAdminOverride({});
+    expect(svc.adminState().wetness).toBeCloseTo(1 - CONFIG.weather.wetness.dryPerHour * 0.5, 4);
+    expect(svc.current().wetness).toBe(quantizeWetness(1 - CONFIG.weather.wetness.dryPerHour * 0.5));
+    clock.advance(2 * 3_600_000);
+    svc.setAdminOverride({});
+    expect('wetness' in svc.current()).toBe(false);
+    // Rain again: wets at wetPerHour × intensity from dry.
+    svc.setAdminOverride({ weather: { kind: 'rain', intensity: 0.5 } });
+    clock.advance(15 * 60_000);
+    svc.setAdminOverride({});
+    expect(svc.adminState().wetness).toBeCloseTo(CONFIG.weather.wetness.wetPerHour * 0.5 * 0.25, 4);
+    // Snow does not wet the ground.
+    svc.setAdminOverride({ weather: { kind: 'snow', intensity: 1 } });
+    const w0 = svc.adminState().wetness;
+    clock.advance(15 * 60_000);
+    svc.setAdminOverride({});
+    expect(svc.adminState().wetness).toBeLessThan(w0);
+  });
+
+  it('the change key moves with the wetness quantum and the phone switch; a room hears a wetness step once', async () => {
+    const base = service(clockAt(SPRING), { rainParticlesOnPhones: false }, { season: 'spring' }).current();
+    const k = weatherChangeKey(base);
+    expect(weatherChangeKey({ ...base, wetness: (base.wetness ?? 0) + q })).not.toBe(k);
+    expect(weatherChangeKey({ ...base, rainParticlesOnPhones: true })).not.toBe(k);
+    expect(weatherChangeKey({ ...base, wetness: 0 })).toBe(weatherChangeKey({ ...base, wetness: undefined }));
+    const clock = clockAt(SPRING);
+    const svc = service(clock, { rainParticlesOnPhones: false }, { weather: { kind: 'rain', intensity: 0.8 }, season: 'spring' });
+    const room = fakeRoom(svc, clock, 'r1');
+    const a = await room.join();
+    svc.setAdminOverride({ weather: { kind: 'clear', intensity: 0 } });
+    room.tick();
+    const n = room.weather(a).length;
+    // 1 → 0.95 needs 0.025 / 0.67 h ≈ 134 s of drying: nothing new before, one send after.
+    for (let i = 0; i < 12; i++) {
+      clock.advance(W.evalMs);
+      room.tick();
+    }
+    expect(room.weather(a)).toHaveLength(n);
+    for (let i = 0; i < 3; i++) {
+      clock.advance(W.evalMs);
+      room.tick();
+    }
+    expect(room.weather(a)).toHaveLength(n + 1);
+    expect(room.weather(a).at(-1)!.wetness).toBe(0.95);
+  });
+
+  it('the admin parser accepts rain while rain is on, refuses it with RAIN_ENABLED=0', () => {
+    expect(parseWeatherAdminBody({ weather: 'rain:0.8' }, true)).toEqual({ weather: { kind: 'rain', intensity: 0.8 } });
+    expect(() => parseWeatherAdminBody({ weather: 'rain:0.8' }, false)).toThrow(/RAIN_ENABLED=0/);
+    for (const bad of [{ weather: 'rain:x' }, { weather: 'rain:0.5:1' }, { weather: `rain:${'1'.repeat(60)}` }, { weather: ['rain'] }]) expect(() => parseWeatherAdminBody(bad, true), JSON.stringify(bad)).toThrow();
   });
 });

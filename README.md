@@ -122,7 +122,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `BUILD_UPSTAIRS` | on | Stairs and Loft ladders you can build and climb. `0`/`false` switches them off: placing stairs or a ladder is refused ("Stairs are switched off" / "Ladders are switched off"), existing ones stay (drawn, not climbable), everyone stays on the ground and a saved upstairs position resumes on the ground. |
 | `PLAYER_JUMP` | on | Jumping: Space on a keyboard, a double-tap on a phone. `0`/`false` switches it off: the server refuses jumps and the client (told in `welcome.jump`) does nothing on Space (it still stands you up from a seat) or a double-tap. |
 | `WEATHER_ENABLED` | on | Weather and seasons: `0`/`false` = always `clear`, snow cover 0 (existing snowmen melt within a minute of the first room opening); the season and the winter-lights period are unchanged, and an explicit `WEATHER_FORCE` / `WEATHER_FORCE_COVER` still applies. |
-| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow`, or with an intensity `snow:0.6`. Holds that weather until unset. `rain` is refused with a warning (not built yet). |
+| `WEATHER_FORCE` | (unset) | `clear`, `overcast`, `snow` or `rain`, or with an intensity `snow:0.6` / `rain:0.8`. Holds that weather until unset. `rain` is refused with a warning while `RAIN_ENABLED=0`. |
 | `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
 | `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
 | `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
@@ -130,6 +130,8 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
+| `RAIN_ENABLED` | on | Rain (spring showers, Brief RA): `0`/`false` = no rain anywhere — a rain front is sent as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, the admin route refuses rain. |
+| `RAIN_PHONE_PARTICLES` | off | `1`/`true`: phones draw falling rain streaks (at most 600). Off by default: phones still show rain by the wet ground, the grey sky and the HUD weather chip. `WEATHER_PHONE_PARTICLES=0` beats it. |
 | `PERF_READINGS_ENABLED` | on | `0`/`false`: phone readings off — `/api/perf-reading` answers 404, Settings hides "Send this reading", the phone prompt never shows. |
 | `GATHERINGS_ENABLED` | on | Gatherings ("What's on"): `0`/`false` = no posting and no list; the panel says gatherings are paused. Stored gatherings stay. |
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
@@ -549,7 +551,8 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
   graphics mode and why (auto / chosen / stepped-down), quality (Low / Medium / High); pixel ratio used
   and the device's, drawing size in device pixels, screen size in CSS pixels rounded to 10; phone or
   desktop; browser family and major version (parsed on the device; the user-agent string is never
-  sent); WebGL 1 or 2, MSAA on / off, shadow map size; the graphics chip name **only if ticked**
+  sent); WebGL 1 or 2, MSAA on / off, shadow map size; what was falling on screen while the frames were
+  measured (`precip`: `none`, `snow` or `rain`; Brief RA — the admin summary groups by it too); the graphics chip name **only if ticked**
   (≤ 120 characters). The values are read from the existing collectors (`perf.ts`, `gfxTier.ts`,
   `gfxDiagnostics.ts`).
 - **What the server keeps.** The reading plus the hour it arrived (rounded down) and the game version.
@@ -565,7 +568,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 - **Reading them (owner).** Never shown in any client:
 
   ```sh
-  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser
+  # readings (newest first) + count and median fps / p95 ms / draw calls by device × tier × browser × precip
   curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf?since=0&limit=500"
   # wipe every stored reading
   curl -X DELETE -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/perf"
@@ -1460,8 +1463,8 @@ nothing: there is no real-world weather service and nothing is stored.
   changes. Clients fade between two states over 90 s (`rampMs`). No client message changes the weather.
 - **Visual only.** Walking, jumping, collision and navigation never read it. (Snowmen, which need snow on
   the ground, are a building rule; see Player building.)
-- **Rain is not built yet.** It is modelled, but `CONFIG.weather.rainEnabled` is false: a rain front is sent
-  as `overcast`, `WEATHER_FORCE=rain` is refused with a warning, and the admin route refuses it.
+- **Rain** (cycle 09, Brief RA): spring showers; see "Rain" below. `RAIN_ENABLED=0` sends a rain front as
+  `overcast`, refuses `WEATHER_FORCE=rain` with a warning, and the admin route refuses it.
 
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`). A bad
@@ -1484,7 +1487,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: applicati
   -d '{"reset":true}' https://<host>/api/admin/weather
 ```
 
-Fields: `weather` (`clear` / `overcast` / `snow`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
+Fields: `weather` (`clear` / `overcast` / `snow` / `rain`, optionally `:0..1`), `cover` (0..1, clamped), `season`,
 `festive` (true / false). Dev client only (never sent anywhere): `?snowCover=0..1` and `?festive=0|1` change
 what is drawn, next to the existing `?weather=`; production screenshots use the server switches.
 
@@ -1596,6 +1599,40 @@ April – May, `summer` June – August, `autumn` September – November.
   under 1 ms on the frame it lands in.
 - Tests: `shared/test/seasonPhase.test.ts`, `client/test/seasonLook.test.ts`, `server/test/weather.test.ts`,
   `npm run e2e:seasons` (port `SEASONS_PORT`, 2718). Screenshots: `docs/screenshots/seasons/`.
+
+### Rain (cycle 09)
+
+(Brief RA, stage 1: spring showers. `shared/src/weather.ts`, `server/src/weather`, client
+`client/src/world/{Snowfall.tsx,snowCover.ts,env.ts,Terrain.tsx}`, `client/src/audio/rain.ts`.)
+
+- **The server decides, the same for everyone.** Rain comes from the season tables like every other
+  weather (rain fronts: spring 30 %, summer 8 %, autumn 20 %, winter none); inside a rain front each 30-minute slot is a **shower** or a dry spell: a slot is dry (sent as
+  `overcast`) when its own hash draw is below `CONFIG.weather.showerDryChance` (0.35). Winter is
+  unchanged to the byte (its table has no rain). `RAIN_ENABLED=0` sends every rain slot as `overcast`.
+- **Wet ground.** The server replays the last 12 hours of slots: rain wets the ground at
+  `2 × intensity` per hour, anything else dries it at 0.67 per hour (about 1.5 hours from soaked to dry),
+  clamped 0..1 and sent as `wetness` in steps of 0.05 (only while above 0). A forced rain (env or admin)
+  wets and dries the same way from the moment it is forced.
+- **What you see.** Rain falls in the same layer as snow (one `Points` draw, the same shader with a
+  `uRain` switch: thin fast streaks instead of flakes; switching between snow and rain never compiles
+  anything), at most 2,400 streaks on High. **Phones draw no streaks unless `RAIN_PHONE_PARTICLES=1`**
+  (then at most 600, not before 8 s after the first frame); Safe never. Every tier shows rain by the
+  **wet ground** (darker and a little bluer, the plaza and paths most; the same CPU colour pass as the snow
+  cover, no shader or draw call), a **grey, misty sky** (CPU only) and the HUD weather chip ("Light rain",
+  "Rain", "Heavy rain"). Settings → Display → **Falling snow and rain** turns the streaks off.
+- **What you hear.** A soft rain hiss on the ambience bus while it rains, muffled indoors, silent when it
+  stops (Web Audio noise, no sound files).
+- **Visual only.** Walking, jumping, building and where you can go never read rain (`e2e:rain` check 5).
+- **Phone readings** say what was falling while the frames were measured (`precip`).
+- Measured (headless SwiftShader, `perf:baseline --views town_square --tier <t>` with and without
+  `--weather rain:0.8`, 1,982 pieces; no real phone): Phone, streaks off (the default) 565 → 566 frame
+  calls, 2.391M → 2.397M triangles, 52 → 52 programs; Phone with `RAIN_PHONE_PARTICLES=1` 567 calls,
+  2.400M triangles, 53 programs (the layer's one); Safe 309 → 309 calls, 1.170M → 1.171M triangles,
+  41 → 41 programs (call and triangle differences are the walking keepers' noise). One canvas, one WebGL
+  context: rain adds none. In `e2e:rain`, the streaks off / on change the desktop frame by exactly 1 call.
+- Tests: `shared/test/showers.test.ts`, `shared/test/weather.test.ts`, `server/test/weather.test.ts`,
+  `client/test/rain.test.ts`, `npm run e2e:rain` (port `RAIN_PORT`, 2719; five checks, three server starts
+  for the phone switches). Screenshots with `RAIN_SHOTS=docs/screenshots/rain`.
 
 ## Moderation and admin
 
@@ -1859,7 +1896,10 @@ These were not checked, or were checked only in a limited way:
   counters), never by listening.
 - **The online count is per room instance**: with more than 50 players there are several
   instances and each shows its own count.
-- **Rain and snow weather are placeholders** (typed, not rendered).
+- **Rain (Brief RA) was only seen under headless SwiftShader and Pixel 7 emulation**: the streaks, the wet
+  ground and the rain sound were never looked at or listened to on a real phone or GPU (the rain bed was
+  checked through the Web Audio graph and unit tests only). Phone rain streaks are off by default
+  (`RAIN_PHONE_PARTICLES`); their cost on a real phone is not measured.
 - **Menu boards (Brief MN):** no currency exists; charging prices would need one (owner decision, D4).
   Orders are free and prices are display text only. The orderer's item name is shown only to the orderer
   (and counted in the builder's tally); others see only the cup or parcel in hand.
