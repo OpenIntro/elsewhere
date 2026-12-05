@@ -38,6 +38,7 @@ interface Live {
   landed: boolean;
 }
 
+let lastNotYetNote = 0;
 const stats = { created: false, createdAtMs: null as number | null, visible: false, instances: 0, drawsLastFrame: 0, drawsThisFrame: 0, maxDrawsPerFrame: 0, events: 0, landed: 0 };
 
 function makeMesh(): InstancedMesh {
@@ -117,7 +118,11 @@ export function Snowballs() {
           ui.notify('info', 'Nobody playing in the snow is in reach.', 2500);
           return;
         }
-        snowActions.throwAt();
+        // Held back by the client's pace mirror (the server's own limits): a brief "not yet", never a refusal.
+        if (!snowActions.throwAt() && Date.now() < useSnowStore.getState().notYetUntil && Date.now() - lastNotYetNote > 2500) {
+          lastNotYetNote = Date.now();
+          ui.notify('info', 'Not yet — catch your breath.', 1200);
+        }
       }),
     [],
   );

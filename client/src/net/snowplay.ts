@@ -9,8 +9,8 @@
  * Read-only `snapshot().snowplay` for the e2e suite (`snapshot().snow` is the snowfall layer's).
  */
 import { create } from 'zustand';
-import { C2S, CONFIG, S2C, interiorAt, type SnowballEvent, type SnowballResultPayload, type SnowballTarget } from '@elsewhere/shared';
-import { useGameStore } from '../state/gameStore.js';
+import { C2S, CONFIG, S2C, createSnowballPacer, interiorAt, type SnowballEvent, type SnowballResultPayload, type SnowballTarget } from '@elsewhere/shared';
+import { serverNow, useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
 import { useSettingsStore } from '../state/settingsStore.js';
 import { useUiStore } from '../state/uiStore.js';
@@ -35,6 +35,8 @@ export interface SnowState {
   events: SnowballEvent[];
   /** The invitation note wants to show (once per browser; the UI writes the "shown" flag). */
   invite: boolean;
+  /** Date.now() until which the throw controls show a brief "not yet" (the client's pacer held a throw back). */
+  notYetUntil: number;
   set(patch: Partial<Omit<SnowState, 'set'>>): void;
 }
 
@@ -45,6 +47,7 @@ export const useSnowStore = create<SnowState>((set) => ({
   result: null,
   events: [],
   invite: false,
+  notYetUntil: 0,
   set: (patch) => set(patch),
 }));
 const st = () => useSnowStore.getState();
@@ -76,6 +79,12 @@ export interface SnowSelectInput {
   roster: ReadonlySet<string>;
   selfId: string | null;
   range?: number;
+  /** R21: profile ids this player blocked (never offered; the server's per-viewer roster hides the other way). */
+  blocked?: ReadonlySet<string>;
+  /** Profile id of each candidate session (for `blocked` and `selfProfile`). */
+  profileOf?: (id: string) => string | undefined;
+  /** This player's own profile (another session of it — a second tab — is no target). */
+  selfProfile?: string | null;
 }
 
 /**
@@ -91,7 +100,11 @@ export function selectSnowTargets(s: SnowSelectInput): SnowPick[] {
   const out: SnowPick[] = [];
   for (const c of s.candidates) {
     if (c.indoors) continue;
-    if (c.kind === 'player' && (c.id === s.selfId || !s.roster.has(c.id))) continue;
+    if (c.kind === 'player') {
+      if (c.id === s.selfId || !s.roster.has(c.id)) continue;
+      const pid = s.profileOf?.(c.id);
+      if (pid && ((s.selfProfile && pid === s.selfProfile) || s.blocked?.has(pid))) continue;
+    }
     const dx = c.x - s.me.x;
     const dz = c.z - s.me.z;
     const d = Math.hypot(dx, dz);
@@ -125,6 +138,9 @@ export function snowTargets(): SnowPick[] {
     candidates,
     roster: st().roster,
     selfId: game.sessionId,
+    blocked: new Set(game.blocked),
+    profileOf: (id) => game.players[id]?.profileId,
+    selfProfile: game.profile?.profileId ?? null,
   });
 }
 
@@ -144,7 +160,7 @@ const recentResults: (SnowballResultPayload & { n: number })[] = [];
 let resultN = 0;
 net.on(S2C.snowballResult, (r) => {
   st().set({ result: { ...r, at: Date.now() } });
-  recentResults.push({ action: r.action, ok: r.ok, ...(r.reason ? { reason: r.reason } : {}), text: r.text, n: ++resultN });
+  recentResults.push({ action: r.action, ok: r.ok, ...(r.reason ? { reason: r.reason } : {}), ...(typeof r.on === 'boolean' ? { on: r.on } : {}), text: r.text, n: ++resultN });
   if (recentResults.length > 16) recentResults.shift();
   if (!r.ok && r.text && r.reason !== 'bad_request') useUiStore.getState().notify('info', r.text, 3000);
   // The server refused the switch (it holds the session's flag): nothing to undo locally, it is re-sent on the next join.
@@ -153,10 +169,9 @@ net.on(S2C.snowball, (e) => {
   if (!e || typeof e.id !== 'number') return;
   const events = [...st().events, e].slice(-EVENTS_KEPT);
   st().set({ events });
-  // The invitation: a real throw landing within 8 m of you while your own Snow play is off (once per browser).
-  const lp = runtime.localPlayer;
-  const sid = useGameStore.getState().sessionId;
-  if (!st().on && lp.ready && !e.flurry && e.from !== sid && Math.hypot(e.tx - lp.x, e.tz - lp.z) <= SNOW_INVITE_RANGE) st().set({ invite: true });
+  // The invitation: decided when the ball LANDS (not when the throw is announced), within 8 m of you while
+  // your own Snow play is off. The note itself shows at most once per browser (ui/SnowInviteToast.tsx).
+  if (!e.flurry) setTimeout(() => maybeInvite(e), Math.max(0, Math.min(5000, e.landsAt - serverNow())));
   for (const l of throwListeners) {
     try {
       l(e);
@@ -176,7 +191,20 @@ useSettingsStore.subscribe((s, prev) => {
   if (s.snowPlay !== prev.snowPlay && s.snowPlay !== st().on) st().set({ on: s.snowPlay });
 });
 
-let lastThrowAt = 0;
+/** Pure: does a landed throw invite this player (a real player's throw, not theirs, within 8 m, Snow play off)? */
+export function snowInviteDue(e: Pick<SnowballEvent, 'from' | 'tx' | 'tz' | 'flurry'>, me: { ready: boolean; x: number; z: number }, selfId: string | null, on: boolean): boolean {
+  return !on && me.ready && !e.flurry && e.from !== 'yeti' && e.from !== selfId && Math.hypot(e.tx - me.x, e.tz - me.z) <= SNOW_INVITE_RANGE;
+}
+function maybeInvite(e: SnowballEvent): void {
+  if (snowInviteDue(e, runtime.localPlayer, useGameStore.getState().sessionId, st().on)) st().set({ invite: true });
+}
+
+/** The client's mirror of the server's pace limits (shared): a real client is never refused for pace. */
+const pacer = createSnowballPacer();
+/** How long the "not yet" look lasts at most (ms). */
+const NOT_YET_MS = 900;
+const paceStats = { sent: 0, heldBack: 0 };
+const targetKey = (t: SnowballTarget) => (t.kind === 'yeti' ? 'yeti' : t.sessionId);
 
 export const snowActions = {
   /** Switch Snow play on / off (stored in this browser, sent to the server at once). */
@@ -185,20 +213,32 @@ export const snowActions = {
     st().set({ on, ...(on ? { invite: false } : {}) });
     return net.send(C2S.snowPlay, { on });
   },
-  /** Throw at `target` (default: the best eligible target). False when nothing was sent. */
+  /**
+   * Throw at `target` (default: the best eligible target the pace limits allow now). False when nothing was
+   * sent: no target, or the pacer (the server's bucket, interval and per-target minute, mirrored) says not
+   * yet — then `notYetUntil` gives the controls a brief "not yet" look instead of a refusal from the server.
+   */
   throwAt(target?: SnowballTarget): boolean {
+    const now = Date.now();
     let t = target;
     if (!t) {
-      const best = snowTargets()[0];
-      if (!best) return false;
-      t = best.kind === 'yeti' ? { kind: 'yeti' } : { kind: 'player', sessionId: best.id };
+      const all = snowTargets().map((b): SnowballTarget => (b.kind === 'yeti' ? { kind: 'yeti' } : { kind: 'player', sessionId: b.id }));
+      if (!all.length) return false;
+      t = all.find((x) => pacer.waitMs(targetKey(x), now) === 0) ?? all[0]!;
     }
-    // A held key or a double tap must not flood: the server's own interval, mirrored.
-    const now = Date.now();
-    if (now - lastThrowAt < CONFIG.snowplay.minIntervalMs - 100) return false;
-    lastThrowAt = now;
-    return net.send(C2S.snowball, { target: t });
+    const wait = pacer.waitMs(targetKey(t), now);
+    if (wait > 0) {
+      paceStats.heldBack++;
+      st().set({ notYetUntil: now + Math.min(wait, NOT_YET_MS) });
+      return false;
+    }
+    if (!net.send(C2S.snowball, { target: t })) return false;
+    pacer.note(targetKey(t), now);
+    paceStats.sent++;
+    return true;
   },
+  /** Ms until a throw at `target` may be sent (0 = now; the card shows "not yet" while > 0). */
+  waitMs: (target: SnowballTarget) => pacer.waitMs(targetKey(target), Date.now()),
   dismissInvite: () => st().set({ invite: false }),
 };
 
@@ -215,9 +255,12 @@ registerDebugSection('snowplay', () => {
     resultN,
     events: s.events.map((e) => ({ id: e.id, from: e.from, to: e.to, at: e.at, landsAt: e.landsAt, ...(e.flurry ? { flurry: true } : {}) })),
     invite: s.invite,
+    notYet: Date.now() < s.notYetUntil,
+    pace: { ...paceStats },
   };
 });
 
 /** e2e: a throw through the same client path as the card (no roster check), and a raw forged message. */
 registerDebugQuery('snowballThrow', (target?: SnowballTarget) => snowActions.throwAt(target));
+registerDebugQuery('snowballWait', (target: SnowballTarget) => snowActions.waitMs(target));
 registerDebugQuery('snowballForge', (payload: unknown) => net.send(C2S.snowball, payload as never));
