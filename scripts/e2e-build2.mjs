@@ -45,7 +45,7 @@ import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { Client } from '@colyseus/sdk';
 import { CONFIG, PIECES, ROOM_NAME, TREES, clearableNature, defaultCollisionWorld, natureItem, pieceColliders, terrainHeight } from '@elsewhere/shared';
 import { BUSH_WALL, HOUSE, twoStoreyHouse } from './lib/plans2.mjs';
-import { aimGhost, assert, buildState, choosePiece, hopToward, keyboardRoute, openBuild, placeHere, press, query, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
+import { aimGhost, assert, buildState, choosePiece, hopToward, keyboardRoute, keyboardWalk, openBuild, placeHere, press, query, rotateTo, screenOf, sleep, snap, tapOrClick, waitSnap, zoomOut } from './lib/browser.mjs';
 import { tempDir } from './lib/tempdir.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
@@ -523,11 +523,25 @@ try {
     await a.click('[data-testid=build-done]');
     // A steps back out of B's way (from B's camera A would stand right in front of the spot).
     await hopToward(a, { x: -27.6, z: 0.1 }, 1.0, 120_000);
-    // B walks onto the rock's spot (impossible before: it was a collider).
-    await hopToward(b, rock.position, 0.3, 300_000);
+    // B walks onto the rock's spot (impossible before: it was a collider). Cycle 10 (Brief TS): by hops as far
+    // as taps make progress, then the last leg by keys. From B's phone camera the spot can lie behind House 1's
+    // roof, where no tap walks there (cycle 09 QA: 3 of 4 runs stopped 1.6 m short); a hop that cannot make
+    // progress now says so (hopGaveUp) and the keys take over from wherever it stopped.
+    let hopNote = 'hop reached 1.5 m';
+    await hopToward(b, rock.position, 1.5, 300_000).catch((err) => {
+      if (!/^hop gave up/.test(err.message)) throw err;
+      hopNote = err.message.split(' (')[0];
+    });
+    // Up to the rock's edge on the planned route (the shared collision still has the rock; the client does not),
+    // then straight onto the spot, with the same 0.3 m acceptance as before.
+    const b0 = (await snap(b)).local;
+    const away = Math.hypot(b0.x - rock.position.x, b0.z - rock.position.z) || 1;
+    const edge = rock.radius + CONFIG.movement.playerRadius + 0.15;
+    if (away > edge + 0.3) await keyboardRoute(b, [{ x: rock.position.x + ((b0.x - rock.position.x) / away) * edge, z: rock.position.z + ((b0.z - rock.position.z) / away) * edge }], { timeout: 120_000 });
+    await keyboardWalk(b, [rock.position], { reach: 0.3, timeout: 60_000 });
     const sa = await waitSnap(a, (s) => posOf(s, idB) && Math.hypot(posOf(s, idB).x - rock.position.x, posOf(s, idB).z - rock.position.z) < 0.35, "A's room state has B on the rock's spot", 20_000);
     const q = posOf(sa, idB);
-    return `rock ${ROCK} (r ${rock.radius.toFixed(2)}) cleared; B at server (${q.x.toFixed(2)}, ${q.z.toFixed(2)}), ${Math.hypot(q.x - rock.position.x, q.z - rock.position.z).toFixed(2)} m from its centre`;
+    return `rock ${ROCK} (r ${rock.radius.toFixed(2)}) cleared; ${hopNote}; B at server (${q.x.toFixed(2)}, ${q.z.toFixed(2)}), ${Math.hypot(q.x - rock.position.x, q.z - rock.position.z).toFixed(2)} m from its centre`;
   });
 
   await check('13. B by touch: a little hut, a wall stacked on it, and a roof from the roof tool; A sees them', async () => {
