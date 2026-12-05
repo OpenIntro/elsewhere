@@ -148,6 +148,7 @@ export function describeEvent(e: WorldEvent): string {
       const n = num(e, 'count');
       return `${n ? `${n} people` : 'People'} gathered${str(e, 'place') === 'home' ? ' at a home' : where}.`;
     }
+    case 'garden_bloom': return `The first ${str(e, 'kind') ?? 'flower'} of ${str(e, 'season') ?? 'the season'} opened in the Seed House garden.`; // Brief SD: no actor, no names
     case 'dance_party':
       return `${who} danced together${where}.`;
     case 'sat_together':

@@ -1520,8 +1520,8 @@ its garden path. Everything that grows there was planted and watered by real pla
 plots are honest, and keepers never water.
 
 - **Take a packet.** At the seed box, **Take a packet**: one packet per profile per garden day, of a flower that
-  suits the season (snowdrops and crocuses in winter, daffodils and tulips in spring, sunflowers in summer,
-  asters in autumn; the kind follows the weather's season, admin forces included). An unplanted packet keeps
+  suits the season (snowdrops or crocuses in winter, daffodils or crocuses in early spring, tulips or daffodils in
+  spring, sunflowers in summer, asters in autumn; the kind follows the weather's season, admin forces included). An unplanted packet keeps
   until the end of the next day.
 - **Plant it** in any empty plot (**Plant here**). One plant per profile at a time, one plant per plot.
 - **Water** any planted plot once a day (yours or anyone's). Each garden day on which a plant was watered moves

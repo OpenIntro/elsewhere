@@ -10,13 +10,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InstancedMesh } from 'three';
-import { C2S, S2C, STATIONS, type GardenPayload, type GardenPlotView } from '@elsewhere/shared';
+import { C2S, S2C, STATIONS, type GardenPayload, type GardenPlotView, type WorldEvent } from '@elsewhere/shared';
 import { net } from '../src/net/connection.js';
 import { GARDEN_ERROR_TEXT, applyGarden, applyGardenResult, packetWords, plotHint, plotWords, resultText, useGardenStore } from '../src/net/garden.js';
 import { ClientRateLimiter, rateLimitActionFor } from '../src/net/rateLimit.js';
 import { NavGrid } from '../src/player/pathfinding.js';
 import { GARDEN_CAPACITY, Garden, HEAD_COLOR, PLANTS_PER_PLOT, buildGardenMeshes, gardenStaticGeometry, plantInstances, plantTemplates, triangles, updateGardenMeshes } from '../src/world/Garden.js';
 import { barkMaterial } from '../src/world/materials.js';
+import { describeEvent } from '../src/ui/lib/format.js';
 
 function emit(type: string, p: unknown): void {
   (net as unknown as { events: { emit(t: string, p: unknown): void } }).events.emit(type, p);
@@ -76,6 +77,15 @@ describe('words', () => {
     for (const e of errors) expect(resultText({ reqId: 1, action: 'take', ok: false, error: e })).toBe(GARDEN_ERROR_TEXT[e]);
     expect(resultText({ reqId: 1, action: 'take', ok: false, error: 'already_taken', text: 'From the server.' })).toBe('From the server.');
     expect(resultText({ reqId: 1, action: 'plant', ok: true })).toBe('Done.');
+  });
+});
+
+describe('activity lists', () => {
+  it('garden_bloom reads as the first flower of the season, with no name even if an actor were present', () => {
+    const e = { id: 'e1', ts: 0, kind: 'garden_bloom', actors: [], locationId: 'residential', objectId: 'garden_plot_1', significance: 1, data: { kind: 'tulip', waterers: 3, season: 'spring' } } as unknown as WorldEvent;
+    expect(describeEvent(e)).toBe('The first tulip of spring opened in the Seed House garden.');
+    expect(describeEvent({ ...e, actors: [{ profileId: 'a', name: 'Alice' }] })).not.toContain('Alice');
+    expect(describeEvent({ ...e, data: {} })).toBe('The first flower of the season opened in the Seed House garden.');
   });
 });
 
