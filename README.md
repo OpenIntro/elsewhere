@@ -134,6 +134,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
 | `GATHERING_LEAD_MINUTES` | `15` | The earliest start a gathering may have, in minutes from now. Tests: `1`. |
 | `GATHERING_DURATION_MINUTES` | `60` | How long a gathering lasts (attendance is counted during it). Tests: `2`. |
+| `BUILD_ID` | (unset: read from `client/dist/index.html`) | Brief VR: override the client build id the server announces (tests). Up to 128 letters, digits, `_`, `-` or `.`; anything else is ignored with a warning. Unset, the id is the entry chunk's file name (`index-….js`) read once at boot, or nothing when there is no built client (dev): then no "updated" pill ever shows. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -199,6 +200,20 @@ The server is a single process on a single port.
 - Built client assets are served with 1 h caching; production source maps are published next to
   the bundles (`client/vite.config.ts` `sourcemap: true`).
 
+### Deploying and updates
+
+`index.html` is served with `Cache-Control: no-cache`, so a reload always gets the newest page. The server
+reads its client build id (the entry chunk's file name, e.g. `index-B2x9kQ.js`; nothing else) once at boot and
+sends it in every `welcome` and in `/api/health` (`buildId`). After a deploy, open tabs reconnect as before;
+when the id differs from the one the page was loaded with, the top bar shows **Elsewhere was updated ·
+Reload** ("Updated · Reload" on 360 px screens). It never reloads by itself, and it waits while a panel or a
+player's card is open, the chat is open or being typed in, or build mode is on. With unsent text left in the
+chat, Reload first says "Unsent message · Reload anyway". ✕ hides it until the next different build. If a
+deploy changed the protocol version, the server refuses the old tab's join (`protocol_mismatch`): the tab stops
+trying and shows "Elsewhere was updated. Please reload to keep playing." with one Reload button (still a tap;
+any unsent chat text is shown there to copy). If the page cannot read its own build id (a browser that reports
+the module URL differently), there is simply no pill. Checked by `npm run e2e:update` (port `UPDATE_PORT` 2716).
+
 ## Testing
 
 | Command | What it runs |
@@ -242,6 +257,7 @@ The server is a single process on a single port.
 | `npm run build && npm run e2e:helpers` | help build my home: own production server (port `HELPERS_PORT`, default 2692); A's flat hut is staged with A's own token on a staging server (`BUILD_RANGE=400`) and made home, then the real server runs 5 named checks — A invites B from the Home panel and B accepts on the invite toast by touch, B places a chair inside and a picture on A's wall and A's card says "Added by B for you", B's roof tile is refused with "Helpers can’t put roofs on…" (ghost, strip, and the server for a forged house roof from B's token), A stops calling it home and removes the wall holding B's picture (both gone on both, B gets the notice), restart keeps the relation and the chair and A (the host) removes it, zero console errors. Logic: `shared/test/helpers.test.ts` (incl. the 500-sequence property test and the 2,000-placement fixture), `server/test/helpers.test.ts`. `HELPERS_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:meadow2` | Cove Meadow stage 2 (the entrance): own production server (port `MEADOW2_PORT`, default 2694, fresh temp data dir, `DAY_LENGTH_MINUTES=6` so dusk comes ~3 min in), desktop A (1440x900, mouse) + Pixel 7 touch B; 4 named checks — both clients report the 2 gateposts, 5 lanterns and the same wildflower count in `snapshot().meadow` and the lanterns are dark by day (server clock), A walks the trail by click-to-move from between the gateposts to the meadow's north tip with no server correction while B builds a crate on a flower drift by touch and the flowers under it are hidden on both clients, after dusk the lanterns glow on both, zero console errors. Logic: `shared/test/meadowDecor.test.ts`. `MEADOW2_SHOTS=<dir>` (the review set in `docs/screenshots/meadow/`), `MEADOW2_GRAPHICS`, `MEADOW2_DAY_MINUTES`; `MEADOW2_CLIENT_DIST` serves another client build |
 | `npm run build && npm run e2e:helpers2` | helpers stage 2, furnishing a propped house: own production server (port `HELPERS2_PORT`, default 2695); A's 4 x 4 hut on the slope (walls on a stone foundation, four floor tiles, house roof) is staged with A's own token on a staging server and made home, and B is invited and accepts there; then the real server runs 4 named checks — B (Pixel 7, touch) places a bed and a rug on A's floor and A's card says "Added by B for you", A removes the floor tile under the bed (the bed goes on both clients, B gets "… took down a floor that held one of your pieces …"), A uninvites B and removes B's rug (gone on both), zero console errors. Logic: `shared/test/helpers2.test.ts` (incl. the 500-sequence property test and the `directDependents` fixture), `server/test/helpers2.test.ts`. `HELPERS2_CLIENT_DIST` serves another client build |
+| `npm run build && npm run e2e:update` | "Elsewhere was updated" (Brief VR): own production server (port `UPDATE_PORT`, default 2716), restarted with `BUILD_ID` to stand in for deploys; desktop A + Pixel 7 B; 5 named checks — the pill within 10 s of a new build, `/api/health` `buildId`; it waits while a panel is open or in build mode; Reload is a real reload and a matching build shows none; a protocol bump simulated at the wire (`page.route` rewrites the join's `protocolVersion`) gives the reload screen and no further join for 20 s; no pill on first load or a same-build reconnect, the 8 px rule at nine phone sizes with a live toast, zero console errors. Logic: `client/test/buildInfo.test.ts`, `server/test/buildId.test.ts`. `UPDATE_CLIENT_DIST` serves another client build |
 | `npm run build -w shared && npm run perf:baseline` | rendering baseline for player building (test tooling, counts only): tsx server (`PERF_SERVER_PORT`, default 2672, fresh temp data dir) + Vite dev client (`PERF_VITE_PORT`, default 2673), 2,000 pieces seeded through the real server path, `snapshot().buildRender` (all / visible) and the whole frame in three fixed views (default spawn, `?cam=town_square`, an empty corner); writes `docs/perf/baseline.json` and exits ≠ 0 if visible build triangles or whole-frame calls rise more than 10% over the committed file. `--write` replaces the reference, `--no-compare`, `--views a,b`, `--pieces N`. In `e2e:all` only as the opt-in `--only perf` |
 | `node scripts/smoke-two-clients.mjs [url]` | two browsers join and see each other move |
 | `npx tsx --conditions=source scripts/server-integration.mjs [url] --save f.json` then restart the server and `... --verify-restart f.json` | multi-client protocol test (chat, seats, bell, fountain, portal, Gazette, persistence); see the script header for the server env it expects |
@@ -1635,6 +1651,15 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 09 (Brief VR, "Elsewhere was updated"):** checked only in headless Chromium (desktop and Pixel 7
+  emulation at nine phone sizes). Not seen in WebKit / iPhone Safari: whether `import.meta.url` there names
+  the entry chunk (expected; the page's own entry `<script>` tag is the second source, and if neither yields an
+  id the pill simply never shows; unit-tested in `client/test/buildInfo.test.ts`), and the top bar's layout. On
+  portrait phones the pill takes the top bar's first row, so the clock and the "here" count wrap to a second
+  row while it shows, where a toast can sit over them for its few seconds (neither is a button; the pill itself
+  stays at least 8 px from every control and toast). A real deploy on Fly was not tried here (restarts of a
+  local server with `BUILD_ID` stand in for it).
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

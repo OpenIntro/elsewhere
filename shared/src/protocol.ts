@@ -605,6 +605,8 @@ export interface WelcomePayload {
   upstairs?: boolean;
   /** Brief JP (appended): PLAYER_JUMP — Space / a double-tap jumps (absent: on). */
   jump?: boolean;
+  /** Brief VR (appended): the server's client build id, the entry chunk's file name (absent when unknown, e.g. dev). */
+  buildId?: string;
 }
 
 export interface CorrectionPayload {
@@ -1126,6 +1128,8 @@ export interface HealthResponse {
   rooms: number;
   players: number;
   serverTime: number;
+  /** Brief VR (appended): the server's client build id (absent when unknown, e.g. dev). */
+  buildId?: string;
 }
 
 /** POST guestSession. Creates (or refreshes, if token given) a guest profile. */

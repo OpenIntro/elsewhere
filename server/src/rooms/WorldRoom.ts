@@ -342,6 +342,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       upstairs: this.upstairs.enabled,
       // Brief JP: PLAYER_JUMP (off: the client does nothing on Space or a double-tap).
       jump: this.jumpEnabled,
+      buildId: ENV.buildId,
     });
     for (const h of this.svc.hooks) await h.onPlayerJoin?.(this.ctx, client.sessionId);
 

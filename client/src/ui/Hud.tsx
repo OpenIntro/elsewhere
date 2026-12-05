@@ -31,6 +31,7 @@ import { myHome } from '../build/homes.js';
 import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
+import { UpdatePill } from './UpdatePill.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
 import { jumpButtonVisible } from '../player/TouchControls.js';
@@ -146,6 +147,7 @@ function TopBar() {
         </span>
       </div>
       <div className="topbar__status">
+        <UpdatePill />
         <ConnectionPill />
         <WorldClock />
         <OnlineCount />

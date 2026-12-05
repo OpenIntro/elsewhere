@@ -6,6 +6,8 @@ import { installBuildInput, installBuildSync } from './build/index.js';
 import { GameCanvas } from './game/GameCanvas.js';
 import { isPhone } from './game/device.js';
 import { ErrorChip } from './ui/ErrorScreen.js';
+import { useUpdateStore } from './net/buildInfo.js';
+import { ProtocolStaleScreen } from './ui/UpdatePill.js';
 import { installDebugHook, net } from './net/index.js';
 import { useGameStore } from './state/gameStore.js';
 import { useUiStore } from './state/uiStore.js';
@@ -105,6 +107,7 @@ function Reveal() {
 export function App() {
   const phase = useUiStore((s) => s.phase);
   const kicked = useGameStore((s) => s.kicked);
+  const protocolStale = useUpdateStore((s) => s.protocolStale);
   const [resumeError, setResumeError] = useState<string | null>(null);
   useUiGlobals();
 
@@ -147,6 +150,8 @@ export function App() {
           (hidden behind the onboarding veil anyway) starts once onboarding is over. */}
       {worldDeferred(phase) ? null : <GameCanvas />}
       <ErrorChip />
+      {/* Brief VR: the server no longer accepts this tab's protocol; it only asks for a reload (a tap). */}
+      {protocolStale ? <ProtocolStaleScreen /> : null}
       {phase === 'playing' ? (
         <>
           <Hud />

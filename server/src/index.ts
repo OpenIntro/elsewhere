@@ -34,10 +34,20 @@ async function main(): Promise<void> {
 
       const indexHtml = path.join(ENV.clientDist, 'index.html');
       if (fs.existsSync(indexHtml)) {
-        app.use(express.static(ENV.clientDist, { index: false, maxAge: ENV.isProduction ? '1h' : 0 }));
+        // Brief VR: index.html is always revalidated (it names the current entry chunk), wherever it is served from.
+        const noCache = { headers: { 'Cache-Control': 'no-cache' } };
+        app.use(
+          express.static(ENV.clientDist, {
+            index: false,
+            maxAge: ENV.isProduction ? '1h' : 0,
+            setHeaders: (res, file) => {
+              if (path.basename(file) === 'index.html') res.setHeader('Cache-Control', 'no-cache');
+            },
+          }),
+        );
         // SPA fallback (explicit "/" so Colyseus does not register its own root route).
-        app.get('/', (_req, res) => res.sendFile(indexHtml));
-        app.get(/^\/(?!api\/|matchmake\/).*/, (_req, res) => res.sendFile(indexHtml));
+        app.get('/', (_req, res) => res.sendFile(indexHtml, noCache));
+        app.get(/^\/(?!api\/|matchmake\/).*/, (_req, res) => res.sendFile(indexHtml, noCache));
       } else {
         app.get('/', (_req, res) => {
           res.type('text/plain').send('Elsewhere server is running. Client build not found — run `npm run build` (or use `npm run dev`).');
