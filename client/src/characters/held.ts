@@ -123,6 +123,13 @@ export const HELD_BUILDERS: Record<string, ItemBuilder> = {
     b.add(roundedBox(0.02, 0.125, 0.135, 0.008), 0, T(0, 0.06, 0), twine);
     for (const s of [1, -1]) b.add(sphere('lo'), 0, T(s * 0.022, 0.13, 0, 0, 0, s * 0.5, 0.025, 0.014, 0.012), twine);
   },
+  // Brief YT: the yeti's keepsake, a soft white tuft of fur.
+  yeti_tuft(b, col) {
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      b.add(sphere('lo'), 0, T(Math.cos(a) * 0.018, 0.05 + (i % 2) * 0.02, Math.sin(a) * 0.018, 0, -a, 0.3, 0.02, 0.05, 0.016), shadeColor(col, 0.94 + (i % 3) * 0.03), { shade: 0.15 });
+    }
+  },
 };
 
 const cache = new Map<string, BufferGeometry>();
