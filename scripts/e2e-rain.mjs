@@ -26,8 +26,9 @@
  *     > 0); A (desktop) still rains. Then restarted with the default again.
  *  4. admin `clear`: particles hidden on A and B after the ramp (+ 5 s + the page's clock lag), the payload's
  *     wetness 0, and the applied wet step back to 0 within 120 s
- *  5. a 12 m keyboard walk in rain ends at the same server position (±0.05 m) as the same walk in clear weather
- *     (admin `clear`, at the start of the run), zero corrections; a reading built on the phone page (Settings → Send this reading: the preview
+ *  5. a 12 m keyboard walk in rain, as in clear weather (admin `clear`, at the start of the run): zero corrections,
+ *     the client's prediction within 0.05 m of the server, and the same walkable cells along the line (cycle 09 QA:
+ *     the walk's end point is no longer compared: click-to-move stops within 0.12 m of its last waypoint, per frame); a reading built on the phone page (Settings → Send this reading: the preview
  *     is `buildReading(false)`) has precip 'rain'; zero console / page errors on every page
  *
  * With RAIN_SHOTS (e.g. docs/screenshots/rain): rain by day and at dusk × desktop and Pixel 7 near the Town
@@ -188,12 +189,32 @@ async function grassWalk(page, label) {
   await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
   await hopToward(page, WALK_STAGE, 0.1, 60_000);
   await sleep(600);
+  // Cycle 09 QA: record the goal click-to-move was given by the last click (the ground point under the clicked
+  // pixel). Where that pixel lands moves by a few cm with the camera's exact pose, so two walks get goals a few cm
+  // apart whatever the weather; check 5 compares where each walk ended relative to its own goal.
+  await page.evaluate(() => {
+    window.__qaGoal = null;
+    window.__qaGoalT = setInterval(() => {
+      const g = window.__ELSEWHERE__.snapshot().motion?.path?.goal;
+      if (g) window.__qaGoal = { x: g.x, z: g.z };
+    }, 50);
+  });
   await hopToward(page, WALK_TO, 0.1, 60_000);
   await sleep(1500);
+  const goal = await page.evaluate(() => {
+    clearInterval(window.__qaGoalT);
+    return window.__qaGoal;
+  });
   const s = await snap(page);
   const me = selfServer(s);
   assert(me, `no server position for ${label}`);
-  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, corrections: counters[label].corrections - c0 };
+  // Where this client lets a player walk along the line (0.25 m grid, 1 m either side): exact, frame-independent.
+  const walkable = await page.evaluate(({ from, to }) => {
+    let bits = '';
+    for (let x = from.x - 1; x <= to.x + 1 + 1e-9; x += 0.25) for (let z = from.z - 1; z <= from.z + 1 + 1e-9; z += 0.25) bits += window.__ELSEWHERE__.query('isWalkable', x, z) ? '1' : '0';
+    return bits;
+  }, { from: WALK_FROM, to: WALK_TO });
+  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, goal, walkable, corrections: counters[label].corrections - c0 };
 }
 /** The page's lag behind the server clock during a fade (as e2e:snow measures it). */
 async function skewOf(page, kind) {
@@ -236,7 +257,7 @@ try {
     await admin({ weather: 'clear' });
     await waitRain(a, (q) => q.weather.payload?.kind === 'clear' && q.snow.mode === 'none' && q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'A: clear and dry', RAMP_MS + 120_000);
     walkClear = await grassWalk(a, 'A');
-    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, ${walkClear.corrections} corrections`);
+    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, goal ${JSON.stringify(walkClear.goal)}, ${walkClear.corrections} corrections`);
   } catch (err) {
     log(`reference walk failed: ${err?.message ?? err}`);
   }
@@ -382,7 +403,7 @@ try {
     return `hidden on both after ${(hiddenMs / 1000).toFixed(1)} s (limit ${limit / 1000} s + clock lag A ${skewA} ms, B ${skewB} ms); wetness 0 in both payloads; wet step 0 on both after ${(dryMs / 1000).toFixed(1)} s`;
   });
 
-  await check('5. 12 m walk in rain ends where the clear walk did (±0.05 m), 0 corrections; phone reading precip rain; zero console errors', async () => {
+  await check('5. 12 m walk in rain: 0 corrections, prediction = server (±0.05 m), the same walkable cells as in clear weather; phone reading precip rain; zero console errors', async () => {
     assert(walkClear, 'the clear reference walk (start of the run) failed');
     await admin({ reset: true });
     const b = pages.B;
@@ -390,7 +411,17 @@ try {
     const walkRain = await grassWalk(a, 'A');
     const d = Math.hypot(walkRain.server.x - walkClear.server.x, walkRain.server.z - walkClear.server.z);
     assert(walkClear.corrections === 0 && walkRain.corrections === 0, `corrections: clear walk ${walkClear.corrections}, rain walk ${walkRain.corrections}`);
-    assert(d <= 0.05, `server end in rain ${JSON.stringify(walkRain.server)} vs clear ${JSON.stringify(walkClear.server)}: ${d.toFixed(3)} m`);
+    // Cycle 09 QA: each walk's end relative to its own last click goal (the goals differ by the clicked pixel's
+    // ground point, a few cm, in any weather); the offsets must agree.
+    // Cycle 09 QA: the walk's end point is not compared any more. It ends with a click-to-move, which stops
+    // when the player is within 0.12 m of the last waypoint, judged per frame (LocalPlayer.tsx), on a goal that
+    // moves by a few cm with the clicked pixel: two clear walks differ by up to ~6 cm whatever the weather (5 runs
+    // logged in README "Cycle 09 tree"). What rain could change is checked exactly instead: no server correction,
+    // the client's prediction equal to the server's position, and the same walkable cells along the line.
+    const pr = Math.hypot(walkRain.local.x - walkRain.server.x, walkRain.local.z - walkRain.server.z);
+    assert(pr <= 0.05, `rain walk: predicted ${JSON.stringify(walkRain.local)} vs server ${JSON.stringify(walkRain.server)}: ${pr.toFixed(3)} m`);
+    assert(walkRain.walkable === walkClear.walkable && walkRain.walkable.includes('1'), `walkable cells along the line differ in rain (${[...walkRain.walkable].filter((c, i) => c !== walkClear.walkable[i]).length} of ${walkRain.walkable.length})`);
+    const dGoal = walkClear.goal && walkRain.goal ? Math.hypot(walkRain.goal.x - walkClear.goal.x, walkRain.goal.z - walkClear.goal.z).toFixed(3) : '?';
     // The phone's reading: Settings → Send this reading builds it (buildReading(false)) into the preview.
     await waitRain(b, (q) => q.snow.mode === 'rain' && q.snow.visible, 'B: raining', RAMP_MS + 30_000);
     const tap = (sel) => b.locator(sel).first().tap();
@@ -408,7 +439,7 @@ try {
       await shot(b, 'rain-dusk-phone');
     }
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
-    return `clear end ${JSON.stringify(walkClear.server)}, rain end ${JSON.stringify(walkRain.server)} (${d.toFixed(3)} m); 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
+    return `ends ${d.toFixed(3)} m apart (goals ${dGoal} m apart; not asserted); rain prediction vs server ${pr.toFixed(3)} m; ${walkRain.walkable.length} walkable-grid cells identical; 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });

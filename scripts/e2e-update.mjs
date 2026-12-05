@@ -185,6 +185,15 @@ async function geometry(page, what) {
     };
     const found = {};
     for (const [k, sel] of Object.entries(groups)) found[k] = [...document.querySelectorAll(sel)].map(rect).filter(Boolean);
+    // Cycle 09 QA: the brand box shrinks (min-width 0) but its text does not, so also take the place name's and the
+    // wordmark's drawn text extent (a Range over each), which is what the eye sees under the pill.
+    for (const el of document.querySelectorAll('.topbar__mark, .topbar__place')) {
+      if (!rect(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const q = range.getBoundingClientRect();
+      if (q.width >= 1) found.brand.push({ x: q.left, y: q.top, r: q.right, b: q.bottom });
+    }
     // The status row: every visible item on one line (the bar never wraps).
     const status = [...document.querySelectorAll('.topbar__status > *')].map(rect).filter(Boolean);
     const widths = [...document.querySelectorAll('.topbar__brand, .topbar__status > *')].map(
@@ -273,8 +282,14 @@ try {
     await shot(A, 'update-desktop-pill');
     // A presses Reload: the page reloads (once, by the player) and shows no pill.
     const aLoads = loads.A;
+    // (Cycle 09 QA: wait for the main-frame navigation the page counts, not for a `load` event listened for after
+    // the click: that missed a load already under way and timed out in 2 runs of 6, though the reload happened.
+    // Whether the page then came back is the 'A joined after Reload' wait below.)
     await A.click('[data-testid=update-reload]');
-    await A.waitForEvent('load', { timeout: 30_000 });
+    for (const t0 = Date.now(); loads.A === aLoads; ) {
+      assert(Date.now() - t0 < 30_000, 'no navigation within 30 s of pressing Reload');
+      await sleep(100);
+    }
     const a1 = await waitSnap(A, ready, 'A joined after Reload', 120_000);
     await sleep(2500);
     const u = (await snap(A)).update;

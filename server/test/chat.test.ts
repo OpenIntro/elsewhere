@@ -100,6 +100,21 @@ describe('chat + moderation', { timeout: 60_000 }, () => {
     await w.close();
   });
 
+  it('cycle 09 QA: one burst of refused messages gives exactly one automatic mute and one notice', async () => {
+    const w = await makeWorld();
+    const a = await w.join('Spammer', 0, 10);
+    // Far more refusals than one strike window needs: before the fix every further abuseStrikes refusals
+    // (while the first mute was still being stored) started another mute.
+    for (let i = 0; i < 60; i++) w.chat.handleChat(w.ctx, a, { channel: 'global', text: `msg ${i}` });
+    expect(w.received(a, 'rate_limited').length).toBeGreaterThanOrEqual(3 * CONFIG.moderation.abuseStrikes);
+    await new Promise((r) => setTimeout(r, 50));
+    const pid = w.state.players.get(a)!.profileId;
+    const mutes = (await w.persistence.sanctions.active(w.clock.t, pid)).filter((s) => s.kind === 'chat_mute');
+    expect(mutes.length).toBe(1);
+    expect(w.received(a, 'notice').filter((n) => (n as { code?: string }).code === 'chat_muted').length).toBe(1);
+    await w.close();
+  });
+
   it('reports persist with chat evidence from the reported player', async () => {
     const w = await makeWorld();
     const a = await w.join('Rude', 0, 10);

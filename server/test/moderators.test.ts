@@ -435,6 +435,33 @@ describe('moderator actions', { timeout: 120_000 }, () => {
     expect((await s.tools.handle(s.w.ctx, s.mod, { action: 'listReports' })).ok).toBe(true);
   });
 
+  it('cycle 09 QA: a verified moderator’s own mod flood is refused but never auto-mutes them; anyone else’s flood still does', async () => {
+    const s = await setup();
+    const settle = () => new Promise((r) => setTimeout(r, 50));
+    const flood = async (sid: string, n: number) => {
+      const out: string[] = [];
+      for (let i = 0; i < n; i++) out.push((await s.tools.handle(s.w.ctx, sid, { action: 'listReports' })).reason ?? 'ok');
+      await settle();
+      return out;
+    };
+    const cap = CONFIG.rateLimits.mod.capacity;
+    const strikes = CONFIG.moderation.abuseStrikes;
+    // The moderator: 30 in a burst, refused after the bucket, and never muted.
+    const m = await flood(s.mod, 30);
+    expect(m.slice(cap).every((r) => r === 'rate_limited')).toBe(true);
+    expect(s.w.moderation.chatMutedFor(s.modP.id)).toBe(0);
+    expect((await s.w.persistence.sanctions.list(100)).filter((x) => x.profileId === s.modP.id)).toEqual([]);
+    // A registered non-moderator and a listed guest: the same flood mutes them, as before (cap + strikes messages).
+    for (const [sid, p] of [[s.b, s.bP], [s.c, s.cP]] as const) {
+      await flood(sid, cap + strikes);
+      expect(s.w.moderation.chatMutedFor(p.id)).toBeGreaterThan(0);
+    }
+    // A listed moderator whose sessions are all revoked (logged out, socket left open) is not exempt.
+    await s.w.persistence.sql.write('UPDATE sessions SET revoked_at = $1 WHERE profile_id = $2', [s.w.clock.t, s.mod2P.id]);
+    await flood(s.mod2, cap + strikes);
+    expect(s.w.moderation.chatMutedFor(s.mod2P.id)).toBeGreaterThan(0);
+  });
+
   it('a flood of refusals from profiles that are not moderators: 0 world_kv writes, the ring keeps the moderator’s actions', async () => {
     const s = await setup();
     // The moderator acts first (success + a refusal of their own).

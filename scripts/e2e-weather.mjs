@@ -61,6 +61,9 @@ const baseEnv = {
   WEATHER_FORCE: '',
   WEATHER_FORCE_COVER: '',
   SEASON_FORCE: '',
+  // (Cycle 09 QA: the phase force too, added by Brief TW: an outer SEASON_PHASE_FORCE=deep_winter run forced
+  // every payload here and failed checks 1 and 4.)
+  SEASON_PHASE_FORCE: '',
   WEATHER_PHONE_PARTICLES: '',
   ...(process.env.WEATHER_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.WEATHER_CLIENT_DIST) } : {}),
 };

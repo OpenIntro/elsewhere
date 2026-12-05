@@ -178,6 +178,16 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
     return true;
   }
 
+  /** Rate-limited path only: sessionIsModerator, remembered per listed id for RATE_AUDIT_EVERY_MS. */
+  const floodCheck = new Map<string, { at: number; ok: boolean }>();
+  async function floodVerified(ctx: RoomContext, sid: string, profileId: string, t: number): Promise<boolean> {
+    const c = floodCheck.get(profileId);
+    if (c && t - c.at < RATE_AUDIT_EVERY_MS) return c.ok;
+    const ok = await sessionIsModerator(ctx, sid);
+    floodCheck.set(profileId, { at: t, ok });
+    return ok;
+  }
+
   /** Online session of a profile in any room. */
   function online(profileId: string): { ctx: RoomContext; sid: string } | null {
     for (const c of roomRegistry) {
@@ -348,13 +358,18 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
     // sampled into the audit ring (and only a listed id is ever looked up); anyone else's is a bounded log line.
     const wait = moderation.rateLimiter.take(`mod:${profile.id}`, 'mod');
     if (wait > 0) {
-      moderation.noteRateLimited(ctx, sid, C2S.mod);
       const t = now();
+      // Cycle 09 QA: a verified moderator's own `mod` flood is still refused, but it is not a strike towards the
+      // general auto-mute (the owner is the only moderator; a quick run of removals must not mute them). Anyone
+      // else's flood strikes as before. The live-session check is cached per listed id for RATE_AUDIT_EVERY_MS,
+      // so a flood costs at most one lookup per 10 s.
+      const verified = listed.has(profile.id) && (await floodVerified(ctx, sid, profile.id, t));
+      if (!verified) moderation.noteRateLimited(ctx, sid, C2S.mod);
       const e: ModAuditEntry = { at: t, moderatorId: who, action, target: rawTarget, ok: false, reason: 'rate_limited' };
       if (!listed.has(profile.id)) logQuiet(e);
       else if (t - (lastRateAudit.get(profile.id) ?? -Infinity) >= RATE_AUDIT_EVERY_MS) {
         lastRateAudit.set(profile.id, t);
-        if (await sessionIsModerator(ctx, sid)) record(e);
+        if (verified) record(e);
         else logQuiet(e);
       }
       return answer({ action: wireAction, ok: false, reason: 'rate_limited', text: 'Too quick — wait a moment.' });
@@ -438,7 +453,10 @@ export function createModeratorTools(opts: ModeratorToolsOptions): ModeratorTool
     },
     onPlayerLeave(ctx, sid) {
       const p = ctx.getProfile(sid);
-      if (p) lastRateAudit.delete(p.id);
+      if (p) {
+        lastRateAudit.delete(p.id);
+        floodCheck.delete(p.id);
+      }
       // lastQuietLog is kept across a leave (rejoining must not reset the log bound); it is pruned by size.
     },
   };
