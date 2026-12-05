@@ -56,6 +56,8 @@ const stats = {
   created: false,
   createdAtMs: null as number | null,
   createdAfterFirstFrameMs: null as number | null,
+  /** Ms after the first frame that the yeti was first present (up) on this page: from then on the gate decides. */
+  firstPresentAfterFirstFrameMs: null as number | null,
   tier: null as GfxTier | null,
   gate: 'first-frame' as ReturnType<typeof yetiMountGate>,
   triangles: 0,
@@ -225,6 +227,7 @@ export function Yeti() {
     if (firstFrameAt.current === null) firstFrameAt.current = nowPerf;
     const since = nowPerf - firstFrameAt.current;
     const y = yetiNow();
+    if (y && stats.firstPresentAfterFirstFrameMs === null) stats.firstPresentAfterFirstFrameMs = Math.round(since);
     if (!built.current) {
       const gate = yetiMountGate({ tier, present: !!y, msSinceFirstFrame: since });
       stats.gate = gate;

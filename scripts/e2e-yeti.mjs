@@ -1121,7 +1121,10 @@ try {
     const sb = await snap(b);
     assert(sb.yetiModel.created && sb.yetiModel.tier === 'phone', `B2's model: ${JSON.stringify(sb.yetiModel)}`);
     assert(sb.yetiModel.createdAfterFirstFrameMs >= 8000, `B2 made the yeti ${sb.yetiModel.createdAfterFirstFrameMs} ms after its first frame`);
-    assert(early.some((e) => e.gate === 'too-soon') || early.some((e) => e.gate === 'first-frame'), `B2's gate never held it back: ${JSON.stringify(early.slice(0, 5))}`);
+    // The gate held it back while it was present and the page was younger than 8 s — unless the page (loaded
+    // slowly) only got the yeti after 8 s, when there was nothing to hold back.
+    const presentAt = sb.yetiModel.firstPresentAfterFirstFrameMs;
+    assert(early.some((e) => e.gate === 'too-soon') || early.some((e) => e.gate === 'first-frame') || (presentAt !== null && presentAt >= 8000), `B2's gate never held it back (present ${presentAt} ms after its first frame): ${JSON.stringify(early.slice(0, 5))}`);
     assert(sb.yetiModel.triangles <= 500 && sb.yetiModel.meshes === 1, `B2's model: ${sb.yetiModel.triangles} triangles, ${sb.yetiModel.meshes} meshes`);
     const lastBefore = early.filter((e) => !e.created).at(-1) ?? null;
     const firstWith = early.find((e) => e.created) ?? null;
