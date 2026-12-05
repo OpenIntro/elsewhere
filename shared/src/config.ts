@@ -119,6 +119,8 @@ export const CONFIG = {
     mod: { capacity: 6, refillPerSecond: 0.2 },
     /** Brief GA: gatherings — post / I'll come / take it back / cancel (server keys it per PROFILE). */
     gathering: { capacity: 4, refillPerSecond: 0.1 },
+    /** Brief TD: take down all my holiday pieces (server keys it per PROFILE; one `build` token per call too). */
+    buildTakeDown: { capacity: 2, refillPerSecond: 1 / 30 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */

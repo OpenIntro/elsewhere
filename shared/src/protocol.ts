@@ -255,6 +255,8 @@ export const C2S = {
   mod: 'mod',
   /** Brief GA: gatherings — post / rsvp / unrsvp / cancel / list / report. */
   gathering: 'gathering',
+  /** Brief TD: take down all of your own holiday pieces (wreath, holiday tree) in one go. */
+  buildTakeDown: 'build_take_down',
 } as const;
 export type C2SType = (typeof C2S)[keyof typeof C2S];
 
@@ -373,6 +375,20 @@ export interface BuildRemovePayload {
   reqId: number;
   id: string;
 }
+/** Brief TD: take down all of your own festive pieces (owner-pressed only; nothing ever comes down by itself). */
+export interface BuildTakeDownPayload { reqId: number }
+export type BuildTakeDownRefusal = 'rate_limited' | 'none' | 'internal';
+export interface BuildTakeDownResultPayload {
+  reqId: number;
+  ok: boolean;
+  reason?: BuildTakeDownRefusal;
+  /** Pieces taken down by this call. */
+  removed: number;
+  /** Your festive pieces left standing because something rests on them, someone sits on them, or the cap was hit. */
+  skipped: number;
+  /** One line for the toast ("Took down 3 holiday pieces." / "1 piece holds something up; remove that first."). */
+  text: string;
+}
 export type UnstuckPayload = Record<string, never>;
 
 /**
@@ -436,6 +452,7 @@ export interface C2SPayloads {
   [C2S.timeSync]: TimeSyncRequest;
   [C2S.mod]: ModActionPayload;
   [C2S.gathering]: GatheringPayload;
+  [C2S.buildTakeDown]: BuildTakeDownPayload;
 }
 
 /** Server-time sync request: `t` is the client's own clock at sending, echoed back untouched. */
@@ -538,6 +555,8 @@ export const S2C = {
   gatheringResult: 'gathering_result',
   /** Brief GA: "starting now" note, to each online profile that said "I'll come". */
   gatheringStarting: 'gathering_starting',
+  /** Brief TD: the outcome of the requester's C2S.buildTakeDown (the requester only). */
+  buildTakeDownResult: 'build_take_down_result',
 } as const;
 export type S2CType = (typeof S2C)[keyof typeof S2C];
 
@@ -903,6 +922,7 @@ export interface S2CPayloads {
   [S2C.gatherings]: GatheringsPayload;
   [S2C.gatheringResult]: GatheringResultPayload;
   [S2C.gatheringStarting]: GatheringStartingPayload;
+  [S2C.buildTakeDownResult]: BuildTakeDownResultPayload;
 }
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,8 @@ import {
   setDragMode,
   setTool,
   stepStorey,
+  takeDown,
+  takeDownCount,
   toggleBuild,
   undo,
   unstuck,
@@ -58,7 +60,7 @@ import { BuildOverlayToggle } from './BuildableOverlay.js';
 import { helperNameOf } from '../ui/panels/HomeHelpers.js';
 import { projectData, useActivity } from '../activities/model.js';
 import { MenuEditor, menuDraft, menuText } from './MenuEditor.js';
-import { CONFIRM_IDLE, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../net/moderation.js';
+import { CONFIRM_IDLE, CONFIRM_WINDOW_MS, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../net/moderation.js';
 import { useFestive, useSeason, useSnowOnGround, useWeatherStore } from '../net/weather.js';
 
 /**
@@ -601,6 +603,44 @@ function ModRemoveButton({ pieceId }: { pieceId: string }) {
   );
 }
 
+/**
+ * Brief TD: "Take down my holiday pieces (N)" in the remove panel, while you own at least one festive piece.
+ * First press arms it ("Take down N? Press again"), the second sends; the server decides piece by piece.
+ * It never shows a reminder or asks anything by itself — it is just there when you want it.
+ */
+function TakeDownCard() {
+  useBuildStore((s) => s.version);
+  const me = useGameStore((s) => s.profile?.profileId);
+  const [c, setC] = useState<ConfirmState>(CONFIRM_IDLE);
+  const [, expire] = useState(0);
+  useEffect(() => {
+    if (!c.armed) return;
+    const t = setTimeout(() => expire((v) => v + 1), CONFIRM_WINDOW_MS + 50);
+    return () => clearTimeout(t);
+  }, [c]);
+  const n = takeDownCount(pieces.index, me);
+  if (n < 1) return null;
+  const armed = isArmed(c, 'takedown', Date.now());
+  return (
+    <div className="build-card" data-testid="build-takedown-card">
+      <button
+        type="button"
+        className={`btn btn--danger btn--sm${armed ? ' is-on' : ''}`}
+        onClick={() => {
+          const r = confirmStep(c, { type: 'tap', key: 'takedown', now: Date.now() });
+          setC(r.state);
+          if (r.fire) takeDown();
+        }}
+        data-testid="build-takedown"
+        data-count={n}
+        data-armed={armed ? 'yes' : undefined}
+      >
+        {armed ? `Take down ${n}? Press again` : `Take down my holiday pieces (${n})`}
+      </button>
+    </div>
+  );
+}
+
 function clearLabel(kind: string | undefined): string {
   return kind === 'rock' ? 'Clear rock' : kind === 'tree' ? 'Clear tree' : 'Clear bush';
 }
@@ -700,6 +740,7 @@ function FullDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObject
       <StatusLine touch={touch} />
       {mode === 'remove' ? <SelectionCard /> : null}
       {mode === 'remove' || mode === 'clear' ? <NatureCard /> : null}
+      {mode === 'remove' ? <TakeDownCard /> : null}
       <div className="build-panel">
         {mode === 'place' ? <Palette /> : null}
         {mode === 'place' && isRoof ? <RoofOptions /> : null}
@@ -812,6 +853,7 @@ function StripDock({ touch, dockRef }: { touch: boolean; dockRef: React.RefObjec
       <StatusLine touch={touch} />
       {mode === 'remove' ? <SelectionCard /> : null}
       {mode === 'remove' || mode === 'clear' ? <NatureCard /> : null}
+      {mode === 'remove' ? <TakeDownCard /> : null}
       {palette ? (
         <div className="build-panel build-overlay" data-testid="build-palette-overlay">
           <Palette onPick={() => dockEvent({ type: 'pick', kind: useBuildStore.getState().kind })} />
