@@ -162,6 +162,40 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
   };
 }
 
+/** Brief SD: the Seed House garden switches, parsed (pure; unit tested). */
+export interface GardenEnv {
+  /** GARDEN_ENABLED (default on): off = no packets, planting or watering (`paused`); plots are still shown. */
+  enabled: boolean;
+  /** GARDEN_DAY_MS (default 86,400,000; minimum 60,000; tests only — a warning in production when set). */
+  dayMs: number;
+  /** GARDEN_MIN_PROFILE_AGE_MINUTES (default 30): a waterer counts towards a bloom only when older than this. */
+  minProfileAgeMinutes: number;
+}
+
+export const GARDEN_DAY_MS_DEFAULT = 86_400_000;
+export const GARDEN_DAY_MS_MIN = 60_000;
+
+export function gardenEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): GardenEnv {
+  const off = (e.GARDEN_ENABLED ?? '').trim().toLowerCase();
+  let dayMs = GARDEN_DAY_MS_DEFAULT;
+  const day = e.GARDEN_DAY_MS?.trim();
+  if (day) {
+    const x = Number(day);
+    if (Number.isFinite(x) && x >= GARDEN_DAY_MS_MIN) {
+      dayMs = Math.floor(x);
+      if (e.NODE_ENV === 'production') warn(`[garden] GARDEN_DAY_MS=${day} is set in production (tests only): a garden day lasts ${Math.round(dayMs / 60_000)} min`);
+    } else warn(`[garden] GARDEN_DAY_MS=${day} ignored (expected at least ${GARDEN_DAY_MS_MIN}); using one real day`);
+  }
+  let minAge = 30;
+  const age = e.GARDEN_MIN_PROFILE_AGE_MINUTES?.trim();
+  if (age) {
+    const x = Number(age);
+    if (Number.isFinite(x) && x >= 0) minAge = x;
+    else warn(`[garden] GARDEN_MIN_PROFILE_AGE_MINUTES=${age} ignored (expected a number of minutes, 0 or more); using 30`);
+  }
+  return { enabled: !(off === '0' || off === 'false' || off === 'off' || off === 'no'), dayMs, minProfileAgeMinutes: minAge };
+}
+
 /** Brief VR: a build id is 1-40 of letters, digits, `.`, `_`, `-` (anything else is ignored). */
 const BUILD_ID_RE = /^[A-Za-z0-9._-]{1,40}$/;
 
@@ -350,6 +384,8 @@ export const ENV = {
   gatherings: gatheringsEnvFrom(process.env),
   /** Brief DW: disk watch, nightly tidy-up, backup download (see housekeepingEnvFrom and .env.example). */
   housekeeping: housekeepingEnvFrom(process.env),
+  /** Brief SD: the Seed House garden; see gardenEnvFrom and .env.example. */
+  garden: gardenEnvFrom(process.env),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

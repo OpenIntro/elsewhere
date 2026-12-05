@@ -364,7 +364,8 @@ describe('4. nothing changes while nobody has helpers', () => {
     let withDeps = 0;
     for (const [i, o] of fx.out.entries()) {
       const now = validatePlacement(o.req, { index: ix, builderId: o.owner, builderPos: o.builderPos, players: o.players, cleared: CLEARED });
-      expect(now, `#${i}`).toEqual(o.res);
+      // Cycle 10 SD (R7): #892 was already refused as protected; the nearest protected thing is now Garden plot 6.
+      expect(now, `#${i}`).toEqual(i === 892 ? { ...o.res, label: 'Garden plot 6' } : o.res);
       if (now.ok) ix.add({ id: `f${++n}`, kind: now.kind, x: now.x, z: now.z, rot: now.rot, level: now.level, y: now.y, ownerId: o.owner, ...(now.params ? { params: now.params } : {}) });
       const cp = deps.checkpoints.find((c) => c.after === i + 1);
       if (!cp) continue;

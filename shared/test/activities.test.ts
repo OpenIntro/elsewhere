@@ -34,6 +34,12 @@ describe('activities data', () => {
     for (const st of STATIONS) {
       const it = getInteractable(st.id);
       expect(it?.kind, st.id).toBe('station');
+      if (st.outdoor) {
+        // Cycle 10 SD (R7): the Seed House garden's outdoor stations — outdoors, at their own walkable spot.
+        expect(interiorAt(it!.position), st.id).toBeNull();
+        expect(isWalkable(it!.position), st.id).toBe(true);
+        continue;
+      }
       expect(interiorAt(it!.position)?.id, st.id).toBe(st.interiorId);
       expect(isWalkable(interiorAnchor(st.interiorId, st.anchor).position), st.id).toBe(true);
     }

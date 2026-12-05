@@ -13,5 +13,7 @@ import { clockSync } from './clockSync.js';
 import { registerDebugSection as registerClockDebug } from './debug.js';
 registerClockDebug('clockSync', () => clockSync.state(Date.now()));
 import './gatherings.js';
+// Brief SD: the Seed House garden store (S2C.garden / gardenResult); snapshot().garden.
+import './garden.js';
 // Brief VR: the client build check after each fresh join ("Elsewhere was updated"); snapshot().update.
 import './update.js';

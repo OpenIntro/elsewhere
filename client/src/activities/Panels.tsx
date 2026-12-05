@@ -42,6 +42,7 @@ import { useUiStore } from '../state/uiStore.js';
 import { Icon, ItemGlyph } from '../ui/icons.js';
 import { homeBookActions, useHomeBookStore, useHomesStore } from '../build/homes.js';
 import { LetterDeskPanel, LetterboxPanel, PigeonholePanel } from '../ui/panels/LettersPanel.js';
+import { PlotPanel, SeedBoxPanel } from './GardenPanel.js'; // Brief SD
 import { useMenuStore } from '../net/menu.js'; // Brief MN: an order in hand (also loads the menu handlers with the HUD)
 import { Empty, Sheet } from '../ui/primitives.js';
 import { boardEntries, insideCount, leftTime, pollData, projectData, relTime, useActivity, visibleEntries, worldNow } from './model.js';
@@ -741,6 +742,10 @@ export function ActivityPanel({ station, message, onClose }: { station: string; 
       return <LetterDeskPanel station={st.id} onClose={onClose} />;
     case 'post_slots':
       return <PigeonholePanel station={st.id} onClose={onClose} />;
+    case 'garden_box': // Brief SD: the Seed House box
+      return <SeedBoxPanel station={st.id} onClose={onClose} />;
+    case 'garden_plot': // Brief SD: a Seed House plot
+      return <PlotPanel station={st.id} onClose={onClose} />;
     default:
       return null;
   }

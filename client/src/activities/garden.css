@@ -1,0 +1,26 @@
+/* Brief SD: the Seed House panels (GardenPanel.tsx). */
+.garden__packet {
+  margin: 0.6rem 0 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 10px;
+  background: var(--fill);
+  font-size: 0.92rem;
+}
+.garden__stage {
+  margin: 0 0 0.25rem;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+.garden__mine {
+  font-weight: 400;
+  color: var(--text-2);
+}
+.garden__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.garden__actions .btn {
+  min-height: 44px;
+}

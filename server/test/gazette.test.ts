@@ -78,6 +78,25 @@ describe('gazette', { timeout: 60_000 }, () => {
     g.stop();
     await p.close();
   });
+
+  // Brief SD: the first flower of a kind in a season — counts only, never a name.
+  it('garden_bloom renders the kind, the season and the count of waterers, and no name', async () => {
+    const p = createPersistence({ dataDir: 'memory://' });
+    await p.init();
+    const m = createMemory(p);
+    const g = createGazette(p, { intervalMs: 3_600_000, clock, now: () => 10_000 });
+    // Even if an actor were ever recorded by mistake, the template has no slot for a name.
+    const e = await m.record({ kind: 'garden_bloom', actors: [{ profileId: 'a', name: 'Alice' }], locationId: 'residential', objectId: 'garden_plot_1', significance: 1, ts: 2000, data: { kind: 'tulip', waterers: 3, season: 'spring' } });
+    const issue = (await g.compileIssue(1000, 5000))!;
+    const a = issue.articles.find((x) => x.templateId === 'garden_bloom')!;
+    expect(a.eventIds).toEqual([e.id]);
+    expect(a.headline + a.body).not.toMatch(/[{}]/);
+    expect(a.body).toMatch(/tulip/);
+    expect(a.body).toMatch(/spring/);
+    expect(a.body).toMatch(/\b3 residents\b/);
+    expect(a.headline + a.body).not.toContain('Alice');
+    await p.close();
+  });
 });
 
 // ---------------------------------------------------------------------------

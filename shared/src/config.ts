@@ -125,6 +125,8 @@ export const CONFIG = {
     mod: { capacity: 6, refillPerSecond: 0.2 },
     /** Brief GA: gatherings — post / I'll come / take it back / cancel (server keys it per PROFILE). */
     gathering: { capacity: 4, refillPerSecond: 0.1 },
+    /** Brief SD: the Seed House garden — take / plant / water (server keys it per PROFILE). */
+    garden: { capacity: 6, refillPerSecond: 1 / 10 },
   } satisfies Record<string, RateLimitRule>,
 
   /** Brief JP: the jump (shared/src/jump.ts holds the rule; the server is authoritative). */
@@ -473,6 +475,12 @@ export const CONFIG = {
     /** The list is re-read from storage this often (admin / moderator removals reach everyone). */
     refreshMs: 30000,
   },
+  /**
+   * Brief SD: the Seed House garden (server/src/garden). Plots in service; days without water before a plant
+   * withers; days a flower stays before it goes to seed; distinct qualifying waterers a bud needs to flower;
+   * waterers kept per plant; held packets kept at most (oldest dropped).
+   */
+  garden: { plots: 6, witherDays: 3, flowerDays: 5, minWaterers: 2, maxWaterersKept: 20, heldPacketsMax: 500 },
 } as const;
 
 export type Config = typeof CONFIG;

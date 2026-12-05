@@ -85,6 +85,7 @@ const SUITES = [
   { name: 'takedown', script: 'scripts/e2e-takedown.mjs', port: ['TAKEDOWN_PORT', 2717], shots: 'TAKEDOWN_SHOTS', ifExists: true },
   { name: 'disk', script: 'scripts/e2e-disk.mjs', port: ['DISK_PORT', 2720], ifExists: true },
   { name: 'seasonlook', script: 'scripts/e2e-seasonlook.mjs', port: ['SEASONLOOK_PORT', 2722], shots: 'SEASONLOOK_SHOTS', ifExists: true },
+  { name: 'seedhouse', script: 'scripts/e2e-seedhouse.mjs', port: ['SEEDHOUSE_PORT', 2723], shots: 'SEEDHOUSE_SHOTS', ifExists: true },
   { name: 'seats', script: 'scripts/e2e-seats.mjs', port: ['SEATS_PORT', 2725], ifExists: true },
   { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
 ];

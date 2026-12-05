@@ -20,8 +20,9 @@
  */
 import type { Appearance } from './appearance.js';
 import type { PieceKind } from './building.js';
-import { hashString } from './math.js';
+import { hashString, yawFromDirection, type Vec2 } from './math.js';
 import type { ItemId } from './world/items.js';
+import type { LocationId } from './world/locations.js';
 
 // ---------------------------------------------------------------------------
 // Stations
@@ -41,7 +42,13 @@ export type StationKind =
   | 'nets'
   // Post House (letters, server/src/letters)
   | 'post_desk'
-  | 'post_slots';
+  | 'post_slots'
+  // Brief SD: the Seed House garden (server/src/garden), outdoor stations in front of House 4
+  | 'garden_box'
+  | 'garden_plot';
+
+/** Brief SD (R7): the `interiorId` of an outdoor station (it has no interior and no anchor). */
+export const OUTDOOR_STATION = 'outdoors';
 
 export interface StationDef {
   id: string;
@@ -58,6 +65,11 @@ export interface StationDef {
   tool?: 'saw' | 'hammer' | 'kiln';
   /** Guest books / boards: the board id their entries are stored under. */
   board?: string;
+  /**
+   * Brief SD (R7): an outdoor station: placed here instead of on an interior anchor (`interiorId` is
+   * OUTDOOR_STATION, `anchor` is ''). Collider-less and nature-neutral (world/interactables.ts).
+   */
+  outdoor?: { position: Vec2; yaw: number; locationId: LocationId };
 }
 
 export const STATIONS: readonly StationDef[] = [
@@ -86,7 +98,31 @@ export const STATIONS: readonly StationDef[] = [
   // Post House (letters, server/src/letters; anchors from the PH ↔ L interface)
   { id: 'station_post_desk', kind: 'post_desk', interiorId: 'house_3', anchor: 'desk', toward: 0.5, name: 'Writing desk', prompt: 'Write a letter', radius: 1.6 },
   { id: 'station_post_pigeonholes', kind: 'post_slots', interiorId: 'house_3', anchor: 'pigeonholes', toward: 0.5, name: 'Pigeonholes', prompt: 'Your pigeonhole', radius: 1.6 },
+  // Brief SD (R7): the Seed House garden, outdoors in front of House 4, left of its gate path. Appended
+  // last; the positions are proven to leave colliders, fences, nature, clearing, the nav grid and the
+  // movement fixtures unchanged (shared/test/gardenStations.test.ts).
+  ...gardenStations(),
 ];
+
+/** Brief SD: the seed box and the six plots (a 2 × 3 bed, 1 m apart, facing the box side). */
+function gardenStations(): StationDef[] {
+  const outdoor = (x: number, z: number, yaw: number) => ({ position: { x, z }, yaw, locationId: 'residential' as const });
+  // The box faces the start of House 4's gate path; the plots face the box side of the bed.
+  const box: StationDef = { id: 'station_garden_box', kind: 'garden_box', interiorId: OUTDOOR_STATION, anchor: '', toward: 0, name: 'The Seed House', prompt: 'Look in the seed box', radius: 1.6, outdoor: outdoor(-40.7, 30.5, yawFromDirection(0.3, -2.1)) };
+  const plotYaw = yawFromDirection(-0.4226, -0.9063);
+  const spots: readonly (readonly [number, number])[] = [
+    [-40.51, 31.62],
+    [-41.41, 32.05],
+    [-42.32, 32.47],
+    [-40.08, 32.53],
+    [-40.99, 32.95],
+    [-41.89, 33.38],
+  ];
+  return [
+    box,
+    ...spots.map(([x, z], i): StationDef => ({ id: `garden_plot_${i + 1}`, kind: 'garden_plot', interiorId: OUTDOOR_STATION, anchor: '', toward: 0, name: `Garden plot ${i + 1}`, prompt: 'Tend the plot', radius: 1.1, outdoor: outdoor(x, z, plotYaw) })),
+  ];
+}
 
 const STATION_BY_ID = new Map(STATIONS.map((s) => [s.id, s]));
 export function getStation(id: string): StationDef | undefined {

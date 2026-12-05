@@ -308,6 +308,10 @@ const inside = (interior: string, anchor: string, toward = 0): Vec2 => {
 
 /** Building activities (activities.ts): stations on interior anchors. */
 const stations: StationInteractable[] = STATIONS.map((st) => {
+  // Brief SD (R7): an outdoor station has its own spot (no interior anchor) and is nature-neutral.
+  if (st.outdoor) {
+    return { id: st.id, kind: 'station', name: st.name, locationId: st.outdoor.locationId, position: st.outdoor.position, yaw: st.outdoor.yaw, prompt: st.prompt, synced: false, radius: st.radius, stationId: st.id, interiorId: st.interiorId, natureNeutral: true };
+  }
   const a = interiorAnchor(st.interiorId, st.anchor);
   const interior = getInterior(st.interiorId)!;
   return {
