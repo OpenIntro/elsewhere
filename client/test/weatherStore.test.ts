@@ -66,6 +66,8 @@ describe('renderWeather', () => {
       overcast: 0,
       snowCover: 0,
       particlesOnPhones: false,
+      phase: null,
+      phaseProgress: 0,
     });
   });
 

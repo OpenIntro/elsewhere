@@ -5,7 +5,7 @@
  * adds hand-painted mottling, grain and procedural paving (cobbles/flagstones).
  */
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { BufferAttribute, Color, MeshStandardMaterial, PlaneGeometry, ShaderChunk } from 'three';
 import {
   BUILDINGS,
@@ -27,6 +27,8 @@ import { NOISE_GLSL } from './materials.js';
 import { env, uniforms } from './env.js';
 import { natureHiddenId, onNatureHiddenChange } from './natureMask.js';
 import { SnowCoverPainter, setActivePainter, snowAmountAt } from './snowCover.js';
+import { PHASE_STEP, grassTintFor, phaseStep } from './seasonLook.js';
+import { seasonPhaseNow } from '../net/weather.js';
 
 // --- tiny deterministic value noise (JS) --------------------------------------
 function hash2(x: number, z: number): number {
@@ -442,24 +444,36 @@ export function Terrain({ resolution = 0.7 }: { resolution?: number }) {
     const pav = geometry.attributes.aPave as BufferAttribute;
     const col = geometry.attributes.color as BufferAttribute;
     const weight = new Float32Array(pos.count);
+    // Brief TW: each vertex's grass share for the season's straw tint (paving, sand, mud and the seabed none).
+    const grass = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       const dry = smoothstep(0.05, 0.35, pos.getY(i));
       if (dry <= 0) continue;
+      const paved = Math.max(pav.getX(i), pav.getY(i));
       const noise = 0.62 + 0.38 * fbm(x * 0.21 + 31, z * 0.21 - 17);
-      weight[i] = snowAmountAt(nrm.getY(i), Math.max(pav.getX(i), pav.getY(i)), noise, 1) * dry;
+      weight[i] = snowAmountAt(nrm.getY(i), paved, noise, 1) * dry;
+      grass[i] = (1 - Math.min(1, paved * 1.6)) * dry;
     }
     const out = col.array as Float32Array;
-    return new SnowCoverPainter(out.slice(), weight, out, () => {
+    const p = new SnowCoverPainter(out.slice(), weight, out, () => {
       col.needsUpdate = true;
     });
+    p.grass = grass;
+    return p;
   }, [geometry]);
   useEffect(() => {
     setActivePainter(painter);
     return () => setActivePainter(null);
   }, [painter]);
-  useFrame(() => painter.frame(performance.now(), env.snowCover));
+  // Brief TW: the season's grass tint joins the cover in the same colour pass (snowCover.ts), from the
+  // server's phase, never in the world's first frame (1 = the baked summer colours until then).
+  const frames = useRef(0);
+  useFrame(() => {
+    const ph = frames.current++ > 0 ? seasonPhaseNow() : null;
+    painter.frame(performance.now(), env.snowCover, ph?.phase ? grassTintFor(ph.phase, phaseStep(ph.progress) * PHASE_STEP) : 1);
+  });
 
   // A tree or rock cleared (or grown back): re-bake the ground colour around it, so its contact and
   // canopy shading does not stay on the bare ground.

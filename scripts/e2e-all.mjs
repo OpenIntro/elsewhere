@@ -81,6 +81,7 @@ const SUITES = [
   { name: 'leftovers', script: 'scripts/e2e-leftovers.mjs', port: ['LEFTOVERS_PORT', 2708], shots: 'LEFTOVERS_SHOTS', ifExists: true },
   { name: 'takedown', script: 'scripts/e2e-takedown.mjs', port: ['TAKEDOWN_PORT', 2717], shots: 'TAKEDOWN_SHOTS', ifExists: true },
   { name: 'update', script: 'scripts/e2e-update.mjs', port: ['UPDATE_PORT', 2716], ifExists: true },
+  { name: 'seasons', script: 'scripts/e2e-seasons.mjs', port: ['SEASONS_PORT', 2718], shots: 'SEASONS_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

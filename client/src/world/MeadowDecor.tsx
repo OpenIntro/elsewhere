@@ -10,6 +10,10 @@
  *    objectState.lightOn — no synced object, so the shared clock decides); no ground pool, no point light.
  *  - Drifts: render-only flower instances; an instance is hidden (zero matrix) while a ground-level piece's
  *    footprint covers it, on every client, from the client's copy of the pieces.
+ *  - Cycle 09 (Brief TW): the drifts follow the season phase like every wildflower (seasonLook.ts): out of
+ *    season (Nature.tsx calls setDriftSeasonOff) every drift flower is zero-scaled in one matrix upload per
+ *    mesh; `hidden` in snapshot().meadow stays "covered by a piece", `seasonOff` says whether the season
+ *    hides them all.
  *
  * snapshot().meadow: { gateposts, lanterns, lanternGlow, clock, flowers, flowersHidden, drifts }.
  */
@@ -142,7 +146,10 @@ interface DriftSlot {
   x: number;
   z: number;
   drift: number;
+  /** Covered by a piece. */
   hidden: boolean;
+  /** What the matrix shows now (Brief TW: not covered and in season). */
+  shown: boolean;
 }
 const driftSlots: DriftSlot[] = [];
 const ZERO = new Matrix4().makeScale(0, 0, 0);
@@ -151,10 +158,11 @@ const ZERO = new Matrix4().makeScale(0, 0, 0);
 export function resetDriftSlots(): void {
   driftSlots.length = 0;
   driftVersion = -1;
+  seasonOff = false;
 }
 /** Nature.tsx: one drawn drift flower. */
 export function registerDriftSlot(mesh: InstancedMesh, index: number, matrix: Matrix4, x: number, z: number, drift: number): void {
-  driftSlots.push({ mesh, index, matrix: matrix.clone(), x, z, drift, hidden: false });
+  driftSlots.push({ mesh, index, matrix: matrix.clone(), x, z, drift, hidden: false, shown: true });
   driftVersion = -1;
 }
 
@@ -168,16 +176,30 @@ function covered(x: number, z: number): boolean {
   }
   return false;
 }
-function syncDrifts(): void {
-  if (driftVersion === pieces.version) return;
+/** Brief TW: the season hides every drift flower (out of the wildflowers' season). */
+let seasonOff = false;
+function syncDrifts(force = false): void {
+  const piecesMoved = driftVersion !== pieces.version;
+  if (!piecesMoved && !force) return;
   driftVersion = pieces.version;
   for (const s of driftSlots) {
-    const h = covered(s.x, s.z);
-    if (h === s.hidden) continue;
-    s.hidden = h;
-    s.mesh.setMatrixAt(s.index, h ? ZERO : s.matrix);
+    if (piecesMoved) s.hidden = covered(s.x, s.z);
+    const show = !s.hidden && !seasonOff;
+    if (show === s.shown) continue;
+    s.shown = show;
+    s.mesh.setMatrixAt(s.index, show ? s.matrix : ZERO);
     s.mesh.instanceMatrix.needsUpdate = true;
   }
+}
+/** Brief TW (Nature.tsx, on a phase step change): hide / show every drift flower for the season, now. */
+export function setDriftSeasonOff(off: boolean): void {
+  if (off === seasonOff) return;
+  seasonOff = off;
+  syncDrifts(true);
+}
+/** Brief TW: drift flowers drawn now and in all (snapshot().seasonLook). */
+export function driftSeasonStats(): { total: number; shown: number; seasonOff: boolean } {
+  return { total: driftSlots.length, shown: driftSlots.filter((s) => s.shown).length, seasonOff };
 }
 
 /** Lamps.tsx writes the lanterns' smoothed 0..1 level here. */
@@ -191,6 +213,7 @@ registerDebugSection('meadow', () => ({
   clock: { hours: Math.round(env.hours * 100) / 100, phase: env.phase, lightsOn: env.lightsOn },
   flowers: driftSlots.length,
   flowersHidden: driftSlots.filter((s) => s.hidden).length,
+  seasonOff,
   drifts: MEADOW_DRIFTS.map(([x, z], i) => ({
     x,
     z,

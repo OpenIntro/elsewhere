@@ -61,6 +61,7 @@
     "e2e:takedown": "node scripts/e2e-takedown.mjs",
     "e2e:update": "node scripts/e2e-update.mjs",
     "check:restore": "node scripts/restore-check.mjs",
+    "e2e:seasons": "node scripts/e2e-seasons.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "e2e:all": "node scripts/e2e-all.mjs"
   },

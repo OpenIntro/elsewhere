@@ -126,6 +126,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `WEATHER_FORCE_COVER` | (unset) | `0`..`1`: hold the snow lying on the ground at this value (screenshots, tests). |
 | `SEASON_FORCE` | (unset) | `winter` / `spring` / `summer` / `autumn` instead of the date's season (the weather model uses it too). |
 | `FESTIVE_FORCE` | (unset) | `on` / `off` instead of the winter-lights period (1 Dec – 6 Jan UTC). |
+| `SEASON_PHASE_FORCE` | (unset) | `deep_winter` / `late_winter` / `early_spring` / `spring` / `summer` / `autumn` (the middle of it), or e.g. `spring:0.2`: force the land's season phase (tests, screenshots; see "The land through the year"). Beats `SEASON_FORCE`'s phase; weather and snow are not affected. |
 | `WEATHER_SEED` | the world id | Seed of the deterministic weather (tests: a fixed string). |
 | `WEATHER_SLOT_MINUTES` | `30` | Real minutes per weather slot (at least 1; tests: `1`). |
 | `WEATHER_PHONE_PARTICLES` | on | `0`/`false`: phone and safe clients draw no falling snow (snow cover and lights stay). The operator's lever if a phone struggles. |
@@ -1559,6 +1560,43 @@ tree. Tests: `client/test/winterLights.test.ts`; browser suite `npm run e2e:wint
 - Tests: `client/test/snow.test.ts`, `npm run e2e:snow` (port `SNOW_PORT`, 2704). Screenshots:
   `docs/screenshots/weather/`.
 
+### The land through the year (cycle 09)
+
+(Brief TW. `shared/src/weather.ts` `seasonPhaseAt`; client `client/src/world/{seasonLook.ts,Nature.tsx,MeadowDecor.tsx,Terrain.tsx,snowCover.ts}`.)
+
+The island follows the real calendar, the same for everyone on the same day: the server puts a **season
+phase** and its progress into the weather message (`phase`, `phaseProgress`), by UTC date —
+`deep_winter` 1 Dec – 14 Feb, `late_winter` 15 Feb – end of February, `early_spring` March, `spring`
+April – May, `summer` June – August, `autumn` September – November.
+
+- **Deep winter:** no flowers in the snow (every wildflower, the flower bushes and the Cove Meadow's drifts
+  are hidden), deciduous canopies bare-ish brown-grey, ferns as dead bracken, the grass and the tufts
+  straw-coloured. **Late winter:** snowdrops. **March:** crocuses, then daffodils, the first fresh leaves.
+  **April – May:** blossom in the oak, birch and fruit-tree canopies, the grass greening, the wildflowers
+  back from mid-April. **Summer:** the island exactly as before. **Autumn:** gold and rust canopies,
+  wildflowers gone by October, the grass drying, the canopies thinning by late November.
+- **Forcing it:** `SEASON_PHASE_FORCE` (env table) or the weather admin override's `phase` field
+  (`{"phase":"early_spring"}`, `"spring:0.2"`, or `null`); `SEASON_FORCE` / the admin `season` map to the
+  middle of that season's main phase (winter → `deep_winter`). Precedence admin > env > the date, as for
+  every weather field. With `WEATHER_ENABLED=0` and nothing forced the server sends no phase and the land is
+  drawn as in summer (every browser suite's default). Forcing a phase changes neither the weather nor the
+  snow.
+- **Cost:** recomputed only when the phase or its 0.05 progress step changes (a few times a week), never
+  per frame and never in the world's first frame: new instance colours (one upload per mesh), out-of-season
+  flowers zero-scaled (one matrix upload per mesh), the ground's straw tint in the same CPU pass as the
+  snow cover (≤ every 2 s, ≤ 3 ms of work per frame). Snowdrops, crocuses, daffodils and blossom are extra
+  render-only instances of the existing flower and shrub templates, placed only inside each existing mesh's
+  own bounding sphere and drawn only while in season: **no new mesh, material, shader program or draw
+  call on any tier.** Extra instances: at most 3,000 on High, 1,500 on Phone, none on Safe (Safe still gets
+  the colours and the hidden flowers). Measured in `e2e:seasons` (SwiftShader, no real phone): programs and
+  frame calls unchanged across phase switches on High and Phone (median difference 0 over three paired
+  switches each). High places about 2,250 extras (≈ 35–50 ms once, at build), Phone about 1,250 (≈ 15–30 ms);
+  at most 1,200 (High) / 600 (Phone) are drawn at once, in March, adding about 110k triangles at the
+  desktop test view (505k → 615k) and about 18k at Phone's spring view (451k → 469k). A phase switch takes
+  under 1 ms on the frame it lands in.
+- Tests: `shared/test/seasonPhase.test.ts`, `client/test/seasonLook.test.ts`, `server/test/weather.test.ts`,
+  `npm run e2e:seasons` (port `SEASONS_PORT`, 2718). Screenshots: `docs/screenshots/seasons/`.
+
 ## Moderation and admin
 
 Players can mute, block (server-enforced, persisted, manageable from Settings) and report other
@@ -1687,6 +1725,10 @@ These were not checked, or were checked only in a limited way:
   disk). Not run against a hosted Postgres: `pg_database_size`, the pruning SQL and the counts on `pg` (the backup
   is refused there by design). Not run on Fly: the volume line from `statfs` of `/data`, a backup and restore of
   the live world, `os.freemem()` inside a 1 GB Fly machine, and a download over Fly's proxy.
+- **Cycle 09 (Brief TW, the land through the year):** checked only in headless Chromium on SwiftShader
+  (desktop, Pixel 7 emulation, the Safe tier) with forced phases; not on a real phone or in WebKit, and no
+  real date boundary was watched passing (the date logic is unit-tested). Draw cost is measured as programs,
+  draw calls and triangles, not as frame time on real hardware.
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

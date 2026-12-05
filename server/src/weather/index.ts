@@ -18,9 +18,12 @@ import {
   clamp,
   festiveAt,
   seasonAt,
+  seasonPhaseAt,
+  seasonPhaseForSeason,
   seasonalGate,
   snowCoverAt,
   weatherAt,
+  type SeasonPhaseSample,
   type SeasonalGate,
   type WeatherOverride,
   type WeatherParams,
@@ -63,6 +66,8 @@ export interface WeatherService extends RoomHooks {
 export const NO_OVERRIDE: WeatherOverride = Object.freeze({ weather: null, cover: null, season: null, festive: null });
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
+/** Brief TW: clients recompute the land's look when the phase or this progress step changes. */
+export const PHASE_PROGRESS_STEP = 0.05;
 /** The model's cover on the CONFIG.weather.cover.quantum grid (so every client holds the same value between sends). */
 function quantizeCover(c: number): number {
   const q = CONFIG.weather.cover.quantum;
@@ -72,11 +77,12 @@ function quantizeCover(c: number): number {
 /**
  * What decides a re-send: season, festive, kind, intensity (0.01), snow cover (the quantum), forced,
  * particlesOnPhones — plus the next slot boundary, so a client that joined earlier and one that joins now
- * always hold an equal payload (one extra send per slot at most).
+ * always hold an equal payload (one extra send per slot at most). Brief TW: plus the season phase and its
+ * progress in PHASE_PROGRESS_STEP steps.
  */
 export function weatherChangeKey(p: WeatherPayload): string {
   const q = CONFIG.weather.cover.quantum;
-  return [p.season, p.festive ? 1 : 0, p.kind, round2(p.intensity).toFixed(2), Math.round(p.snowCover / q), p.forced ? 1 : 0, p.particlesOnPhones ? 1 : 0, p.nextChangeAt].join('|');
+  return [p.season, p.festive ? 1 : 0, p.kind, round2(p.intensity).toFixed(2), Math.round(p.snowCover / q), p.forced ? 1 : 0, p.particlesOnPhones ? 1 : 0, p.nextChangeAt, p.phase ?? '-', p.phaseProgress === undefined ? '-' : Math.round(p.phaseProgress / PHASE_PROGRESS_STEP)].join('|');
 }
 
 const sameSample = (a: WeatherSample, b: WeatherSample) => a.kind === b.kind && round2(a.intensity) === round2(b.intensity);
@@ -87,6 +93,7 @@ const describe = (o: WeatherOverride): string => {
   if (o.cover !== null) parts.push(`cover=${o.cover}`);
   if (o.season) parts.push(`season=${o.season}`);
   if (o.festive !== null) parts.push(`festive=${o.festive ? 'on' : 'off'}`);
+  if (o.phase) parts.push(`phase=${o.phase.phase}:${o.phase.progress}`);
   return parts.length ? parts.join(' ') : 'none';
 };
 
@@ -112,7 +119,8 @@ export function createWeather(opts: WeatherOptions): WeatherService {
     const forcedCover = admin.cover ?? env.cover;
     const snowCover = forcedCover !== null ? clamp(forcedCover, 0, 1) : opts.enabled ? quantizeCover(snowCoverAt(t, params)) : 0;
     const festive = admin.festive ?? env.festive ?? festiveAt(t);
-    const forced = [admin, env].some((o) => o.weather !== null || o.cover !== null || o.season !== null || o.festive !== null);
+    const forced = [admin, env].some((o) => o.weather !== null || o.cover !== null || o.season !== null || o.festive !== null || !!o.phase);
+    const phase = phaseOf(t);
     const prev = cache?.payload;
     const changed = !prev || !sameSample(prev, sample);
     return {
@@ -128,7 +136,21 @@ export function createWeather(opts: WeatherOptions): WeatherService {
       nextChangeAt: model.slotEnd,
       forced,
       particlesOnPhones: opts.particlesOnPhones,
+      ...(phase ? { phase: phase.phase, phaseProgress: round2(phase.progress) } : {}),
     };
+  }
+
+  /**
+   * Brief TW: the land's season phase. Precedence admin > env > model, as for every field; at each level a
+   * forced phase beats a forced season (mapped to the middle of its main phase). With the weather model off
+   * (WEATHER_ENABLED=0) and nothing forced: none (clients draw the land as before, in its summer look).
+   */
+  function phaseOf(t: number): SeasonPhaseSample | null {
+    for (const o of [admin, env]) {
+      if (o.phase) return o.phase;
+      if (o.season) return seasonPhaseForSeason(o.season);
+    }
+    return opts.enabled ? seasonPhaseAt(t) : null;
   }
 
   function current(): WeatherPayload {
@@ -143,7 +165,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
 
   const first = current();
   (opts.log ?? console.log)(
-    `[weather] season=${first.season} festive=${first.festive ? 'on' : 'off'} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
+    `[weather] season=${first.season} phase=${first.phase ?? 'none'}:${first.phaseProgress ?? '-'} festive=${first.festive ? 'on' : 'off'} kind=${first.kind}:${first.intensity} cover=${first.snowCover} model=${opts.enabled ? 'on' : 'off'} slot=${opts.slotMs / 60_000}min env overrides: ${describe(env)}`,
   );
 
   /** Send the current payload to a room if its key moved; true when sent. */
@@ -183,6 +205,7 @@ export function createWeather(opts: WeatherOptions): WeatherService {
           cover: patch.cover !== undefined ? (patch.cover === null ? null : clamp(patch.cover, 0, 1)) : admin.cover,
           season: patch.season !== undefined ? patch.season : admin.season,
           festive: patch.festive !== undefined ? patch.festive : admin.festive,
+          phase: patch.phase !== undefined ? patch.phase : admin.phase,
         };
       }
       // Re-evaluate at once (rooms pick it up on their next tick).
