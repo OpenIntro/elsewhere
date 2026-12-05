@@ -13,3 +13,5 @@ import { clockSync } from './clockSync.js';
 import { registerDebugSection as registerClockDebug } from './debug.js';
 registerClockDebug('clockSync', () => clockSync.state(Date.now()));
 import './gatherings.js';
+// Brief SF: snow play (roster, throws, the Snow play switch; S2C.snowPlayers / snowball / snowballResult).
+import './snowplay.js';

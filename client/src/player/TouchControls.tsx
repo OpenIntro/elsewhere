@@ -7,11 +7,15 @@
  *    button sits (whether or not it is showing; on a landscape phone 12 px left of it, top-aligned, clear of the
  *    camera buttons and the bottom nav); a tap asks for a jump the way you face, as Space does
  *    (`requestJump(null)`; the server's C2S.jump rules decide). Hidden per `jumpButtonVisible`.
+ *  - Snowball button (cycle 09, Brief SF): 56 px round, the jump button's look, in its own FIXED slot 12 px
+ *    left of the jump button's slot (portrait: bottoms level; landscape phone: tops level), whether or not the
+ *    jump or action button shows; a tap throws at the best target (as F). Hidden per `snowballButtonVisible`.
  * Shown per settings.controls.showTouchControls ('auto' = touch devices only).
  * Layout hooks for the UI worker (CSS custom properties on :root):
  *   --ew-touch-bottom (default 92px)  distance from the bottom edge (clear a bottom nav)
  *   --ew-touch-side   (default 22px)  distance from the side edges
- * Elements: [data-testid=joystick], [data-testid=joystick-knob], [data-testid=touch-action], [data-testid=touch-jump].
+ * Elements: [data-testid=joystick], [data-testid=joystick-knob], [data-testid=touch-action], [data-testid=touch-jump],
+ * [data-testid=touch-snowball].
  */
 import { S2C } from '@elsewhere/shared';
 import { useEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
@@ -23,6 +27,8 @@ import { pressContextual, pressInteract, setTouchMove } from './input.js';
 import { jumpEnabled, requestJump } from './jumpState.js';
 import { useBuildStore } from '../build/store.js';
 import { net } from '../net/index.js';
+import { snowActions, snowPlayPossible, snowTargets, useSnowStore } from '../net/snowplay.js';
+import { useWeatherStore } from '../net/weather.js';
 
 const BASE = 124;
 const KNOB = 52;
@@ -62,6 +68,7 @@ export function TouchControls() {
       <Joystick />
       <ActionButton />
       <JumpButton />
+      <SnowballButton />
     </>
   );
 }
@@ -276,6 +283,82 @@ function JumpButton() {
   );
 }
 
+/** Brief SF: everything the snowball button's visibility depends on. */
+export interface SnowballButtonInputs {
+  touchControls: boolean;
+  phase: string;
+  connected: boolean;
+  /** This player's Snow play switch. */
+  snowPlay: boolean;
+  /** Snow lies on the ground (the server's gate) and the server has snow play on. */
+  snowLies: boolean;
+  building: boolean;
+  seated: boolean;
+  panelOpen: boolean;
+  playerMenuOpen: boolean;
+  /** `snowTargets()` is non-empty. */
+  hasTargets: boolean;
+}
+
+/** Brief SF: the snowball button shows only when all of these hold. */
+export function snowballButtonVisible(s: SnowballButtonInputs): boolean {
+  return s.touchControls && s.phase === 'playing' && s.connected && s.snowPlay && s.snowLies && !s.building && !s.seated && !s.panelOpen && !s.playerMenuOpen && s.hasTargets;
+}
+
+/** Re-evaluate the eligible targets a few times a second (they move; nothing per frame in React). */
+function useHasSnowTargets(active: boolean): boolean {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setHas(false);
+      return;
+    }
+    const tick = () => setHas(snowTargets().length > 0);
+    tick();
+    const t = window.setInterval(tick, 250);
+    return () => window.clearInterval(t);
+  }, [active]);
+  return has;
+}
+
+function SnowballButton() {
+  const landscape = useMedia(LANDSCAPE_PHONE);
+  const panel = useUiStore((s) => s.panel);
+  const menu = useUiStore((s) => s.playerMenu);
+  const seated = useGameStore((s) => !!(s.sessionId && s.players[s.sessionId]?.seat));
+  const building = useBuildStore((s) => s.mode !== 'off');
+  const on = useSnowStore((s) => s.on);
+  useSnowStore((s) => s.paused);
+  useWeatherStore((s) => s.payload);
+  const lies = snowPlayPossible();
+  const base = { touchControls: true, phase: 'playing', connected: true, snowPlay: on, snowLies: lies, building, seated, panelOpen: !!panel, playerMenuOpen: !!menu };
+  const hasTargets = useHasSnowTargets(snowballButtonVisible({ ...base, hasTargets: true }));
+  if (!snowballButtonVisible({ ...base, hasTargets })) return null;
+  return (
+    <button
+      type="button"
+      data-testid="touch-snowball"
+      className="ew-touch-snowball"
+      data-slot={landscape ? 'beside' : 'above'}
+      aria-label="Throw a snowball"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        swallowFollowUpClick(e.pointerId);
+        snowActions.throwAt();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ ...jumpBtn, ...(landscape ? snowBeside : snowAbove) }}
+    >
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="6.5" />
+        <path d="M9 9.6c.9-.8 2.2-1 3.3-.6M8.4 13.2c.6.4 1.4.5 2.1.3" />
+        <path d="M3 6.5 5 7.5M2.5 11l2 .3M3.5 16l1.8-1" />
+      </svg>
+    </button>
+  );
+}
+
 const joyBase: CSSProperties = {
   position: 'fixed',
   left: 'calc(var(--ew-touch-side, 22px) + env(safe-area-inset-left, 0px))',
@@ -348,6 +431,51 @@ const jumpBeside: CSSProperties = {
   right: 'calc(var(--ew-touch-side, 22px) + 96px + 12px + env(safe-area-inset-right, 0px))',
   bottom: `calc(var(--ew-touch-bottom, 92px) + 14px + ${96 - JUMP}px + env(safe-area-inset-bottom, 0px))`,
 };
+/**
+ * Brief SF: the snowball button's fixed slot, 12 px left of the jump button's slot (portrait: bottoms level;
+ * landscape phone: tops level, i.e. the jump slot's bottom), whether or not the jump or action button shows.
+ */
+export const TOUCH_SLOT = { action: 96, actionLift: 14, jump: JUMP, gap: 12 } as const;
+const SNOW_RIGHT_ABOVE = (96 - JUMP) / 2 + JUMP + 12;
+const SNOW_RIGHT_BESIDE = 96 + 12 + JUMP + 12;
+const snowAbove: CSSProperties = {
+  right: `calc(var(--ew-touch-side, 22px) + ${SNOW_RIGHT_ABOVE}px + env(safe-area-inset-right, 0px))`,
+  bottom: 'calc(var(--ew-touch-bottom, 92px) + 14px + 96px + 12px + env(safe-area-inset-bottom, 0px))',
+};
+const snowBeside: CSSProperties = {
+  right: `calc(var(--ew-touch-side, 22px) + ${SNOW_RIGHT_BESIDE}px + env(safe-area-inset-right, 0px))`,
+  bottom: `calc(var(--ew-touch-bottom, 92px) + 14px + ${96 - JUMP}px + env(safe-area-inset-bottom, 0px))`,
+};
+
+export interface SlotRect {
+  x: number;
+  y: number;
+  r: number;
+  b: number;
+}
+/**
+ * Pure: the action, jump and snowball slots (viewport px, top-left origin) from the same constants the styles
+ * above use, for a `w` × `h` viewport; `landscape` = the LANDSCAPE_PHONE query; `side` / `bottom` = the
+ * --ew-touch-side / --ew-touch-bottom values in force (no safe-area insets).
+ */
+export function touchSlots(o: { w: number; h: number; landscape: boolean; side?: number; bottom: number }): { action: SlotRect; jump: SlotRect; snowball: SlotRect } {
+  const side = o.side ?? 22;
+  const rect = (right: number, bottom: number, size: number): SlotRect => ({ x: o.w - right - size, y: o.h - bottom - size, r: o.w - right, b: o.h - bottom });
+  const action = rect(side, o.bottom + 14, 96);
+  const jump = o.landscape ? rect(side + 96 + 12, o.bottom + 14 + 96 - JUMP, JUMP) : rect(side + (96 - JUMP) / 2, o.bottom + 14 + 96 + 12, JUMP);
+  const snowball = o.landscape ? rect(side + SNOW_RIGHT_BESIDE, o.bottom + 14 + 96 - JUMP, JUMP) : rect(side + SNOW_RIGHT_ABOVE, o.bottom + 14 + 96 + 12, JUMP);
+  return { action, jump, snowball };
+}
+/** The joystick's rectangle (bottom-left), as styled above. */
+export function joystickSlot(o: { w: number; h: number; side?: number; bottom: number }): SlotRect {
+  const side = o.side ?? 22;
+  return { x: side, y: o.h - o.bottom - BASE, r: side + BASE, b: o.h - o.bottom };
+}
+/** Pure: export for the tests — the LANDSCAPE_PHONE media query as a predicate. */
+export function isLandscapePhone(w: number, h: number): boolean {
+  return h <= 500 && w > h;
+}
+
 const jumpBtn: CSSProperties = {
   position: 'fixed',
   width: JUMP,

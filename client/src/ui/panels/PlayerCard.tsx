@@ -18,6 +18,9 @@ import { Icon, type IconName } from '../icons.js';
 import { Sheet, Spinner } from '../primitives.js';
 import { LetterComposer } from './LettersPanel.js';
 import { formatMonthYear } from '../lib/format.js';
+import { useTicker } from '../hooks.js';
+import { snowActions, snowPlayPossible, snowTargets, useSnowStore } from '../../net/snowplay.js';
+import { useWeatherStore } from '../../net/weather.js';
 
 export const REPORT_REASONS: Record<ReportReason, string> = {
   harassment: 'Harassment or bullying',
@@ -245,6 +248,11 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
   const [view, setView] = useState<'main' | 'block' | 'report' | 'letter' | 'modBan' | 'modBuild'>(startWithReport ? 'report' : 'main');
   const moderator = useModStore((s) => s.moderator);
   const [lastName, setLastName] = useState(player?.name ?? '');
+  const snowOn = useSnowStore((s) => s.on);
+  const snowRoster = useSnowStore((s) => s.roster);
+  useSnowStore((s) => s.paused);
+  useWeatherStore((s) => s.payload);
+  useTicker(500);
 
   useEffect(() => {
     if (player?.name) setLastName(player.name);
@@ -259,6 +267,8 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
   }
 
   const isMe = player.isLocal;
+  // Brief SF: both playing, snow lying, within reach (the server decides the throw).
+  const canSnow = !isMe && snowOn && snowRoster.has(sessionId) && snowPlayPossible() && snowTargets().some((t) => t.id === sessionId);
   const place = LOCATIONS.find((l) => l.id === player.location)?.name;
   const whisper = () => {
     const ui = useUiStore.getState();
@@ -322,6 +332,7 @@ export function PlayerCard({ sessionId, startWithReport = false, onClose }: { se
                 <Action icon="smile" label="Greet" onClick={() => actions.reaction('👋', sessionId)} />
                 <Action icon="whisper" label="Whisper" onClick={whisper} testId="pc-whisper" />
                 <Action icon="mail" label="Write a letter" onClick={() => setView('letter')} testId="pc-letter" />
+                {canSnow ? <Action icon="sparkle" label="Throw a snowball" onClick={() => snowActions.throwAt({ kind: 'player', sessionId })} testId="pc-snowball" /> : null}
               </div>
               <div className="actions actions--quiet">
                 <Action icon="mute" label={muted ? 'Unmute' : 'Mute'} pressed={muted} onClick={() => (muted ? actions.unmute(sessionId) : actions.mute(sessionId))} />

@@ -25,6 +25,7 @@ import { Vector3 } from 'three';
 import { CLOTHING_COLORS, CONFIG, colorHex } from '@elsewhere/shared';
 import { useGameStore } from '../state/gameStore.js';
 import { runtime } from '../state/runtime.js';
+import { useSnowStore } from '../net/snowplay.js';
 import { useSettingsStore } from '../state/settingsStore.js';
 import { ZOOM_DEFAULT, cameraRuntime } from '../player/camera.js';
 import { isHiddenIndoors } from '../world/cutawayRuntime.js';
@@ -97,6 +98,7 @@ const CSS = `
 .ew-label[data-kind="npc"]::before{content:"❦";font-style:normal;opacity:.8}
 .ew-label[data-kind="npc"]::after{content:"keeper";font-style:normal;font-weight:700;font-size:8.5px;letter-spacing:.09em;text-transform:uppercase;line-height:1;padding:2px 5px 2px;border-radius:5px;background:rgba(241,223,174,.2);color:#f6e7bf;margin-left:2px}
 .ew-label.ew-off{opacity:0}
+.ew-label[data-snow="1"]::after{content:"❄";font-weight:400;font-size:11px;margin-left:1px;color:#e3f0fb;opacity:.95}
 .ew-bubble{max-width:200px;padding:6px 10px;border-radius:12px;background:rgba(253,248,238,.95);color:#2b2621;font-size:13px;line-height:1.3;box-shadow:0 2px 8px rgba(0,0,0,.16);position:relative;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;transition:opacity .25s}
 .ew-bubble::after{content:"";position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:0;border-top-color:rgba(253,248,238,.95)}
 .ew-bubble.ew-compact{-webkit-line-clamp:1;max-width:130px;font-size:12px;padding:4px 8px;opacity:.85}
@@ -300,6 +302,7 @@ export function WorldOverlay() {
       project(a, lp.x, lp.y, lp.z, !!me?.seat);
     }
     // Remotes.
+    const snowRoster = useSnowStore.getState().roster;
     for (const [id, r] of runtime.remotes) {
       const p = r.render;
       if (!p || !p.visible || id === sid) continue;
@@ -309,6 +312,13 @@ export function WorldOverlay() {
       if (!info) continue;
       const a = ensure(id, 'player');
       setName(a, info.name, colorHex(CLOTHING_COLORS, info.appearance.shirtColor));
+      // Brief SF: a snowflake after the name marks only that this person has Snow play on.
+      const snow = snowRoster.has(id) ? '1' : '';
+      if ((a.label.dataset.snow ?? '') !== snow) {
+        if (snow) a.label.dataset.snow = snow;
+        else delete a.label.dataset.snow;
+        a.labelW = a.label.offsetWidth || a.labelW;
+      }
       a.typing = info.typing;
       project(a, p.x, p.y, p.z, !!info.seat || info.anim === 'sit');
     }

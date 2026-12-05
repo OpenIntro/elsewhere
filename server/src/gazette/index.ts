@@ -115,6 +115,7 @@ export function buildArticles(events: readonly WorldEvent[], clock: ClockParams,
   many('hearths', byKind('hearth_lit'), {}, 5);
   for (const e of byKind('gathering')) one('gathering', e, { count: Number(e.data?.count ?? e.actors.length) }, 40);
   for (const e of byKind('gathering_held')) { const at = e.data?.place === 'home' ? (e.locationId ? `a home near ${placeName(e.locationId).replace(/^The /, 'the ')}` : 'a home on the island') : placeName(e.locationId).replace(/^The /, 'the '); one('gathering_held', e, { count: Number(e.data?.count ?? 0), place: at, Place: at.charAt(0).toUpperCase() + at.slice(1), names: '' }, 42); } // Brief GA: place + count only
+  for (const e of byKind('snowball_fight')) { const at = placeName(e.locationId).replace(/^The /, 'the '); one('snowball_fight', e, { count: Number(e.data?.count ?? 0), place: at, Place: at.charAt(0).toUpperCase() + at.slice(1), names: '' }, 30); } // Brief SF: place + count only
   for (const e of byKind('dance_party')) one('dance_party', e, { count: Number(e.data?.count ?? e.actors.length) }, 35);
   many('newcomers', byKind('player_first_visit'), {}, 25);
   many('returning', byKind('player_returned'), {}, 8);

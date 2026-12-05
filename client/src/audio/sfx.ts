@@ -51,6 +51,8 @@ export const SFX_NAMES = [
   // Brief JP: a hop (take-off whoosh) and its soft landing.
   'jump',
   'land',
+  // Brief SF: a snowball landing (a soft "pff").
+  'snowball',
 ] as const;
 export type SfxName = (typeof SFX_NAMES)[number];
 
@@ -281,6 +283,14 @@ const RECIPES: Record<Exclude<SfxName, 'footstep' | ActivitySfx>, Recipe> = {
     partial(v, { freq: rand(85, 100), toFreq: 60, glideTime: 0.12, t, attack: 0.003, decay: 0.16, peak: 0.55 });
     noise(v, g.noise('pink'), { t, attack: 0.002, decay: 0.09, peak: 0.5, filter: 'lowpass', freq: 600 });
     noise(v, g.noise('pink'), { t: t + 0.02, attack: 0.02, decay: 0.12, peak: 0.18, filter: 'bandpass', freq: 1500, q: 0.7 });
+  },
+  snowball: (g, pos, o) => {
+    const v = voice(g, pos, o, { category: 'snowball', priority: 1, duration: 0.35, gain: 0.26, wet: 0.06, spatial: { ref: 3, max: 18 } });
+    if (!v) return;
+    const t = v.t0;
+    // "Pff": a soft, breathy burst of packed snow, a little crunch on top.
+    noise(v, g.noise('pink'), { t, attack: 0.003, decay: 0.14, peak: 0.55, filter: 'lowpass', freq: 1500, toFreq: 500 });
+    noise(v, g.noise('white'), { t, attack: 0.001, decay: 0.05, peak: 0.18, filter: 'bandpass', freq: 3200, q: 1.4 });
   },
   sit: (g, pos, o) => {
     const v = voice(g, pos, o, { category: 'sit', priority: 1, duration: 0.6, gain: 0.26, wet: 0.1, spatial: { ref: 3, max: 16 } });

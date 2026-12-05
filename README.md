@@ -139,6 +139,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `PRUNE_TRIVIA_DAYS` | `0` (off) | Whole days: nightly at 04:00 UTC delete `world_events` with significance 0 (bells rung, returns, sits, pick-ups…) older than this. Off unless set; anything not a whole number keeps it off. Nothing else is ever deleted by it. |
 | `PRUNE_SESSIONS` | on | `0`/`false`: keep login sessions that expired, or were signed out, more than 30 days ago (on: delete them nightly; they can never be used again). |
 | `DISK_WARN_PCT` | `70` | The disk line in the log (at boot and daily) is a warning above this much of the volume used; above 85 % an error line every 6 h. |
+| `SNOWPLAY_ENABLED` | on | Snowball fights ("Snow play"): `0`/`false` = every throw refused (`no_snow`), the top-bar snowflake pill and the touch snowball button hidden. Nothing is stored either way. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -593,8 +594,10 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 | E | interact with the highlighted object |
 | Space | jump (a short hop forward; onto a crate, chest, barrel, table, desk, counter or dresser in front of you); while seated, stand up. Not while building |
 | G | wave |
+| F | throw a snowball (only with [Snow play](#snow-play) on, while snow lies, at someone within 12 m who has it on too): at the nearest such person in front of you, else the nearest. The server decides the throw |
 | Double-tap the ground (touch) | jump toward the tapped point (onto a table, crate… there if it is within reach). The first tap still walks at once; a tap on a person, a thing or a seat is never part of a double-tap; not in build mode |
 | Jump button (touch) | the small round ↑ button just above where the round action button appears (on a landscape phone just left of it, tops level, clear of the camera buttons and the bottom nav; the same spot whether or not that button is showing): one tap hops forward the way you face, exactly like Space (onto a crate, table, counter…). Not in build mode, while seated, while a panel or the player menu is open, or when the server has jumping off (`PLAYER_JUMP=0`). While it shows in portrait, the chat preview line sits just above it instead of over it |
+| Snowball button (touch) | a small round button 12 px left of the jump button's spot (portrait: bottoms level; landscape phone: tops level), in its own fixed slot whether or not the jump or action button shows. Shows only with [Snow play](#snow-play) on, snow lying and someone who also plays within 12 m; one tap throws, as F does. Not in build mode, while seated, or with a panel or the player menu open |
 | Enter | open chat |
 | Esc | close panel, cancel path, recenter camera |
 | [ / ] (or Q / R) | turn the view 90 degrees left / right (eased). [ / ] work everywhere; in build mode R turns the piece instead, so use [ / ] or Q there. The ↺ ↻ buttons at the right edge do the same (always shown; on a computer only these two, on a touch screen with zoom) |
@@ -624,6 +627,7 @@ who run Elsewhere can see how it runs on real phones. It is opt-in, anonymous an
 | Settings → Controls & camera → Jump button | on by default: shows the touch jump button (the switch shows on every device, "On touch screens"); off hides it, remembered on this device |
 | Settings → Stuck somewhere? (also in the build dock's ··· menu) | Unstuck: back to the Town Square (once every 30 s) |
 | Settings → Display → Performance | fps · typical / slow frame ms · draw calls, measured on this device; nothing is sent unless you choose Send this reading |
+| Settings → Controls & camera → Snow play | off by default: snowball fights while snow lies, only with others who switched it on too (also the snowflake pill in the top bar while snow lies). Remembered on this device |
 | Settings → Display → Falling snow | on by default: snowflakes while it snows; off draws none (snow on the ground stays). Reduce motion halves the flakes and stills their sway |
 | Walk through a door | enter a building: its roof and the walls between you and the camera fade away (dollhouse cutaway, any camera rotation); walk out and they come back. Clicking a spot inside a building from outside walks you in through the door |
 
@@ -1596,6 +1600,43 @@ April – May, `summer` June – August, `autumn` September – November.
   under 1 ms on the frame it lands in.
 - Tests: `shared/test/seasonPhase.test.ts`, `client/test/seasonLook.test.ts`, `server/test/weather.test.ts`,
   `npm run e2e:seasons` (port `SEASONS_PORT`, 2718). Screenshots: `docs/screenshots/seasons/`.
+### Snow play
+
+(Cycle 09, Brief SF. Server: `server/src/snowplay/index.ts`; shared rules: `shared/src/snowplay.ts`; client:
+`client/src/net/snowplay.ts`, `client/src/world/Snowballs.tsx`, the top-bar pill, the touch button.)
+
+- **Both players opt in.** Snow play is **off by default** and per player: Settings → Controls & camera →
+  **Snow play**, or, while snow lies, the small snowflake pill in the top bar (one tap toggles). A snowball can
+  only be thrown between two people who both have it on; nobody else is ever affected. A snowflake after a
+  name means only that this person has Snow play on. The choice is remembered in your browser and told to the
+  server again on every join; the server keeps it with your session only (nothing is stored).
+- **Throwing:** F on a keyboard, the round snowball button on a touch screen, or **Throw a snowball** on the
+  player card. The server decides every throw at the moment it is thrown: snow must lie
+  (`snowCover ≥ CONFIG.weather.snowmanMinCover`), both of you outdoors on the ground (not in a town building,
+  not inside a built room, not upstairs), at most 12 m apart by the server's positions, with no town building,
+  built room, wall or other tall solid piece (≥ 1.8 m) in between (benches, fences and crates do not block:
+  snowballs arc). It flies in a soft arc and lands in a white puff with a "pff"; the person hit gets a light
+  dusting for 2 s. No dodging, no physics, no points, no health, no winner, nothing stored.
+- **Blocks and limits:** no throw when either of you blocked the other; the refusal is the same neutral text as
+  for someone who is not playing ("You can't throw a snowball at them right now."), so a block is never
+  revealed. A chat-muted player cannot throw. At most 20 throws a minute, one every 1.5 s, and 6 a minute at
+  any one person; repeated rate-limit refusals count towards the automatic chat mute, as everywhere.
+- **Invitation:** the first time a real snowball lands within 8 m of you while your Snow play is off, one
+  note: "Someone's playing in the snow — join in?" with **Snow play on** (once per browser).
+- **Gazette:** when, within 10 minutes at one place, at least 3 different people threw and at least 3
+  different pairs of people threw at each other (A→B and B→A are one pair), World Memory records once "A
+  snowball fight broke out at {place}: {count} people." (the place and the count only, never names; at most
+  once an hour per place; throws at no named place do not count).
+- **Cost:** one instanced mesh (≤ 16 snowballs, puffs and flakes) with the existing solid material, created at
+  the first throw a page sees (never in its first frame): +1 draw call while anything flies, no new program,
+  no shadow caster. The pill and the button are DOM.
+- `SNOWPLAY_ENABLED=0` turns it off (every throw refused, pill and button hidden).
+- Tests: `shared/test/snowplay.test.ts`, `server/test/snowplay.test.ts`, `client/test/snowballButton.test.ts`,
+  `npm run e2e:snowplay` (port `SNOWPLAY_PORT`, 2720; the suite's server runs with `SEASON_FORCE=winter`,
+  `WEATHER_FORCE_COVER=0.6` and an `ADMIN_TOKEN`, plus `WEATHER_FORCE=clear` and `FESTIVE_FORCE=off` so the
+  frame is the same every run; `SNOWPLAY_SHOTS`, `SNOWPLAY_CLIENT_DIST`). The suite uses two debug queries,
+  `query('snowballThrow', target)` (the card's client path) and `query('snowballForge', payload)` (a raw
+  `C2S.snowball` from the page's socket), to show that the server refuses what the UI would not offer.
 
 ## Moderation and admin
 
@@ -1729,6 +1770,11 @@ These were not checked, or were checked only in a limited way:
   (desktop, Pixel 7 emulation, the Safe tier) with forced phases; not on a real phone or in WebKit, and no
   real date boundary was watched passing (the date logic is unit-tested). Draw cost is measured as programs,
   draw calls and triangles, not as frame time on real hardware.
+- **Cycle 09 (Brief SF, snow play):** checked only in headless Chromium (desktop and Pixel 7 emulation,
+  SwiftShader) with synthetic touches and protocol clients. Not verified: the snowball button's reach and
+  comfort next to the jump and action buttons on a real phone, WebKit / iPhone Safari (the top-bar pill's
+  layout, the button), real snowball fights among real players and whether the Gazette line ever fires
+  (needs people).
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

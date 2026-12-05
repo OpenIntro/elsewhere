@@ -47,6 +47,7 @@ import { Nature } from './Nature.js';
 import { Pickups } from './Pickups.js';
 import { Sky } from './Sky.js';
 import { Snowfall } from './Snowfall.js';
+import { Snowballs } from './Snowballs.js';
 import { Terrain } from './Terrain.js';
 import { Unknown } from './Unknown.js';
 import { Water } from './Water.js';
@@ -260,6 +261,7 @@ export function World(_props: WorldProps) {
       <Unknown density={Q.density} />
       <Pickups density={Q.density} />
       <Life density={Q.density} shadows={shadows} />
+      <Snowballs />
     </group>
   );
 }

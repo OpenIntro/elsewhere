@@ -312,6 +312,10 @@ export const ENV = {
   buildId: readBuildId(process.env, path.resolve(str('CLIENT_DIST') ?? path.join(here, '..', '..', 'client', 'dist'))),
   /** Brief DW: disk watch and nightly housekeeping (see housekeepingEnvFrom and .env.example). */
   housekeeping: housekeepingEnvFrom(process.env),
+  /** Brief SF: snowball fights. SNOWPLAY_ENABLED (default on); `0` / `false`: every throw refused `no_snow`, the pill and the button hidden. */
+  snowplay: {
+    enabled: process.env.SNOWPLAY_ENABLED !== '0' && process.env.SNOWPLAY_ENABLED !== 'false',
+  },
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];

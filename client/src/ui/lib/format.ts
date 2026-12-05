@@ -148,6 +148,10 @@ export function describeEvent(e: WorldEvent): string {
       const n = num(e, 'count');
       return `${n ? `${n} people` : 'People'} gathered${str(e, 'place') === 'home' ? ' at a home' : where}.`;
     }
+    case 'snowball_fight': {
+      const n = num(e, 'count');
+      return `A snowball fight broke out${where || ' on the island'}${n ? `: ${n} people` : ''}.`;
+    }
     case 'dance_party':
       return `${who} danced together${where}.`;
     case 'sat_together':

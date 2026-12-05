@@ -18,6 +18,7 @@ import { useGfxTier, type GfxTier, type GfxTierChoice } from '../../game/gfxTier
 import { CONFIRM_IDLE, closeModeration, confirmStep, isArmed, modActions, useModStore, type ConfirmState } from '../../net/moderation.js';
 import { REPORT_REASONS } from './PlayerCard.js';
 import { toasts } from '../toasts.js';
+import { snowActions } from '../../net/snowplay.js';
 
 function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
   return (
@@ -159,6 +160,7 @@ function DisplaySection() {
 
 function ControlsSection() {
   const controls = useSettingsStore((s) => s.controls);
+  const snowPlay = useSettingsStore((s) => s.snowPlay);
   const setControls = useSettingsStore((s) => s.setControls);
   const prefs = useUiPrefs();
   const free = useCameraStore((s) => s.free);
@@ -182,6 +184,7 @@ function ControlsSection() {
       </div>
       <Toggle label="Run by default" hint="Hold Shift to walk instead." checked={controls.runByDefault} onChange={(v) => setControls({ runByDefault: v })} />
       <Toggle label="Jump button" hint="On touch screens." checked={controls.showJumpButton !== false} onChange={(v) => setControls({ showJumpButton: v })} testId="jump-button-toggle" />
+      <Toggle label="Snow play" hint="Snowball fights while snow lies, only with others who switched it on too. F (or the snowball button) throws." checked={snowPlay} onChange={(v) => snowActions.setOn(v)} testId="snowplay-toggle" />
       <div className="row-control">
         <span className="row-control__label">
           <span>Stuck somewhere?</span>
