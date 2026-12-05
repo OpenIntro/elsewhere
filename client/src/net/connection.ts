@@ -40,6 +40,7 @@ import { useGameStore, type PlayerInfo } from '../state/gameStore.js';
 import { runtime, type PoseSnapshot } from '../state/runtime.js';
 import { STORAGE_KEYS, safeStorage } from '../state/storage.js';
 import { TIME_SYNC_EVERY_MS, TIME_SYNC_SCHEDULE_MS, clockSync } from './clockSync.js';
+import { markProtocolStale, noteWelcomeBuild } from './buildInfo.js';
 import { ServerEvents } from './events.js';
 import { ensureRemote, pushInto, removeRemote } from './interpolation.js';
 import { ClientRateLimiter } from './rateLimit.js';
@@ -67,6 +68,11 @@ function isTransient(err: unknown): boolean {
   if (/protocol_mismatch|unauthorized|forbidden|banned/i.test(msg)) return false;
   return true;
 }
+/** Brief VR: the server refused this tab's protocol version (a deploy changed it): only a reload helps. */
+export function isProtocolMismatch(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /protocol_mismatch/i.test(msg);
+}
 /** Fresh-join backoff schedule (ms); the last value repeats. */
 const REJOIN_BACKOFF = [400, 1000, 2000, 4000, 8000, 12000];
 
@@ -86,6 +92,8 @@ export class NetClient {
   private lifecycle = new Set<(e: NetLifecycleEvent) => void>();
   private globalListeners = false;
   private connecting: Promise<void> | null = null;
+  /** Brief VR: a join was refused with `protocol_mismatch`; no further join attempts from this page. */
+  private stale = false;
   /** Last local pose before the session ended (resume hint for a fresh rejoin). */
   private lastPose: { x: number; z: number; rot: number } | null = null;
   /** Reused snapshot to avoid per-patch allocations. */
@@ -128,6 +136,7 @@ export class NetClient {
     this.intentionalLeave = false;
     this.installGlobalListeners();
     if (this.room) return Promise.resolve();
+    if (this.stale) return Promise.reject(new Error('protocol_mismatch: please reload'));
     if (!this.connecting) {
       this.connecting = this.doConnect(false).finally(() => {
         this.connecting = null;
@@ -137,6 +146,7 @@ export class NetClient {
   }
 
   private async doConnect(isRejoin: boolean): Promise<void> {
+    if (this.stale) return;
     const store = useGameStore.getState();
     store.setConnection(isRejoin ? 'reconnecting' : 'connecting');
     try {
@@ -173,12 +183,24 @@ export class NetClient {
       useGameStore.setState({ reconnectAttempt: 0, kicked: null });
       this.emitLifecycle('joined');
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isProtocolMismatch(err)) {
+        // Brief VR: the server no longer speaks this tab's protocol. Stop joining; App shows "please reload".
+        this.stale = true;
+        if (this.rejoinTimer) clearTimeout(this.rejoinTimer);
+        this.rejoinTimer = null;
+        this.rejoinAttempt = 0;
+        console.warn('[net] join refused: protocol_mismatch (this page is out of date; reload to keep playing)');
+        markProtocolStale();
+        store.setConnection('error', message);
+        if (isRejoin) return;
+        throw err;
+      }
       if (isRejoin) {
         console.warn('[net] rejoin failed', err instanceof Error ? err.message : err);
         this.scheduleRejoin();
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
       // A handful of quick retries (~15 s) before reporting the error to the UI (which offers "Try again").
       if (isTransient(err) && !this.intentionalLeave && this.rejoinAttempt < 5) {
         // Server not reachable yet (starting / restarting / offline): keep trying; connect() resolves once in.
@@ -209,7 +231,7 @@ export class NetClient {
   }
 
   private scheduleRejoin(): void {
-    if (this.intentionalLeave || this.room || this.rejoinTimer) return;
+    if (this.stale || this.intentionalLeave || this.room || this.rejoinTimer) return;
     const base = REJOIN_BACKOFF[Math.min(this.rejoinAttempt, REJOIN_BACKOFF.length - 1)]!;
     const delay = Math.round(base * (0.85 + Math.random() * 0.3));
     this.rejoinAttempt++;
@@ -253,7 +275,7 @@ export class NetClient {
     if (!this.rejoinTimer) return;
     clearTimeout(this.rejoinTimer);
     this.rejoinTimer = null;
-    if (this.room || this.intentionalLeave || this.connecting) return;
+    if (this.stale || this.room || this.intentionalLeave || this.connecting) return;
     // A failed attempt schedules the next one (doConnect → scheduleRejoin) with the backoff as before.
     this.connecting = this.doConnect(true).finally(() => {
       this.connecting = null;
@@ -323,6 +345,8 @@ export class NetClient {
         store().setProfile(w.profile);
         store().setWorld(w.world);
         store().setLists({ blocked: w.blocked, muted: w.muted });
+        // Brief VR: a different build on the server (after a deploy) → the top bar offers a reload.
+        noteWelcomeBuild(w.buildId);
       }),
       // Corrections are reconciled by player/ (smooth blend, see LocalPlayer); net only records it.
       this.on(S2C.correction, () => {

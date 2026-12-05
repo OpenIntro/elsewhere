@@ -125,6 +125,8 @@ export function createApiRouter(): Router {
         rooms: rooms.length,
         players: rooms.reduce((n, room) => n + room.clients, 0),
         serverTime: Date.now(),
+        // Brief VR: the client build id (absent when unknown).
+        buildId: ENV.buildId,
       };
     }),
   );

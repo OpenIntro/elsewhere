@@ -145,6 +145,41 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
   };
 }
 
+/**
+ * Brief VR: the client build id = the entry chunk's file name (e.g. `index-B2x9kQ.js`); pure, unit tested.
+ * `BUILD_ID` wins when set (tests; at most 128 letters, digits, `_`, `-` or `.`, else ignored with a warning).
+ * Otherwise the first module script `src="/assets/index-….js"` in `<clientDist>/index.html`, read once at boot.
+ * Otherwise (no built client, as in dev) `undefined`. Only a file name is ever returned, never a path.
+ */
+export function readBuildId(
+  e: Record<string, string | undefined>,
+  clientDist: string,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): string | undefined {
+  const override = e.BUILD_ID?.trim();
+  if (override) {
+    if (override.length <= 128 && /^[\w.-]+$/.test(override)) return override;
+    warn('[build] BUILD_ID ignored (expected up to 128 letters, digits, _, - or .)');
+  }
+  let html: string;
+  try {
+    html = fs.readFileSync(path.join(clientDist, 'index.html'), 'utf8');
+  } catch {
+    return undefined;
+  }
+  return parseEntryChunk(html);
+}
+
+/** Brief VR: the entry chunk's file name from a built `index.html` (pure). */
+export function parseEntryChunk(html: string): string | undefined {
+  for (const tag of html.match(/<script\b[^>]*>/gi) ?? []) {
+    if (!/\btype\s*=\s*["']?module["']?/i.test(tag)) continue;
+    const m = /\bsrc\s*=\s*["']\/assets\/(index-[\w-]+\.js)["']/i.exec(tag);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
@@ -227,6 +262,8 @@ export const ENV = {
   },
   /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
   gatherings: gatheringsEnvFrom(process.env),
+  /** Brief VR: the client build id (BUILD_ID, else the entry chunk named in client/dist/index.html; see readBuildId). */
+  buildId: readBuildId(process.env, path.resolve(str('CLIENT_DIST') ?? path.join(here, '..', '..', 'client', 'dist'))),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];
