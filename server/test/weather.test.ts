@@ -378,13 +378,18 @@ describe('Brief TW: the season phase on the server', () => {
     // @ts-expect-error plain ESM script without types
     const { weatherDefaults } = (await import('../../scripts/lib/server.mjs')) as { weatherDefaults: (e: Record<string, string>, o?: Record<string, string | undefined>) => Record<string, string> };
     expect(weatherDefaults({}, {})).toEqual({ WEATHER_ENABLED: '0', FESTIVE_FORCE: 'off', SEASON_PHASE_FORCE: 'summer' });
-    expect(weatherDefaults({ SEASON_FORCE: 'winter' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
+    // Cycle 10 (Brief TS, R12): a suite that names a season gets no phase force (SEASON_PHASE_FORCE=''), so an outer
+    // one cannot beat its season.
+    expect(weatherDefaults({ SEASON_FORCE: 'winter' }, {}).SEASON_PHASE_FORCE).toBe('');
     expect(weatherDefaults({ SEASON_PHASE_FORCE: 'autumn' }, {}).SEASON_PHASE_FORCE).toBe('autumn');
     // A key the suite sets, even to '', is its choice (e2e:weather and e2e:resync set SEASON_FORCE='' for the date).
-    expect(weatherDefaults({ SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBeUndefined();
+    expect(weatherDefaults({ SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBe('');
     expect(weatherDefaults({ SEASON_PHASE_FORCE: '', SEASON_FORCE: '' }, {}).SEASON_PHASE_FORCE).toBe('');
     expect(weatherDefaults({ WEATHER_ENABLED: '1' }, {}).SEASON_PHASE_FORCE).toBe('summer');
     expect(weatherDefaults({}, { E2E_WEATHER: 'on' })).toEqual({});
+    // R12 holds with the outer forces on too (the rule sits before the E2E_WEATHER early return).
+    expect(weatherDefaults({ SEASON_FORCE: 'spring' }, { E2E_WEATHER: 'on', SEASON_PHASE_FORCE: 'deep_winter' })).toEqual({ SEASON_FORCE: 'spring', SEASON_PHASE_FORCE: '' });
+    expect(weatherDefaults({ SEASON_FORCE: 'winter', SEASON_PHASE_FORCE: 'late_winter' }, { E2E_WEATHER: 'on' }).SEASON_PHASE_FORCE).toBe('late_winter');
   });
 
   it('the boot line shows the phase', () => {

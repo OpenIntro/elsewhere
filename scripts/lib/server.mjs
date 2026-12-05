@@ -143,6 +143,11 @@ export async function ensurePortFree(port, label = 'e2e') {
  */
 export function weatherDefaults(env, outer = process.env) {
   const out = { ...env };
+  // Cycle 10 (Brief TS, R12): a suite that names a season is immune to an outer phase force. The server reads
+  // SEASON_PHASE_FORCE before SEASON_FORCE, so an outer `SEASON_PHASE_FORCE=deep_winter` would otherwise win over
+  // the suite's own season (rain, snow, resync, build, festive-build). A suite that names neither still follows
+  // the outer forces, so a forced-look run keeps its meaning. Before the E2E_WEATHER early return on purpose.
+  if ('SEASON_FORCE' in out && !('SEASON_PHASE_FORCE' in out)) out.SEASON_PHASE_FORCE = '';
   if (outer.E2E_WEATHER === 'on') return out;
   if (!('WEATHER_ENABLED' in out)) out.WEATHER_ENABLED = '0';
   if (!('FESTIVE_FORCE' in out)) out.FESTIVE_FORCE = 'off';

@@ -14,7 +14,17 @@
  * with TRUST_PROXY=1 (it then believes the last X-Forwarded-For entry; never use that without a real proxy
  * in front). Without the flag, a refused join is reported with this hint.
  *
- * Prints JSON with per-phase numbers. Exit code 0 unless the bots fail to join.
+ * Cycle 10 (Brief TS) — rejoin: a bot whose room closes or errors (a server restart, a dropped socket) stops
+ * sending and joins again like a client would: after a jittered backoff (0.5-3 s), at most 5 join attempts,
+ * through its own address (the same X-Forwarded-For with --spread-addresses). While the server does not answer
+ * /api/health at all (it is restarting) the bot waits, polling health on the same backoff, without spending an
+ * attempt or a matchmake POST. A 429 from the matchmake bucket counts as an attempt and is waited out
+ * (Retry-After): bots never rejoin faster than the per-address buckets allow. The SDK's own same-session
+ * reconnection is off for bots, so a restart is measured as the fresh join it is. The summary reports
+ * `rejoined n/N` (bots back / bots dropped), the slowest rejoin (drop → moving again), corrections before the
+ * first drop and after it, and the matchmake 429s seen while rejoining.
+ *
+ * Prints JSON with per-phase numbers. Exit code 0 unless the bots fail to join (or a dropped bot fails to rejoin).
  */
 import { createRequire } from 'node:module';
 import { Client, type Room } from '@colyseus/sdk';
@@ -34,7 +44,16 @@ const SPREAD = args.includes('--spread-addresses');
 const botAddress = (i: number) => `198.18.${Math.floor(i / 250) % 256}.${(i % 250) + 1}`;
 
 interface Bot {
+  i: number;
+  client: Client;
   room: Room;
+  /** In a room and sending (false from a drop until the rejoin has its position). */
+  connected: boolean;
+  /** When the current drop happened (performance.now()), or null. */
+  droppedAt: number | null;
+  rejoins: number;
+  /** Why the last rejoin gave up, if it did. */
+  gaveUp: string | null;
   x: number;
   z: number;
   dirX: number;
@@ -48,23 +67,52 @@ interface Bot {
 
 const log = (...a: unknown[]) => console.log('[load]', ...a);
 
-async function joinBot(i: number): Promise<Bot> {
-  const client = new Client(SERVER, SPREAD ? { headers: { 'x-forwarded-for': botAddress(i) } } : undefined);
-  let room: Room;
+/** Rejoin backoff (Brief TS): at most this many join attempts after a drop, 0.5-3 s apart (jittered). */
+const REJOIN_TRIES = 5;
+const rejoinDelay = (attempt: number) => Math.round(Math.max(500, Math.min(3000, 500 * 2 ** attempt) * (0.6 + Math.random() * 0.4)));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let stopping = false;
+/** Before the first drop / after it (a restart mid-run): corrections, and moves sent. */
+let firstDropAt: number | null = null;
+const tally = { correctionsBefore: 0, correctionsAfter: 0, matchmake429: 0, rejoinMs: [] as number[] };
+
+const botClient = (i: number) => new Client(SERVER, SPREAD ? { headers: { 'x-forwarded-for': botAddress(i) } } : undefined);
+
+/** One join through the bot's own client (its own address with --spread-addresses). */
+async function joinRoom(client: Client, i: number): Promise<Room> {
   try {
-    room = await client.joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}` });
+    return await client.joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, name: `Bot ${i + 1}` });
   } catch (err) {
     const msg = String((err as Error)?.message ?? err);
     if (/rate_limited|429/.test(msg) && !SPREAD) throw new Error(`bot ${i + 1}: ${msg} — the server limits new guests per address; use --spread-addresses against a test server with TRUST_PROXY=1`);
     throw err;
   }
-  const bot: Bot = { room, x: 0, z: 0, dirX: 1, dirZ: 0, turnAt: 0, seq: 0, speed: Math.random() < 0.3 ? CONFIG.movement.runSpeed : CONFIG.movement.walkSpeed, corrections: 0, sent: 0 };
+}
+
+/** Wire a (re)joined room to its bot and wait for the bot's position in the synced state. */
+async function attach(bot: Bot, room: Room): Promise<void> {
+  bot.room = room;
+  // Bots rejoin themselves (below): no same-session reconnection by the SDK.
+  room.reconnection.enabled = false;
   for (const t of Object.values(S2C)) room.onMessage(t, () => undefined);
   room.onMessage(S2C.correction, (c: CorrectionPayload) => {
+    if (bot.room !== room) return;
     bot.x = c.x;
     bot.z = c.z;
     bot.corrections++;
+    if (firstDropAt === null) tally.correctionsBefore++;
+    else tally.correctionsAfter++;
   });
+  const lost = (why: string) => {
+    if (stopping || bot.room !== room || !bot.connected) return;
+    bot.connected = false;
+    bot.droppedAt = performance.now();
+    firstDropAt ??= bot.droppedAt;
+    log(`bot ${bot.i + 1}: room closed (${why}); rejoining`);
+    void rejoin(bot);
+  };
+  room.onLeave((code) => lost(`leave ${code}`));
+  room.onError((code, message) => lost(`error ${code} ${message ?? ''}`.trim()));
   // Initial position from synced state.
   await new Promise<void>((resolve) => {
     const check = () => {
@@ -78,10 +126,74 @@ async function joinBot(i: number): Promise<Bot> {
     };
     check();
   });
+  bot.connected = true;
+}
+
+async function joinBot(i: number): Promise<Bot> {
+  const client = botClient(i);
+  const room = await joinRoom(client, i);
+  const bot: Bot = { i, client, room, connected: false, droppedAt: null, rejoins: 0, gaveUp: null, x: 0, z: 0, dirX: 1, dirZ: 0, turnAt: 0, seq: 0, speed: Math.random() < 0.3 ? CONFIG.movement.runSpeed : CONFIG.movement.walkSpeed, corrections: 0, sent: 0 };
+  await attach(bot, room);
   return bot;
 }
 
+/** Is the server answering at all (a restart in progress answers nothing)? */
+async function serverUp(): Promise<boolean> {
+  try {
+    return (await fetch(`${SERVER}/api/health`, { signal: AbortSignal.timeout(2000) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Brief TS: join again after a drop, with backoff, at most REJOIN_TRIES attempts; waits while the server is down. */
+async function rejoin(bot: Bot): Promise<void> {
+  const t0 = bot.droppedAt ?? performance.now();
+  let lastErr = '';
+  for (let attempt = 0; attempt < REJOIN_TRIES && !stopping; ) {
+    await sleep(rejoinDelay(attempt));
+    if (stopping) return;
+    // Down (restarting): wait for it on the same backoff; this spends no attempt and sends no matchmake POST.
+    if (!(await serverUp())) {
+      if (performance.now() - t0 > 120_000) {
+        lastErr = 'server not back within 120 s';
+        break;
+      }
+      continue;
+    }
+    attempt++;
+    try {
+      const room = await joinRoom(bot.client, bot.i);
+      if (stopping) {
+        await room.leave(true).catch(() => undefined);
+        return;
+      }
+      await attach(bot, room);
+      bot.rejoins++;
+      bot.droppedAt = null;
+      bot.turnAt = 0;
+      tally.rejoinMs.push(Math.round(performance.now() - t0));
+      return;
+    } catch (err) {
+      lastErr = String((err as Error)?.message ?? err);
+      const code = (err as { code?: number })?.code;
+      if (code === 429 || /rate_limited|429/.test(lastErr)) {
+        tally.matchmake429++;
+        // Never faster than the bucket: wait at least its Retry-After (seconds; the message does not carry it, so 1 s+).
+        const ra = Number((err as { headers?: Record<string, string> })?.headers?.['retry-after']);
+        await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1000);
+      }
+    }
+  }
+  if (!stopping && !bot.connected) {
+    bot.gaveUp = lastErr || 'stopped';
+    log(`bot ${bot.i + 1}: gave up rejoining after ${REJOIN_TRIES} attempts: ${bot.gaveUp}`);
+  }
+}
+
 function step(bot: Bot, dt: number, now: number): void {
+  // Dropped (or rejoining): nothing is sent, so nothing is counted.
+  if (!bot.connected) return;
   if (now > bot.turnAt) {
     const a = Math.random() * Math.PI * 2;
     bot.dirX = Math.sin(a);
@@ -100,7 +212,11 @@ function step(bot: Bot, dt: number, now: number): void {
   bot.z = next.z;
   bot.seq++;
   bot.sent++;
-  bot.room.send(C2S.move, { x: bot.x, z: bot.z, rot: Math.atan2(bot.dirX, bot.dirZ), anim: bot.speed > 4 ? 'run' : 'walk', seq: bot.seq });
+  try {
+    bot.room.send(C2S.move, { x: bot.x, z: bot.z, rot: Math.atan2(bot.dirX, bot.dirZ), anim: bot.speed > 4 ? 'run' : 'walk', seq: bot.seq });
+  } catch {
+    /* the socket just closed: onLeave marks the bot dropped */
+  }
 }
 
 async function loadPlaywright(): Promise<typeof import('playwright')> {
@@ -161,7 +277,7 @@ try {
       samples.push({ t: Math.round((Date.now() - t0) / 1000), frame: s.frame, players: s.players, remotesVisible: s.remotes, connection: s.connection });
       log(`t=${samples.at(-1)!.t}s players=${s.players} visibleRemotes=${s.remotes} frame avg=${s.frame.avg.toFixed(1)}ms p95=${s.frame.p95.toFixed(1)}ms max=${s.frame.max.toFixed(1)}ms >50ms=${s.frame.over50}/${s.frame.n} | CPU per frame: ${Object.entries(s.perf ?? {}).map(([k, v]) => `${k} ${v.avgMs.toFixed(2)}ms (max ${v.maxMs.toFixed(1)})`).join(', ')}`);
     } else {
-      log(`t=${Math.round((Date.now() - t0) / 1000)}s bots=${bots.length}`);
+      log(`t=${Math.round((Date.now() - t0) / 1000)}s bots=${bots.length} connected=${bots.filter((b) => b.connected).length}`);
     }
   }
   clearInterval(timer);
@@ -186,13 +302,21 @@ try {
   const corrections = bots.reduce((a, b) => a + b.corrections, 0);
   const sent = bots.reduce((a, b) => a + b.sent, 0);
   log(`bot moves sent=${sent} corrections=${corrections} (${((corrections / Math.max(1, sent)) * 100).toFixed(2)}%)`);
+  // Brief TS: who dropped, who is back, how long the slowest took.
+  const dropped = bots.filter((b) => b.rejoins > 0 || b.droppedAt !== null || b.gaveUp);
+  const back = dropped.filter((b) => b.connected);
+  const slowest = tally.rejoinMs.length ? Math.max(...tally.rejoinMs) : null;
+  const rejoin = { dropped: dropped.length, rejoined: back.length, slowestMs: slowest, correctionsBefore: tally.correctionsBefore, correctionsAfter: tally.correctionsAfter, matchmake429: tally.matchmake429, gaveUp: dropped.filter((b) => b.gaveUp).map((b) => `bot ${b.i + 1}: ${b.gaveUp}`).slice(0, 5) };
+  log(`rejoined ${back.length}/${dropped.length}${slowest !== null ? `, slowest ${(slowest / 1000).toFixed(1)} s` : ''}; corrections before the first drop ${tally.correctionsBefore}, after ${tally.correctionsAfter}; matchmake 429 while rejoining ${tally.matchmake429}`);
+  if (back.length < dropped.length) process.exitCode = 1;
   const errors = (globalThis as { __errors?: string[] }).__errors ?? [];
   log(`browser console errors: ${errors.length}`, errors.slice(0, 5));
-  console.log(JSON.stringify({ clients: bots.length, seconds: SECONDS, samples, corrections, sent, consoleErrors: errors.length }, null, 1));
+  console.log(JSON.stringify({ clients: bots.length, seconds: SECONDS, samples, corrections, sent, rejoin, consoleErrors: errors.length }, null, 1));
 } catch (err) {
   console.error('[load] FAIL', err);
   process.exitCode = 1;
 } finally {
+  stopping = true;
   await Promise.all(bots.map((b) => b.room.leave(true).catch(() => undefined)));
   await browser?.close();
 }

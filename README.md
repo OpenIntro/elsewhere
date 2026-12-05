@@ -292,6 +292,21 @@ Every `*_SHOTS` variable takes a directory, or `0` / `false` / `off` for no scre
 value means the suite's default: none, or `docs/screenshots/<suite>/` for acceptance, combined,
 phone and camera).
 
+Steadier walks and forces (cycle 10, Brief TS). The shared hop helper (`scripts/lib/browser.mjs`
+`hopToward`) only taps where the walk ends at least 0.25 m nearer the target than the walker stands
+(never its own spot), looking within 3 m of the spot it aims at; when no tap (nor a way round a closed
+roof, nor out of a room) makes progress, or four hops in a row end no nearer, it throws `hop gave up at
+(x, z), d m from target: every tap within 3 m hit a roof (<roof ids>) or made no progress` instead of
+tapping until its timeout. Callers that need an exact spot finish by keys (`e2e:build2` check 12 walks
+the last leg onto the cleared rock with `keyboardWalk`); `e2e-ui` reaches the things it uses with the same
+roof-aware hop. Phase forces: a suite that sets `SEASON_FORCE` (even to `''`) but not `SEASON_PHASE_FORCE`
+gets `SEASON_PHASE_FORCE=''` from `weatherDefaults`, also under `E2E_WEATHER=on`, so an outer
+`SEASON_PHASE_FORCE=deep_winter` cannot beat its season; a suite that names neither still follows the outer
+forces. Load test: `scripts/load-clients.mts` bots whose room closes (a server restart) stop sending and
+join again with a jittered 0.5-3 s backoff, at most 5 attempts, through their own address (waiting, without
+spending an attempt, while `/api/health` does not answer); the summary prints `rejoined n/N`, the slowest
+rejoin, corrections before and after the first drop and any matchmake 429s seen while rejoining.
+
 | Suite | Port variable | Default port |
 |---|---|---|
 | `e2e:acceptance` | `ACCEPT_PORT` | 2620 |
