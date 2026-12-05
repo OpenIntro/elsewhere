@@ -49,6 +49,9 @@ const SAMPLE_HASH = '68630fc7';
  */
 const MD_CHANGED: Record<string, { was: string; label: string }> = { '-52.39,20.63': { was: 'b', label: 'Meadow Trail' } };
 const SAMPLE_HASH_CYCLE5 = '3cecf3a1';
+/** Cycle 10 SD (R7): the Seed House garden's build margin makes one sample cell, 1.8 m from plot 6, protected. */
+const SD_CHANGED: Record<string, { was: string; label: string }> = { '-41.60,35.20': { was: 'b', label: 'Garden plot 6' } };
+const SAMPLE_HASH_CYCLE10 = 'bcd13fa3';
 function samples(): string[] {
   const pts: string[] = [];
   for (let k = 0; k < 1200 && pts.length < 300; k++) {
@@ -81,11 +84,11 @@ describe('overlay classes are cycle 04’s', () => {
   it('300 sample points: the same class at each (except the one cell by the new Meadow Trail)', () => {
     const pts = samples();
     expect(pts.length).toBe(300);
-    expect(fnv(pts.join('|'))).toBe(SAMPLE_HASH_CYCLE5);
+    expect(fnv(pts.join('|'))).toBe(SAMPLE_HASH_CYCLE10);
     let changed = 0;
     const reverted = pts.map((s) => {
       const [xz, cls] = s.split(':') as [string, string];
-      const md = MD_CHANGED[xz];
+      const md = MD_CHANGED[xz] ?? SD_CHANGED[xz];
       if (!md) return s;
       changed++;
       const [x, z] = xz.split(',').map(Number) as [number, number];
@@ -95,7 +98,7 @@ describe('overlay classes are cycle 04’s', () => {
       expect(buildableAt({ x: cx, z: cz }).label).toBe(md.label);
       return `${xz}:${md.was}`;
     });
-    expect(changed).toBe(Object.keys(MD_CHANGED).length);
+    expect(changed).toBe(Object.keys(MD_CHANGED).length + Object.keys(SD_CHANGED).length);
     expect(fnv(reverted.join('|'))).toBe(SAMPLE_HASH);
   });
 });

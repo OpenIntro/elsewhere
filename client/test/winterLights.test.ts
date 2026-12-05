@@ -251,7 +251,8 @@ describe('A1: festiveTree.ts (shared with the buildable holiday tree)', () => {
 /** Fingerprints of the shared world data at 0deacf8 (recorded by this test at 8aaa901). */
 const BASE_FINGERPRINT = {
   colliders: 'fc103870',
-  interactables: '48cf8213',
+  // Cycle 10 SD (R7): + the Seed House garden's 7 outdoor stations (colliders and decor unchanged).
+  interactables: 'eca15001',
   decor: '3614cdcd',
-  counts: [431, 140, 17],
+  counts: [431, 147, 17],
 };

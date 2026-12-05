@@ -612,7 +612,8 @@ describe('GET /api/admin/moderators', { timeout: 60_000 }, () => {
       expect(body.audit).toEqual([]);
       expect(svc.moderators.isModerator(mod.id)).toBe(true);
       // Section 4 hook order: `..., letters, weather, moderators, gatherings` (Brief GA's service runs last).
-      expect(svc.hooks.slice(-2)).toEqual([svc.moderators, svc.gatherings]);
+      // Cycle 10 SD: the Seed House garden is appended after gatherings (last).
+      expect(svc.hooks.slice(-3)).toEqual([svc.moderators, svc.gatherings, svc.garden]);
     } finally {
       await s.close();
       svc.gazette.stop();

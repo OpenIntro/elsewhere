@@ -323,7 +323,8 @@ describe('AC1: nothing that exists moves', () => {
     expect(INTERACTABLES[INTERACTABLES.length - 1]).toBe(SIGN);
     expect(SIGN.natureNeutral).toBe(true);
     expect(SIGN.kind).toBe('sign');
-    expect(INTERACTABLES.filter((i) => i.natureNeutral).map((i) => i.id)).toEqual(['sign_cove_meadow']);
+    // Cycle 10 SD (R7): the Seed House garden's stations are natureNeutral too (appended to the stations block).
+    expect(INTERACTABLES.filter((i) => i.natureNeutral).map((i) => i.id)).toEqual(['station_garden_box', 'garden_plot_1', 'garden_plot_2', 'garden_plot_3', 'garden_plot_4', 'garden_plot_5', 'garden_plot_6', 'sign_cove_meadow']);
     expect(PATHS.filter((p) => p.natureNeutral).map((p) => p.id)).toEqual(['trail_cove_meadow']);
   });
 });

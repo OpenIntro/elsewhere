@@ -101,7 +101,7 @@ describe('M2: the entrance data', () => {
   it('DECOR, PATHS, INTERACTABLES and the nature lists are untouched (no natureNeutral entry added)', () => {
     expect(sha(JSON.stringify(DECOR))).toBe('3f781eaf67f78c66');
     expect(PATHS.length).toBe(17);
-    expect(INTERACTABLES.length).toBe(140);
+    expect(INTERACTABLES.length).toBe(147); // 140 + the Seed House garden's 7 stations (cycle 10 SD, R7; natureNeutral, no collider)
     expect(PATHS[PATHS.length - 1]).toBe(TRAIL);
     expect(INTERACTABLES[INTERACTABLES.length - 1]).toBe(SIGN);
     // Whole frozen lists and the clearable hashes: meadow.test.ts / margins.test.ts (unchanged).
@@ -152,7 +152,8 @@ describe('M2 AC1: nothing moves', () => {
       }
     console.log(`[meadow2] buildable: ${oldOk + newOk} points (cycle 05: 31402); new land ${newOk} (2801, ≈ ${newOk * 0.25} m², 100 % of cycle 05); old land ${oldOk} (28601)`);
     expect(newOk).toBe(2801);
-    expect(oldOk).toBe(28601);
+    // Cycle 10 SD (R7): the garden stations' build margin (protected.ts, by design) takes 85 points of old land.
+    expect(oldOk).toBe(28516);
   });
 
   it('MF rework: buildableAt around the moved gate (0.1 m grid, 6 x 6 m) equals the pre-MF base (e0c34b6)', () => {
