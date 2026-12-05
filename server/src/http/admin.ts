@@ -24,9 +24,14 @@
  *   GET    /api/admin/moderators                  MODERATOR_PROFILES with validity + the newest 200 audit entries (Brief MO)
  *   GET    /api/admin/perf?since=<ms>&limit=<n ≤ 2000>   opt-in performance readings (newest first) + medians
  *   DELETE /api/admin/perf                     wipe every stored performance reading
+ *   GET    /api/admin/disk?dryRun=1            volume, database size, rows per table, housekeeping (+ what a run would prune)
+ *   GET    /api/admin/backup                   the whole world as a .tar.gz (PGlite only; 1 per 10 min; holds players' data)
  * Sanction kinds: chat_mute | ban | build_ban (may play and chat, may not build).
  */
 import { timingSafeEqual } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { API, CONFIG, SEASONS, parseWeatherForce, type Season, type WeatherOverride } from '@elsewhere/shared';
 import { ENV } from '../env.js';
@@ -257,6 +262,47 @@ export function createAdminRouter(): Router {
   r.delete(
     API.adminPerf,
     route(async () => ({ ok: true, removed: await perfReadingsFor(services().persistence.worldState, ENV.version).wipe() })),
+  );
+
+  // Brief DW: how full the disk is (+ `dryRun=1`: what tonight's tidy-up would delete; nothing is deleted).
+  r.get(
+    API.adminDisk,
+    route(async (req) => {
+      const dry = req.query.dryRun;
+      if (dry !== undefined && dry !== '1') throw new ApiFailure('bad_request', 'dryRun must be 1 (or left out)');
+      return services().housekeeping.disk({ dryRun: dry === '1' });
+    }),
+  );
+  // Brief DW: the world backup download (PGlite only). Streamed out of the compressed dump (held in memory until sent); never linked from the client.
+  r.get(
+    API.adminBackup,
+    route(async (_req, res) => {
+      const b = await services().housekeeping.startBackup();
+      if (!b.ok) {
+        if (b.retryAfterSec !== undefined) res.setHeader('Retry-After', String(b.retryAfterSec));
+        const code = b.status === 501 ? 'not_implemented' : b.status === 409 ? 'occupied' : b.status === 429 ? 'rate_limited' : 'internal';
+        throw new ApiFailure(code, b.message, b.status);
+      }
+      res.status(200);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${b.filename}"`);
+      res.setHeader('Content-Length', String(b.blob.size));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      let sent = 0;
+      const src = Readable.fromWeb(b.blob.stream() as unknown as WebReadableStream<Uint8Array>);
+      src.on('data', (c: Uint8Array) => {
+        sent += c.length;
+      });
+      try {
+        await pipeline(src, res);
+        b.finish(true, sent);
+      } catch {
+        b.finish(false, sent);
+        res.destroy();
+      }
+      return undefined;
+    }),
   );
 
   return r;

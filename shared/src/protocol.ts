@@ -1106,6 +1106,10 @@ export const API = {
   adminPerf: '/api/admin/perf',
   /** Brief AR: GET the "On the island today" aggregates (session required). */
   today: '/api/today',
+  /** Brief DW: admin GET — volume, database size, rows and oldest row per table, housekeeping state. */
+  adminDisk: '/api/admin/disk',
+  /** Brief DW: admin GET — a consistent copy of the whole world (PGlite data directory, gzip). */
+  adminBackup: '/api/admin/backup',
 } as const;
 
 /** GET API.relations */

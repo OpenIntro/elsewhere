@@ -134,6 +134,9 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `GATHERING_MIN_PROFILE_AGE_MINUTES` | `30` | A profile must be this old (minutes since it was created) to post a gathering. Tests: `0`. |
 | `GATHERING_LEAD_MINUTES` | `15` | The earliest start a gathering may have, in minutes from now. Tests: `1`. |
 | `GATHERING_DURATION_MINUTES` | `60` | How long a gathering lasts (attendance is counted during it). Tests: `2`. |
+| `PRUNE_TRIVIA_DAYS` | `0` (off) | Whole days: nightly at 04:00 UTC delete `world_events` with significance 0 (bells rung, returns, sits, pick-ups…) older than this. Off unless set; anything not a whole number keeps it off. Nothing else is ever deleted by it. |
+| `PRUNE_SESSIONS` | on | `0`/`false`: keep login sessions that expired, or were signed out, more than 30 days ago (on: delete them nightly; they can never be used again). |
+| `DISK_WARN_PCT` | `70` | The disk line in the log (at boot and daily) is a warning above this much of the volume used; above 85 % an error line every 6 h. |
 | `ELSEWHERE_DEBUG` | (unset) | `1`: extra server diagnostics (e.g. logs refused out-of-range interactions). |
 | `VITE_SERVER_PORT` | `PORT`, then `2567` | Dev client only: server port the Vite client connects to. Read from the shell, not from `.env`. |
 
@@ -1563,12 +1566,31 @@ With `ADMIN_TOKEN` set, send `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-
 | `GET /api/admin/build/nature?profile=` | cleared bushes / rocks: who cleared what, when |
 | `DELETE /api/admin/build/nature/:id` | make one cleared bush / rock grow back now |
 | `DELETE /api/admin/build/nature/profiles/:profileId` | restore everything a profile cleared |
+| `GET /api/admin/disk` (`?dryRun=1`) | how full the volume is, the database's size, rows and oldest row per table, the tidy-up settings and last run; `dryRun=1` (only `1`) adds what tonight's tidy-up would delete, deleting nothing |
+| `GET /api/admin/backup` | the whole world as `elsewhere-<UTC yyyymmdd-hhmm>.tar.gz` (built-in database only; 501 on Postgres: use `pg_dump`; 409 while one runs; 429 more than once per 10 minutes; 503 when free memory is short) |
 
 Players report a built piece (e.g. a rude sign) with the remove tool → Report on someone else's
 piece; it goes through the normal report flow against the builder's profile, with the piece and its
 text as details.
 
 | `GET /api/admin/moderators` | `MODERATOR_PROFILES` with each id's validity, and the newest 200 moderator audit entries |
+
+**Disk and backups (cycle 09, Brief DW).** Nothing in the game links to these two routes; only the admin token
+opens them (a player's session token gets 401).
+
+```sh
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/disk"
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/disk?dryRun=1"   # + wouldPrune, deletes nothing
+curl -fOJ -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/admin/backup"      # saves elsewhere-YYYYMMDD-HHMM.tar.gz
+```
+
+The backup is a consistent copy of the PGlite data directory, made while the database holds its query lock
+(queries wait for the few seconds it takes; the game keeps running). The files are read with streaming reads and
+compressed as they go, so the server holds only the compressed file in memory (225 MB of data: about 97 MB);
+each attempt logs `[backup] <ok|refused reason> <bytes> <ms>`. **The file is every player's data** (password
+hashes, letters, sanctions, reports, notes): keep it private. Restoring is in `docs/DEPLOY.md`; `npm run
+check:restore` proves it locally. The tidy-up runs nightly at 04:00 UTC in batches of 500 rows, 50 ms apart,
+and only ever deletes the two things in `PRUNE_TRIVIA_DAYS` (off by default) and `PRUNE_SESSIONS`.
 
 There is no admin web page: the admin tools are these REST endpoints, and moderators listed in
 `MODERATOR_PROFILES` can also moderate from inside the game with their own account (below).
@@ -1635,6 +1657,12 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 09 (Brief DW, disk watch and backups):** checked only on PGlite (`server/test/housekeeping.test.ts`, on
+  `memory://` and a temp-dir database, and `npm run check:restore`, port `RESTORE_PORT` 2722, on this machine's
+  disk). Not run against a hosted Postgres: `pg_database_size`, the pruning SQL and the counts on `pg` (the backup
+  is refused there by design). Not run on Fly: the volume line from `statfs` of `/data`, a backup and restore of
+  the live world, `os.freemem()` inside a 1 GB Fly machine, and a download over Fly's proxy.
 
 - **Cycle 08 (Brief RS, resync after an automatic reconnect):** letters waiting, home-helper invitations and your
   menu's order counts (and a missed order note, shown once) come back right after a same-session reconnect;

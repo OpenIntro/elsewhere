@@ -133,6 +133,61 @@ seconds of the restart and reconnect on their own.
 `fly volumes snapshots list <volume-id>` (find the id with `fly volumes list`). Never delete the
 volume unless you mean to erase the world.
 
+**How full the disk is.** The server writes one line a day to the log (and one at every start):
+
+```
+[disk] volume 12 % used (118 MB of 974 MB); database 96 MB
+```
+
+Above 70 % (`DISK_WARN_PCT`) the line is a warning; above 85 % it is an error, repeated every 6 hours. Read the
+details any time (rows and oldest row per table, the tidy-up settings and its last run):
+
+```sh
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<your-app>.fly.dev/api/admin/disk"
+```
+
+When the line passes 70 %, decide whether to make more room. Two free things first: old login sessions are
+already tidied up every night (`PRUNE_SESSIONS`, on by default), and you can let the server forget everyday trivia
+older than, say, 90 days (bells rung, returns, sits, pick-ups; never homes, pieces, letters, sanctions, reports or
+anything significant):
+
+```sh
+curl -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<your-app>.fly.dev/api/admin/disk?dryRun=1"   # what it would delete
+fly secrets set PRUNE_TRIVIA_DAYS=90                                                                # then it runs at 04:00 UTC
+```
+
+Deleting cannot be undone except from a backup, so take one first. The paid step is a bigger disk:
+`fly volumes extend <volume-id> --size 2` (find the id with `fly volumes list`; this costs money every month,
+and a volume can grow but never shrink).
+
+**Download a copy of the world, about once a week.** Fly's daily snapshots stay as they are; this is a copy on
+your own computer:
+
+```sh
+curl -fOJ -H "Authorization: Bearer <ADMIN_TOKEN>" "https://<your-app>.fly.dev/api/admin/backup"
+```
+
+It saves `elsewhere-<date>-<time>.tar.gz` (UTC). **Keep this file private:** it holds every player's data,
+including password hashes, letters, reports, sanctions and hashed login sessions (no server secrets: `SESSION_SECRET` and `ADMIN_TOKEN`
+are not in it). The game keeps running while it is made; database writes wait a few seconds. One copy per 10
+minutes; if it answers "not enough free memory right now", try when fewer people are on.
+
+**Restoring a copy.** On your own computer, to look at it or check it:
+
+```sh
+mkdir -p restored/pglite
+tar -xzf elsewhere-YYYYMMDD-HHMM.tar.gz -C restored/pglite
+DATA_DIR=$PWD/restored SESSION_SECRET=<the same secret, or players must sign in again> npm start
+```
+
+(The same file also opens with PGlite's own `loadDataDir`.) To put it back on Fly, which replaces the live
+world: stop the app (`fly scale count 0`), make a fresh volume or empty `/data/pglite` on the old one (e.g. a
+temporary machine with the volume attached and `fly ssh console`), copy the file there (`fly ssh sftp shell`,
+`put`), unpack it with `tar -xzf <file> -C /data/pglite`, then `fly scale count 1`. These Fly steps have not
+been tried from here; the unpack-and-start part has. `npm run check:restore`
+runs this whole round trip locally (a seeded world with about 200 MB of history; pieces, a home, a letter and
+every table compared on a second server).
+
 **Logs and status**
 
 ```sh

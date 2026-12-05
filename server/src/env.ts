@@ -145,6 +145,44 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
   };
 }
 
+/** Brief DW: disk watch and housekeeping switches, parsed (pure; unit tested). Anything unreadable falls back to the safe default. */
+export interface HousekeepingEnv {
+  /** PRUNE_TRIVIA_DAYS (default 0 = off): nightly, delete world_events with significance 0 older than this many whole days. */
+  pruneTriviaDays: number;
+  /** PRUNE_SESSIONS (default on): nightly, delete sessions expired or revoked more than 30 days ago. */
+  pruneSessions: boolean;
+  /** DISK_WARN_PCT (default 70): the daily disk line is a warning above this volume use (an error above 85, every 6 h). */
+  diskWarnPct: number;
+}
+
+export function housekeepingEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): HousekeepingEnv {
+  const get = (k: string) => {
+    const v = e[k]?.trim();
+    return v === undefined || v === '' ? undefined : v;
+  };
+  let pruneTriviaDays = 0;
+  const days = get('PRUNE_TRIVIA_DAYS');
+  if (days !== undefined) {
+    // Whole days only; anything else leaves trivia pruning OFF (deleting is hard to undo).
+    if (/^\d{1,5}$/.test(days)) pruneTriviaDays = Number(days);
+    else warn(`[housekeeping] PRUNE_TRIVIA_DAYS=${days} ignored (expected a whole number of days); trivia pruning stays off`);
+  }
+  let pruneSessions = true;
+  const ps = get('PRUNE_SESSIONS')?.toLowerCase();
+  if (ps !== undefined) {
+    if (ps === '0' || ps === 'false' || ps === 'off' || ps === 'no') pruneSessions = false;
+    else if (!(ps === '1' || ps === 'true' || ps === 'on' || ps === 'yes')) warn(`[housekeeping] PRUNE_SESSIONS=${e.PRUNE_SESSIONS} is not on/off; using on`);
+  }
+  let diskWarnPct: number = 70;
+  const pct = get('DISK_WARN_PCT');
+  if (pct !== undefined) {
+    const n = Number(pct);
+    if (Number.isFinite(n) && n > 0 && n < 100) diskWarnPct = n;
+    else warn(`[housekeeping] DISK_WARN_PCT=${pct} ignored (expected 1..99); using 70`);
+  }
+  return { pruneTriviaDays, pruneSessions, diskWarnPct };
+}
+
 const isProduction = process.env.NODE_ENV === 'production';
 const INSECURE_SECRET = 'dev-insecure-secret-change-me';
 
@@ -227,6 +265,8 @@ export const ENV = {
   },
   /** Brief GA: gatherings ("I'll come"); see gatheringsEnvFrom and .env.example. */
   gatherings: gatheringsEnvFrom(process.env),
+  /** Brief DW: disk watch and nightly housekeeping (see housekeepingEnvFrom and .env.example). */
+  housekeeping: housekeepingEnvFrom(process.env),
 } as const;
 
 export type ActivityTunables = (typeof ENV)['activities'];
