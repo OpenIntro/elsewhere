@@ -1,0 +1,42 @@
+# Fly.io deployment for Elsewhere: one machine, one port, one volume.
+#
+#   fly launch --copy-config --no-deploy     (choose the app name and region; keep this file)
+#   fly volumes create elsewhere_data --size 1
+#   fly secrets set SESSION_SECRET=$(openssl rand -hex 32)
+#   fly secrets set ADMIN_TOKEN=$(openssl rand -hex 16)     (optional: admin tools)
+#   fly deploy
+#   fly scale count 1
+#
+# The server cannot run on more than one machine (in-process rooms, embedded
+# database in the volume), and must not be stopped while players are connected.
+
+app = "elsewhere"            # replaced by the name you choose in `fly launch`
+primary_region = "iad"       # replaced by the region you choose
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  TRUST_PROXY = "1"
+
+[mounts]
+  source = "elsewhere_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 2567
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

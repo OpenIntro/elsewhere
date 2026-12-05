@@ -1,0 +1,286 @@
+{
+  "at": "2026-12-01T08:06:49.775Z",
+  "scene": {
+    "walls": 10,
+    "new": 34
+  },
+  "without": {
+    "high": {
+      "label": "high without",
+      "tier": "high",
+      "pieces": 10,
+      "at": {
+        "x": -15.2,
+        "z": 24.7
+      },
+      "calls": 85,
+      "callsRange": [
+        85,
+        85
+      ],
+      "triangles": 294890,
+      "buildDrawCalls": 1,
+      "buildTriangles": 1320,
+      "passes": {
+        "main": 1,
+        "shadow": 0
+      },
+      "programs": 38,
+      "bulbs": {
+        "mounted": false,
+        "count": 0,
+        "cap": 2048,
+        "tier": "high",
+        "pieces": 0,
+        "wanted": 0,
+        "level": 0,
+        "melting": 0,
+        "layouts": 1,
+        "drawCalls": 0
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 3,
+        "triangles": 9760
+      },
+      "shadows": false,
+      "errors": []
+    },
+    "phone": {
+      "label": "phone without",
+      "tier": "phone",
+      "pieces": 10,
+      "at": {
+        "x": -15.3,
+        "z": 26.3
+      },
+      "calls": 69,
+      "callsRange": [
+        69,
+        69
+      ],
+      "triangles": 261546,
+      "buildDrawCalls": 1,
+      "buildTriangles": 1320,
+      "passes": {
+        "main": 1,
+        "shadow": 0
+      },
+      "programs": 38,
+      "bulbs": {
+        "mounted": false,
+        "count": 0,
+        "cap": 512,
+        "tier": "phone",
+        "pieces": 0,
+        "wanted": 0,
+        "level": 0,
+        "melting": 0,
+        "layouts": 1,
+        "drawCalls": 0
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 2,
+        "triangles": 4636
+      },
+      "shadows": false,
+      "errors": []
+    },
+    "safe": {
+      "label": "safe without",
+      "tier": "safe",
+      "pieces": 10,
+      "at": {
+        "x": -15.3,
+        "z": 26.3
+      },
+      "calls": 65,
+      "callsRange": [
+        65,
+        65
+      ],
+      "triangles": 195974,
+      "buildDrawCalls": 1,
+      "buildTriangles": 1320,
+      "passes": {
+        "main": 1,
+        "shadow": 0
+      },
+      "programs": 38,
+      "bulbs": {
+        "mounted": false,
+        "count": 0,
+        "cap": 256,
+        "tier": "safe",
+        "pieces": 0,
+        "wanted": 0,
+        "level": 0,
+        "melting": 0,
+        "layouts": 1,
+        "drawCalls": 0
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 2,
+        "triangles": 3616
+      },
+      "shadows": false,
+      "errors": []
+    }
+  },
+  "with": {
+    "high": {
+      "label": "high with",
+      "tier": "high",
+      "pieces": 44,
+      "at": {
+        "x": -15.2,
+        "z": 24.7
+      },
+      "calls": 100,
+      "callsRange": [
+        100,
+        100
+      ],
+      "triangles": 306490,
+      "buildDrawCalls": 14,
+      "buildTriangles": 6674,
+      "passes": {
+        "main": 14,
+        "shadow": 0
+      },
+      "programs": 39,
+      "bulbs": {
+        "mounted": true,
+        "count": 312,
+        "cap": 2048,
+        "tier": "high",
+        "pieces": 28,
+        "wanted": 312,
+        "level": 0.097,
+        "melting": 0,
+        "layouts": 30,
+        "drawCalls": 1
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 3,
+        "triangles": 9760
+      },
+      "shadows": false,
+      "errors": []
+    },
+    "phone": {
+      "label": "phone with",
+      "tier": "phone",
+      "pieces": 44,
+      "at": {
+        "x": -15.3,
+        "z": 26.3
+      },
+      "calls": 80,
+      "callsRange": [
+        80,
+        80
+      ],
+      "triangles": 267830,
+      "buildDrawCalls": 14,
+      "buildTriangles": 6674,
+      "passes": {
+        "main": 10,
+        "shadow": 0
+      },
+      "programs": 39,
+      "bulbs": {
+        "mounted": true,
+        "count": 312,
+        "cap": 512,
+        "tier": "phone",
+        "pieces": 28,
+        "wanted": 312,
+        "level": 0,
+        "melting": 0,
+        "layouts": 32,
+        "drawCalls": 1
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 2,
+        "triangles": 4636
+      },
+      "shadows": false,
+      "errors": []
+    },
+    "safe": {
+      "label": "safe with",
+      "tier": "safe",
+      "pieces": 44,
+      "at": {
+        "x": -15.3,
+        "z": 26.3
+      },
+      "calls": 76,
+      "callsRange": [
+        76,
+        76
+      ],
+      "triangles": 201810,
+      "buildDrawCalls": 14,
+      "buildTriangles": 6674,
+      "passes": {
+        "main": 10,
+        "shadow": 0
+      },
+      "programs": 39,
+      "bulbs": {
+        "mounted": true,
+        "count": 256,
+        "cap": 256,
+        "tier": "safe",
+        "pieces": 28,
+        "wanted": 312,
+        "level": 0,
+        "melting": 0,
+        "layouts": 33,
+        "drawCalls": 1
+      },
+      "winterLights": {
+        "mounted": true,
+        "drawCalls": 2,
+        "triangles": 3616
+      },
+      "shadows": false,
+      "errors": []
+    }
+  },
+  "delta": {
+    "high": {
+      "calls": 15,
+      "triangles": 11600,
+      "programs": 1,
+      "buildDrawCalls": 13,
+      "buildTriangles": 5354,
+      "bulbs": 312,
+      "bulbCalls": 1
+    },
+    "phone": {
+      "calls": 11,
+      "triangles": 6284,
+      "programs": 1,
+      "buildDrawCalls": 13,
+      "buildTriangles": 5354,
+      "bulbs": 312,
+      "bulbCalls": 1
+    },
+    "safe": {
+      "calls": 11,
+      "triangles": 5836,
+      "programs": 1,
+      "buildDrawCalls": 13,
+      "buildTriangles": 5354,
+      "bulbs": 256,
+      "bulbCalls": 1
+    }
+  }
+}

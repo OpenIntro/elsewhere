@@ -1,0 +1,26 @@
+/* Brief MN: the menu read panel and the menu editor. */
+.menu { display: flex; flex-direction: column; gap: 12px; font-family: var(--font-serif); }
+.menu__lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.menu__line { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 17px; }
+.menu__item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.menu__dots { flex: 1; min-width: 12px; border-bottom: 2px dotted rgba(90, 70, 50, 0.35); transform: translateY(-4px); }
+.menu__price { font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.menu__tally { font-family: var(--font-sans); font-size: 13px; color: #8a5b2e; background: rgba(168, 106, 44, 0.12); border-radius: 999px; padding: 1px 8px; }
+.menu__order { min-height: 36px; flex: none; }
+.menu__note { margin: 0; font-family: var(--font-sans); font-size: 13.5px; color: var(--ink-2); }
+.menu__result { margin: 0; font-family: var(--font-sans); font-size: 14px; padding: 8px 10px; border-radius: 10px; background: rgba(58, 44, 32, 0.06); }
+.menu__result.is-ok { color: #3f5f3a; background: rgba(95, 140, 80, 0.12); }
+.menu__result.is-refused { color: #7a3d2a; }
+.menu__report { align-self: flex-start; }
+.menu-free { margin: 0; font-family: var(--font-sans); font-size: 12.5px; color: var(--ink-3); }
+
+.menu-editor { display: flex; flex-direction: column; gap: 6px; width: 100%; max-height: min(46vh, 360px); overflow-y: auto; padding: 2px; }
+.menu-editor__row { display: flex; gap: 6px; align-items: center; }
+.menu-editor__row .build-sign__input { min-width: 0; }
+.menu-editor__item { flex: 3 1 0; }
+.menu-editor__price { flex: 1 1 0; max-width: 92px; }
+.menu-editor__serve { flex: none; min-height: 34px; padding: 0 10px; }
+.menu-editor__serve.is-on { box-shadow: inset 0 0 0 2px rgba(240, 200, 140, 0.7); }
+.menu-editor__del { flex: none; min-width: 34px; min-height: 34px; }
+.menu-editor__actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.menu-editor__note { font-size: 12px; opacity: 0.8; }

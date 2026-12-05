@@ -1,0 +1,46 @@
+/*
+ * Brief AR (cycle 08): the first-visit controls hint with the "On the island today" card under it.
+ * The hint becomes a small column (its one-line list + close button, then the card). On touch phones it
+ * moves to a slot clear of every control:
+ *  - portrait: above the jump button (its top is --ew-touch-bottom + 178 px) and the chat preview that
+ *    sits 12 px over it (one line), and left of the camera column;
+ *  - landscape: right of the joystick, left of the jump button, above the bottom nav, under the toasts.
+ */
+.hud .hint { flex-direction: column; align-items: stretch; gap: 4px; }
+.hud .hint:has(.today) { border-radius: 18px; padding: 8px 8px 10px 16px; }
+.hint__row { display: flex; align-items: center; gap: 6px; }
+.hint__row .hint__list { flex: 1 1 auto; }
+.hint--touch .hint__list li { color: var(--text); }
+
+.today { margin: 2px 8px 0 0; padding: 8px 0 0; border-top: 1px solid var(--glass-line); }
+.today__title { margin: 0 0 3px; font: 600 11.5px/1.3 var(--font-sans, system-ui, sans-serif); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); }
+.today__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; color: var(--text); }
+.today__list li { overflow-wrap: anywhere; }
+
+@media (max-width: 720px) and (pointer: coarse) {
+  .hud .hint.hint--touch {
+    left: calc(var(--safe-l) + 12px);
+    right: calc(var(--safe-r) + 66px);
+    translate: none;
+    max-width: none;
+    bottom: calc(var(--ew-touch-bottom) + var(--safe-b) + 240px);
+    max-height: calc(100dvh - var(--ew-touch-bottom) - var(--safe-b) - 240px - var(--hud-top) - 12px);
+    overflow-y: auto;
+  }
+  .hint--touch .hint__list { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .hud .hint.hint--touch {
+    left: calc(var(--safe-l) + 160px);
+    right: calc(var(--safe-r) + 200px);
+    translate: none;
+    max-width: none;
+    bottom: calc(var(--hud-bottom) + 10px);
+    max-height: calc(100dvh - var(--hud-bottom) - 10px - var(--hud-top) - 76px);
+    overflow-y: auto;
+    font-size: 12.5px;
+  }
+  .hint--touch .hint__list { justify-content: flex-start; gap: 2px 14px; }
+  .hint--touch .today__list { font-size: 12.5px; gap: 1px; }
+}
