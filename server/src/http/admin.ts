@@ -41,6 +41,7 @@ import { services } from '../services.js';
 import { addressKey } from './addressLimits.js';
 import { ApiFailure } from './errors.js';
 import { perfReadingsFor } from './perfReadings.js';
+import { OVERRIDE_LOG_SHOWN, appendOverride, readOverrides } from '../weather/overrideLog.js';
 
 function isAdmin(req: Request): boolean {
   const expected = ENV.adminToken;
@@ -234,16 +235,20 @@ export function createAdminRouter(): Router {
   );
 
   // Cycle 08w (Brief WS): the weather override (memory-only: gone at restart; applies to every room).
+  // Cycle 10 (Brief MQ): `log` = the weather override log (server/src/weather/overrideLog.ts), newest last, at most 20.
   r.get(
     API.adminWeather,
-    route(async () => services().weather.adminState()),
+    route(async () => ({ ...services().weather.adminState(), log: await readOverrides(services().persistence, OVERRIDE_LOG_SHOWN) })),
   );
 
   r.post(
     API.adminWeather,
     route(async (req) => {
       const w = services().weather;
-      w.setAdminOverride(parseWeatherAdminBody(req.body, w.rainEnabled()));
+      const override = parseWeatherAdminBody(req.body, w.rainEnabled());
+      w.setAdminOverride(override);
+      // Brief MQ: logged after a successful override (a refused body logs nothing); a failed write never fails the route.
+      await appendOverride(services().persistence, { ts: Date.now(), source: 'admin', override });
       return w.adminState();
     }),
   );

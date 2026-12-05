@@ -137,6 +137,11 @@ version), old tabs show a full-screen "Elsewhere was updated. Reload to keep pla
 reconnecting for ever. To see which client build the server is serving: `curl https://<your-app>.fly.dev/api/health`
 (`buildId`; the boot log has `[elsewhere] client build: …`).
 
+**Forced weather is remembered.** Every time the weather is forced (a `WEATHER_FORCE` / `SEASON_FORCE` /
+`SEASON_PHASE_FORCE` / `FESTIVE_FORCE` / `WEATHER_FORCE_COVER` secret at boot, or the admin weather route) the
+server keeps a line saying when and what; `curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<your-app>.fly.dev/api/admin/weather`
+shows the last 20 under `log` (the newest 500 are kept).
+
 **Backups.** The disk is the world. Fly takes daily snapshots of volumes; list them with
 `fly volumes snapshots list <volume-id>` (find the id with `fly volumes list`). Never delete the
 volume unless you mean to erase the world.
