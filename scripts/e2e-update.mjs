@@ -282,8 +282,14 @@ try {
     await shot(A, 'update-desktop-pill');
     // A presses Reload: the page reloads (once, by the player) and shows no pill.
     const aLoads = loads.A;
+    // (Cycle 09 QA: wait for the main-frame navigation the page counts, not for a `load` event listened for after
+    // the click: that missed a load already under way and timed out in 2 runs of 6, though the reload happened.
+    // Whether the page then came back is the 'A joined after Reload' wait below.)
     await A.click('[data-testid=update-reload]');
-    await A.waitForEvent('load', { timeout: 30_000 });
+    for (const t0 = Date.now(); loads.A === aLoads; ) {
+      assert(Date.now() - t0 < 30_000, 'no navigation within 30 s of pressing Reload');
+      await sleep(100);
+    }
     const a1 = await waitSnap(A, ready, 'A joined after Reload', 120_000);
     await sleep(2500);
     const u = (await snap(A)).update;
