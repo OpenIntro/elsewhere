@@ -26,7 +26,8 @@
  *       from ONE address (TRUST_PROXY=1), each retrying as the client does (client/src/net/connection.ts doConnect,
  *       cycle 11 Brief JR: a matchmake 429 is "busy": wait joinRetryDelayMs from @elsewhere/shared, keep asking
  *       for JOIN_429_BUDGET_MS, then the error with "Try again"), plus one real browser page from that address
- *       afterwards
+ *       afterwards; SJ-3 (cycle 11 JR-2) the page's whole path, a guest-session POST and then the join, for 30 pages
+ *       on ONE address with saved sessions and 30 brand-new ones
  *  dr  (opt-in, --only dr) a deploy rehearsal: QA_DEPLOY_DIST_B names a second client build; a planted seed and a
  *       held packet, two pages, a restart onto build B (the pill, no self-reload, the garden back), Reload, then a
  *       protocol change at the next rejoin (the outdated card)
@@ -927,6 +928,78 @@ async function sjProbes() {
     await browser.close();
   }
   for (const r of res) if (r.ok) await r.room.leave().catch(() => undefined);
+  await sj3Probes(people);
+}
+
+/**
+ * Cycle 11 JR-2: the page's whole path (client/src/net/connection.ts doConnect): POST /api/session/guest (with the
+ * saved token, if any; the answer's token is saved), then the matchmake join; every attempt does both, as the page
+ * does. A 429 on the guest-session POST is "busy" (wait joinRetryDelayMs with its Retry-After, for up to
+ * GUEST_429_BUDGET_MS since the first one); a matchmake 429 is "busy" as in SJ-1 (JOIN_429_BUDGET_MS). Any other
+ * failure ends the attempt here and is reported (none is expected).
+ */
+/** client/src/net/connection.ts GUEST_429_BUDGET_MS (mirrored: the client constant is not in @elsewhere/shared). */
+const GUEST_429_BUDGET_MS = 180_000;
+async function pageJoin(token, addr, t0, name) {
+  let attempt = 0;
+  let guestBusySince = null;
+  let joinBusySince = null;
+  const n = { guest429: 0, join429: 0, posts: 0 };
+  for (;;) {
+    let stage = 'guest';
+    try {
+      n.posts++;
+      const r = await fetch(`${base}/api/session/guest`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': addr }, body: JSON.stringify(token ? { token } : { name }) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw Object.assign(new Error(j?.error?.message ?? `HTTP ${r.status}`), { status: r.status, retryAfter: r.headers.get('retry-after') });
+      token = j.token;
+      stage = 'join';
+      const room = await new Client(base.replace(/^http/, 'ws'), { headers: { 'x-forwarded-for': addr } }).joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, token });
+      return { ok: true, at: Date.now() - t0, attempts: attempt + 1, room, ...n };
+    } catch (err) {
+      const msg = String(err?.message ?? err);
+      const now = Date.now();
+      let named = null;
+      if (stage === 'guest' && err?.status === 429) {
+        n.guest429++;
+        guestBusySince ??= now;
+        if (now - guestBusySince >= GUEST_429_BUDGET_MS) return { ok: false, busy: 'guest', at: now - t0, msg: msg.slice(0, 80), ...n };
+        const ra = Number(err.retryAfter);
+        named = err.retryAfter !== null && Number.isFinite(ra) && ra >= 0 ? ra * 1000 : null;
+      } else if (stage === 'join' && isBusy(err, msg)) {
+        n.join429++;
+        joinBusySince ??= now;
+        if (now - joinBusySince >= JOIN_429_BUDGET_MS) return { ok: false, busy: 'join', at: now - t0, msg: msg.slice(0, 80), ...n };
+        named = joinRetryAfterMs(msg);
+      } else return { ok: false, busy: null, at: now - t0, msg: `${stage}: ${msg.slice(0, 80)}`, ...n };
+      await sleep(joinRetryDelayMs(attempt++, named, Math.random()));
+    }
+  }
+}
+async function sj3Probes(people) {
+  const N = 30;
+  const run = async (addr, tokens) => {
+    const t0 = Date.now();
+    const res = await Promise.all(tokens.map(async (tok, i) => {
+      await sleep(Math.round((i * 3000) / N));
+      return pageJoin(tok, addr, t0, `Pupil ${i + 1}`);
+    }));
+    for (const r of res) if (r.ok) await r.room.leave().catch(() => undefined);
+    const ok = res.filter((r) => r.ok);
+    const failed = res.filter((r) => !r.ok);
+    const sum = (k) => res.reduce((a, r) => a + r[k], 0);
+    return {
+      inN: ok.length,
+      lastIn: ok.length ? Math.max(...ok.map((r) => r.at)) : NaN,
+      text: `${ok.length}/${N} got in (last after ${ok.length ? (Math.max(...ok.map((r) => r.at)) / 1000).toFixed(1) : '-'} s); ${failed.length} gave up${failed.length ? ` at ${failed.map((r) => `${(r.at / 1000).toFixed(1)}${r.busy ? ` (${r.busy} busy)` : ' (not busy)'}`).join(', ')} s, last refusal "${failed[0].msg}"` : ''}; ${sum('posts')} guest-session POSTs, ${sum('guest429')} of them 429; ${sum('join429')} matchmake 429s`,
+    };
+  };
+  // (i) saved sessions (made earlier, elsewhere): the page still POSTs its token first.
+  const a = await run('203.0.113.78', people.map((p) => p.token));
+  probe(`SJ-3a ${N} pages with saved sessions open within 3 s on one address: guest-session POST, then join`, a.inN === N && a.lastIn <= 60_000, a.text);
+  // (ii) brand-new guests: each POST without a token makes a guest (the auth bucket: 10, then one per 5 s).
+  const b = await run('203.0.113.79', Array.from({ length: N }, () => null));
+  probe(`SJ-3b ${N} brand-new pages open within 3 s on one address (budget ${GUEST_429_BUDGET_MS / 1000} s)`, b.inN === N && b.lastIn <= GUEST_429_BUDGET_MS, b.text);
 }
 
 // ---------------------------------------------------------------------------------------------------------

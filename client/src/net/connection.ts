@@ -14,6 +14,7 @@
  *     hint, retried with exponential backoff (+ jitter) until it works.
  *     Brief JR: a matchmake 429 ("busy": the per-address seat guard) waits the server's named wait, jittered
  *     (joinRetryDelayMs), without the health-probe shortcut; a first join keeps at it for JOIN_429_BUDGET_MS.
+ *     JR-2: a 429 on the guest-session POST is "busy" the same way (its Retry-After), for GUEST_429_BUDGET_MS.
  *     `online` / tab-visible events retry immediately.
  *  3. `disconnect()` (pagehide) is a consented leave: no reconnection.
  * Sends are dropped (not queued) while not connected — the local player is
@@ -87,6 +88,23 @@ function isJoinBusy(err: unknown): boolean {
   return /^rate_limited: too many join attempts/.test(msg);
 }
 
+/**
+ * Cycle 11 (JR-2): how long a first join keeps waiting after a 429 on the guest-session POST (the per-address `auth`
+ * bucket: 10 new guests at once, then one every 5 s) before it shows the error. Thirty brand-new pages on one
+ * address need (30 - 10) x 5 s = 100 s of refill; 180 s leaves room for the jittered waits (each 5-12.5 s at that
+ * Retry-After) without leaving a page waiting for good. A page with a saved session no longer spends that bucket.
+ */
+export const GUEST_429_BUDGET_MS = 180_000;
+/** JR-2: a 429 on the guest-session POST (the only REST call a join makes) is "busy" too. */
+function isGuestBusy(err: unknown): boolean {
+  return err instanceof RestError && err.status === 429;
+}
+/** The server's named wait of a busy refusal, in ms (null when it named none). */
+function busyNamedMs(err: unknown, message: string): number | null {
+  if (err instanceof RestError) return err.retryAfterMs ?? joinRetryAfterMs(message);
+  return joinRetryAfterMs(message);
+}
+
 /** Local-player lifecycle hooks (player/ subscribes; avoids an import cycle). */
 export type NetLifecycleEvent = 'joined' | 'resumed' | 'dropped' | 'left';
 
@@ -103,6 +121,8 @@ export class NetClient {
   /** Brief JR: waits after a matchmake 429 so far, and when the first of this run of them came (Date.now()). */
   private busyAttempt = 0;
   private busySince: number | null = null;
+  /** JR-2: when the first guest-session 429 of this run came (Date.now()). */
+  private guestBusySince: number | null = null;
   private lifecycle = new Set<(e: NetLifecycleEvent) => void>();
   private globalListeners = false;
   private connecting: Promise<void> | null = null;
@@ -217,24 +237,26 @@ export class NetClient {
           return;
         }
         console.warn('[net] rejoin failed', err instanceof Error ? err.message : err);
-        this.scheduleRejoin(isJoinBusy(err) ? message : null);
+        this.scheduleRejoin(isJoinBusy(err) || isGuestBusy(err) ? { namedMs: busyNamedMs(err, message) } : null);
         return;
       }
-      // Brief JR: "busy" (a matchmake 429) waits and asks again until JOIN_429_BUDGET_MS since the first 429.
-      if (isJoinBusy(err) && !this.intentionalLeave) {
+      // Busy (Brief JR: a matchmake 429, JOIN_429_BUDGET_MS since the first; JR-2: a guest-session 429, the auth
+      // bucket, GUEST_429_BUDGET_MS since the first): wait the named wait, jittered, and ask again. Once the budget is
+      // spent the error shows at once (no extra quick retries: the server is up and said "wait").
+      const guestBusy = isGuestBusy(err);
+      if (guestBusy || isJoinBusy(err)) {
         const now = Date.now();
-        this.busySince ??= now;
-        if (now - this.busySince < JOIN_429_BUDGET_MS) {
-          const delay = joinRetryDelayMs(this.busyAttempt++, joinRetryAfterMs(message), Math.random());
-          console.warn(`[net] connect failed (${message}); busy, retrying in ${delay} ms`);
+        const since = guestBusy ? (this.guestBusySince ??= now) : (this.busySince ??= now);
+        if (!this.intentionalLeave && now - since < (guestBusy ? GUEST_429_BUDGET_MS : JOIN_429_BUDGET_MS)) {
+          const delay = joinRetryDelayMs(this.busyAttempt++, busyNamedMs(err, message), Math.random());
+          console.warn(`[net] ${guestBusy ? 'session' : 'connect'} failed (${message}); busy, retrying in ${delay} ms`);
           store.setConnection('connecting', 'busy');
           useGameStore.setState({ reconnectAttempt: this.rejoinAttempt + this.busyAttempt });
           await new Promise((r) => setTimeout(r, delay));
           return this.doConnect(false);
         }
-      }
-      // A handful of quick retries (~15 s) before reporting the error to the UI (which offers "Try again").
-      if (isTransient(err) && !this.intentionalLeave && this.rejoinAttempt < 5) {
+      } else if (isTransient(err) && !this.intentionalLeave && this.rejoinAttempt < 5) {
+        // A handful of quick retries (~15 s) before reporting the error to the UI (which offers "Try again").
         // Server not reachable yet (starting / restarting / offline): keep trying; connect() resolves once in.
         const delay = REJOIN_BACKOFF[Math.min(this.rejoinAttempt++, REJOIN_BACKOFF.length - 1)]!;
         console.warn(`[net] connect failed (${message}); retrying in ${delay} ms`);
@@ -264,16 +286,16 @@ export class NetClient {
   }
 
   /**
-   * `busyMessage` (Brief JR): the text of the matchmake 429 that ended the last rejoin attempt, else null. Busy waits
-   * joinRetryDelayMs and skips the health-probe shortcut (the server is up: its seat guard answered); every other
-   * failure keeps the REJOIN_BACKOFF schedule and the probe exactly.
+   * `busy` (Brief JR, JR-2): the last rejoin attempt ended in a matchmake or guest-session 429, with the server's
+   * named wait (ms, or null), else null. Busy waits joinRetryDelayMs and skips the health-probe shortcut (the server
+   * is up: its limit answered); every other failure keeps the REJOIN_BACKOFF schedule and the probe exactly.
    */
-  private scheduleRejoin(busyMessage: string | null = null): void {
+  private scheduleRejoin(busyWait: { namedMs: number | null } | null = null): void {
     if (this.intentionalLeave || this.room || this.rejoinTimer) return;
-    const busy = busyMessage !== null;
+    const busy = busyWait !== null;
     let delay: number;
-    if (busy) {
-      delay = joinRetryDelayMs(this.busyAttempt++, joinRetryAfterMs(busyMessage), Math.random());
+    if (busyWait) {
+      delay = joinRetryDelayMs(this.busyAttempt++, busyWait.namedMs, Math.random());
     } else {
       const base = REJOIN_BACKOFF[Math.min(this.rejoinAttempt, REJOIN_BACKOFF.length - 1)]!;
       delay = Math.round(base * (0.85 + Math.random() * 0.3));
@@ -311,6 +333,7 @@ export class NetClient {
   private resetBusy(): void {
     this.busyAttempt = 0;
     this.busySince = null;
+    this.guestBusySince = null;
   }
 
   /**
