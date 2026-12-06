@@ -26,6 +26,9 @@
  *       from ONE address (TRUST_PROXY=1), each retrying as the client does (client/src/net/connection.ts doConnect:
  *       429 is transient, REJOIN_BACKOFF 400 / 1000 / 2000 / 4000 / 8000 ms, five retries, then the error with
  *       "Try again"), plus one real browser page from that address afterwards
+ *  dr  (opt-in, --only dr) a deploy rehearsal: QA_DEPLOY_DIST_B names a second client build; a planted seed and a
+ *       held packet, two pages, a restart onto build B (the pill, no self-reload, the garden back), Reload, then a
+ *       protocol change at the next rejoin (the outdated card)
  *  gc  (orchestrator addition) covering a garden station with a piece: every piece kind at every rotation on a
  *       0.5 m grid round the seven stations is checked with the shared placement rule; what passes and lies within
  *       the garden's 1.0 m clearance is placed for real, and the garden is read before and after a restart
@@ -1049,6 +1052,105 @@ async function nextDayWait() {
   await sleep(leftInDay() + 2500);
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// DR: a deploy rehearsal (section 7 item 8). Needs a second client build in QA_DEPLOY_DIST_B (the same source
+// with one changed file, built with `vite build --outDir`), so its build id differs from client/dist's.
+// ---------------------------------------------------------------------------------------------------------
+async function drProbes() {
+  const distB = process.env.QA_DEPLOY_DIST_B;
+  if (!distB) {
+    probe('DR-0 the deploy rehearsal', 'note', 'skipped: set QA_DEPLOY_DIST_B to a second client build');
+    return;
+  }
+  const idA = readFileSync(path.join(ROOT, 'client', 'dist', 'build-id.txt'), 'utf8').trim();
+  const idB = readFileSync(path.join(distB, 'build-id.txt'), 'utf8').trim();
+  const dir = tempDir('elsewhere-qa10-dr-');
+  const env = { GARDEN_ENABLED: '1' };
+  await startMain(env, dir);
+  // A planted seed (Fern, plot 2) and a held packet (Moss): both must come back after the deploy.
+  const fern = await guest('Fern');
+  const moss = await guest('Moss');
+  const fc = await join(fern);
+  const mc = await join(moss);
+  await walkTo(fc, BOX.position, reach(BOX));
+  await walkTo(mc, BOX.position, reach(BOX));
+  const ft = await ask(fc, C2S.gardenTake);
+  await walkTo(fc, PLOT(2).position, reach(PLOT(2)));
+  const fp = await ask(fc, C2S.gardenPlant, { plotId: 'garden_plot_2' });
+  const mt = await ask(mc, C2S.gardenTake);
+  await sleep(500);
+  const before = { plot: fc.garden()?.plots?.find((q) => q.id === 'garden_plot_2') ?? null, packet: mc.garden()?.packet ?? null };
+  await fc.leave();
+  await mc.leave();
+  // Two pages (desktop for Fern, Pixel 7 for Moss) on build A.
+  const { chromium, devices } = createRequire(import.meta.url)('playwright');
+  const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, suite: 'qa-probes-10' });
+  try {
+    const pages = [];
+    for (const [who, opts] of [[fern, { viewport: { width: 1440, height: 900 } }], [moss, { ...devices['Pixel 7'] }]]) {
+      const ctx = await browser.newContext(opts);
+      await ctx.addInitScript(`try { localStorage.setItem('elsewhere.session.v1', ${JSON.stringify(who.token)}); localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'low' }, version: 1 })); } catch {}`);
+      const page = await ctx.newPage();
+      page.__nav = 0;
+      page.on('framenavigated', (f) => f === page.mainFrame() && page.__nav++);
+      await page.goto(`${base}/?autojoin=1&gfx=test`);
+      await page.waitForFunction(() => window.__ELSEWHERE__?.snapshot()?.connection === 'connected', null, { timeout: 180_000, polling: 500 });
+      pages.push(page);
+    }
+    const nav0 = pages.map((q) => q.__nav);
+    const upd = (q) => q.evaluate(() => window.__ELSEWHERE__.snapshot().update ?? null);
+    const u0 = await Promise.all(pages.map(upd));
+    // The deploy: the same data dir, the server now serving build B.
+    const tRestart = Date.now();
+    await startMain({ ...env, CLIENT_DIST: distB }, dir);
+    const pillAt = [];
+    for (const q of pages) {
+      const t = Date.now();
+      await q.waitForFunction(() => window.__ELSEWHERE__?.snapshot()?.update?.pill === true, null, { timeout: 90_000, polling: 250 }).catch(() => undefined);
+      pillAt.push(((Date.now() - tRestart) / 1000).toFixed(1));
+      void t;
+    }
+    await sleep(60_000);
+    const u1 = await Promise.all(pages.map(upd));
+    const selfNav = pages.map((q, i) => q.__nav - nav0[i]);
+    const fc2 = await join(fern);
+    const mc2 = await join(moss);
+    await sleep(800);
+    const after = { plot: fc2.garden()?.plots?.find((q) => q.id === 'garden_plot_2') ?? null, packet: mc2.garden()?.packet ?? null, canTake: mc2.garden()?.canTake };
+    await fc2.leave();
+    await mc2.leave();
+    probe(
+      'DR-1 a deploy (build id A → B, same data dir): the pill on both pages, no page reloads by itself; the garden comes back',
+      idA !== idB && u1.every((u) => u?.pill === true) && selfNav.every((n) => n === 0) && JSON.stringify(after.plot) === JSON.stringify(before.plot) && after.packet === before.packet && after.packet !== null && after.canTake === false && ft?.ok && fp?.ok && mt?.ok,
+      `build ${idA} → ${idB}; before: ${JSON.stringify(u0.map((u) => u?.pill))}; pill on desktop / Pixel 7 ${pillAt.join(' / ')} s after the restart began; after 60 s more ${JSON.stringify(u1.map((u) => ({ server: u?.serverBuild, pill: u?.pill, outdated: u?.outdated })))}; page loads by themselves ${selfNav.join(' / ')}; plot 2 before ${JSON.stringify(before.plot)} after ${JSON.stringify(after.plot)}; Moss's packet before ${before.packet} after ${after.packet} (canTake ${after.canTake})`,
+    );
+    // Reload on the desktop page: build B, no pill.
+    await pages[0].click('[data-testid=update-pill] button:has-text("Reload")').catch(async () => pages[0].reload());
+    await pages[0].waitForFunction(() => window.__ELSEWHERE__?.snapshot()?.connection === 'connected', null, { timeout: 180_000, polling: 500 });
+    await sleep(3000);
+    const u2 = await upd(pages[0]);
+    probe('DR-2 Reload on the desktop page: the new bundle, no pill', u2?.clientBuild === idB && u2?.pill === false, JSON.stringify(u2));
+    // A protocol change (the next joins ask with protocolVersion 999, as a client a protocol behind would): the card.
+    for (const q of pages)
+      await q.route('**/matchmake/joinOrCreate/**', async (route) => {
+        let body = {};
+        try {
+          body = JSON.parse(route.request().postData() ?? '{}');
+        } catch {
+          /* keep {} */
+        }
+        await route.continue({ postData: JSON.stringify({ ...body, protocolVersion: 999 }) });
+      });
+    await startMain({ ...env, CLIENT_DIST: distB }, dir);
+    const cards = [];
+    for (const q of pages) cards.push(await q.waitForSelector('[data-testid=outdated-card]', { timeout: 90_000 }).then(() => true, () => false));
+    const navs = pages.map((q, i) => q.__nav - nav0[i]);
+    probe('DR-3 a protocol change at the next rejoin: the outdated card on both pages, no reload loop', cards.every(Boolean), `cards ${cards.join(' / ')}; page loads since the start ${navs.join(' / ')} (the desktop's one is its Reload)`);
+  } finally {
+    await browser.close();
+  }
+}
+
 let failed = false;
 try {
   if (want('sb')) await sbProbes();
@@ -1059,6 +1161,7 @@ try {
   if (want('sj')) await sjProbes();
   if (want('gc')) await gcProbes();
   if (want('gd')) await gdProbes();
+  if (only?.has('dr')) await drProbes();
 } catch (err) {
   console.error('[qa-probes-10] aborted:', err);
   failed = true;
