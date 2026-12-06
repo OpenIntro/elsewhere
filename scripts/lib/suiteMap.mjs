@@ -175,6 +175,7 @@ export const SUITE_MAP = {
   seats: [own('seats'), ...ADDRESS, ...MODERATION, ...WEATHER],
   memory: [own('memory'), ...MEMORY, ...HOUSEKEEPING],
   gardenlook: [own('gardenlook'), ...GARDEN, ...WEATHER],
+  springgarden: [own('springgarden'), ...BUILD, ...WEATHER, 'client/src/world/{bloomLook,geom}.ts', 'client/src/net/weather.ts'],
   overlays: [own('overlays'), ...UI, ...GATHERINGS, ...TAKEDOWN, ...CHARACTERS, ...READINGS],
   townseasons: [own('townseasons'), ...WEATHER, ...WORLD],
 };

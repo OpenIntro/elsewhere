@@ -8,6 +8,8 @@
  *    wreath refused there);
  *  - the seasonal gate in validatePlacement (absent = not enforced; exact refusal codes and texts);
  *  - a snowman is refused wherever a crate is (Town Square, paths, door aprons, spawn, interactables).
+ * Cycle 11, Brief SG (R3): the flower bed and the window box appended after the 62 kinds (pinned exactly); the
+ * window box under a window (with or without curtains), refused on a plain wall and a doorway.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -41,6 +43,8 @@ const CYCLE_07_KINDS = [
   'curtains', 'rug_round', 'shop_counter', 'record_player', 'stairs', 'menu_board', 'menu_aframe', 'ladder',
 ] as const;
 const CYCLE_08W_KINDS = ['string_lights', 'wall_lantern', 'wreath', 'holiday_tree', 'snowman'] as const;
+/** Brief SG (cycle 11, R3): appended after the 62 kinds above, in this order. */
+const CYCLE_11_KINDS = ['flower_bed', 'window_box'] as const;
 
 /** Open meadow west of the Town Square (scripts/lib/plans2.mjs HOUSE; shared/test/building2.test.ts). */
 const ME = 'me';
@@ -81,8 +85,17 @@ describe('kind order (R21)', () => {
     expect(PIECE_KINDS.indexOf('menu_aframe')).toBeLessThan(PIECE_KINDS.indexOf('ladder'));
   });
   it('every cycle-08w kind comes after them, in order; nothing else was added', () => {
-    expect(PIECE_KINDS.slice(57)).toEqual([...CYCLE_08W_KINDS]);
+    expect(PIECE_KINDS.slice(57, 62)).toEqual([...CYCLE_08W_KINDS]);
     for (const k of CYCLE_08W_KINDS) expect(PIECE_KINDS.indexOf(k)).toBeGreaterThan(PIECE_KINDS.indexOf('ladder'));
+  });
+  it('Brief SG (R3): the first 62 kinds keep their exact order and indices; the flower bed and the window box come after them', () => {
+    const first62 = [...CYCLE_07_KINDS, ...CYCLE_08W_KINDS];
+    expect(first62).toHaveLength(62);
+    expect(PIECE_KINDS.slice(0, 62)).toEqual(first62);
+    for (const [i, k] of first62.entries()) expect(PIECE_KINDS.indexOf(k), k).toBe(i);
+    expect(PIECE_KINDS.slice(62)).toEqual(['flower_bed', 'window_box']);
+    expect(PIECE_KINDS.indexOf('flower_bed')).toBe(62);
+    expect(PIECE_KINDS.indexOf('window_box')).toBe(63);
   });
 });
 
@@ -157,6 +170,61 @@ describe('mount bands against the door / window rule', () => {
     // The wreath and a picture share a band: one per face.
     put(ix, req('wreath', -19, -1, 2));
     expect(reason(ix, req('picture', -19, -1, 2))).toBe('overlap');
+  });
+});
+
+describe('Brief SG: the flower bed and the window box', () => {
+  it('catalog: both Garden, all year, no text, not legacy; the bed 1 x 2 m on the ground, solid; the box a window-only mount', () => {
+    for (const k of CYCLE_11_KINDS) {
+      expect(PIECES[k].category).toBe('garden');
+      expect(PIECES[k].seasonal).toBeUndefined();
+      expect(PIECES[k].text).toBeUndefined();
+      expect(PIECES[k].legacy).toBeUndefined();
+      expect(PIECES[k].variants.length).toBeGreaterThanOrEqual(3);
+      for (const v of PIECES[k].variants) for (const c of ['main', 'trim', 'accent']) expect(v.colors[c], `${k}:${v.id}:${c}`).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    const bed = PIECES.flower_bed;
+    expect([bed.w, bed.d, bed.layer, bed.solid, bed.minLevel, bed.maxLevel]).toEqual([1, 2, 'solid', true, 0, 0]);
+    const box = PIECES.window_box;
+    expect(box.layer).toBe('mount');
+    expect(box.mount?.windowOnly).toBe(true);
+    expect(box.d).toBe(box.mount!.depth);
+    // Under the sill, and clear of curtains' band (the same-face clash rule never refuses a box under curtains).
+    const cur = PIECES.curtains.mount!;
+    expect(box.mount!.y1).toBeLessThanOrEqual(cur.y0);
+    expect(box.mount!.y0).toBeGreaterThan(0.2);
+  });
+  it('the window box is refused on a plain wall and a doorway, accepted under a window with or without curtains (either face)', () => {
+    const ix = new PieceIndex();
+    put(ix, req('wall', -19, -1, 0));
+    put(ix, req('wall_window', -17, -1, 0));
+    put(ix, req('doorway', -19, 3, 0));
+    put(ix, req('wall_window', -21, -1, 0));
+    expect(reason(ix, req('window_box', -19, -1, 0))).toBe('mount_blocked'); // a plain wall
+    expect(reason(ix, req('window_box', -19, -1, 2))).toBe('mount_blocked');
+    expect(reason(ix, req('window_box', -19, 3, 0))).toBe('mount_blocked'); // a doorway
+    expect(reason(ix, req('window_box', -19, 3, 2))).toBe('mount_blocked');
+    expect(reason(ix, req('window_box', -15, -1, 0))).toBe('unsupported'); // no wall
+    // Without curtains, either face.
+    expect(reason(ix, req('window_box', -17, -1, 0))).toBe('ok');
+    expect(reason(ix, req('window_box', -17, -1, 2))).toBe('ok');
+    // With curtains on the same face (and the box placed first, then curtains): never an overlap.
+    put(ix, req('curtains', -21, -1, 0));
+    expect(reason(ix, req('window_box', -21, -1, 0))).toBe('ok');
+    put(ix, req('window_box', -21, -1, 0));
+    put(ix, req('window_box', -17, -1, 2));
+    expect(reason(ix, req('curtains', -17, -1, 2))).toBe('ok');
+    // One box per face.
+    expect(reason(ix, req('window_box', -21, -1, 0))).toBe('overlap');
+  });
+  it('the flower bed stands where a planter stands (open meadow), and not overlapping a wall', () => {
+    const ix = new PieceIndex();
+    expect(reason(ix, req('flower_bed', -18, 1, 0))).toBe(reason(ix, req('planter', -18, 1, 0)));
+    expect(reason(ix, req('flower_bed', -18, 1, 0))).toBe('ok');
+    expect(reason(ix, req('flower_bed', -18, 1, 1))).toBe('ok');
+    put(ix, req('wall', -18, 1, 0));
+    expect(reason(ix, req('flower_bed', -18, 1, 0))).toBe('overlap');
+    expect(reason(ix, req('flower_bed', -18, 1, 0, 1))).not.toBe('ok'); // level 0 only
   });
 });
 

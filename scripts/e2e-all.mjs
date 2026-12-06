@@ -102,6 +102,7 @@ const SUITES = [
   { name: 'seats', script: 'scripts/e2e-seats.mjs', port: ['SEATS_PORT', 2725], ifExists: true },
   { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
   { name: 'gardenlook', script: 'scripts/e2e-gardenlook.mjs', port: ['GARDENLOOK_PORT', 2762], shots: 'GARDENLOOK_SHOTS', ifExists: true },
+  { name: 'springgarden', script: 'scripts/e2e-springgarden.mjs', port: ['SPRINGGARDEN_PORT', 2761], ifExists: true },
   { name: 'overlays', script: 'scripts/e2e-overlays.mjs', port: ['OVERLAYS_PORT', 2763], shots: 'OVERLAYS_SHOTS', ifExists: true },
   { name: 'townseasons', script: 'scripts/e2e-townseasons.mjs', port: ['TOWNSEASONS_PORT', 2760], ifExists: true },
 ];

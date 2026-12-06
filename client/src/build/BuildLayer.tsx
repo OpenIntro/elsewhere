@@ -58,6 +58,7 @@ import { serverNow, useGameStore } from '../state/gameStore.js';
 import { pickPieceHit, pickTargets, rayPieces, type PickTarget } from './picking.js';
 import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
+import { useBloomPieces } from './bloomPieces.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
 import { BuiltBulbs, NO_SHADOW_KINDS } from './BuiltBulbs.js';
@@ -1094,6 +1095,10 @@ export function BuildLayer() {
       });
     } else for (const l of lights) l.intensity = 0;
   });
+
+  // Brief SG: planters, flower beds and window boxes follow the town's bloom stage (colours only; after the
+  // frame step above, so this frame's regroup is seen).
+  useBloomPieces(groups);
 
   // Shadow casters culled to the view: hooked on the scene's own pre-render callback, so the camera of
   // the render being made (moved by the rig this frame, whatever order the frame callbacks ran in) decides.
