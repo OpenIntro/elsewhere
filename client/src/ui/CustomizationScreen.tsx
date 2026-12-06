@@ -4,7 +4,7 @@
  * randomize, optional display-name field. Used in onboarding and in-game
  * (Settings → Edit character), where the caller sends C2S.updateProfile.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   ACCESSORY_CATALOG,
   APPEARANCE_CATALOG,
@@ -176,6 +176,37 @@ export function CustomizationScreen({
 
   const active = GROUPS.find((g) => g.id === group) ?? GROUPS[0]!;
 
+  // Brief PO (cycle 11): where the Cancel / Save bar sticks to the bottom of a scrolling sheet (phones), the scroll
+  // area reserves its height: anything scrolled into view (a heading, a focused chip) stops above the bar instead of
+  // under it. DOM only; the scroll area is the nearest scrolling ancestor (the sheet's body).
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const bar = actionsRef.current;
+    if (!bar || typeof window === 'undefined') return;
+    let scroller: HTMLElement | null = null;
+    const fit = () => {
+      if (scroller) scroller.style.scrollPaddingBottom = '';
+      scroller = null;
+      if (getComputedStyle(bar).position !== 'sticky') return;
+      for (let el = bar.parentElement; el; el = el.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+          scroller = el;
+          break;
+        }
+      }
+      if (scroller) scroller.style.scrollPaddingBottom = `${Math.ceil(bar.getBoundingClientRect().height) + 8}px`;
+    };
+    fit();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+    ro?.observe(bar);
+    window.addEventListener('resize', fit);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', fit);
+      if (scroller) scroller.style.scrollPaddingBottom = '';
+    };
+  }, []);
+
   // Brief QL: in the world on the phone / safe tiers there is no preview canvas (one WebGL context on the
   // page): your own character in the world wears the draft look while this is open (local only; nothing
   // is sent before Save), and the saved look comes back when it closes.
@@ -278,7 +309,7 @@ export function CustomizationScreen({
           </p>
         ) : null}
 
-        <div className="customize__actions">
+        <div className="customize__actions" ref={actionsRef} data-testid="customize-actions">
           <button type="button" className="btn btn--quiet" onClick={onCancel}>
             {cancelLabel}
           </button>

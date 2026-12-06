@@ -22,6 +22,10 @@
         "x": 0,
         "z": -3.2
       },
+      "focus": {
+        "x": 0,
+        "z": -3.2
+      },
       "players": 1,
       "screenProbe": [
         [
@@ -79,6 +83,10 @@
       "local": {
         "x": 0,
         "z": -3.2
+      },
+      "focus": {
+        "x": 0,
+        "z": 2
       },
       "players": 1,
       "screenProbe": [
@@ -138,6 +146,10 @@
         "x": 0,
         "z": -3.2
       },
+      "focus": {
+        "x": -62,
+        "z": -74
+      },
       "players": 1,
       "screenProbe": [
         [
@@ -195,6 +207,10 @@
       "local": {
         "x": 0,
         "z": -3.2
+      },
+      "focus": {
+        "x": -55.5,
+        "z": 46.5
       },
       "players": 1,
       "screenProbe": [

@@ -211,6 +211,48 @@ async function torso(page, n = 3) {
 }
 /** How far apart two torso colours are (RGB distance). */
 const changed = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+const mean3 = (cs) => [0, 1, 2].map((k) => cs.reduce((t, c) => t + c[k], 0) / cs.length);
+/**
+ * Cycle 11 (Brief ST; cycle 10 QA: check 4 failed in 2 of 3 runs at load 3-4 on small torso deltas with a noise
+ * of 6-8). Diagnosis from per-shot captures in an instrumented copy of this check (the band's colour, the
+ * character's position, the camera's focus and zoom, the frame rate and the look's `shown` count logged for every
+ * shot, plus the crop and a wider crop saved; the machine was at load 12-14, not 3-4, and that run was green):
+ * with the camera, the character and the look all unchanged, single shots of one state differ by up to 13 RGB —
+ * the idle animation turns the head and swings the arms across the band (seen in the crops), so one 3-shot mean
+ * against another (the old noise: ONE such pair) is a single draw of a spread that varies widely, and a read
+ * taken while the look or the camera was still changing (a frame mid-update at a few frames a second) is not
+ * told apart from a settled one. No product defect seen: in every captured shot the character wore the look the
+ * sheet showed (three drafts at Δ 90-142 from the one before, against a bar of 17).
+ * So the noise is measured from repeated reads of ONE state: six single shots, every split of them into two
+ * 3-shot means (10 splits), the largest distance — the most two reads of an unchanged look can differ by here.
+ */
+async function torsoNoise(page) {
+  const shots = [];
+  for (let k = 0; k < 6; k++) {
+    if (k) await sleep(300);
+    shots.push(bandColour(await charShot(page)));
+  }
+  // Each split once: the triple holding shot 0 (with shots j and l) against the other three.
+  let noise = 0;
+  for (let j = 1; j < 6; j++)
+    for (let l = j + 1; l < 6; l++) {
+      const one = [0, j, l];
+      const other = [1, 2, 3, 4, 5].filter((x) => x !== j && x !== l);
+      noise = Math.max(noise, changed(mean3(one.map((x) => shots[x])), mean3(other.map((x) => shots[x]))));
+    }
+  return { colour: mean3(shots), noise, shots };
+}
+/** A settled read of one state: 3-shot means one after another until two in a row agree within `tol` (a read of a
+ *  frame mid-update is not repeated by the next one); the later of the two, and how many reads it took. */
+async function steadyTorso(page, tol, tries = 5) {
+  let prev = await torso(page);
+  for (let n = 2; n <= tries; n++) {
+    const c = await torso(page);
+    if (changed(c, prev) <= tol) return { c, reads: n };
+    prev = c;
+  }
+  return { c: prev, reads: tries, unsettled: true };
+}
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
 // ---------------------------------------------------------------------------
@@ -743,7 +785,7 @@ try {
     for (let k = 0; k < (best + 1) % 4; k++) await turnRight(); // (three turns made: state 3)
     await sleep(1500);
     const p0 = await programs();
-    const look0 = await torso(b);
+    const look0 = (await torsoNoise(b)).colour;
 
     // A and B each say something in the town channel (their names in the chat open their cards).
     const say = async (page, text) => {
@@ -793,10 +835,6 @@ try {
     assert(view === 'peek', `the Customize sheet opened ${view}, expected peek`);
     await cameraSettled(b);
     await sleep(1200);
-    const peek0 = await torso(b);
-    await sleep(700);
-    // Sampling noise: the same look a moment later (idle sway, the camera settling).
-    const noise = changed(peek0, await torso(b));
     await b
       .locator('[data-testid=panel-customize] [role=tab]', {
         hasText: 'Outfit',
@@ -830,40 +868,60 @@ try {
     const n = await swatches.count();
     assert(n >= 4, `only ${n} top colours`);
     const looks = [];
-    // Three colours far from the saved shirt and from each other, each compared with the look before it.
+    // Three colours, each far from the one worn before it, each compared with the look before it.
     const s0Look = JSON.parse((await waitSnap(b, (q) => q.previewLook?.active, 'the draft look on B', 30_000)).previewLook.look);
+    // Cycle 11 (Brief ST): the drafts change the TOP colour, so the band read must be mostly top. A guest's look is
+    // random, and on a phone the character is ~70 px tall seen from above: overalls cover the chest with the trousers'
+    // colour, and a T-shirt fills only a thin strip under the head (the band is mostly trousers, skin and hair), so
+    // drafts read small (cycle 11: with the guest's own top 1 of 5 runs failed, on overalls; with a T-shirt drafted
+    // first 5 of 10; the fail shots show the drafted colour worn). A dress is the top colour from the shoulders to the
+    // knees (client/src/characters/build.ts), so any other top first becomes a dress, itself a draft in the sheet
+    // (dress alone: 3 of 5 failed, see the colour order below; with it: 5 of 5 green). Not a product defect: every
+    // look is drawn as designed.
+    let asDress = '';
+    if (s0Look.shirtStyle !== 'dress') {
+      const before = (await snap(b)).previewLook.shown;
+      await b.locator('[data-testid=panel-customize] fieldset:has(legend span:text-is("Top")) .chip', { hasText: 'Dress' }).tap();
+      await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown > before && JSON.parse(q.previewLook.look).shirtStyle === 'dress', 'the dress shown', 30_000);
+      await sleep(900);
+      asDress = ` (saved top ${s0Look.shirtStyle}: drafted as a dress first)`;
+    }
+    const shown0 = (await snap(b)).previewLook.shown;
+    // Sampling noise, measured on this state (see torsoNoise): the look before the colour drafts, six shots.
+    const { colour: peek0, noise } = await torsoNoise(b);
+    const tol = Math.max(4, noise);
     let prev = peek0;
     const used = new Set([s0Look.shirtColor]);
     while (looks.length < 3) {
-      // The colour farthest from the saved one and every draft so far (so the drafts are told apart from the saved look).
-      const far = (c) =>
-        Math.min(
-          ...[...used].map((id) => {
-            const a = hexRgb(c.hex);
-            const b2 = hexRgb(CLOTHING_COLORS.find((x) => x.id === id)?.hex ?? '#808080');
-            return Math.hypot(a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]);
-          }),
-        );
+      // The unused colour farthest from the one worn just before (the saved colour, then the last draft): each draft is
+      // compared with the look before it, and on a phone the band reads only a fraction of a colour change (cycle 11:
+      // cream → mustard, 151 apart in sRGB, read Δ 24-35 against bars of 24-45), so neighbours alternate light / dark.
+      const lastId = [...used].at(-1);
+      const far = (c) => {
+        const a = hexRgb(c.hex);
+        const b2 = hexRgb(CLOTHING_COLORS.find((x) => x.id === lastId)?.hex ?? '#808080');
+        return Math.hypot(a[0] - b2[0], a[1] - b2[1], a[2] - b2[2]);
+      };
       const pickC = CLOTHING_COLORS.filter((c) => !used.has(c.id)).sort((x, y) => far(y) - far(x))[0];
       used.add(pickC.id);
       const i = CLOTHING_COLORS.indexOf(pickC);
       const label = await swatches.nth(i).getAttribute('aria-label');
       await swatches.nth(i).tap();
-      const ps = await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown >= looks.length + 2, `look ${looks.length + 1} shown`, 30_000);
+      const ps = await waitSnap(b, (q) => q.previewLook?.active && q.previewLook.shown >= shown0 + looks.length + 1, `look ${looks.length + 1} shown`, 30_000);
       await sleep(900);
-      let c = await torso(b);
-      // A reading under the bar on a loaded machine (the camera still easing, a frame late): look again, longer, once.
-      // The bar is the same; a look the character did not wear stays at the noise.
-      if (changed(c, prev) <= Math.max(8, 2.5 * noise)) {
-        await sleep(1500);
-        c = await torso(b, 6);
-      }
-      looks.push({ label, c, diff: changed(c, prev), shirt: JSON.parse(ps.previewLook.look).shirtColor });
+      // A settled read (two reads in a row within the measured noise): a frame mid-update is not taken for the look.
+      const read = await steadyTorso(b, tol);
+      const c = read.c;
+      looks.push({ label, c, diff: changed(c, prev), shirt: JSON.parse(ps.previewLook.look).shirtColor, reads: read.reads, ...(read.unsettled ? { unsettled: true } : {}) });
       prev = c;
     }
     assert(looks.length === 3, `tried ${looks.length} looks`);
     const worn = looks.filter((l) => l.diff > Math.max(8, 2.5 * noise) && l.shirt === CLOTHING_COLORS.find((c) => c.label === l.label)?.id);
-    assert(worn.length === 3, `the character did not change with every look (noise ${noise.toFixed(3)}): ${JSON.stringify(looks.map(({ c, ...l }) => l))}`);
+    assert(
+      worn.length === 3,
+      `the character did not change with every look (noise ${noise.toFixed(3)}; saved top ${s0Look.shirtStyle} ${s0Look.shirtColor}, hair ${s0Look.hairStyle}${asDress ? ', drafted as a dress first' : ''}; ` +
+        `torso before the drafts ${peek0.map((v) => v.toFixed(0)).join('/')}): ${JSON.stringify(looks.map(({ c, ...l }) => ({ ...l, rgb: c.map((v) => Math.round(v)).join('/') })))}`,
+    );
     await shot(b, 'edit-character-pixel7-in-world');
     const saved = (await snap(b)).players.find((p) => p.id === s0.sessionId);
     step('turn the view');
@@ -881,7 +939,7 @@ try {
     await waitSnap(b, (s) => !s.ui?.panel && !s.previewLook?.active, 'Edit character closed, override cleared', 30_000);
     await cameraSettled(b);
     await sleep(1500);
-    const back = await torso(b);
+    const back = (await steadyTorso(b, tol)).c;
     const p1 = await programs();
     await b.evaluate(() => clearInterval(window.__qlCtxTimer));
     const samples = await b.evaluate(() => window.__qlCtx);
@@ -921,7 +979,7 @@ try {
     await a.locator('[data-testid=panel-customize] .customize__actions .btn--quiet').click();
     await waitSnap(a, (s) => !s.ui?.panel, 'A Edit character closed', 30_000);
     assert(ctxCard.includes('preview') && ctxCard.includes('world'), `A's contexts with a card open: ${JSON.stringify(ctxCard)}`);
-    return `B: ${samples.length} samples of contexts, all ['world']; programs ${p0} → ${p1}; flat portrait on both cards (no reason, no retry); Edit character opened at ${view}, ↻ turned the view ${(((yaw1 - yaw0) * 180) / Math.PI).toFixed(0)}° and ↺ back, looks (torso colour shift, RGB) ${looks.map((l) => `${l.shirt} Δ${l.diff.toFixed(0)}`).join(', ')} (noise Δ${noise.toFixed(1)}); after Cancel Δ${changed(back, look0).toFixed(1)} from the saved look, Δ${changed(back, prev).toFixed(0)} from the last draft. A: 3D canvases on the card (contexts ${JSON.stringify(ctxCard)}) and in Edit character`;
+    return `B: ${samples.length} samples of contexts, all ['world']; programs ${p0} → ${p1}; flat portrait on both cards (no reason, no retry); Edit character opened at ${view}, ↻ turned the view ${(((yaw1 - yaw0) * 180) / Math.PI).toFixed(0)}° and ↺ back, looks${asDress} (torso colour shift, RGB) ${looks.map((l) => `${l.shirt} Δ${l.diff.toFixed(0)} (${l.reads} reads)`).join(', ')} (noise Δ${noise.toFixed(1)}, the largest of 10 splits of 6 shots; bar ${Math.max(8, 2.5 * noise).toFixed(1)}); after Cancel Δ${changed(back, look0).toFixed(1)} from the saved look, Δ${changed(back, prev).toFixed(0)} from the last draft. A: 3D canvases on the card (contexts ${JSON.stringify(ctxCard)}) and in Edit character`;
   });
 
   await check('5. House 4: from the back-garden pocket a tap on the gravel path routes out exactly and gets there; zero console errors', async () => {

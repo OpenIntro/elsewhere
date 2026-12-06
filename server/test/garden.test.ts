@@ -608,8 +608,9 @@ describe('the station panel route and env', { timeout: 120_000 }, () => {
     for (const off of ['0', 'false', 'off', 'no', ' FALSE ']) expect(gardenEnvFrom({ GARDEN_ENABLED: off }, warn).enabled).toBe(false);
     expect(gardenEnvFrom({ GARDEN_ENABLED: '1' }, warn).enabled).toBe(true);
     expect(gardenEnvFrom({ GARDEN_DAY_MS: '60000' }, warn).dayMs).toBe(60_000);
+    expect(gardenEnvFrom({ GARDEN_DAY_MS: '20000' }, warn).dayMs).toBe(20_000);
     expect(warns).toEqual([]);
-    expect(gardenEnvFrom({ GARDEN_DAY_MS: '59999' }, warn).dayMs).toBe(86_400_000);
+    expect(gardenEnvFrom({ GARDEN_DAY_MS: '19999' }, warn).dayMs).toBe(86_400_000);
     expect(gardenEnvFrom({ GARDEN_DAY_MS: 'abc' }, warn).dayMs).toBe(86_400_000);
     expect(warns).toHaveLength(2);
     expect(gardenEnvFrom({ GARDEN_DAY_MS: '60000', NODE_ENV: 'production' }, warn).dayMs).toBe(60_000);
