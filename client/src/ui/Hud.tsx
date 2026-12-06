@@ -4,17 +4,17 @@
  * toasts, one-time controls hint, location title card, camera buttons and the
  * panel host.
  */
-import { Suspense, lazy, useEffect, useReducer, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { LOCATIONS, OPENING_HOURS, S2C, getInteractable, worldTimeAt } from '@elsewhere/shared';
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
-import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible } from '../player/index.js';
+import { cameraControls, pressInteract, useCameraStore, useTouchControlsVisible, worldToScreen } from '../player/index.js';
 import { useWeatherKind, useWeatherLabel } from '../net/weather.js';
 import { serverNow, useGameStore } from '../state/gameStore.js';
 import { useUiStore, type Panel } from '../state/uiStore.js';
 import { useChatUnread } from './Chat.js';
-import { useIsTouch, useTicker } from './hooks.js';
+import { useIsTouch, useMediaQuery, useTicker } from './hooks.js';
 import { Icon, phaseIcon, type IconName } from './icons.js';
 import { formatWorldClock, phaseLabel } from './lib/format.js';
 import { useChatUi, useUiPrefs } from './localState.js';
@@ -25,13 +25,14 @@ import { HomePanel, InventoryPanel } from './panels/SimplePanels.js';
 import { InviteToast, useHelpersStore } from './panels/HomeHelpers.js';
 import { GatheringToast } from './GatheringToast.js';
 import { toasts, useToasts } from './toasts.js';
-import { Spinner } from './primitives.js';
+import { PHONE_LAYOUT_QUERY, Spinner } from './primitives.js';
 import { useLettersStore } from '../net/letters.js';
 import { net, registerDebugQuery, registerDebugSection } from '../net/index.js';
 import { myHome } from '../build/homes.js';
 import { useGfxTier } from '../game/gfxTier.js';
 import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './letterNotice.js';
 import { PerfPrompt } from './PerfPrompt.js';
+import { slotWanted, usePromptSlot } from './promptSlot.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
 import { TakeDownToast } from './TakeDownToast.js';
 import { UpdatePill, useUpdatePillShown } from './UpdatePill.js';
@@ -297,8 +298,44 @@ function DoorPresence({ interactableId }: { interactableId: string }) {
   );
 }
 
+/** Landscape phones (touch): where the toast stack is anchored by the character's side (Brief PO, cycle 11). */
+const LANDSCAPE_TOUCH_QUERY = '(max-height: 500px) and (orientation: landscape) and (pointer: coarse)';
+const charScreen = { x: 0, y: 0 };
+/**
+ * Pure (unit tested): the toast stack's side from the character's projected x on a `width` px wide screen. The
+ * left unless the character stands well left of the centre (< 40 %); back to the left past the centre (> 50 %).
+ */
+export function toastSideFor(cur: 'left' | 'right', x: number, width: number): 'left' | 'right' {
+  if (cur === 'left') return x < width * 0.4 ? 'right' : 'left';
+  return x > width * 0.5 ? 'left' : 'right';
+}
+/**
+ * Brief PO (cycle 11): on a landscape phone the toast stack (the prompts with it) is anchored to the side of the
+ * screen the character is not on — the left while it stands in the middle (the camera follows it there), the
+ * right once its projected position is well left of the centre. Read twice a second; null elsewhere.
+ */
+function useToastSide(): 'left' | 'right' | null {
+  const on = useMediaQuery(LANDSCAPE_TOUCH_QUERY);
+  const [side, setSide] = useState<'left' | 'right'>('left');
+  useEffect(() => {
+    if (!on) return;
+    const look = () => {
+      const p = runtime.localPlayer;
+      if (!p.ready) return;
+      const s = worldToScreen(p.x, p.y + 0.9, p.z, charScreen);
+      if (!s) return;
+      setSide((cur) => toastSideFor(cur, s.x, window.innerWidth));
+    };
+    look();
+    const t = window.setInterval(look, 500);
+    return () => window.clearInterval(t);
+  }, [on]);
+  return on ? side : null;
+}
+
 function Toasts() {
   const list = useToasts();
+  const side = useToastSide();
   const notifications = useUiStore((s) => s.notifications);
   const dismiss = useUiStore((s) => s.dismiss);
   // Drain other systems' ui.notify() into the shared queue.
@@ -309,7 +346,7 @@ function Toasts() {
     }
   }, [notifications, dismiss]);
   return (
-    <div className="toasts" aria-live="polite" aria-atomic="false" data-testid="toasts">
+    <div className={`toasts${side ? ` toasts--${side}` : ''}`} aria-live="polite" aria-atomic="false" data-testid="toasts">
       <InviteToast />
       <LetterToast />
       <GfxNotice />
@@ -487,14 +524,34 @@ function ControlsHint() {
     useHintShowing.setState({ on: !seen && show }); // Brief TD
     return () => useHintShowing.setState({ on: false });
   }, [seen, show]);
-  if (seen || !show || building) return null;
+  // Brief PO (cycle 11): on a phone the card steps aside while any sheet (or the chat sheet) is open, instead of
+  // standing cut off beside it; it comes back when the sheet closes (its timers still run).
+  const phone = useMediaQuery(PHONE_LAYOUT_QUERY);
+  const sheetOpen = useUiStore((s) => s.panel !== null || (phone && s.chatOpen));
+  const hidden = seen || !show || building || (phone && sheetOpen);
+  // Brief PO: its height, for the toast stack that sits under it on a portrait phone (ui.css / today.css).
+  const ref = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const root = document.documentElement;
+    if (hidden || !el) return;
+    const put = () => root.style.setProperty('--ew-hint-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    put();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(put) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.removeProperty('--ew-hint-h');
+    };
+  }, [hidden]);
+  if (hidden) return null;
   const close = () => {
     hintDebug.closedBy = 'close';
     setShow(false);
     set({ controlsHintSeen: true });
   };
   return (
-    <aside className={`hint${touch ? ' hint--touch' : ''}`} aria-label="Controls" data-testid="controls-hint">
+    <aside ref={ref} className={`hint${touch ? ' hint--touch' : ''}`} aria-label="Controls" data-testid="controls-hint">
       <div className="hint__row">
         <ul className="hint__list">
           {touch ? (
@@ -534,9 +591,15 @@ function ControlsHint() {
   );
 }
 
+/**
+ * The place-name banner. Brief PO (cycle 11): it never draws over a prompt toast — while any prompt wants the
+ * slot (promptSlot.ts) a new banner waits (and one already up goes), then shows once the slot is free.
+ */
 function LocationCard() {
   const locId = useMyLocation();
-  const [card, setCard] = useState<{ name: string; key: number } | null>(null);
+  const promptWaiting = usePromptSlot((s) => slotWanted(s.wanting));
+  const [due, setDue] = useState<{ name: string; ms: number } | null>(null);
+  const [card, setCard] = useState<{ name: string; key: number; ms: number } | null>(null);
   const prev = useRef<string | null>(null);
   useEffect(() => {
     if (prev.current === locId) return;
@@ -544,11 +607,23 @@ function LocationCard() {
     prev.current = locId;
     const loc = LOCATIONS.find((l) => l.id === locId);
     if (!loc) return;
-    setCard({ name: loc.name, key: Date.now() });
-    const t = setTimeout(() => setCard(null), first ? 3600 : 2800);
-    return () => clearTimeout(t);
+    setDue({ name: loc.name, ms: first ? 3600 : 2800 });
   }, [locId]);
-  if (!card) return null;
+  useEffect(() => {
+    if (promptWaiting) {
+      setCard(null);
+      return;
+    }
+    if (!due) return;
+    setCard({ name: due.name, key: Date.now(), ms: due.ms });
+    setDue(null);
+  }, [due, promptWaiting]);
+  useEffect(() => {
+    if (!card) return;
+    const t = setTimeout(() => setCard(null), card.ms);
+    return () => clearTimeout(t);
+  }, [card]);
+  if (!card || promptWaiting) return null;
   return (
     <div className="placecard" key={card.key} aria-hidden="true">
       <span className="placecard__rule" />

@@ -10,3 +10,7 @@ export const usePromptSlot = create<PromptSlotState>()((set) => ({
 export function slotTurn(wanting: readonly PromptId[], id: PromptId): boolean {
   return wanting.includes(id) && wanting.every((w) => PRIORITY[w] >= PRIORITY[id]);
 }
+/** Brief PO (cycle 11): true while any prompt wants the slot (the place-name banner waits until it is free). */
+export function slotWanted(wanting: readonly PromptId[]): boolean {
+  return wanting.length > 0;
+}
