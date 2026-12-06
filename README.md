@@ -88,7 +88,7 @@ All are optional in development. Source of truth: `server/src/env.ts` (server) a
 | `DATA_DIR` | `server/data` | Local persistence directory; PGlite lives in `$DATA_DIR/pglite`. Relative paths resolve against the server's working directory. |
 | `CLIENT_DIST` | `client/dist` | Built client directory to serve. |
 | `TRUST_PROXY` | (unset) | `1`/`true`: per-IP rate limits use `Fly-Client-IP`, else the last `X-Forwarded-For` entry. Only behind a proxy that sets them. |
-| `COLYSEUS_SEAT_RESERVATION_TIME` | `15` | Cycle 10 (Brief MQ), documented only: seconds a matchmake POST holds a seat before its websocket connects. Read by Colyseus itself; leave it at 15. Joining takes two per-address buckets on each POST: `matchmake` (60, one a second: households, the reload wave after a deploy) and the seat-burst guard `matchmakeBurst` (10 at once, then one every 2 s), so one address can hold at most about 17 reservations at a time and cannot fill a room's 50 seats; a refused POST (429 with `Retry-After`) reserves nothing. |
+| `COLYSEUS_SEAT_RESERVATION_TIME` | `15` | Cycle 10 (Brief MQ), documented only: seconds a matchmake POST holds a seat before its websocket connects. Read by Colyseus itself; leave it at 15. Joining takes two per-address buckets on each POST: `matchmake` (60, one a second: households, the reload wave after a deploy) and the seat-burst guard `matchmakeBurst` (10 at once, then one every 2 s), so one address can hold at most about 17 reservations at a time and cannot fill a room's 50 seats; a refused POST (429 with `Retry-After`) reserves nothing. Since cycle 11 (Brief JR) the burst is taken **first** and `matchmake` only when the burst grants, so a refused join attempt no longer uses up the address's per-minute allowance (the burst grants at most 40 a minute; `matchmake` is a backstop); the 429 text names the wait (`…; try again in N s`, N = `Retry-After`) and the page treats it as "busy": it waits that long, jittered (2-15 s), and keeps trying for up to 90 s before showing the error. |
 | `SUPABASE_JWT_SECRET` | (unset) | Accept Supabase access tokens signed with this HS256 secret. |
 | `SUPABASE_URL` | (unset) | Accept Supabase RS256/ES256 tokens via the project's JWKS; also enables the `iss` check. |
 | `DAY_LENGTH_MINUTES` | `48` | Real minutes per in-world day. The clock epoch is persisted. |
@@ -1895,6 +1895,14 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 11 (Brief JR, joining from a shared address):** measured only against a local production server with
+  `TRUST_PROXY=1` and a spoofed `X-Forwarded-For` (`QA_PROBE_PORT=2764 node scripts/qa-probes-10.mjs --only sj`: 30
+  joins from one address in 3 s with the page's own retry helpers). Behind the real Fly proxy, and behind a real
+  school or carrier NAT, it is still untried. Known limit: every page load first POSTs `/api/session/guest`, which
+  takes the per-address `auth` bucket (10 at once, then one every 5 s) even with a saved session, and a 429 there is
+  not "busy" (five quick retries, then the error); this brief leaves `auth` as it is, so 30 real pages opened at once
+  on one address are still held by that bucket (the `sj` probe gives its 30 players sessions made elsewhere).
 
 - **Cycle 10 (Brief SL, seasons you can read):** the cool winter, the snowdrops, the green spring and the noon rain
   were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;

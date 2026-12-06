@@ -5,11 +5,14 @@
  * server restart longer than ~1.5 s, found by the faster headless suites).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatchMakeError } from '@colyseus/sdk';
+import { JOIN_429_BUDGET_MS, joinRetryAfterMs, joinRetryDelayMs } from '@elsewhere/shared';
 
 const health = vi.fn(async () => ({ ok: true }));
-const guestSession = vi.fn(async () => {
+const stillStarting = async (): Promise<unknown> => {
   throw new Error('still starting');
-});
+};
+const guestSession = vi.fn(stillStarting);
 vi.mock('../src/net/rest.js', () => ({
   RestError: class RestError extends Error {
     status = 0;
@@ -42,5 +45,156 @@ describe('NetClient fresh rejoin', () => {
     // Each failure schedules the next attempt with the (growing) backoff; attempts keep coming.
     await vi.advanceTimersByTimeAsync(30_000);
     expect(guestSession.mock.calls.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('Brief JR: a matchmake 429 is busy, not transient', () => {
+  const BUSY = 'rate_limited: too many join attempts from this address; try again in 2 s';
+  type Internals = {
+    client: unknown;
+    rejoinAttempt: number;
+    rejoinTimer: unknown;
+    scheduleRejoin(): void;
+    doConnect(rejoin: boolean): Promise<void>;
+    connect(): Promise<void>;
+    bind(room: unknown): void;
+    configureReconnection(room: unknown): void;
+  };
+  /** A NetClient whose Colyseus client is a fake: `joinOrCreate` answers from `answers` (an Error = refusal). */
+  const fakeNet = async (next: () => Error | null) => {
+    const { NetClient } = await import('../src/net/connection.js');
+    const c = new NetClient() as unknown as Internals;
+    const joins: number[] = [];
+    /** Health calls made before each join attempt (the probe shortcut would show here). */
+    const healthBefore: number[] = [];
+    c.client = {
+      joinOrCreate: vi.fn(async () => {
+        joins.push(Date.now());
+        healthBefore.push(health.mock.calls.length);
+        const err = next();
+        if (err) throw err;
+        return { sessionId: 'S1', leave: async () => undefined };
+      }),
+    };
+    c.bind = () => undefined;
+    c.configureReconnection = () => undefined;
+    return { c, joins, healthBefore };
+  };
+  let states: { connection: string; error: string | null }[] = [];
+  let unsub: () => void = () => undefined;
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    health.mockClear();
+    guestSession.mockReset();
+    guestSession.mockImplementation(async () => ({ token: 'tok', profile: { id: 'p1', name: 'Pupil' } }));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { useGameStore } = await import('../src/state/gameStore.js');
+    useGameStore.setState({ connection: 'idle', connectionError: null });
+    states = [];
+    unsub = useGameStore.subscribe((s) => states.push({ connection: s.connection, error: s.connectionError }));
+  });
+  afterEach(() => {
+    unsub();
+    guestSession.mockReset();
+    guestSession.mockImplementation(stillStarting);
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('429 ten times, then a seat: joined, no error shown, waiting "busy" meanwhile, in all < 90 s', async () => {
+    let refusals = 0;
+    const { c, joins, healthBefore } = await fakeNet(() => (refusals++ < 10 ? new MatchMakeError(BUSY, 429) : null));
+    const t0 = Date.now();
+    let settled: string | null = null;
+    c.connect().then(
+      () => (settled = 'joined'),
+      () => (settled = 'rejected'),
+    );
+    await vi.advanceTimersByTimeAsync(JOIN_429_BUDGET_MS);
+    expect(settled).toBe('joined');
+    expect(joins).toHaveLength(11);
+    const total = joins[10]! - t0;
+    expect(total).toBeLessThan(JOIN_429_BUDGET_MS);
+    // Each wait is the shared helper's: >= the named 2 s, <= 2.5 x that.
+    const gaps = joins.slice(1).map((t, i) => t - joins[i]!);
+    for (const g of gaps) {
+      expect(g).toBeGreaterThanOrEqual(joinRetryDelayMs(0, joinRetryAfterMs(BUSY), 0));
+      expect(g).toBeLessThanOrEqual(joinRetryDelayMs(0, joinRetryAfterMs(BUSY), 1));
+    }
+    // Never more than five quick retries would have allowed: the old loop gave up after ~15 s.
+    expect(total).toBeGreaterThan(15_000);
+    expect(states.some((s) => s.connection === 'error')).toBe(false);
+    expect(states.filter((s) => s.connection === 'connecting' && s.error === 'busy').length).toBeGreaterThanOrEqual(10);
+    const { useGameStore } = await import('../src/state/gameStore.js');
+    expect(useGameStore.getState().connection).toBe('connected');
+    // No health probe while waiting (the one health check after a fresh join is update.ts's build check).
+    expect(healthBefore[10]).toBe(0);
+  });
+
+  it('the old 429 text (no MatchMakeError code) is busy too', async () => {
+    let refusals = 0;
+    const { c, joins } = await fakeNet(() => (refusals++ < 7 ? new Error('rate_limited: too many join attempts from this address; try again shortly') : null));
+    let settled: string | null = null;
+    c.connect().then(
+      () => (settled = 'joined'),
+      () => (settled = 'rejected'),
+    );
+    await vi.advanceTimersByTimeAsync(JOIN_429_BUDGET_MS);
+    expect(settled).toBe('joined');
+    expect(joins).toHaveLength(8);
+    expect(states.some((s) => s.connection === 'error')).toBe(false);
+  });
+
+  it('429 forever: the error (with "Try again") only after >= 90 s', async () => {
+    const { c, joins } = await fakeNet(() => new MatchMakeError(BUSY, 429));
+    const t0 = Date.now();
+    let rejectedAt: number | null = null;
+    c.connect().catch(() => (rejectedAt = Date.now()));
+    await vi.advanceTimersByTimeAsync(JOIN_429_BUDGET_MS - 1);
+    expect(rejectedAt).toBeNull();
+    expect(states.some((s) => s.connection === 'error')).toBe(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(rejectedAt).not.toBeNull();
+    expect(rejectedAt! - t0).toBeGreaterThanOrEqual(JOIN_429_BUDGET_MS);
+    const { useGameStore } = await import('../src/state/gameStore.js');
+    expect(useGameStore.getState().connection).toBe('error');
+    expect(useGameStore.getState().connectionError).toBe(BUSY);
+    const n = joins.length;
+    // It stopped: no further attempt until the player presses "Try again".
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(joins).toHaveLength(n);
+  });
+
+  it('a network error on a first join keeps the five quick retries (no 90 s budget)', async () => {
+    const { c, joins } = await fakeNet(() => new Error('Failed to fetch'));
+    const t0 = Date.now();
+    let rejectedAt: number | null = null;
+    c.connect().catch(() => (rejectedAt = Date.now()));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(joins).toHaveLength(6);
+    expect(joins.slice(1).map((t, i) => t - joins[i]!)).toEqual([400, 1000, 2000, 4000, 8000]);
+    expect(rejectedAt! - t0).toBe(15_400);
+  });
+
+  it('a 429 on a rejoin waits joinRetryDelayMs and skips the health-probe shortcut', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    let refusals = 0;
+    const { c, joins } = await fakeNet(() => (refusals++ < 6 ? new MatchMakeError(BUSY, 429) : null));
+    c.rejoinAttempt = 2; // a long REJOIN_BACKOFF step (2 s) would start the 1 s health probe
+    c.scheduleRejoin(); // the drop itself: today's schedule (2 s x 1.0) and its probe
+    await vi.advanceTimersByTimeAsync(1_100);
+    // The probe answered and the join was tried at once (the first one is not a 429 retry yet).
+    expect(joins).toHaveLength(1);
+    health.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(joins).toHaveLength(7);
+    const gaps = joins.slice(1).map((t, i) => t - joins[i]!);
+    expect(gaps).toEqual(Array(6).fill(joinRetryDelayMs(0, 2000, 0.5)));
+    expect(health).not.toHaveBeenCalled();
+    expect(states.some((s) => s.connection === 'reconnecting' && s.error === 'busy')).toBe(true);
+    expect(states.some((s) => s.connection === 'error')).toBe(false);
+    const { useGameStore } = await import('../src/state/gameStore.js');
+    expect(useGameStore.getState().connection).toBe('connected');
   });
 });
