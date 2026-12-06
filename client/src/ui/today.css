@@ -2,8 +2,7 @@
  * Brief AR (cycle 08): the first-visit controls hint with the "On the island today" card under it.
  * The hint becomes a small column (its one-line list + close button, then the card). On touch phones it
  * moves to a slot clear of every control:
- *  - portrait: above the jump button (its top is --ew-touch-bottom + 178 px) and the chat preview that
- *    sits 12 px over it (one line), and left of the camera column;
+ *  - portrait: the top band (Brief PO, cycle 11; below);
  *  - landscape: right of the joystick, left of the jump button, above the bottom nav, under the toasts.
  */
 .hud .hint { flex-direction: column; align-items: stretch; gap: 4px; }
@@ -17,14 +16,21 @@
 .today__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; color: var(--text); }
 .today__list li { overflow-wrap: anywhere; }
 
-@media (max-width: 720px) and (pointer: coarse) {
+/*
+ * Brief PO (cycle 11): on a portrait phone the column sits in the top band, under the top bar and left of the
+ * camera column, ending well above the character (whose feet are at the screen's centre and head ~70 px above)
+ * and the ground up to 5 m west of the spawn on the default camera (up-left of the character); the toast stack
+ * moves under it while it shows (ui.css). Longer content scrolls inside it.
+ */
+@media (max-width: 720px) and (pointer: coarse) and (orientation: portrait) {
   .hud .hint.hint--touch {
     left: calc(var(--safe-l) + 12px);
     right: calc(var(--safe-r) + 66px);
     translate: none;
     max-width: none;
-    bottom: calc(var(--ew-touch-bottom) + var(--safe-b) + 240px);
-    max-height: calc(100dvh - var(--ew-touch-bottom) - var(--safe-b) - 240px - var(--hud-top) - 12px);
+    top: calc(var(--hud-top) + 6px);
+    bottom: auto;
+    max-height: calc(50dvh - var(--hud-top) - 6px - 112px);
     overflow-y: auto;
   }
   .hint--touch .hint__list { flex-direction: column; align-items: flex-start; gap: 2px; }

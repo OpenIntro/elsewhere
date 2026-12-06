@@ -90,6 +90,33 @@ const limit = (action: 'rest' | 'auth') => (req: Request, res: Response, next: N
 };
 
 /**
+ * Cycle 11 (JR-2): the guest-session POST's per-address `auth` limit. A POST carrying a valid saved session token
+ * whose profile exists resumes that profile and creates nothing, so it spends no `auth` token (a class re-opening
+ * the game on one address is not held to 10 pages, then one per 5 s). An absent, invalid or expired token, or one
+ * whose profile is gone (the handler would make a new guest), spends one exactly as before: creating guests and
+ * guessing tokens stay at 10 at once, then one per 5 s. The 429 keeps its status and body shape; its message names
+ * the wait in seconds (the Retry-After value) and nothing else.
+ */
+const guestSessionLimit = (req: Request, res: Response, next: NextFunction) => {
+  void (async () => {
+    const token = (req.body as { token?: unknown } | undefined)?.token;
+    if (typeof token === 'string' && token.length < 4096) {
+      const s = services();
+      const identity = await s.auth.verify(token);
+      if (identity && (await s.persistence.profiles.get(identity.profileId))) return next();
+    }
+    const wait = addressLimiter.take(addressKey(req, ENV.trustProxy), 'auth');
+    if (wait > 0) {
+      const retryAfter = Math.ceil(wait / 1000);
+      res.setHeader('Retry-After', String(retryAfter));
+      res.status(429).json(new ApiFailure('rate_limited', `too many new guests from this address; try again in ${retryAfter} s`).toBody());
+      return;
+    }
+    next();
+  })().catch(next);
+};
+
+/**
  * Fingerprint of the shared world layout the server is running (interactable
  * anchors + collider count). Test clients compare it with their own copy of
  * @elsewhere/shared to catch a stale build before blaming the server.
@@ -111,7 +138,8 @@ export function createApiRouter(): Router {
   const r = express.Router();
   r.use(express.json({ limit: '16kb' }));
   r.use('/api', limit('rest'));
-  r.use([API.guestSession, API.register, API.login], limit('auth'));
+  r.use([API.register, API.login], limit('auth'));
+  r.use(API.guestSession, guestSessionLimit);
   r.use(createAdminRouter());
 
   r.get(

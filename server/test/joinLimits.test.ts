@@ -5,7 +5,9 @@
  * - POST /matchmake/* is limited per address (`matchmake` 60/min, and since cycle 10 Brief MQ the seat-burst guard
  *   `matchmakeBurst`) and recovers as the buckets refill; a refused POST reserves no seat;
  * - cycle 11 Brief JR: the burst is taken first, a refused POST spends no `matchmake` token, and the 429 text names
- *   the wait in seconds (the Retry-After value) and nothing else.
+ *   the wait in seconds (the Retry-After value) and nothing else;
+ * - cycle 11 JR-2: a guest-session POST with a valid saved token spends no `auth` token; without one (or with an
+ *   invalid one) it spends one as before, and its 429 names the wait in seconds.
  */
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -99,6 +101,61 @@ describe('tokenless websocket join', () => {
     expect(await join('203.0.113.30', token)).toEqual({ ok: true });
     expect(await countProfiles()).toBe(beforeToken);
   }, 60_000);
+});
+
+describe('guest-session POST and the auth bucket (JR-2)', () => {
+  const post = (last: string, body: object) =>
+    fetch(base + API.guestSession, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': xff(last) }, body: JSON.stringify(body) });
+  const statuses = async (n: number, last: string, body: (i: number) => object) => {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const r = await post(last, body(i));
+      await r.arrayBuffer();
+      out.push(r.status);
+    }
+    return out;
+  };
+  const auth = CONFIG.rateLimits.auth;
+
+  it('15 POSTs with valid saved tokens from one address all get 200 and leave its auth bucket untouched', async () => {
+    const tokens: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const r = await post(`198.51.100.${150 + i}`, { name: `Saved ${i}` });
+      tokens.push(((await r.json()) as { token: string }).token);
+    }
+    const before = await countProfiles();
+    expect(await statuses(15, '203.0.113.120', (i) => ({ token: tokens[i] }))).toEqual(Array(15).fill(200));
+    expect(await countProfiles()).toBe(before);
+    // The address's auth bucket is still full: 10 new guests, then 429.
+    const fresh = await statuses(auth.capacity + 1, '203.0.113.120', () => ({ name: 'New' }));
+    expect(fresh).toEqual([...Array(auth.capacity).fill(200), 429]);
+    // And a saved session still gets in from the spent address.
+    expect(await statuses(3, '203.0.113.120', (i) => ({ token: tokens[i] }))).toEqual([200, 200, 200]);
+  }, 30_000);
+
+  it('15 token-less POSTs from one address: 10 x 200, 5 x 429 whose text names the wait in seconds only', async () => {
+    const res: Response[] = [];
+    for (let i = 0; i < 15; i++) res.push(await post('203.0.113.121', { name: 'Fresh' }));
+    expect(res.map((r) => r.status)).toEqual([...Array(auth.capacity).fill(200), ...Array(15 - auth.capacity).fill(429)]);
+    for (const r of res.slice(auth.capacity)) {
+      const retry = Number(r.headers.get('retry-after'));
+      expect(retry).toBeGreaterThanOrEqual(1);
+      expect(retry).toBeLessThanOrEqual(Math.ceil(1 / auth.refillPerSecond));
+      const body = (await r.json()) as { error: { code: string; message: string } };
+      expect(body).toEqual({ error: { code: 'rate_limited', message: `too many new guests from this address; try again in ${retry} s` } });
+      expect(body.error.message).not.toMatch(/203\.0\.113|198\.18|auth|bucket|key|x-elsewhere/i);
+    }
+    for (const r of res.slice(0, auth.capacity)) await r.arrayBuffer();
+  }, 30_000);
+
+  it('an invalid or junk token spends a token as before (and makes a new guest)', async () => {
+    const before = await countProfiles();
+    const junk = ['not-a-token', 'a.b.c', '', 'x'.repeat(5000), 42 as unknown as string];
+    const out = await statuses(auth.capacity, '203.0.113.122', (i) => ({ token: junk[i % junk.length] }));
+    expect(out).toEqual(Array(auth.capacity).fill(200));
+    expect((await countProfiles()) - before).toBe(auth.capacity);
+    expect(await statuses(1, '203.0.113.122', () => ({ token: 'still-not-a-token' }))).toEqual([429]);
+  }, 30_000);
 });
 
 describe('matchmake limit', () => {

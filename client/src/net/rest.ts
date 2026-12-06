@@ -26,9 +26,18 @@ export class RestError extends Error {
     public readonly status: number,
     public readonly code: ErrorCode,
     message: string,
+    /** Cycle 11 (JR-2): the response's Retry-After, in ms (a 429), else null. */
+    public readonly retryAfterMs: number | null = null,
   ) {
     super(message);
   }
+}
+
+/** Retry-After in seconds (the only form the server sends) → ms, else null. */
+function retryAfterMs(res: Response): number | null {
+  const v = res.headers?.get?.('retry-after');
+  if (v === null || v === undefined || !/^\d+$/.test(v.trim())) return null;
+  return Number(v.trim()) * 1000;
 }
 
 let authToken: string | null = null;
@@ -49,7 +58,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: u
   const json = (await res.json().catch(() => null)) as unknown;
   if (!res.ok) {
     const err = (json as ApiError | null)?.error;
-    throw new RestError(res.status, err?.code ?? 'internal', err?.message ?? `HTTP ${res.status}`);
+    throw new RestError(res.status, err?.code ?? 'internal', err?.message ?? `HTTP ${res.status}`, retryAfterMs(res));
   }
   return json as T;
 }

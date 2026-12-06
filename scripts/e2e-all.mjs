@@ -4,6 +4,7 @@
  *
  *   npm run build && npm run e2e:all
  *   node scripts/e2e-all.mjs [--only build,build2] [--repeat N] [--with-player] [--with-ui]
+ *   node scripts/e2e-all.mjs --affected <base> [--list]      (the merge gate; README Testing)
  *
  * Runs the production-server suites in SUITES order (each spawns its own server through
  * scripts/lib/server.mjs on its own default port, with a fresh temp data dir), one after another
@@ -23,18 +24,28 @@
  *                   own [prefix], the per-suite logs are unaffected
  *   --with-player   also run e2e-player (its own tsx server + Vite dev client)
  *   --with-ui       also run e2e-ui against $E2E_URL (an already running server; needs E2E_ADMIN_TOKEN)
- *   --list          print the suite list and exit
+ *   --affected B    the merge gate (cycle 11, R4): only the suites the change since B can reach, plus the smoke
+ *                   set (acceptance, phone, update, seats). Changed paths = `git diff --name-only B...HEAD` ∪ the
+ *                   working tree's diff ∪ untracked files, read against scripts/lib/suiteMap.mjs. Fails closed:
+ *                   an unknown or missing B, any git error, a path no glob matches or a path on the always-full
+ *                   list runs EVERY suite (the reason is printed). Prints each skipped suite and why. Not with
+ *                   --only. `--jobs 1` unless given. A deploy candidate still needs a full pass (no --affected).
+ *   --list          print the suite list and exit (with --affected: the gate's list, its reasons and the skips)
  *
  * Screenshots: suites that write to docs/screenshots/ by default (acceptance, combined, phone, camera)
  * write to e2e-results/shots/<suite>/ instead under this runner, so a run does not churn
  * the committed images; set ACCEPT_SHOTS / COMB_SHOTS / PHONE_SHOTS / CAMERA_SHOTS yourself to override. Every other
  * suite env var (ports, data dirs, *_VERBOSE) passes through.
+ *
+ * Every run first checks that each SUITES name has an entry in scripts/lib/suiteMap.mjs and the other way round
+ * (exit 2 otherwise): a new suite is one SUITES line here plus one SUITE_MAP entry there.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fmtMs, formatSummary, mergeSummary, summaryRow } from './lib/report.mjs';
+import { affectedSuites, mapProblems } from './lib/suiteMap.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'e2e-results');
@@ -90,6 +101,7 @@ const SUITES = [
   { name: 'seedhouse', script: 'scripts/e2e-seedhouse.mjs', port: ['SEEDHOUSE_PORT', 2723], shots: 'SEEDHOUSE_SHOTS', ifExists: true },
   { name: 'seats', script: 'scripts/e2e-seats.mjs', port: ['SEATS_PORT', 2725], ifExists: true },
   { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
+  { name: 'overlays', script: 'scripts/e2e-overlays.mjs', port: ['OVERLAYS_PORT', 2763], shots: 'OVERLAYS_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },
@@ -98,10 +110,65 @@ const OPTIONAL = {
 };
 
 // ---------------------------------------------------------------------------
+// The merge gate (--affected <base>): fails closed to every suite
+// ---------------------------------------------------------------------------
+function git(args) {
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+}
+/** Changed paths since `base` (committed, staged, unstaged, untracked); throws on any git error. Renames are read
+ *  as a delete plus an add, so the old path counts too. */
+function changedPaths(base) {
+  const lines = (out) => out.split('\n').map((l) => l.trim()).filter(Boolean);
+  const files = new Set([
+    ...lines(git(['diff', '--name-only', '--no-renames', `${base}...HEAD`, '--'])),
+    ...lines(git(['diff', '--name-only', '--no-renames', 'HEAD', '--'])),
+    ...lines(git(['ls-files', '--others', '--exclude-standard'])),
+  ]);
+  return [...files].sort();
+}
+function affectedGate(base, names) {
+  const everything = (why) => ({ base, full: true, reasons: [why], run: names, skipped: [], paths: [] });
+  if (!base || base.startsWith('-')) return everything(`no base given to --affected ("${base}")`);
+  const why = (err) => String(err.stderr || err.message).trim().split('\n')[0];
+  let commit;
+  try {
+    commit = git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`]).trim();
+  } catch (err) {
+    // `--verify --quiet` exits 1 with nothing on stderr for an unknown name; anything else is git failing.
+    if (err.status === 1 && !String(err.stderr ?? '').trim()) return everything(`base "${base}" is not a commit here`);
+    return everything(`git failed: ${why(err)}`);
+  }
+  if (!commit) return everything(`base "${base}" is not a commit here`);
+  let changed;
+  try {
+    changed = changedPaths(commit);
+  } catch (err) {
+    return everything(`git failed: ${why(err)}`);
+  }
+  return { base, commit, changed, ...affectedSuites(changed, names) };
+}
+function printGate(g) {
+  const tag = '[e2e:all --affected]';
+  console.log(`${tag} base ${g.base}${g.commit ? ` (${g.commit.slice(0, 10)})` : ''}; ${g.changed ? `${g.changed.length} changed path(s)` : 'changed paths unknown'}`);
+  for (const p of g.paths) console.log(`${tag}   ${p.file} → ${p.suites.length ? p.suites.join(', ') : 'no suite'}${p.how === 'map' ? '' : ` (${p.how})`}`);
+  if (g.full) {
+    console.log(`${tag} EVERY suite runs (fail closed):`);
+    for (const r of g.reasons) console.log(`${tag}   ${r}`);
+  } else {
+    console.log(`${tag} runs ${g.run.length}: ${g.run.join(', ')} (smoke set always included)`);
+    // One reason today (no changed path reaches the suite); grouped by reason should the map grow others.
+    const byWhy = new Map();
+    for (const s of g.skipped) byWhy.set(s.why, [...(byWhy.get(s.why) ?? []), s.name]);
+    console.log(`${tag} skips ${g.skipped.length}${g.skipped.length ? ':' : ''}`);
+    for (const [w, names] of byWhy) console.log(`${tag}   ${names.join(', ')} — ${w}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Arguments
 // ---------------------------------------------------------------------------
 function parseArgs(argv) {
-  const o = { only: null, repeat: 1, jobs: 1, withPlayer: false, withUi: false, list: false };
+  const o = { only: null, repeat: 1, jobs: 1, withPlayer: false, withUi: false, list: false, affected: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => {
@@ -113,6 +180,9 @@ function parseArgs(argv) {
     if (a === '--only' || a.startsWith('--only=')) o.only = val().split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--repeat' || a.startsWith('--repeat=')) o.repeat = Number(val());
     else if (a === '--jobs' || a.startsWith('--jobs=')) o.jobs = Number(val());
+    // A missing base is not an argument error: the gate fails closed (every suite) and says why.
+    else if (a === '--affected') o.affected = i + 1 < argv.length && !argv[i + 1].startsWith('--') ? argv[++i] : '';
+    else if (a.startsWith('--affected=')) o.affected = a.slice('--affected='.length);
     else if (a === '--with-player') o.withPlayer = true;
     else if (a === '--with-ui') o.withUi = true;
     else if (a === '--list') o.list = true;
@@ -121,6 +191,7 @@ function parseArgs(argv) {
   }
   if (!Number.isInteger(o.repeat) || o.repeat < 1) throw new Error('--repeat needs a whole number >= 1');
   if (!Number.isInteger(o.jobs) || o.jobs < 1) throw new Error('--jobs needs a whole number >= 1');
+  if (o.affected !== null && o.only) throw new Error('--affected and --only do not go together');
   return o;
 }
 
@@ -136,7 +207,22 @@ if (opts.help) {
   process.exit(0);
 }
 
+// The suite map must name exactly these suites (there is no vitest for scripts/, so this runs every time).
+{
+  const problems = mapProblems(SUITES.map((s) => s.name));
+  if (problems.length) {
+    console.error(`[e2e:all] scripts/lib/suiteMap.mjs does not match SUITES:\n  ${problems.join('\n  ')}`);
+    process.exit(2);
+  }
+}
+
 let suites = SUITES.filter((s) => !s.ifExists || existsSync(path.join(ROOT, s.script)));
+let gate = null;
+if (opts.affected !== null) {
+  gate = affectedGate(opts.affected, suites.map((s) => s.name));
+  suites = suites.filter((s) => gate.run.includes(s.name));
+  printGate(gate);
+}
 if (opts.withPlayer) suites.push(OPTIONAL.player);
 if (opts.withUi) suites.push(OPTIONAL.ui);
 if (opts.only) {

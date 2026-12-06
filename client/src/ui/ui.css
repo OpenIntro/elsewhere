@@ -1332,9 +1332,15 @@ kbd {
   .customize__options { overflow: visible; }
   .customize__actions { position: sticky; bottom: 0; padding: 10px 0 calc(var(--safe-b) + 2px); margin: 0 -14px -14px; padding-inline: 14px; background: linear-gradient(180deg, transparent, rgba(29, 24, 20, 0.96) 30%); border-radius: 0 0 22px 22px; }
   .customize--panel .customize__actions { margin: 0; padding-inline: 0; background: linear-gradient(180deg, transparent, rgba(29, 24, 20, 0.98) 30%); }
+  /* Brief PO (cycle 11): the sheet's body keeps no strip under the sticky Cancel / Save bar, where the options used
+     to scroll past below it (the bar holds its own bottom inset); CustomizationScreen.tsx reserves its height. */
+  .sheet--customize .sheet__body { padding-bottom: 0; }
   .customize__actions .btn { flex: 1; }
   .camctl { top: calc(var(--hud-top) + 52px); transform: none; gap: 6px; }
   .hint { bottom: calc(var(--hud-bottom) + 176px); border-radius: 20px; }
+  /* Brief PO (cycle 11): the first-visit card holds the top band on a touch portrait phone (today.css); while it
+     shows, the toast stack sits under it (its height is --ew-hint-h, set by Hud.tsx). */
+  @media (pointer: coarse) and (orientation: portrait) { .hud:has(> .hint--touch) .toasts { top: calc(var(--hud-top) + 6px + var(--ew-hint-h, 0px) + 8px); } }
   .placecard { top: 20%; }
   .pcard { grid-template-columns: 112px 1fr; }
   .pcard__preview { height: 136px; }
@@ -1388,6 +1394,15 @@ kbd {
   .chat-peek { bottom: calc(var(--hud-bottom) + 10px); left: calc(var(--safe-l) + 12px); right: auto; max-width: 40vw; }
   @media (pointer: coarse) { .chat-peek { bottom: auto; top: calc(var(--hud-top) + 4px); max-width: 28vw; } }
   .toasts { width: min(360px, 40vw); top: calc(var(--hud-top) + 2px); }
+  /* Brief PO (cycle 11): on a touch landscape phone the stack stands on the side the character is not on (Hud.tsx
+     sets the class): the left, clear of the centre where the camera keeps the character; or the right, left of
+     the camera column. The chat preview, top-left there, moves to the top right while the stack is on the left. */
+  @media (pointer: coarse) {
+    .toasts.toasts--left, .toasts.toasts--right { width: min(330px, 38vw); transform: none; }
+    .toasts.toasts--left { left: calc(var(--safe-l) + 12px); align-items: flex-start; }
+    .toasts.toasts--right { left: auto; right: calc(var(--safe-r) + 124px); align-items: flex-end; }
+    :root:has(.toasts--left > .toast) .chat-peek { left: auto; right: calc(var(--safe-r) + 124px); }
+  }
   .onboard { padding-top: calc(var(--safe-t) + 8px); padding-bottom: calc(var(--safe-b) + 8px); }
   .onboard__steps { display: none; }
   .customize--screen .customize__panel { height: calc(100vh - var(--safe-t) - var(--safe-b) - 16px); height: calc(100dvh - var(--safe-t) - var(--safe-b) - 16px); padding: 12px; gap: 10px; }

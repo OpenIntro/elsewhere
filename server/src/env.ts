@@ -166,14 +166,15 @@ export function gatheringsEnvFrom(e: Record<string, string | undefined>): Gather
 export interface GardenEnv {
   /** GARDEN_ENABLED (default on): off = no packets, planting or watering (`paused`); plots are still shown. */
   enabled: boolean;
-  /** GARDEN_DAY_MS (default 86,400,000; minimum 60,000; tests only — a warning in production when set). */
+  /** GARDEN_DAY_MS (default 86,400,000; minimum 20,000; tests only — a warning in production when set). */
   dayMs: number;
   /** GARDEN_MIN_PROFILE_AGE_MINUTES (default 30): a waterer counts towards a bloom only when older than this. */
   minProfileAgeMinutes: number;
 }
 
 export const GARDEN_DAY_MS_DEFAULT = 86_400_000;
-export const GARDEN_DAY_MS_MIN = 60_000;
+/** Cycle 11 (Brief ST, R4): 20 s, so e2e:seedhouse can run its garden days at 20-30 s (was 60,000). Tests only. */
+export const GARDEN_DAY_MS_MIN = 20_000;
 
 export function gardenEnvFrom(e: Record<string, string | undefined>, warn: (msg: string) => void = (m) => console.warn(m)): GardenEnv {
   const off = (e.GARDEN_ENABLED ?? '').trim().toLowerCase();
