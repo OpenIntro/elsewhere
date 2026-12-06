@@ -59,6 +59,11 @@ const BASE_ENV = {
   WEATHER_FORCE: 'rain:0.8',
   SEASON_FORCE: 'spring',
   FESTIVE_FORCE: 'off',
+  // Pinned against the run's own WEATHER_FORCE_COVER / SEASON_PHASE_FORCE / YETI_* (E2E_WEATHER=on, E2E_YETI=on
+  // plans): the ground's colour, programs and walk end points are compared.
+  WEATHER_FORCE_COVER: '0',
+  SEASON_PHASE_FORCE: '',
+  YETI_ENABLED: '0',
   DAY_LENGTH_MINUTES: '240',
   ADMIN_TOKEN,
   ...(process.env.RAIN_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.RAIN_CLIENT_DIST) } : {}),
