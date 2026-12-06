@@ -67,6 +67,7 @@
     "e2e:seedhouse": "node scripts/e2e-seedhouse.mjs",
     "e2e:seats": "node scripts/e2e-seats.mjs",
     "e2e:memory": "node scripts/e2e-memory.mjs",
+    "e2e:gardenlook": "node scripts/e2e-gardenlook.mjs",
     "e2e:overlays": "node scripts/e2e-overlays.mjs",
     "e2e:townseasons": "node scripts/e2e-townseasons.mjs",
     "memory-profile": "node scripts/memory-profile.mjs",
