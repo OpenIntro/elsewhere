@@ -3,7 +3,9 @@
  * - a join without a valid token makes a guest only with a token from the same per-address
  *   `auth` bucket as POST /api/session/guest, whatever the client puts first in X-Forwarded-For;
  * - POST /matchmake/* is limited per address (`matchmake` 60/min, and since cycle 10 Brief MQ the seat-burst guard
- *   `matchmakeBurst`) and recovers as the buckets refill; a refused POST reserves no seat.
+ *   `matchmakeBurst`) and recovers as the buckets refill; a refused POST reserves no seat;
+ * - cycle 11 Brief JR: the burst is taken first, a refused POST spends no `matchmake` token, and the 429 text names
+ *   the wait in seconds (the Retry-After value) and nothing else.
  */
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -152,6 +154,28 @@ describe('matchmake limit', () => {
     expect((await seats()) - before).toBe(burst.capacity);
   }, 30_000);
 
+  it('Brief JR: the 429 text names the wait in seconds only (N = Retry-After), no address, key or bucket name', async () => {
+    const body = JSON.stringify({ protocolVersion: CONFIG.protocolVersion, name: 'Text' });
+    const res = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        fetch(`${base}/matchmake/joinOrCreate/no_such_room`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': xff('203.0.113.90') }, body }),
+      ),
+    );
+    const refused = res.filter((r) => r.status === 429);
+    expect(refused).toHaveLength(20 - burst.capacity);
+    for (const r of res.filter((x) => x.status !== 429)) await r.arrayBuffer();
+    for (const r of refused) {
+      const retry = Number(r.headers.get('retry-after'));
+      expect(retry).toBeGreaterThanOrEqual(1);
+      expect(retry).toBeLessThanOrEqual(1000 / burst.refillPerSecond / 1000);
+      const json = (await r.json()) as { code: number; error: string };
+      expect(json.code).toBe(429);
+      expect(json.error).toBe(`rate_limited: too many join attempts from this address; try again in ${retry} s`);
+      expect(json.error).not.toMatch(/203\.0\.113|198\.18|matchmake|burst|minute|x-elsewhere|key/i);
+      expect(Object.keys(json).sort()).toEqual(['code', 'error']);
+    }
+  }, 30_000);
+
   it('Brief MQ: 10 POSTs from each of 6 addresses all pass; a new address is never refused by the burst guard', async () => {
     const res = await Promise.all(Array.from({ length: 60 }, (_, i) => matchmake(`203.0.113.${60 + (i % 6)}`)));
     expect(res.filter((r) => r.status === 429)).toEqual([]);
@@ -193,18 +217,20 @@ describe('matchmake limits on a fake clock (Brief MQ)', () => {
     expect(takeMatchmake(lim, '198.51.100.1')).toBeGreaterThan(0);
   });
 
-  it('the 60-per-minute bucket is still taken on every POST: hammering for a minute lets at most 60 through and leaves it spent', () => {
+  // Cycle 11 (Brief JR) re-pin: the burst is taken first and a refused POST leaves the per-minute bucket untouched
+  // (was "…is still taken on every POST… and leaves it spent", spentAt10s true). Count bounds and `loose` unchanged.
+  it('the 60-per-minute bucket is taken only when the burst grants: hammering for a minute lets at most 60 through and leaves it unspent', () => {
     const c = clock();
     const lim = new RateLimiter(CONFIG.rateLimits, c.now);
     let ok = 0;
     let spentAt10s = false;
     for (let i = 0; i < 600; i++) {
       if (takeMatchmake(lim, '198.51.100.2') === 0) ok++;
-      // After 10 s of 10 POSTs a second (100 POSTs, 10 refilled), the 60 bucket is empty: every POST charged it.
+      // After 10 s of 10 POSTs a second (100 POSTs, ~15 granted), the 60 bucket still has tokens: refusals never charged it.
       if (i === 99) spentAt10s = lim.take('198.51.100.2', 'matchmake') > 0;
       c.advance(100);
     }
-    expect(spentAt10s).toBe(true);
+    expect(spentAt10s).toBe(false);
     // 10 at once plus 0.5 per second over 60 s.
     expect(ok).toBeLessThanOrEqual(CONFIG.rateLimits.matchmake.capacity);
     const steady = Math.floor(60 * CONFIG.rateLimits.matchmakeBurst.refillPerSecond);
@@ -225,6 +251,39 @@ describe('matchmake limits on a fake clock (Brief MQ)', () => {
       expect(takeMatchmake(lim, '198.51.100.4')).toBe(0);
       c.advance(1000 / CONFIG.rateLimits.matchmakeBurst.refillPerSecond);
     }
+  });
+
+  it('Brief JR: a refused POST spends no `matchmake` token (the burst is taken first)', () => {
+    const c = clock();
+    const lim = new RateLimiter(CONFIG.rateLimits, c.now);
+    const key = '198.51.100.5';
+    const burst = CONFIG.rateLimits.matchmakeBurst;
+    const perMinute = CONFIG.rateLimits.matchmake;
+    for (let i = 0; i < burst.capacity; i++) expect(takeMatchmake(lim, key)).toBe(0);
+    // 200 refused POSTs in the same instant: each answers the burst's wait (2 s, one token), none spends `matchmake`.
+    for (let i = 0; i < 200; i++) expect(takeMatchmake(lim, key)).toBe(1000 / burst.refillPerSecond);
+    // The per-minute bucket holds exactly what the 10 granted POSTs left.
+    for (let i = 0; i < perMinute.capacity - burst.capacity; i++) expect(lim.take(key, 'matchmake')).toBe(0);
+    expect(lim.take(key, 'matchmake')).toBeGreaterThan(0);
+  });
+
+  it('Brief JR: hammering for 10 minutes at 20 a second: never more than 10 + 0.5/s seats, and the next POST after it waits at most 2 s', () => {
+    const c = clock();
+    const lim = new RateLimiter(CONFIG.rateLimits, c.now);
+    const burst = CONFIG.rateLimits.matchmakeBurst;
+    const t0 = c.now();
+    let ok = 0;
+    for (let i = 0; i < 20 * 600; i++) {
+      const wait = takeMatchmake(lim, '198.51.100.6');
+      if (wait === 0) ok++;
+      else expect(wait).toBeLessThanOrEqual(1000 / burst.refillPerSecond);
+      expect(ok).toBeLessThanOrEqual(burst.capacity + Math.floor(((c.now() - t0) / 1000) * burst.refillPerSecond));
+      c.advance(50);
+    }
+    // 10 at once plus one every 2 s: the per-minute bucket (60, 1/s) never binds, it is the backstop.
+    expect(ok).toBeGreaterThanOrEqual(burst.capacity + 600 * burst.refillPerSecond - 1);
+    c.advance(1000 / burst.refillPerSecond);
+    expect(takeMatchmake(lim, '198.51.100.6')).toBe(0);
   });
 
   it('TRUST_PROXY off: spoofed Fly-Client-IP / X-Forwarded-For are ignored, every request is the socket address (one bucket)', () => {

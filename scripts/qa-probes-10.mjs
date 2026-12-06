@@ -23,9 +23,10 @@
  *       two compiles at once
  *  gz  the Gazette over weeks of 5,001 and 7,500 events (garden blooms included: counts, no names)
  *  sj  (orchestrator addition) a shared-address group join: 30 players with sessions joining within a few seconds
- *       from ONE address (TRUST_PROXY=1), each retrying as the client does (client/src/net/connection.ts doConnect:
- *       429 is transient, REJOIN_BACKOFF 400 / 1000 / 2000 / 4000 / 8000 ms, five retries, then the error with
- *       "Try again"), plus one real browser page from that address afterwards
+ *       from ONE address (TRUST_PROXY=1), each retrying as the client does (client/src/net/connection.ts doConnect,
+ *       cycle 11 Brief JR: a matchmake 429 is "busy": wait joinRetryDelayMs from @elsewhere/shared, keep asking
+ *       for JOIN_429_BUDGET_MS, then the error with "Try again"), plus one real browser page from that address
+ *       afterwards
  *  dr  (opt-in, --only dr) a deploy rehearsal: QA_DEPLOY_DIST_B names a second client build; a planted seed and a
  *       held packet, two pages, a restart onto build B (the pill, no self-reload, the garden back), Reload, then a
  *       protocol change at the next rejoin (the outdated card)
@@ -41,7 +42,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { createRequire } from 'node:module';
-import { C2S, CONFIG, INTERACTABLES, PIECES, PIECE_KINDS, PieceIndex, ROOM_NAME, S2C, footprintOf, getInteractable, isWalkable, sameSpace, validatePlacement } from '@elsewhere/shared';
+import { C2S, CONFIG, INTERACTABLES, JOIN_429_BUDGET_MS, PIECES, PIECE_KINDS, PieceIndex, ROOM_NAME, S2C, footprintOf, getInteractable, isWalkable, joinRetryAfterMs, joinRetryDelayMs, sameSpace, validatePlacement } from '@elsewhere/shared';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
 import { tempDir } from './lib/tempdir.mjs';
@@ -850,10 +851,16 @@ async function gzProbes() {
 // ---------------------------------------------------------------------------------------------------------
 // SJ: a household / school / carrier NAT joining at once from one address, with the client's own retries
 // ---------------------------------------------------------------------------------------------------------
-/** client/src/net/connection.ts: REJOIN_BACKOFF and the fresh-join loop (five quick retries, no jitter). */
-const CLIENT_BACKOFF = [400, 1000, 2000, 4000, 8000, 12000];
+/**
+ * client/src/net/connection.ts's fresh-join loop after a matchmake 429 (Brief JR), from the same shared helpers the
+ * page uses: wait joinRetryDelayMs(attempt, joinRetryAfterMs(message), Math.random()) and ask again until
+ * JOIN_429_BUDGET_MS has passed since the first 429, then give up (the page shows the error with "Try again").
+ * Any other failure ends the attempt here and is reported as such (none is expected in this probe).
+ */
+const isBusy = (err, msg) => err?.code === 429 || /^rate_limited: too many join attempts/.test(msg);
 async function clientJoin(token, addr, t0, posts) {
   let attempt = 0;
+  let busySince = null;
   for (;;) {
     posts.push(Date.now() - t0);
     try {
@@ -861,9 +868,9 @@ async function clientJoin(token, addr, t0, posts) {
       return { ok: true, at: Date.now() - t0, attempts: attempt + 1, room };
     } catch (err) {
       const msg = String(err?.message ?? err);
-      // isTransient(): only protocol_mismatch / unauthorized / forbidden / banned stop it.
-      if (/protocol_mismatch|unauthorized|forbidden|banned/i.test(msg) || attempt >= 5) return { ok: false, at: Date.now() - t0, attempts: attempt + 1, msg: msg.slice(0, 80) };
-      await sleep(CLIENT_BACKOFF[Math.min(attempt++, CLIENT_BACKOFF.length - 1)]);
+      busySince ??= Date.now();
+      if (!isBusy(err, msg) || Date.now() - busySince >= JOIN_429_BUDGET_MS) return { ok: false, busy: isBusy(err, msg), at: Date.now() - t0, attempts: attempt + 1, msg: msg.slice(0, 80) };
+      await sleep(joinRetryDelayMs(attempt++, joinRetryAfterMs(msg), Math.random()));
     }
   }
 }
@@ -884,14 +891,18 @@ async function sjProbes() {
   const inN = res.filter((r) => r.ok).length;
   const lastIn = Math.max(...res.filter((r) => r.ok).map((r) => r.at));
   const failedR = res.filter((r) => !r.ok);
+  const waitsR = res.filter((r) => r.ok).map((r) => r.attempts - 1);
   // The per-minute bucket afterwards: the next POST from the address.
   const after = await matchmakeBurst(1, { 'x-forwarded-for': ADDR }, people[0].token);
   // How many of the 60-a-minute tokens the retries spent: POSTs in the minute.
   const postsInMinute = posts.filter((t) => t < 60_000).length;
+  // Brief JR acceptance: all in, the last within 60 s, and the next POST is not held by the per-minute bucket (200, or
+  // a 429 naming the burst's wait, <= 2 s).
+  const afterOk = after.out[0].status === 200 || (after.out[0].status === 429 && Number(after.out[0].retry) <= 2);
   probe(
     `SJ-1 ${N} players join within 3 s from one address with the client's retries (TRUST_PROXY on)`,
-    inN === N ? true : 'note',
-    `${inN}/${N} got in (last after ${(lastIn / 1000).toFixed(1)} s); ${failedR.length} gave up after their 5 retries at ${failedR.map((r) => (r.at / 1000).toFixed(1)).join(', ') || '-'} s (the page then shows the error with "Try again"; last refusal "${failedR[0]?.msg ?? ''}"); ${posts.length} matchmake POSTs in all (${postsInMinute} within the first minute: the per-minute bucket holds ${CONFIG.rateLimits.matchmake.capacity}); a POST from the address right after: ${after.out[0].status}${after.out[0].retry ? ` (Retry-After ${after.out[0].retry} s)` : ''}`,
+    inN === N && lastIn <= 60_000 && afterOk,
+    `${inN}/${N} got in (last after ${(lastIn / 1000).toFixed(1)} s; waits per player max ${Math.max(0, ...waitsR)}); ${failedR.length} gave up at ${failedR.map((r) => `${(r.at / 1000).toFixed(1)}${r.busy ? '' : ' (not busy)'}`).join(', ') || '-'} s (the page then shows the error with "Try again"; last refusal "${failedR[0]?.msg ?? ''}"); ${posts.length} matchmake POSTs in all (${postsInMinute} within the first minute; refused ones no longer spend the per-minute bucket of ${CONFIG.rateLimits.matchmake.capacity}); a POST from the address right after: ${after.out[0].status}${after.out[0].retry ? ` (Retry-After ${after.out[0].retry} s)` : ''}`,
   );
   // One more real page from that address now (the 31st): what does the actual client do?
   const { chromium } = createRequire(import.meta.url)('playwright');

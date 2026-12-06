@@ -12,17 +12,22 @@
  *  2. If that fails (server restarted, grace expired) → fresh join with the
  *     saved guest token (same profile/appearance) and a `resume` position
  *     hint, retried with exponential backoff (+ jitter) until it works.
+ *     Brief JR: a matchmake 429 ("busy": the per-address seat guard) waits the server's named wait, jittered
+ *     (joinRetryDelayMs), without the health-probe shortcut; a first join keeps at it for JOIN_429_BUDGET_MS.
  *     `online` / tab-visible events retry immediately.
  *  3. `disconnect()` (pagehide) is a consented leave: no reconnection.
  * Sends are dropped (not queued) while not connected — the local player is
  * re-synced on (re)connect instead of replaying stale moves.
  */
-import { Callbacks, Client, type Room } from '@colyseus/sdk';
+import { Callbacks, Client, MatchMakeError, type Room } from '@colyseus/sdk';
 import {
   C2S,
   CONFIG,
+  JOIN_429_BUDGET_MS,
   ROOM_NAME,
   S2C,
+  joinRetryAfterMs,
+  joinRetryDelayMs,
   parseAppearanceJson,
   type Appearance,
   type C2SPayloads,
@@ -71,6 +76,17 @@ function isTransient(err: unknown): boolean {
 /** Fresh-join backoff schedule (ms); the last value repeats. */
 const REJOIN_BACKOFF = [400, 1000, 2000, 4000, 8000, 12000];
 
+/**
+ * Brief JR: a matchmake 429 (the per-address seat-burst guard said wait; the server is healthy) is "busy", not
+ * "transient": the page waits joinRetryDelayMs (the server's named wait, jittered, <= 15 s) and keeps asking, for up
+ * to JOIN_429_BUDGET_MS on a fresh join; a rejoin skips the health-probe shortcut for it.
+ */
+function isJoinBusy(err: unknown): boolean {
+  if (err instanceof MatchMakeError && err.code === 429) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /^rate_limited: too many join attempts/.test(msg);
+}
+
 /** Local-player lifecycle hooks (player/ subscribes; avoids an import cycle). */
 export type NetLifecycleEvent = 'joined' | 'resumed' | 'dropped' | 'left';
 
@@ -84,6 +100,9 @@ export class NetClient {
   private intentionalLeave = false;
   private rejoinTimer: ReturnType<typeof setTimeout> | null = null;
   private rejoinAttempt = 0;
+  /** Brief JR: waits after a matchmake 429 so far, and when the first of this run of them came (Date.now()). */
+  private busyAttempt = 0;
+  private busySince: number | null = null;
   private lifecycle = new Set<(e: NetLifecycleEvent) => void>();
   private globalListeners = false;
   private connecting: Promise<void> | null = null;
@@ -167,6 +186,7 @@ export class NetClient {
       this.configureReconnection(room);
       this.bind(room);
       this.rejoinAttempt = 0;
+      this.resetBusy();
       this.stats.joins++;
       if (isRejoin) this.stats.rejoins++;
       store.setSession(room.sessionId, session.profile);
@@ -182,6 +202,7 @@ export class NetClient {
       if (verdict === 'outdated') {
         console.warn(`[net] this page is older than the server (${message}); not joining again`);
         this.rejoinAttempt = 0;
+        this.resetBusy();
         useUpdateStore.getState().setOutdated();
         store.setConnection('error', message);
         if (isRejoin) return;
@@ -191,12 +212,26 @@ export class NetClient {
         if (verdict === 'stop') {
           console.warn(`[net] rejoin refused (${message}); not retrying`);
           this.rejoinAttempt = 0;
+          this.resetBusy();
           store.setConnection('error', message);
           return;
         }
         console.warn('[net] rejoin failed', err instanceof Error ? err.message : err);
-        this.scheduleRejoin();
+        this.scheduleRejoin(isJoinBusy(err) ? message : null);
         return;
+      }
+      // Brief JR: "busy" (a matchmake 429) waits and asks again until JOIN_429_BUDGET_MS since the first 429.
+      if (isJoinBusy(err) && !this.intentionalLeave) {
+        const now = Date.now();
+        this.busySince ??= now;
+        if (now - this.busySince < JOIN_429_BUDGET_MS) {
+          const delay = joinRetryDelayMs(this.busyAttempt++, joinRetryAfterMs(message), Math.random());
+          console.warn(`[net] connect failed (${message}); busy, retrying in ${delay} ms`);
+          store.setConnection('connecting', 'busy');
+          useGameStore.setState({ reconnectAttempt: this.rejoinAttempt + this.busyAttempt });
+          await new Promise((r) => setTimeout(r, delay));
+          return this.doConnect(false);
+        }
       }
       // A handful of quick retries (~15 s) before reporting the error to the UI (which offers "Try again").
       if (isTransient(err) && !this.intentionalLeave && this.rejoinAttempt < 5) {
@@ -210,6 +245,7 @@ export class NetClient {
       }
       console.error('[net] connect failed', err);
       this.rejoinAttempt = 0;
+      this.resetBusy();
       store.setConnection('error', message);
       throw err;
     }
@@ -227,13 +263,24 @@ export class NetClient {
     r.maxEnqueuedMessages = 0;
   }
 
-  private scheduleRejoin(): void {
+  /**
+   * `busyMessage` (Brief JR): the text of the matchmake 429 that ended the last rejoin attempt, else null. Busy waits
+   * joinRetryDelayMs and skips the health-probe shortcut (the server is up: its seat guard answered); every other
+   * failure keeps the REJOIN_BACKOFF schedule and the probe exactly.
+   */
+  private scheduleRejoin(busyMessage: string | null = null): void {
     if (this.intentionalLeave || this.room || this.rejoinTimer) return;
-    const base = REJOIN_BACKOFF[Math.min(this.rejoinAttempt, REJOIN_BACKOFF.length - 1)]!;
-    const delay = Math.round(base * (0.85 + Math.random() * 0.3));
-    this.rejoinAttempt++;
-    useGameStore.getState().setConnection('reconnecting', null);
-    useGameStore.setState({ reconnectAttempt: this.rejoinAttempt });
+    const busy = busyMessage !== null;
+    let delay: number;
+    if (busy) {
+      delay = joinRetryDelayMs(this.busyAttempt++, joinRetryAfterMs(busyMessage), Math.random());
+    } else {
+      const base = REJOIN_BACKOFF[Math.min(this.rejoinAttempt, REJOIN_BACKOFF.length - 1)]!;
+      delay = Math.round(base * (0.85 + Math.random() * 0.3));
+      this.rejoinAttempt++;
+    }
+    useGameStore.getState().setConnection('reconnecting', busy ? 'busy' : null);
+    useGameStore.setState({ reconnectAttempt: busy ? this.rejoinAttempt + this.busyAttempt : this.rejoinAttempt });
     this.rejoinTimer = setTimeout(() => {
       this.rejoinTimer = null;
       if (this.room || this.intentionalLeave) return;
@@ -244,7 +291,7 @@ export class NetClient {
       }
     }, delay);
     // Long backoff: poll the (cheap) health endpoint and retry as soon as the server answers.
-    if (delay > 1500) {
+    if (!busy && delay > 1500) {
       const timer = this.rejoinTimer;
       const probe = async () => {
         if (this.rejoinTimer !== timer) return;
@@ -259,6 +306,11 @@ export class NetClient {
       };
       setTimeout(() => void probe(), 1000);
     }
+  }
+
+  private resetBusy(): void {
+    this.busyAttempt = 0;
+    this.busySince = null;
   }
 
   /**
