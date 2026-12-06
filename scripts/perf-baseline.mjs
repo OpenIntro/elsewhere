@@ -51,6 +51,14 @@
  * Cycle 09 (Brief TW, R8): the land's look is pinned to SEASON_PHASE_FORCE=summer (the reference's look);
  * `--phase deep_winter|late_winter|early_spring|spring|summer|autumn` is a measuring option like the ones above.
  * `--label x` or `--out` to choose). Every view also records `programs` (`__ELSEWHERE_WORLD__.info()`).
+ *
+ * Cycle 11 (Brief ST, R5): every view also records and prints where it looked — the camera focus (the dev camera's
+ * `&cam=` target when the view sets one, else `snapshot().camera.focus`) and the player's position (`snapshot().local`). Every run that measures the default
+ * view (not `--views` diagnostics) records "default view looks where the reference looked": the camera focus within
+ * 1 m of the reference's and the player within 0.3 m of HOME, else it fails with "a different view: …" and the
+ * per-mesh `breakdown()` diff against the reference (cycle 10 QA: a garden-centred view gives a smaller frame that
+ * reads like a regression or a fix). A reference without a focus (older files) skips the camera part with a note.
+ * A different view is treated like a regression: the reference is not overwritten unless `--write`.
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -423,7 +431,10 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
         };
         const info = window.__ELSEWHERE_WORLD__?.info?.() ?? null;
         const programs = info?.programs ?? null;
-        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)], programs, gfx: s.gfx ?? null, info };
+        // The frame is drawn from the dev camera (`&cam=`) when one is set, else from the player rig's.
+        const dev = window.__ELSEWHERE_WORLD__?.overrides?.cam ?? null;
+        const focus = dev ? { x: dev.x, z: dev.z } : (s.camera?.focus ?? null);
+        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, focus, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)], programs, gfx: s.gfx ?? null, info };
       }));
     }
     const last = samples.at(-1);
@@ -431,6 +442,8 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
     return {
       pieces: last.pieces,
       local: { x: Math.round(last.local.x * 100) / 100, z: Math.round(last.local.z * 100) / 100 },
+      // Cycle 11 (R5): where the camera looked (its focus on the ground), to tell two runs' views apart.
+      focus: last.focus ? { x: Math.round(last.focus.x * 100) / 100, z: Math.round(last.focus.z * 100) / 100 } : null,
       players: last.players,
       screenProbe: last.probe,
       build: {
@@ -462,6 +475,29 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
     // Leaving also saves the profile's position, so the next page of this profile resumes right there.
     await sleep((CONFIG.network.reconnectGraceSeconds + 3) * 1000);
   }
+}
+
+/** Where a view looked, for its printed line. */
+function where(m) {
+  const f = m.focus ? `(${m.focus.x.toFixed(2)}, ${m.focus.z.toFixed(2)})` : '(none)';
+  return `camera focus ${f}, player (${m.local.x.toFixed(2)}, ${m.local.z.toFixed(2)})`;
+}
+
+/** Per mesh (`breakdown()` rows: parent/name, triangles): this run against the reference's, largest change first. */
+function breakdownDiff(now, was) {
+  if (!Array.isArray(now)) return ['breakdown(): none recorded in this run'];
+  const sum = (rows) => {
+    const out = new Map();
+    for (const r of rows ?? []) out.set(r.name, (out.get(r.name) ?? 0) + r.tris);
+    return out;
+  };
+  if (!Array.isArray(was)) return ['breakdown() diff: the reference has no breakdown; this run\'s heaviest meshes:', ...now.slice(0, 15).map((r) => `${r.name}: ${r.tris} tris × ${r.count}`)];
+  const [a, b] = [sum(now), sum(was)];
+  const rows = [...new Set([...a.keys(), ...b.keys()])]
+    .map((name) => ({ name, now: a.get(name) ?? 0, was: b.get(name) ?? 0 }))
+    .filter((r) => r.now !== r.was)
+    .sort((x, y) => Math.abs(y.now - y.was) - Math.abs(x.now - x.was));
+  return [`breakdown() diff against the reference (${rows.length} mesh group(s) differ; the 25 largest):`, ...rows.slice(0, 25).map((r) => `${r.name}: ${r.was} → ${r.now} tris`)];
 }
 
 function readReference() {
@@ -512,7 +548,7 @@ try {
     const t0 = Date.now();
     views[v.name] = await measureView(ctx, v, expect, release);
     const m = views[v.name];
-    record(`view ${v.name} measured`, m.pieces >= expect, `${Math.round((Date.now() - t0) / 1000)} s; pieces ${m.pieces}; build all ${m.build.all.drawCalls} calls / ${m.build.all.triangles} tris; visible ${m.build.visible.drawCalls} calls / ${m.build.visible.triangles} tris / ${m.build.visible.pieces} pieces; frame ${m.frame.calls} calls (${m.frame.callsRange.join('-')}; build ${m.frame.build.main} + ${m.frame.build.shadow} shadow) / ${m.frame.triangles} tris`);
+    record(`view ${v.name} measured`, m.pieces >= expect, `${Math.round((Date.now() - t0) / 1000)} s; ${where(m)}; pieces ${m.pieces}; build all ${m.build.all.drawCalls} calls / ${m.build.all.triangles} tris; visible ${m.build.visible.drawCalls} calls / ${m.build.visible.triangles} tris / ${m.build.visible.pieces} pieces; frame ${m.frame.calls} calls (${m.frame.callsRange.join('-')}; build ${m.frame.build.main} + ${m.frame.build.shadow} shadow) / ${m.frame.triangles} tris`);
   }
   await release();
   await ctx.close();
@@ -529,6 +565,28 @@ try {
   };
 
   let regressed = false;
+  // Cycle 11 (R5): the default view must look where the reference looked, or nothing below compares like for like.
+  if (views.default && !DIAG) {
+    const vref = (ref ?? readReference())?.data?.views?.default ?? null;
+    const m = views.default;
+    const player = Math.hypot(m.local.x - HOME.x, m.local.z - HOME.z);
+    const refFocus = vref?.focus ?? null;
+    const cam = refFocus && m.focus ? Math.hypot(m.focus.x - refFocus.x, m.focus.z - refFocus.z) : null;
+    if (!refFocus) log('note: the reference has no camera focus (an older file): the camera part of the default-view check is skipped');
+    const same = player <= 0.3 && (!refFocus || (cam !== null && cam <= 1));
+    const fmt = (q) => (q ? `(${q.x.toFixed(2)}, ${q.z.toFixed(2)})` : '(none)');
+    record(
+      'default view looks where the reference looked',
+      same,
+      same
+        ? `camera at ${fmt(m.focus)}${refFocus ? ` (${cam.toFixed(2)} m from the reference's ${fmt(refFocus)})` : ''}, player at ${fmt(m.local)} (${player.toFixed(2)} m from HOME)`
+        : `a different view: camera at ${fmt(m.focus)}, player at ${fmt(m.local)}, reference ${fmt(refFocus)} (player ${player.toFixed(2)} m from HOME ${fmt(HOME)}${cam !== null ? `, camera ${cam.toFixed(2)} m off` : ''})`,
+    );
+    if (!same) {
+      regressed = true;
+      for (const line of breakdownDiff(m.breakdown, vref?.breakdown)) log(`  ${line}`);
+    }
+  }
   if (ref) {
     for (const [name, m] of Object.entries(views)) {
       const r = ref.data.views?.[name];
