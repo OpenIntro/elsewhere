@@ -472,10 +472,11 @@ function scalePlan(n) {
   const kinds = [];
   for (const k of ['planter', 'flower_bed']) for (const v of PIECES[k].variants) kinds.push([k, v.id]);
   let i = 0;
-  for (let z = Math.ceil(WORLD_BOUNDS.minZ / 2.5) * 2.5; z < WORLD_BOUNDS.maxZ && out.length < n; z += 2.5) {
-    for (let x = Math.ceil(WORLD_BOUNDS.minX / 1.5) * 1.5; x < WORLD_BOUNDS.maxX && out.length < n; x += 1.5) {
+  // A 1 m grid, greedy: the island holds ~2,000 of them only this densely with every plant kept.
+  for (let z = Math.ceil(WORLD_BOUNDS.minZ); z < WORLD_BOUNDS.maxZ && out.length < n; z += 1) {
+    for (let x = Math.ceil(WORLD_BOUNDS.minX); x < WORLD_BOUNDS.maxX && out.length < n; x += 1) {
       const [kind, variant] = kinds[i % kinds.length];
-      const p = { kind, variant, x: Math.round(x * 2) / 2, z: Math.round(z * 2) / 2, rot: 0, level: 0 };
+      const p = { kind, variant, x, z, rot: 0, level: 0 };
       if (!footprintSamples(footprintOf(p)).every((q) => isOnIsland(q.x, q.z, 0.5))) continue;
       const v = validatePlacement(p, { index: ix, builderId: 'me', builderPos: null, players: [], cleared: new Set() });
       if (!v.ok) continue;
