@@ -816,6 +816,17 @@ opens Settings → You at the existing Create account button; **Not now** closes
 sees it; it takes the shared prompt slot after a gathering's start note and before the readings prompt, and
 waits while the helper invite or the letter note shows, and while building (it shows after Done); unanswered, it goes by itself after 15 s.
 
+**Phones (cycle 11, Brief PO):** on a portrait phone the first-visit hint and its card sit in the top band under
+the top bar (left of the camera buttons, ending well above the character, whose feet are at the screen's centre, and
+above the ground up to 5 m west of the spawn), with the toast stack under them while they show; on any phone they
+step aside while a sheet or the chat is open. On a landscape phone the toast stack (the gathering, keep-place and
+take-down notes with it) stands on the side the character is not on: the left while it is in the middle, the right
+if it is well left of the centre; the chat preview moves to the top right while the stack is on the left. The
+place-name banner waits while any prompt wants the prompt slot and shows once it is free. In Edit character the
+Cancel / Save bar reserves its height in the scroll area (a heading brought into view stops above it; nothing
+scrolls past below it). `npm run e2e:overlays` (port `OVERLAYS_PORT`, 2763) checks all of this in Pixel 7
+emulation; before / after shots are in `docs/screenshots/overlays/`.
+
 ## Building activities
 
 Rules are data in `shared/src/activities.ts`; the server (`server/src/activities/`) validates every
@@ -1952,6 +1963,14 @@ These were not checked, or were checked only in a limited way:
   `sj` probe SJ-3, the page's whole path for 30 pages on one address: with saved sessions 30/30 in, the last after
   about 40 s (before JR-2: 13/30); brand-new 30/30, the last after about 107 s (before: 13/30). Real browser pages
   were used for one page only (SJ-2), the 30 are protocol clients following the page's retry rules.
+- **Cycle 11 (Brief PO, phone overlays):** checked only in Pixel 7 emulation (headless Chromium, SwiftShader) at
+  390x844 and 844x390 (`npm run e2e:overlays`); not on a real phone, WebKit / iPhone Safari, or other screen sizes
+  and safe-area insets. Known limits: on a landscape phone the first-visit hint and card still stand over the
+  character in the middle of the screen (the brief moved them on portrait only; there they are now hidden while a
+  sheet is open); the toast stack's side is read from the character's projected position twice a second; the
+  readings prompt (`PerfPrompt.tsx`, not moved) and the portrait card share the top-left corner if both ever show
+  at once (the prompt needs minutes of play, the card goes within 16 s of a first visit). The map's "Now:" label over
+  a place name was not reproduced in the re-shoot (it already goes through `placeLabels`) and was left unchanged.
 
 - **Cycle 10 (Brief SL, seasons you can read):** the cool winter, the snowdrops, the green spring and the noon rain
   were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;

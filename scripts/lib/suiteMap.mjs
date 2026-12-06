@@ -174,6 +174,7 @@ export const SUITE_MAP = {
   seedhouse: [own('seedhouse'), ...GARDEN, ...WEATHER, ...MEMORY, ...MODERATION],
   seats: [own('seats'), ...ADDRESS, ...MODERATION, ...WEATHER],
   memory: [own('memory'), ...MEMORY, ...HOUSEKEEPING],
+  overlays: [own('overlays'), ...UI, ...GATHERINGS, ...TAKEDOWN, ...CHARACTERS, ...READINGS],
 };
 
 // --- matching ------------------------------------------------------------------------------------------------
