@@ -2,11 +2,13 @@
  * Palette thumbnails rendered from the real piece templates with the main
  * renderer (offscreen render target → data URL), once, the first time build
  * mode opens. Same light direction as the iso camera so tiles look like the world.
+ * Brief SG: always the summer look — seasonal (bloom-tagged) templates are drawn from their baked colours.
  */
 import { Box3, Color, DirectionalLight, HemisphereLight, Mesh, OrthographicCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderTarget, type WebGLRenderer } from 'three';
 import { PIECE_KINDS, PIECES, type PieceKind } from '@elsewhere/shared';
 import { lampGlassMaterial, pieceGlassMaterial, pieceMaterial } from './materials.js';
 import { templateFor } from './meshes.js';
+import { withSummerColours } from './bloomPieces.js';
 
 const SIZE = 112;
 
@@ -58,8 +60,10 @@ export function renderThumbnails(gl: WebGLRenderer, variants: (kind: PieceKind) 
       gl.setRenderTarget(rt);
       gl.setClearColor(0x000000, 0);
       gl.clear();
-      gl.render(scene, cam);
-      gl.readRenderTargetPixels(rt, 0, 0, SIZE, SIZE, pixels);
+      withSummerColours(t, () => {
+        gl.render(scene, cam);
+        gl.readRenderTargetPixels(rt, 0, 0, SIZE, SIZE, pixels);
+      });
       // Flip Y.
       for (let y = 0; y < SIZE; y++) img.data.set(pixels.subarray((SIZE - 1 - y) * SIZE * 4, (SIZE - y) * SIZE * 4), y * SIZE * 4);
       ctx.putImageData(img, 0, 0);

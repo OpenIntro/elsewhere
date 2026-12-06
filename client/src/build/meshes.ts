@@ -11,15 +11,40 @@
  * 'glow' (lamp glass, warm emissive at night).
  */
 import { Color, Shape, type BufferGeometry } from 'three';
-import { CONFIG, PIECES, type PieceKind } from '@elsewhere/shared';
+import { CONFIG, PIECES, WALL_HALF, type PieceKind } from '@elsewhere/shared';
 import { buildRound2 } from './meshes2.js';
-import { GeoBuilder, T, box, cone, cyl, extrude, rbox, sphere as sphereHi, gableRoof, type AddOpts, type ColorLike } from '../world/geom.js';
+import { GeoBuilder, T, box, cone, cyl, extrude, ico, rbox, sphere as sphereHi, gableRoof, type AddOpts, type ColorLike } from '../world/geom.js';
+import type { BloomTag } from '../world/bloomLook.js';
 
 export type Bucket = 'solid' | 'glass' | 'glow';
 export type Template = Map<Bucket, BufferGeometry>;
 
 const H = CONFIG.building.storeyHeight;
 const cache = new Map<string, Template>();
+
+/** A merged vertex range added with a bloom tag (TQ-0, `GeoBuilder.tagged`). */
+export interface TaggedRange {
+  tag: BloomTag;
+  start: number;
+  count: number;
+}
+/** Brief SG: a cached template that has bloom-tagged parts (planter, flower bed, window box). */
+export interface BloomTemplateRef {
+  kind: PieceKind;
+  variant: string;
+  template: Template;
+  /** Per bucket, the tagged vertex ranges (insertion order). */
+  tagged: ReadonlyMap<Bucket, readonly TaggedRange[]>;
+}
+const bloomRefs = new Map<string, BloomTemplateRef>();
+/** Brief SG: every cached template with bloom-tagged parts, in creation order (client/src/build/bloomPieces.ts). */
+export function bloomTemplates(): readonly BloomTemplateRef[] {
+  return [...bloomRefs.values()];
+}
+/** Brief SG: how many bloom-tagged templates exist (a cheap "anything new?" check per frame). */
+export function bloomTemplateCount(): number {
+  return bloomRefs.size;
+}
 
 /**
  * Triangle budget: a world may hold thousands of pieces, so tiny parts (trim,
@@ -43,6 +68,10 @@ const CREAM = '#e9dcc4';
 
 const SOFT: AddOpts = { ao: false, jitter: 0.05, grad: 0.12 };
 const FLAT: AddOpts = { ao: false, jitter: 0.03 };
+/** Brief SG: flower heads and leaves recoloured by the season (TQ-0 tags consume no randomness). */
+const FLAT_BLOOM: AddOpts = { ...FLAT, tag: 'bloom' };
+const FLAT_BED_BLOOM: AddOpts = { ...FLAT, tag: 'bedBloom' };
+const FLAT_LEAF: AddOpts = { ...FLAT, tag: 'bloomLeaf' };
 
 function put(B: GeoBuilder, geo: BufferGeometry, color: ColorLike, x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, opts: AddOpts = SOFT, bucket: Bucket = 'solid'): void {
   B.add(bucket, geo, color, T(x, y, z, ry, rx, rz), opts);
@@ -335,8 +364,55 @@ function planter(B: GeoBuilder, c: Readonly<Record<string, string>>): void {
   for (let k = 0; k < 9; k++) {
     const x = -0.38 + (k % 5) * 0.19 + (B.random() - 0.5) * 0.05;
     const z = (k < 5 ? -0.08 : 0.09) + (B.random() - 0.5) * 0.04;
-    put(B, sphere(0.1 + B.random() * 0.03, 8, 6), k % 2 ? c.trim! : LEAF_LIGHT, x, 0.55, z, 0, 0, 0, FLAT);
-    put(B, sphere(0.055, 8, 6), shade(c.accent!, 0.92 + B.random() * 0.16), x + 0.03, 0.66 + B.random() * 0.06, z, 0, 0, 0, FLAT);
+    // Brief SG: the same calls in the same order (positions and untagged colours unchanged), now tagged.
+    put(B, sphere(0.1 + B.random() * 0.03, 8, 6), k % 2 ? c.trim! : LEAF_LIGHT, x, 0.55, z, 0, 0, 0, FLAT_LEAF);
+    put(B, sphere(0.055, 8, 6), shade(c.accent!, 0.92 + B.random() * 0.16), x + 0.03, 0.66 + B.random() * 0.06, z, 0, 0, 0, FLAT_BLOOM);
+  }
+}
+
+/**
+ * Brief SG: a 1 × 2 m raised flower bed (local X = 1 m, Z = 2 m): soil inside four edging boards (sunk a little,
+ * for gentle slopes), eight leaf clumps and fourteen flower heads. Low-poly (≤ 600 triangles): plain boxes and
+ * 20-triangle icosahedra. Flowers tagged `bedBloom` (bare mulch in deep winter, like the town's ground beds),
+ * leaves `bloomLeaf`.
+ */
+function flowerBed(B: GeoBuilder, c: Readonly<Record<string, string>>): void {
+  put(B, box(0.86, 0.3, 1.86), SOIL, 0, 0.03, 0, 0, 0, 0, FLAT);
+  for (const sx of [-1, 1]) put(B, box(0.08, 0.32, 2), shade(c.main!, sx < 0 ? 1 : 0.94), sx * 0.46, 0.06, 0, 0, 0, 0, SOFT);
+  for (const sz of [-1, 1]) put(B, box(0.84, 0.32, 0.08), shade(c.main!, 0.97), 0, 0.06, sz * 0.96, 0, 0, 0, SOFT);
+  for (let k = 0; k < 8; k++) {
+    const x = (k % 2 ? 0.17 : -0.17) + (B.random() - 0.5) * 0.06;
+    const z = -0.7 + Math.floor(k / 2) * 0.47 + (B.random() - 0.5) * 0.08;
+    put(B, ico(0.15 + B.random() * 0.03, 0), k % 2 ? c.trim! : LEAF_LIGHT, x, 0.25, z, B.random() * 3, 0, 0, FLAT_LEAF);
+  }
+  for (let k = 0; k < 14; k++) {
+    const row = Math.floor(k / 2);
+    const x = (k % 2 ? 0.22 : -0.22) + (row % 2 ? 0.08 : -0.08) + (B.random() - 0.5) * 0.05;
+    const z = -0.81 + row * 0.27 + (B.random() - 0.5) * 0.06;
+    put(B, ico(0.065, 0), shade(c.accent!, 0.92 + B.random() * 0.16), x, 0.36 + B.random() * 0.05, z, B.random() * 3, 0, 0, FLAT_BED_BLOOM);
+  }
+}
+
+/**
+ * Brief SG: a window box hung on a window wall's face (frame of a wall mount: centred on the wall's centre line,
+ * the face at +Z = WALL_HALF), in its mount band under the sill: two iron brackets, the trough and its rim, soil,
+ * six leaf clumps and eight flowers (≤ 400 triangles). Flowers tagged `bloom` (evergreen sprigs and berries in
+ * deep winter), leaves `bloomLeaf`.
+ */
+function windowBox(B: GeoBuilder, c: Readonly<Record<string, string>>): void {
+  const m = PIECES.window_box.mount!;
+  const zc = WALL_HALF + m.depth / 2;
+  for (const sx of [-1, 1]) put(B, box(0.04, 0.14, 0.26), IRON, sx * 0.32, m.y0 + 0.07, WALL_HALF + 0.13, 0, 0, 0, FLAT);
+  put(B, box(0.9, 0.2, 0.3), c.main!, 0, m.y0 + 0.12, zc - 0.01, 0, 0, 0, SOFT);
+  put(B, box(0.94, 0.04, 0.33), shade(c.main!, 1.08), 0, m.y0 + 0.22, zc - 0.005, 0, 0, 0, FLAT);
+  put(B, box(0.84, 0.02, 0.24), SOIL, 0, m.y0 + 0.235, zc - 0.01, 0, 0, 0, FLAT);
+  for (let k = 0; k < 6; k++) {
+    const x = -0.34 + k * 0.136 + (B.random() - 0.5) * 0.03;
+    put(B, ico(0.08, 0), k % 2 ? c.trim! : LEAF_LIGHT, x, m.y0 + 0.27, zc - 0.02 + (B.random() - 0.5) * 0.06, B.random() * 3, 0, 0, FLAT_LEAF);
+  }
+  for (let k = 0; k < 8; k++) {
+    const x = -0.36 + k * 0.103 + (B.random() - 0.5) * 0.03;
+    put(B, ico(0.045, 0), shade(c.accent!, 0.92 + B.random() * 0.16), x, m.y0 + 0.295 + (k % 2) * 0.015, zc + (k % 2 ? 0.05 : -0.04), B.random() * 3, 0, 0, FLAT_BLOOM);
   }
 }
 
@@ -441,11 +517,19 @@ export function templateFor(kind: PieceKind, variant: string, upper = false, par
     case 'sign':
       sign(B, c);
       break;
+    case 'flower_bed':
+      flowerBed(B, c);
+      break;
+    case 'window_box':
+      windowBox(B, c);
+      break;
     default:
       buildRound2(B, kind, c, variant, params);
   }
   t = B.build() as Template;
   cache.set(key, t);
+  // Brief SG: remember the bloom-tagged ranges (filled by build()) of the templates the season recolours.
+  if (B.tagged.size) bloomRefs.set(key, { kind, variant, template: t, tagged: new Map(B.tagged) as ReadonlyMap<Bucket, readonly TaggedRange[]> });
   return t;
 }
 

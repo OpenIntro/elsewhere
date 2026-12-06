@@ -80,6 +80,11 @@ export const PIECE_KINDS = [
   'wreath',
   'holiday_tree',
   'snowman',
+  // Cycle 11 (Brief SG, R3): garden pieces for spring, APPENDED after every cycle-08w kind (the first 62 kinds
+  // keep their exact order and indices forever: shared/test/seasonalPieces.test.ts). No migration: saved pieces
+  // store the kind's name; the wire sends the index, and a stale tab skips the indices it does not know.
+  'flower_bed',
+  'window_box',
 ] as const;
 export type PieceKind = (typeof PIECE_KINDS)[number];
 
@@ -285,6 +290,21 @@ const SNOWMAN: readonly PieceVariant[] = [
   { id: 'woolly', name: 'Woolly hat & green scarf', colors: { main: '#c94f44', trim: '#4f7a4a', accent: '#f1ead8' } },
   { id: 'bucket', name: 'Bucket hat & blue scarf', colors: { main: '#8a7a5a', trim: '#4f6f9a', accent: '#6b5d43' } },
 ];
+/**
+ * Brief SG (cycle 11): flower beds. main = the edging boards, trim = the leaves, accent = the summer flowers
+ * (the flowers follow the town's seasonal palette: client/src/build/bloomPieces.ts).
+ */
+const FLOWER_BED: readonly PieceVariant[] = [
+  { id: 'oak', name: 'Oak edging & roses', colors: { main: '#a07a56', trim: '#6f8f52', accent: '#e7a0a6' } },
+  { id: 'stone', name: 'Stone edging & marigolds', colors: { main: '#b9ae9b', trim: '#6f8f52', accent: '#f1c46a' } },
+  { id: 'brick', name: 'Brick edging & lavender', colors: { main: '#a8705a', trim: '#7d9a63', accent: '#b9a2d8' } },
+];
+/** Brief SG: window boxes. main = the box, trim = the leaves, accent = the summer flowers. */
+const WINDOW_BOX: readonly PieceVariant[] = [
+  { id: 'green', name: 'Garden green & geraniums', colors: { main: '#5f7a66', trim: '#6f8f52', accent: '#d8504a' } },
+  { id: 'oak', name: 'Oak & daisies', colors: { main: '#b48a63', trim: '#6f8f52', accent: '#f4efe6' } },
+  { id: 'blue', name: 'Harbour blue & marigolds', colors: { main: '#55627e', trim: '#7d9a63', accent: '#f1c46a' } },
+];
 const FABRIC: readonly PieceVariant[] = [
   { id: 'sage', name: 'Sage', colors: { main: '#8d9c7e', trim: '#7d5a43', accent: '#e6dcc6' } },
   { id: 'rose', name: 'Dusty rose', colors: { main: '#c49a8f', trim: '#6f5038', accent: '#efe2cf' } },
@@ -444,6 +464,12 @@ export const PIECES: Readonly<Record<PieceKind, PieceDef>> = {
   holiday_tree: def({ kind: 'holiday_tree', name: 'Holiday tree', category: 'garden', w: 0.8, d: 0.8, h: 1.6, layer: 'solid', solid: true, structural: false, snap: 0.5, seasonal: 'festive', variants: HOLIDAY_TREE, hint: 'A potted fir with lights and a star. 1 December to 6 January.' }),
   // Level 0 only; one small collider (a crate's rules stop it blocking a door). Melts when the snow goes.
   snowman: def({ kind: 'snowman', name: 'Snowman', category: 'garden', w: 0.7, d: 0.7, h: 1.35, layer: 'solid', solid: true, structural: false, maxLevel: 0, snap: 0.5, seasonal: 'snow', colliders: [{ x: 0, z: 0, hw: 0.3, hd: 0.3 }], variants: SNOWMAN, hint: 'Only while snow lies on the ground; it melts with the snow. Up to 3 each.' }),
+  // Brief SG (cycle 11). The flower bed is a low raised bed on the ground, `solid` (you walk round it, like the
+  // planter). The window box hangs on a window wall only (`windowOnly`: the existing mountWall rule refuses it on
+  // plain and door walls) in a band under the sill and below curtains' 0.85-2.15 m, so the same-face mount
+  // clash never refuses a box under curtains. Placeable all year (no seasonal flag).
+  flower_bed: def({ kind: 'flower_bed', name: 'Flower bed', category: 'garden', w: 1, d: 2, h: 0.42, layer: 'solid', solid: true, structural: false, maxLevel: 0, snap: 0.5, variants: FLOWER_BED, hint: 'A 1 × 2 m bed; its flowers follow the seasons.' }),
+  window_box: def({ kind: 'window_box', name: 'Window box', category: 'garden', w: 0.9, d: 0.34, h: 0.36, layer: 'mount', solid: false, structural: false, snap: 1, mount: { y0: 0.34, y1: 0.7, depth: 0.34, windowOnly: true }, variants: WINDOW_BOX, hint: 'Hangs under a window; its flowers follow the seasons.' }),
 };
 
 export const PIECE_CATEGORIES: readonly { id: PieceCategory; name: string }[] = [
