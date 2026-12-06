@@ -27,6 +27,7 @@ import {
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundHeight, mulberry32, smoothstep } from '@elsewhere/shared';
+import type { BloomTag } from './bloomLook.js';
 
 export type ColorLike = string | number | Color;
 
@@ -181,6 +182,8 @@ export interface AddOpts {
   radialBlend?: number;
   /** Darken by the radial normal's downward component (baked underside AO). */
   underside?: number;
+  /** TQ-0: mark this part's vertices; consumes no randomness. */
+  tag?: BloomTag;
 }
 
 const _c = new Color();
@@ -198,6 +201,14 @@ export class GeoBuilder {
   private rnd: () => number;
   /** Ids of interactables this builder drew (coverage check). */
   readonly represented = new Set<string>();
+  /** Per bucket, the bloom tag of each part added so far (undefined = untagged), parallel to `parts`. */
+  private partTags = new Map<string, (BloomTag | undefined)[]>();
+  /**
+   * TQ-0: after build(), per bucket, the merged vertex ranges added with each tag, in insertion order
+   * (one entry per tagged `add` call; `start` and `count` in vertices of the merged geometry). Buckets
+   * without a tagged part have no entry.
+   */
+  readonly tagged = new Map<string, { tag: BloomTag; start: number; count: number }[]>();
 
   constructor(seed = 1) {
     this.rnd = mulberry32(seed);
@@ -291,9 +302,7 @@ export class GeoBuilder {
     }
     g.setAttribute('color', new BufferAttribute(col, 3));
     this.tag(g);
-    let list = this.parts.get(bucket);
-    if (!list) this.parts.set(bucket, (list = []));
-    list.push(g);
+    this.addPart(bucket, g, opts.tag);
     return this;
   }
 
@@ -306,9 +315,7 @@ export class GeoBuilder {
     for (let i = 0; i < n; i++) col.set(rgb, i * 3);
     g.setAttribute('color', new BufferAttribute(col, 3));
     this.tag(g);
-    let list = this.parts.get(bucket);
-    if (!list) this.parts.set(bucket, (list = []));
-    list.push(g);
+    this.addPart(bucket, g, undefined);
     return this;
   }
 
@@ -323,24 +330,42 @@ export class GeoBuilder {
     const col = new Float32Array(n * 3).fill(1);
     g.setAttribute('color', new BufferAttribute(col, 3));
     this.tag(g);
+    this.addPart(bucket, g, undefined);
+    return this;
+  }
+
+  private addPart(bucket: string, g: BufferGeometry, tag: BloomTag | undefined): void {
     let list = this.parts.get(bucket);
     if (!list) this.parts.set(bucket, (list = []));
     list.push(g);
-    return this;
+    let tags = this.partTags.get(bucket);
+    if (!tags) this.partTags.set(bucket, (tags = []));
+    tags.push(tag);
   }
 
   build(): Map<string, BufferGeometry> {
     const out = new Map<string, BufferGeometry>();
     for (const [bucket, list] of this.parts) {
+      const tags = this.partTags.get(bucket) ?? [];
+      const ranges: { tag: BloomTag; start: number; count: number }[] = [];
+      let start = 0;
+      for (let i = 0; i < list.length; i++) {
+        const count = (list[i]!.attributes.position as BufferAttribute).count;
+        const tag = tags[i];
+        if (tag) ranges.push({ tag, start, count });
+        start += count;
+      }
       const merged = mergeGeometries(list, false);
       for (const g of list) g.dispose();
       if (merged) {
         merged.computeBoundingSphere();
         merged.computeBoundingBox();
         out.set(bucket, merged);
+        if (ranges.length) this.tagged.set(bucket, ranges);
       }
     }
     this.parts.clear();
+    this.partTags.clear();
     return out;
   }
 }
