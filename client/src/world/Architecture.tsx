@@ -3,8 +3,8 @@
  * few merged meshes per location (frustum-culled chunks, shared materials).
  */
 import { useFrame } from '@react-three/fiber';
-import { useMemo, useRef } from 'react';
-import { Vector3, type BufferGeometry, type Material, type Mesh } from 'three';
+import { useEffect, useMemo, useRef } from 'react';
+import { Vector3, type BufferAttribute, type BufferGeometry, type Material, type Mesh } from 'three';
 import { roofFade } from './cutawayRuntime.js';
 import { env } from './env.js';
 import { BUILDINGS, DECKS, INTERACTABLES, PROPS, buildingLocal, getBuilding, interiorAt, terrainHeight, type LocationId } from '@elsewhere/shared';
@@ -16,9 +16,12 @@ import { cutDepthMaterial, glazedCutMaterial, solidCutMaterial, staticPlantCutMa
 import { signCutMaterial } from './signs.js';
 import { buildDressing } from './arch/dressing.js';
 import { buildDecorPieces, buildFences } from './arch/decor.js';
+import { TOWN_BLOOMS } from './bloomLook.js';
+import { setTownTemplates, townTemplate, type ColourAttributeLike, type TownRange, type TownTemplate } from './seasonLook.js';
 
 export interface BuiltWorld {
-  chunks: { key: string; bucket: string; geometry: BufferGeometry }[];
+  /** `tagged`: the chunk's bloom-tagged vertex ranges (GeoBuilder.tagged; Brief TQ), if any. */
+  chunks: { key: string; bucket: string; geometry: BufferGeometry; tagged?: readonly TownRange[] }[];
   represented: Set<string>;
 }
 
@@ -64,12 +67,31 @@ export function buildWorld(): BuiltWorld {
   const chunks: BuiltWorld['chunks'] = [];
   for (const [key, b] of builders) {
     for (const id of b.represented) represented.add(id);
-    for (const [bucket, geometry] of b.build()) chunks.push({ key, bucket, geometry });
+    for (const [bucket, geometry] of b.build()) chunks.push({ key, bucket, geometry, tagged: b.tagged.get(bucket) });
   }
   // Doors are represented by their door leaf (Doors.tsx).
   for (const d of anchors.doors) represented.add(d.id);
   built = { chunks, represented };
   return built;
+}
+
+/**
+ * Brief TQ: the town templates of a world: every outdoor chunk (never `int_`: indoor pots keep blooming) with
+ * tagged ranges, its baked colours copied once per world. `TOWN_BLOOMS = 'summer'` → none (today's town).
+ */
+const townOf = new WeakMap<BuiltWorld, TownTemplate[]>();
+export function townTemplatesFor(world: BuiltWorld, mode: 'seasonal' | 'summer' = TOWN_BLOOMS): TownTemplate[] {
+  if (mode === 'summer') return [];
+  let list = townOf.get(world);
+  if (!list) {
+    list = world.chunks
+      .filter((c) => !c.key.startsWith(INTERIOR_PREFIX) && c.tagged && c.tagged.length > 0)
+      .map((c) =>
+        townTemplate(`${c.key}:${c.bucket}`, c.geometry.attributes.color as BufferAttribute as unknown as ColourAttributeLike, c.tagged!, () => (c.geometry.attributes.position as BufferAttribute).array as Float32Array),
+      );
+    townOf.set(world, list);
+  }
+  return list;
 }
 
 /** Architecture uses the cutaway-aware materials (walk-in buildings dissolve their walls/roof). */
@@ -90,6 +112,11 @@ function materialFor(bucket: string): Material {
 
 export function Architecture({ shadows }: { shadows: boolean }) {
   const world = useMemo(() => buildWorld(), []);
+  // Brief TQ: the town's tagged chunks recolour with the season (seasonLookFrame; never before the first payload).
+  useEffect(() => {
+    setTownTemplates(townTemplatesFor(world));
+    return () => setTownTemplates([]);
+  }, [world]);
   const interiorMeshes = useRef(new Map<string, Mesh[]>());
   useFrame(() => {
     for (const [id, meshes] of interiorMeshes.current) {

@@ -25,10 +25,17 @@
  *   a quarter at summer size, the early-spring canopy fresh at ≤ 0.4, no seasonal light): unit-tested against
  *   recorded cycle 09 outputs. Overturning the owner's taste call is this one line.
  * Summer and autumn are identical under both. Still CPU only: no program, light, instance or draw call.
+ *
+ * Cycle 11 (Brief TQ): the town through the seasons. Outdoor architecture chunks whose builder tagged parts
+ * (window-box, cart and shrub petals, bed petals, their leaves; see `AddOpts.tag` in geom.ts) are registered as
+ * `'town'` templates (Architecture.tsx); `seasonLookFrame` recolours only their tagged ranges from a baked copy
+ * by `bloomPalette(bloomStage(phase, progress))` (bloomLook.ts), uploads only those ranges
+ * (`addUpdateRange`), inside the same SEASON_CHUNK_MS budget. `TOWN_BLOOMS = 'summer'`: nothing registered.
  */
 import { Color } from 'three';
 import type { SeasonPhase } from '@elsewhere/shared';
 import { NO_TINT, type GroundLook } from './snowCover.js';
+import { TOWN_BLOOMS, bloomPalette, bloomStage, type BloomPalette, type BloomStage, type BloomTag } from './bloomLook.js';
 
 /** Steps per phase. */
 export const LOOK_STEPS = 8;
@@ -172,7 +179,7 @@ export const NO_LOOK: PartLook = Object.freeze({ r: 1, g: 1, b: 1, amount: 0, ab
 export const MASK = { none: 0, canopy: 1, fruit: 2, petalA: 3, petalB: 4 } as const;
 
 /** Every template that may be recoloured (pines are registered but never change). */
-export type TemplateKind = 'oak' | 'birch' | 'fruit' | 'flowers' | 'tuft';
+export type TemplateKind = 'oak' | 'birch' | 'fruit' | 'flowers' | 'tuft' | 'town';
 
 export interface TemplateLook {
   /** Canopy blobs, by tree kind. */
@@ -410,7 +417,7 @@ export function flowerCount(share: number, capacity: number): number {
 /** The look of one vertex class of one template kind. */
 function partFor(look: TemplateLook, kind: TemplateKind, variant: number, cls: number): PartLook {
   if (kind === 'tuft') return look.tuft;
-  if (cls === MASK.none) return NO_LOOK;
+  if (cls === MASK.none || kind === 'town') return NO_LOOK;
   if (kind === 'flowers') {
     const p = look.petals[variant % look.petals.length]!;
     return cls === MASK.petalA ? p[0] : cls === MASK.petalB ? p[1] : NO_LOOK;
@@ -561,7 +568,7 @@ export const SEASON_CHUNK_MS = 2;
 
 /** The look parts one template reads (a template whose parts did not change between steps is not rewritten). */
 function partsSig(look: TemplateLook, t: SeasonTemplate): string {
-  if (t.kind === 'pine') return '';
+  if (t.kind === 'pine' || t.kind === 'town') return '';
   if (t.kind === 'tuft') return JSON.stringify(look.tuft);
   if (t.kind === 'flowers') return JSON.stringify(look.petals[t.variant % look.petals.length]);
   return JSON.stringify([look.canopy[t.kind], look.fruitDots]);
@@ -580,7 +587,16 @@ let job: { step: string; phase: SeasonPhase; look: TemplateLook; scale: number; 
  * a step was completed in this frame.
  */
 export function seasonLookFrame(phase: SeasonPhase | null, progress: number, clock: () => number = perfNow): boolean {
+  townState.calls++;
   if (!phase) return false;
+  const frameStart = clock();
+  const done = natureLookFrame(phase, progress, clock);
+  // Brief TQ: the town's blooms, in what is left of this frame's budget.
+  townLookFrame(bloomStage(phase, progress), clock, frameStart);
+  return done;
+}
+
+function natureLookFrame(phase: SeasonPhase, progress: number, clock: () => number): boolean {
   const step = lookStep(phase, progress);
   state.phase = phase;
   state.progress = progress;
@@ -595,7 +611,7 @@ export function seasonLookFrame(phase: SeasonPhase | null, progress: number, clo
   let resized = false;
   while (job.next < templates.length) {
     const t = templates[job.next++]!;
-    if (t.kind === 'pine') continue;
+    if (t.kind === 'pine' || t.kind === 'town') continue;
     const sig = partsSig(job.look, t);
     if (applied.get(t) !== sig) {
       if (recolourTemplate(t.kind, t.variant, t.baked, t.mask, t.shade, job.look, t.colour)) differs.add(t);
@@ -707,5 +723,243 @@ export function seasonLookSnapshot() {
     light: { ...state.light, sunTint: { ...state.light.sunTint }, skyTint: { ...state.light.skyTint }, applied: state.light !== NO_LIGHT },
     /** The light values env.ts produced in its last frame (sun before / after season and weather, sky, shadow). */
     sky: { ...sky },
+    /** Brief TQ: the town's blooms. */
+    town: townLookSnapshot(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Brief TQ: the town through the seasons (tagged ranges of outdoor architecture chunks)
+// ---------------------------------------------------------------------------
+
+/** One tagged vertex range of a merged chunk (GeoBuilder.tagged). */
+export interface TownRange {
+  tag: BloomTag;
+  start: number;
+  count: number;
+}
+/** The bits of a BufferAttribute the applier needs (three 0.187: `addUpdateRange` in array elements). */
+export interface ColourAttributeLike {
+  array: Float32Array;
+  addUpdateRange(start: number, count: number): void;
+  needsUpdate: boolean;
+}
+export interface TownTemplate {
+  /** `chunkKey:bucket`, e.g. 'res_house_2:plant'. */
+  key: string;
+  kind: 'town';
+  /** The chunk geometry's colour attribute. */
+  attribute: ColourAttributeLike;
+  /** Tagged ranges, in insertion order. */
+  ranges: readonly TownRange[];
+  /** The baked colours of the tagged ranges only, concatenated in range order (3 per vertex). */
+  baked: Float32Array;
+  /** Where each range's colours start in `baked` (floats). */
+  offsets: Uint32Array;
+  /** The geometry's positions, for the snapshot's positions hash (rehashed after each completed step). */
+  positions?: () => Float32Array;
+}
+
+/** A town template over a chunk's colour attribute; copies the baked colours of its tagged ranges (call once, at build). */
+export function townTemplate(key: string, attribute: ColourAttributeLike, ranges: readonly TownRange[], positions?: () => Float32Array): TownTemplate {
+  const offsets = new Uint32Array(ranges.length);
+  let n = 0;
+  ranges.forEach((r, i) => {
+    offsets[i] = n;
+    n += r.count * 3;
+  });
+  const baked = new Float32Array(n);
+  ranges.forEach((r, i) => baked.set(attribute.array.subarray(r.start * 3, (r.start + r.count) * 3), offsets[i]!));
+  return { key, kind: 'town', attribute, ranges, baked, offsets, positions };
+}
+
+/** A small deterministic integer hash (no Math.random): berries, petal colours and shades by range index. */
+function rangeHash(i: number, salt: number): number {
+  let h = Math.imul(i ^ salt, 0x9e3779b1) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  return h >>> 0;
+}
+/** 0..1 from a range index (deterministic). */
+const rangeUnit = (i: number, salt: number) => (rangeHash(i, salt) % 10007) / 10007;
+
+const linCache = new Map<string, [number, number, number]>();
+function linHex(hex: string): [number, number, number] {
+  let c = linCache.get(hex);
+  if (!c) linCache.set(hex, (c = lin(hex)));
+  return c;
+}
+
+/**
+ * The colour (linear rgb, before the per-range shade) range `index` of a template draws at a stage, or null for
+ * its baked colours. Leaves are multiplied instead (`bloomLeaf`; see recolourTownRange).
+ */
+export function townPetalColour(tag: BloomTag, index: number, palette: BloomPalette): [number, number, number] | null {
+  if (tag === 'bloomLeaf' || !palette.petals) return null;
+  if (tag === 'bedBloom' && palette.bedPetal) return linHex(palette.bedPetal);
+  if (palette.berry && rangeUnit(index, 0x5eed) < palette.berry.share) return linHex(palette.berry.colour);
+  return linHex(palette.petals[rangeHash(index, 0xc010) % palette.petals.length]!);
+}
+
+/** Recolour one tagged range from its baked copy (writes only that range of the attribute array). */
+export function recolourTownRange(t: TownTemplate, index: number, palette: BloomPalette): void {
+  const r = t.ranges[index]!;
+  const out = t.attribute.array;
+  const base = t.offsets[index]!;
+  const o0 = r.start * 3;
+  const n = r.count * 3;
+  if (r.tag === 'bloomLeaf') {
+    const { r: lr, g: lg, b: lb } = palette.leaf;
+    for (let k = 0; k < n; k += 3) {
+      out[o0 + k] = t.baked[base + k]! * lr;
+      out[o0 + k + 1] = t.baked[base + k + 1]! * lg;
+      out[o0 + k + 2] = t.baked[base + k + 2]! * lb;
+    }
+    return;
+  }
+  const c = townPetalColour(r.tag, index, palette);
+  if (!c) {
+    out.set(t.baked.subarray(base, base + n), o0);
+    return;
+  }
+  // A small per-flower brightness spread, as the baked jitter gave each petal.
+  const shade = 0.9 + 0.2 * rangeUnit(index, 0x5ade);
+  for (let k = 0; k < n; k += 3) {
+    out[o0 + k] = c[0] * shade;
+    out[o0 + k + 1] = c[1] * shade;
+    out[o0 + k + 2] = c[2] * shade;
+  }
+}
+
+let townTemplates: TownTemplate[] = [];
+const townState = {
+  stage: null as BloomStage | null,
+  lastMs: 0,
+  steps: 0,
+  /** Ranges written in the last completed step. */
+  rangesWritten: 0,
+  /** seasonLookFrame calls so far (Nature.tsx: one per frame from the world's third frame). */
+  calls: 0,
+  /** The call in which the first town range was written (0 = none yet): never the world's first frame. */
+  firstWriteCall: 0,
+};
+/** The stage each town template's colours hold (absent = baked, i.e. summer). */
+const townApplied = new WeakMap<TownTemplate, BloomStage>();
+let townJob: { stage: BloomStage; palette: BloomPalette; t: number; r: number; ms: number; written: number } | null = null;
+
+/** Architecture.tsx: the town templates (replaces the set; [] unregisters). The next frame re-applies the stage. */
+export function setTownTemplates(list: readonly TownTemplate[]): void {
+  townTemplates = [...list];
+  townState.stage = null;
+  townJob = null;
+}
+export function townTemplateList(): readonly TownTemplate[] {
+  return townTemplates;
+}
+
+/**
+ * Brief TQ: the town's part of one frame. Walks only the tagged ranges of templates whose stage differs, until
+ * SEASON_CHUNK_MS since `frameStart` (checked before every group of adjacent ranges but the call's first, so a
+ * step always progresses), and uploads just the written ranges.
+ */
+function townLookFrame(stage: BloomStage, clock: () => number, frameStart: number): void {
+  if (!townJob || townJob.stage !== stage) {
+    if (stage === townState.stage) {
+      townJob = null;
+      return;
+    }
+    townJob = { stage, palette: bloomPalette(stage), t: 0, r: 0, ms: 0, written: 0 };
+  }
+  const job = townJob;
+  const t0 = clock();
+  let first = true;
+  while (job.t < townTemplates.length) {
+    const t = townTemplates[job.t]!;
+    if ((townApplied.get(t) ?? 'summer') === stage) {
+      job.t++;
+      job.r = 0;
+      continue;
+    }
+    let touched = false;
+    let over = false;
+    while (job.r < t.ranges.length) {
+      if (!first && clock() - frameStart >= SEASON_CHUNK_MS) {
+        over = true;
+        break;
+      }
+      first = false;
+      // Adjacent tagged ranges go up as one update range.
+      let end = t.ranges[job.r]!.start;
+      const start = end;
+      while (job.r < t.ranges.length && t.ranges[job.r]!.start === end) {
+        recolourTownRange(t, job.r, job.palette);
+        end += t.ranges[job.r]!.count;
+        job.r++;
+        job.written++;
+      }
+      t.attribute.addUpdateRange(start * 3, (end - start) * 3);
+      touched = true;
+      if (!townState.firstWriteCall) townState.firstWriteCall = townState.calls;
+    }
+    if (touched) {
+      t.attribute.needsUpdate = true;
+      const info = townInfo.get(t);
+      if (info) info.now = null;
+    }
+    if (over) break;
+    townApplied.set(t, stage);
+    job.t++;
+    job.r = 0;
+  }
+  job.ms += clock() - t0;
+  if (job.t < townTemplates.length) return;
+  townState.stage = stage;
+  townState.lastMs = job.ms;
+  townState.rangesWritten = job.written;
+  townState.steps++;
+  townJob = null;
+}
+
+/** Hash of a colour array with the tagged ranges read from the baked copy (= the array as built). */
+function bakedHash(t: TownTemplate): string {
+  const full = t.attribute.array.slice();
+  t.ranges.forEach((r, i) => full.set(t.baked.subarray(t.offsets[i]!, t.offsets[i]! + r.count * 3), r.start * 3));
+  return colourHash(full);
+}
+const townInfo = new WeakMap<TownTemplate, { baked: string; now: string | null; positions?: string; positionsAt?: number }>();
+
+/** snapshot().seasonLook.town: hashes cached (colours rehashed after a write; positions after each completed step). */
+function townLookSnapshot() {
+  const chunks: Record<string, { ranges: number; vertices: number; stage: BloomStage; baked: string; colour: string; positions?: string }> = {};
+  let ranges = 0;
+  let vertices = 0;
+  for (const t of townTemplates) {
+    let info = townInfo.get(t);
+    if (!info) townInfo.set(t, (info = { baked: bakedHash(t), now: null }));
+    if (info.now === null) info.now = colourHash(t.attribute.array);
+    if (t.positions && info.positionsAt !== townState.steps) {
+      info.positions = colourHash(t.positions());
+      info.positionsAt = townState.steps;
+    }
+    const v = t.ranges.reduce((s, r) => s + r.count, 0);
+    ranges += t.ranges.length;
+    vertices += v;
+    chunks[t.key] = { ranges: t.ranges.length, vertices: v, stage: townApplied.get(t) ?? 'summer', baked: info.baked, colour: info.now, positions: info.positions };
+  }
+  return {
+    mode: TOWN_BLOOMS,
+    /** The stage every town template holds ('summer' before the first payload: the baked colours). */
+    stage: townState.stage,
+    pending: townJob ? townJob.stage : null,
+    registered: townTemplates.length,
+    ranges,
+    vertices,
+    rangesWritten: townState.rangesWritten,
+    lastMs: Math.round(townState.lastMs * 100) / 100,
+    steps: townState.steps,
+    calls: townState.calls,
+    firstWriteCall: townState.firstWriteCall,
+    chunks,
   };
 }

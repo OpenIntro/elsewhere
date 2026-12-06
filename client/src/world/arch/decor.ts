@@ -49,7 +49,7 @@ function piece(B: GeoBuilder, d: DecorPiece): void {
       B.add('solid', box(0.05, 0.05, 1.0), '#6a5040', T(0, 0.45, -0.85, 0, -0.25));
       for (let k = 0; k < 3; k++) {
         B.add('solid', rbox(0.46, 0.2, 0.7, 0.04), '#b98f66', T(-0.52 + k * 0.52, 0.88 + (k === 1 ? 0.12 : 0), 0));
-        B.at(T(-0.52 + k * 0.52, 0.98 + (k === 1 ? 0.12 : 0), 0), () => flowerPatch(B, 0.38, 0.6, 9, [P.petals[k]!, P.petals[(k + 3) % 6]!, '#f4efe6']));
+        B.at(T(-0.52 + k * 0.52, 0.98 + (k === 1 ? 0.12 : 0), 0), () => flowerPatch(B, 0.38, 0.6, 9, [P.petals[k]!, P.petals[(k + 3) % 6]!, '#f4efe6'], 'bloom'));
       }
       B.add('solid', cyl(0.025, 0.025, 1.6, 6), '#e8e0cf', T(0.75, 1.4, 0.35));
       for (let k = 0; k < 8; k++) B.add('solid', cone(0.9, 0.35, 3), k % 2 ? '#5f8f99' : '#efe3cf', T(0.75, 2.25, 0.35, (k / 8) * Math.PI * 2, 0, 0, 0.42, 1, 1), { ao: false });

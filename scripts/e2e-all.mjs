@@ -102,6 +102,7 @@ const SUITES = [
   { name: 'seats', script: 'scripts/e2e-seats.mjs', port: ['SEATS_PORT', 2725], ifExists: true },
   { name: 'memory', script: 'scripts/e2e-memory.mjs', port: ['MEMORY_PORT', 2726], ifExists: true },
   { name: 'overlays', script: 'scripts/e2e-overlays.mjs', port: ['OVERLAYS_PORT', 2763], shots: 'OVERLAYS_SHOTS', ifExists: true },
+  { name: 'townseasons', script: 'scripts/e2e-townseasons.mjs', port: ['TOWNSEASONS_PORT', 2760], ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

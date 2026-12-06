@@ -175,6 +175,7 @@ export const SUITE_MAP = {
   seats: [own('seats'), ...ADDRESS, ...MODERATION, ...WEATHER],
   memory: [own('memory'), ...MEMORY, ...HOUSEKEEPING],
   overlays: [own('overlays'), ...UI, ...GATHERINGS, ...TAKEDOWN, ...CHARACTERS, ...READINGS],
+  townseasons: [own('townseasons'), ...WEATHER, ...WORLD],
 };
 
 // --- matching ------------------------------------------------------------------------------------------------
