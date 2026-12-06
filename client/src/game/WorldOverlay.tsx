@@ -33,6 +33,7 @@ import { ZOOM_DEFAULT, cameraRuntime } from '../player/camera.js';
 import { isHiddenIndoors } from '../world/cutawayRuntime.js';
 import { devOverrides } from '../world/env.js';
 import { perfAdd, perfFrame } from './perf.js';
+import { readShieldRects } from '../ui/labelShield.js';
 import { REACTION_MS, bubbles, installSocialFeed, pruneSocial, reactions } from './social.js';
 
 const MAX_LABELS = 18;
@@ -208,8 +209,8 @@ function overlaps(n: number, x0: number, y0: number, x1: number, y1: number): bo
 }
 
 // --- Label shields (Brief LO) ------------------------------------------------------------------
-// An element marked `data-label-shield` (the readings prompt) hides the name labels whose rectangle
-// it intersects; speech bubbles are not affected. Shield rectangles are read from the DOM at most
+// An element marked `data-label-shield` (the readings prompt, the update pill), any top-bar pill and any
+// toast (LABEL_SHIELD_SELECTOR in ../ui/labelShield.ts) hides the name labels whose rectangle it intersects; speech bubbles are not affected. Shield rectangles are read from the DOM at most
 // every LABEL_SHIELD_MS (never per frame); with no shields the per-label check does nothing.
 
 /** How often shield rectangles are re-read from the DOM. */
@@ -251,18 +252,11 @@ export function createShieldReader(read: () => readonly ShieldRect[], intervalMs
   };
 }
 
-/** The `[data-label-shield]` elements' rectangles, in `container`'s coordinates (hidden ones skipped). */
+/** The shields' rectangles (prompt, update pill, top-bar pills, toasts), in `container`'s coordinates. */
 function readDomShields(container: HTMLElement): readonly ShieldRect[] {
-  const els = document.querySelectorAll('[data-label-shield]');
-  if (els.length === 0) return NO_SHIELDS;
   const c = container.getBoundingClientRect();
-  const out: ShieldRect[] = [];
-  for (const el of els) {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    out.push({ x0: r.left - c.left, y0: r.top - c.top, x1: r.right - c.left, y1: r.bottom - c.top });
-  }
-  return out;
+  const out = readShieldRects(c.left, c.top);
+  return out.length ? out : NO_SHIELDS;
 }
 
 export function WorldOverlay() {
@@ -484,7 +478,7 @@ export function WorldOverlay() {
         const h = a.labelH * scale;
         const x0 = a.sx - w / 2;
         const y0 = a.sy - h;
-        // Under a label shield (the readings prompt): hidden, speakers too (their bubble stays).
+        // Under a label shield (the readings prompt, a top-bar pill, a toast): hidden, speakers too (their bubble stays).
         if (!hitsShield(shields, x0, y0, x0 + w, a.sy) && (a.speaking || !overlaps(nPlaced, x0, y0, x0 + w, a.sy))) {
           labelOn = true;
           labels++;
