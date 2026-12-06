@@ -616,6 +616,21 @@ server/test/fixtures` is empty. `scripts/qa-probes-10.mjs` (abuse probes), `scri
 prompts and pill at 390x844 / 844x390, 9/9) and the perf two-state investigation: see Not verified, Cycle 10 (QA
 notes). Typecheck clean; `npm test` 1,872 passed (3 skipped) in 159 files, twice (289 s and 274 s, load 2.5-5.7).
 
+**Cycle 11 Brief ST (shorter merge checks).** 4-CPU machine shared with three other workers; load is the 1-minute
+average sampled every 15 s. `e2e:seedhouse` was 11m 52s (one run, load median 13.8) with 60 s garden days; with
+20 s days and measured margins it ran three in a row 5/5 in 7m 02s, 6m 08s and 6m 14s (load medians 8.3, 3.7 and
+3.9, minimum 3.3), and 5/5 in 6m 13s with `E2E_WEATHER=on SEASON_PHASE_FORCE=deep_winter WEATHER_FORCE=snow:0.8`
+(load median 3.9; the suite keeps its own spring, R12; snow forced). Check 2 (cycle 10: B's tap opened A's card on
+plot 1) did not recur in 7 runs (these 4 and 3 earlier trial runs): one page stands at the beds at a time. `leftovers` 4: the
+band read on a phone is a ~70 px character seen from above, so a T-shirt or overalls leave the band mostly trousers,
+skin and grass (fail shots show the drafted colour worn: no product defect); the check now drafts a dress first and
+alternates light / dark colours: 5 in a row 6/6 (load medians 6.2-7.0; the drafts read Δ 47-204 against bars of
+9.5-41). Earlier variants: guest's own top 1 failed of 5, T-shirt first 5 of 10, dress alone 3 of 5. Check 5 (House 4
+pocket) failed once in those 20 runs ("B did not get into the pocket", load 7): open. `perf:baseline` (load 1-5):
+every count equal to the reference in all four views, each view's camera focus printed; `--tier phone` 48 programs /
+548 calls in the default view; `--views garden` measured, not compared; the default view moved to the garden
+(local edit) fails "a different view … camera 54.19 m off" although its counts pass (the hazard R5 names).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
