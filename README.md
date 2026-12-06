@@ -553,6 +553,39 @@ empty. `scripts/qa-probes-09.mjs` (abuse probes) and `scripts/qa-phone-09.mjs` (
 390x844 / 844x390, 15/15): see Not verified, Cycle 09 (QA notes). Typecheck clean; `npm test` 1,772 passed (3 skipped) in 154 files on the QA tip
 (246 s), and green in 3 earlier full runs during QA (240-250 s).
 
+**Cycle 10 tree (TS, MQ, MM, SL, SD; QA on `cycle10-qa`).** Forty-eight suites, one at a time, from the merged tip
+e9ee50a, on a 4-CPU machine with no other worker. **Run 1, harness defaults** (load average 1.4-7.0, median 3.4;
+4h 12m): 44 of 48 green, 329/333 checks. `seasonlook` ran 68 minutes and reported 0/0: `e2e:all` set
+`SEASONLOOK_SHOTS`, which makes the suite retake every committed shot instead of checking; the entry no longer names
+a shots variable (5/5 in 9m 50s since). `ui` gave up walking to the fountain (the hop wants a walkable tap within
+3 m of the basin centre, and the basin is 3 m wide): `goInteract` now clicks the thing as soon as a click would pick it
+(17/17 in two runs). `phone` 2-3 failed in both full runs: the roof placement's toast covered the next build target
+("UI covers" now names the element); the suite closes the toasts after the roof (3 of 3 since, forced and default).
+`leftovers` 4 (the phone character's torso colour between two shots) failed in 2 of 3 plain runs at load 3-4 and
+passed in run 2 and in 3 instrumented runs: an open test flake (backlog). Brief TS's targets held: `build2` 12,
+`activities` 9 and the e2e-ui mailbox walk green in every run, `acceptance` 17/17 and `gatherings` 6/6 in both runs,
+`seasons` 1 recolour 0 ms (budget 6 ms), pass 0.9 ms. **Run 2, `E2E_WEATHER=on SEASON_PHASE_FORCE=deep_winter
+WEATHER_FORCE=snow:0.8 WEATHER_FORCE_COVER=0.6`** (load 0.9-7.0, median 3.3; 3h 10m): 45 of 48 green, 337/342.
+R12 held: rain, snow, festive-build and build ran on their own season with `SEASON_PHASE_FORCE` cleared, `seasons`
+saw `deep_winter (forced)`. `seasons` 4 found no frame with the same characters drawn (a keeper walked into view
+between the summer and autumn samples): the check now resamples summer when that happens (2 of 2 since).
+`seedhouse` 2-3: B's tap on plot 1 opened the card of A, who stood on it (2 of 2 reruns green; backlog). `phone` as
+above. `smoke-two-clients` pass; `e2e-player` 14/14; server-integration all four phases pass (37 checks, then 10
+after a real `kill -9` and restart, the café position resumed indoors); 40 load clients with `--spread-addresses`
+against a `TRUST_PROXY=1` server, `kill -9` and restart at 45 s of 90: rejoined 40/40, slowest 6.7 s, 0 corrections
+before and after (51,576 moves), 0 matchmake 429s (load 0.2-0.3). A deploy rehearsal on the local production build
+(`qa-probes-10 --only dr`): a planted seed and a held packet, two pages, a restart onto a rebuilt client (build id
+4c574285b606 → 0e3d95242c4b): the pill on both pages after 2.4 s, no page reloaded by itself in 60 s, the garden and
+the packet back; Reload brought the new bundle; a changed protocol version showed the outdated card with no reload
+loop. `npm run memory-profile`: an existing world 300-358 MB in use, a backup peaking at 461-492 MB; a fresh world
+482-564 MB (MM's figures: 300-375 MB, about 500 MB). `perf:baseline` (summer pin): within the committed reference in
+all four views (whole-frame calls 549 / 687 / 158 / 216 measured, 547 / 687 / 150 / 212 reference; visible build
+triangles equal); at tiers phone / safe 548 / 322 calls and 48 / 38 programs in every one of the six phases, rain
+adds one program and one call on phone and nothing on safe. `git diff 5f2c464 -- shared/test/fixtures
+server/test/fixtures` is empty. `scripts/qa-probes-10.mjs` (abuse probes), `scripts/qa-phone-10.mjs` (the garden,
+prompts and pill at 390x844 / 844x390, 9/9) and the perf two-state investigation: see Not verified, Cycle 10 (QA
+notes). Typecheck clean; `npm test` 1,872 passed (3 skipped) in 159 files, twice (289 s and 274 s, load 2.5-5.7).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
@@ -2003,6 +2036,44 @@ These were not checked, or were checked only in a limited way:
     a rebuild made 3x slower fails it. The full `npm test` still has tests that time out at vitest's 5 s under heavy
     load (shared terrain / meadow / margins / helpers / roof outline, `client/test/mapLabels.test.ts`); not in this
     brief.
+- **Cycle 10 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
+  in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or on a real Fly deploy.
+  - *Fixed on `cycle10-qa` (test side only, no product change):* `e2e:all` no longer retakes the seasonlook shots;
+    e2e-ui clicks an interactable as soon as a click picks it (the fountain); `e2e:phone` closes the roof toast;
+    `e2e:seasons` 4 resamples summer when a keeper changes the frame; `screenOf` names what covers a target;
+    `qa-probes-08` IP-4 expects the seat-burst guard (first 429 at the 11th POST) and its rate-limit groups use their
+    own data directories; `qa-probes-09` DW-9 names a 1 GB machine; `perf-baseline` prints `info()` / `breakdown()`
+    per view and has a garden view for `--views`.
+  - *Abuse probes* (`QA_PROBE_PORT=2750 node scripts/qa-probes-10.mjs [--only sb,gr,wl,mm,gz,sj,gc,gd]`; `--only dr`
+    with `QA_DEPLOY_DIST_B` is the deploy rehearsal): everything held but the first note. Seat burst: 70 POSTs from
+    one address give 10 seats, spoofed headers and an IPv6 /64 count as one address. Gathering reports: 3 per
+    profile across 3 reconnects. Weather log: a refused body logs nothing, a padded 10 KB override logs only the parsed
+    override, 600 overrides keep 500 and show 20, no token, never in a client frame. Memory: no / wrong / near-miss token 401, no player data, the
+    backup guard at 0.85x of the limit refuses and at 1.2x allows. Gazette: 5,001 and 7,500 events compile whole in
+    about 0.1 s; the due week compiled twice at once makes one issue, but each explicit admin compile adds one (backlog).
+    *Shared address (note):* 30 players starting within 3 s from one address (`TRUST_PROXY=1`, the client's own
+    fresh-join retries): 19 got in, the last after 18.3 s; 11 gave up after their 5 retries at 16.8-17.9 s with
+    "too many join attempts"; the 119 POSTs, all in the first minute, also spent the 60-per-minute bucket (a POST
+    right after: 429, Retry-After 2 s); a real page from the address got in 6 s later (backlog). *Covering a plot:*
+    90,240 placements (47 kinds x 4 rotations on a 0.5 m grid within 4 m of the seven stations, every level held to
+    the footprint rule): none passes within 1.0 m of a station, the nearest accepted footprint is 2.2 m away, so a
+    covered plot cannot be made through the game and its start-up check was not exercised. Garden: out of reach from the
+    spawn, other spaces and upstairs; one packet a garden day across a reconnect and a restart; the age rule; junk
+    payloads; a flood (the bucket, then the auto-mute); build-ban and ban; two sessions of one profile: all hold; two guests from one address count as two waterers (by design, R14); no id,
+    waterer or time in 300 garden frames; Gazette lines carry counts only.
+  - *Phones* (`node scripts/qa-phone-10.mjs`, 390x844 and 844x390, 9/9): one prompt at a time, no panel over a control,
+    the pill on one line. A planted seed is about 3 px tall (2 px in landscape), a sprout 7-10 px, a bud 12-18 px;
+    House 4's blue roof hides the beds at two of four camera turns; the arrival card covers the way west from the
+    spawn until "Got it" (backlog rows).
+  - *Screenshots* (`docs/screenshots/seasonlook/`, `docs/screenshots/seedhouse/`, no restyle): deep winter reads cold
+    (frosted grey-blue, green pines); late-winter snowdrops read as white tufts on a phone; spring and summer tell
+    apart only side by side; noon rain on a phone reads as rain (thin streaks, softer shadows). The garden beds and
+    the daffodils read on a phone; sprouts are specks.
+  - *Perf two-state result:* not reproduced in 23+ measurements: phone always 49 programs / 549 calls in rain, safe
+    38 / 322, the shadow map at 512 on phone, with repeated views in one browser context (a tier kept in
+    localStorage), a cold Vite cache, load 3.7-3.9 and keepers in and out of frame (they change a few calls, not
+    180). A view centred on the garden gives the reduced shape (phone 44 / 471, safe 34 / 218), so the likeliest
+    cause is a run whose camera or player was elsewhere; recording the view position is a backlog row.
 - **Cycle 09 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
   in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or on a real Fly deploy.
   - *Fixed on `cycle9-qa`:* a listed moderator's own `mod` flood no longer counts towards the general auto-mute
