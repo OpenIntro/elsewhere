@@ -320,7 +320,8 @@ try {
       const parts = [];
       const es = await waitStage(a, 'early_spring', 'crocus', 'A');
       const pe = es.weather.payload;
-      assert(!pe.forced && pe.phase === 'early_spring' && pe.phaseProgress > 0.1 && pe.phaseProgress < 0.3, `payload ${JSON.stringify({ phase: pe.phase, progress: pe.phaseProgress, forced: pe.forced })}`);
+      // `forced` also counts WEATHER_FORCE=clear; a date phase is told by its progress (a forced phase is at 0.5).
+      assert(pe.phase === 'early_spring' && pe.phaseProgress > 0.1 && pe.phaseProgress < 0.3, `payload ${JSON.stringify({ phase: pe.phase, progress: pe.phaseProgress, forced: pe.forced })}`);
       notePositions(es.seasonLook.town, 'early_spring (date)');
       parts.push(`early_spring:${pe.phaseProgress} → crocus`);
       await admin({ phase: 'late_winter' });
@@ -331,7 +332,7 @@ try {
       const at = jumpClockTo(SPRING_TARGET);
       const sp = await waitStage(a, 'spring', 'tulip', 'A', 90_000);
       const ps = sp.weather.payload;
-      assert(!ps.forced && ps.phaseProgress > 0.2 && ps.phaseProgress < 0.4, `payload ${JSON.stringify({ phase: ps.phase, progress: ps.phaseProgress, forced: ps.forced })}`);
+      assert(ps.phase === 'spring' && ps.phaseProgress > 0.2 && ps.phaseProgress < 0.4, `payload ${JSON.stringify({ phase: ps.phase, progress: ps.phaseProgress, forced: ps.forced })}`);
       notePositions(sp.seasonLook.town, 'spring (date)');
       parts.push(`server clock → ${at}: spring:${ps.phaseProgress} → tulip`);
       return parts.join('; ');
