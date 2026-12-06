@@ -50,7 +50,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
-import { C2S, CONFIG, PieceIndex, ROOM_NAME, S2C, SNOWBALL_REFUSAL_TEXT, interiorAnchor, interiorAt, isWalkable, snowOutdoors, snowballLineClear } from '@elsewhere/shared';
+import { C2S, CONFIG, FOUNTAIN, PieceIndex, ROOM_NAME, S2C, SNOWBALL_REFUSAL_TEXT, interiorAnchor, interiorAt, isWalkable, snowOutdoors, snowballLineClear } from '@elsewhere/shared';
 import { assert, hopToward, onCanvas, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
@@ -268,8 +268,34 @@ function findPath(from, to, range) {
 const sp = async (page) => (await snap(page)).snowplay;
 /** The last snowball answer after `n0` (the page's result counter before the throw). */
 async function answerAfter(page, n0, label) {
-  const s = await waitSnap(page, (q) => q.snowplay.results.some((r) => r.n > n0 && r.action === 'snowball'), `${label}: the server's answer`, 10_000);
+  const s = await waitSnap(page, (q) => q.snowplay.results.some((r) => r.n > n0 && r.action === 'snowball'), `${label}: the server's answer`, 10_000).catch(async (e) => {
+    const q = await snap(page).catch(() => null);
+    const sp = q?.snowplay;
+    throw new Error(`${e.message.split('; last local')[0]}; snowplay ${JSON.stringify(sp && { on: sp.on, possible: sp.possible, targets: sp.targets, notYet: sp.notYet, pace: sp.pace, results: sp.results.slice(-3) })}; ui ${JSON.stringify(q?.ui && { panel: q.ui.panel, playerMenu: q.ui.playerMenu, chatOpen: q.ui.chatOpen })}`);
+  });
   return s.snowplay.results.find((r) => r.n > n0 && r.action === 'snowball');
+}
+/**
+ * A key press that must send a throw at `target` (F picks the best target): first the page's own pace mirror
+ * must allow it (a press it holds back sends nothing and shows "not yet", the designed behaviour, QA rework
+ * item 1), then the press, which must send exactly one throw (the mirror's sent count) and get its answer.
+ * Returns the answer, and how long the mirror held the throw before the press.
+ */
+async function keyThrow(page, label, key, target) {
+  const t0 = Date.now();
+  let held = 0;
+  for (;;) {
+    const w = await query(page, 'snowballWait', target);
+    if (!(w > 0)) break;
+    held = Date.now() - t0 + w;
+    assert(Date.now() - t0 < 75_000, `${label}: the client's pacer held the throw back for 75 s`);
+    await sleep(Math.min(w + 20, 500));
+  }
+  const p0 = (await sp(page)).pace;
+  const r = await pageThrow(page, label, () => page.keyboard.press(key));
+  const p1 = (await sp(page)).pace;
+  assert(p1.sent - p0.sent === 1 && p1.heldBack === p0.heldBack, `${label}: the press sent ${p1.sent - p0.sent}, held back ${p1.heldBack - p0.heldBack}`);
+  return { r, held: Math.max(0, held) };
 }
 /** Throw from a page by `fn` (a click, a key, a tap or a debug query) and return the server's answer. */
 async function pageThrow(page, label, fn) {
@@ -466,14 +492,19 @@ try {
     await clickPlayer(a, sidB);
     await a.locator('[data-testid=pc-snowball]').waitFor({ timeout: 8000 });
     const r1 = await pageThrow(a, 'A card', () => a.click('[data-testid=pc-snowball]'));
+    const tCard = Date.now();
     assert(r1.ok, `A's card throw refused: ${JSON.stringify(r1)}`);
     await closeSheets(a);
     await waitSnap(a, (s) => !s.ui?.panel && !s.ui?.playerMenu, 'A: card closed', 10_000);
     const e1 = await waitSnap(a, (s) => s.snowplay.events.some((e) => e.from === sidA && e.to === sidB), 'A: the card throw announced', 5000);
     ids.push(e1.snowplay.events.filter((e) => e.from === sidA && e.to === sidB).at(-1).id);
-    // A: the F key.
+    // A: the F key, once A's pace mirror allows a throw at B (`pace` counts from before the card was opened,
+    // so the card's own throw can be under 1.75 s old here: a press then is held back as "not yet" and sends
+    // nothing, by design).
     await pace('A');
-    const r2 = await pageThrow(a, 'A F', () => a.keyboard.press('f'));
+    const gap = Date.now() - tCard;
+    const { r: r2, held } = await keyThrow(a, 'A F', 'f', { kind: 'player', sessionId: sidB });
+    notes.push(`F ${gap} ms after the card's answer (the pace mirror held it ${held} ms more)`);
     assert(r2.ok, `A's F throw refused: ${JSON.stringify(r2)}`);
     const e2 = await waitSnap(a, (s) => s.snowplay.events.filter((e) => e.from === sidA && e.to === sidB).length >= 2, 'A: the F throw announced', 5000);
     ids.push(e2.snowplay.events.filter((e) => e.from === sidA && e.to === sidB).at(-1).id);
@@ -648,12 +679,29 @@ try {
     const neverMesh = async (label) => assert(!(await snap(b)).snowballs.created, `B2 made the snowball mesh before any throw (${label})`);
     await waitSnap(b, (s) => s.snowplay.on && s.snowplay.roster.includes(sidB), 'B2: on again after the join', 10_000);
     await neverMesh('join');
-    // Near the fountain (its action button shows), A close by.
-    await hopToward(b, { x: 0, z: 2 }, 3.8, 180_000);
+    // Near the fountain (its action button shows: within its 4.6 m), A close by. The hop goes to open ground on
+    // a ring 3.9 m from the fountain's centre on B's side (the basin itself, 3 m across, is not walkable: aimed
+    // at its centre, a phone tap lands on the fountain and opens its card).
+    const by = (await snap(b)).local;
+    /** Open ground `r` m from the fountain's centre, nearest the bearing of `from` (+ `turn` rad). */
+    const ringSpot = (from, r, turn = 0) => {
+      const a0 = Math.atan2(from.z - FOUNTAIN.position.z, from.x - FOUNTAIN.position.x) + turn;
+      for (let k = 0; k < 32; k++) {
+        const ang = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.2;
+        const p = { x: FOUNTAIN.position.x + Math.cos(ang) * r, z: FOUNTAIN.position.z + Math.sin(ang) * r };
+        if (isWalkable(p, CONFIG.movement.playerRadius + 0.3)) return p;
+      }
+      throw new Error(`no open ground ${r} m from the fountain`);
+    };
+    await hopToward(b, ringSpot(by, 3.9), 0.6, 180_000);
+    const atF = (await snap(b)).local;
+    assert(Math.hypot(atF.x - FOUNTAIN.position.x, atF.z - FOUNTAIN.position.z) < 4.4, `B2 is ${Math.hypot(atF.x - FOUNTAIN.position.x, atF.z - FOUNTAIN.position.z).toFixed(2)} m from the fountain`);
+    assert(!(await snap(b)).ui?.panel, `B2: a panel is open after the walk (${(await snap(b)).ui?.panel})`);
     await sleep(900);
     const pb = (await snap(b)).local;
     const pa = (await snap(a)).local;
-    if (Math.hypot(pa.x - pb.x, pa.z - pb.z) > 8) await hopToward(a, { x: pb.x + 3, z: pb.z - 2 }, 1.5, 180_000);
+    // A: open ground ~3 m round the ring from B (never the basin).
+    if (Math.hypot(pa.x - pb.x, pa.z - pb.z) > 8) await hopToward(a, ringSpot(pb, 4.5, 0.7), 1.2, 180_000);
     await b.locator(SELECTOR.button).waitFor({ timeout: 15_000 });
     await b.locator('[data-testid=touch-action]').waitFor({ timeout: 15_000 });
     await neverMesh('walk');
