@@ -360,6 +360,9 @@ function runSuite(s, run) {
   if (s.shots && process.env[s.shots] === undefined) env[s.shots] = path.join(OUT, 'shots', s.name);
   const args = [path.join(ROOT, s.script)];
   if (s.name === 'ui' && process.env.E2E_URL) args.push(process.env.E2E_URL);
+  // Cycle 11 QA: E2E_URL is for e2e-ui (above); e2e-player reads it too and would then run against the --with-ui
+  // server instead of its own tsx server + Vite client (no reconnection check, a starved second client: 12/13).
+  if (s.name === 'player') delete env.E2E_URL;
   const logFile = createWriteStream(logPath);
   console.log(`\n[e2e:all] ── ${tag} (${s.script}) ${'─'.repeat(Math.max(0, 50 - tag.length))}`);
   const t0 = Date.now();

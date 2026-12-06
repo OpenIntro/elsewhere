@@ -55,7 +55,7 @@ import path from 'node:path';
 import { Client } from '@colyseus/sdk';
 import { C2S, CONFIG, ROOM_NAME, S2C, getInteractable, isWalkable } from '@elsewhere/shared';
 import { assert, keyboardRoute, press, query, sleep, snap, waitSnap } from './lib/browser.mjs';
-import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
+import { SWIFTSHADER_ARGS, gfxMode, launchBrowser } from './lib/gfx.mjs';
 import { closePanel, hop, useThing } from './lib/phone.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
@@ -76,7 +76,13 @@ const SECRET = randomBytes(32).toString('hex');
  *  inside one. Check 2's plants need three watered days, each round of it spans one to two garden days, and plot
  *  1's flower (5 days) and plot 2 (withers after 4 days unwatered) both kept with room at 20 s. The final figures
  *  (runs in a row, wall time, load) are in README Testing. A longer day only makes the suite slower. */
-const DAY_MS_DEFAULT = 20_000;
+const DAY_MS_DEFAULT_TEST = 20_000;
+/** Cycle 11 QA: run standalone with its screenshots going into docs/ the suite renders `full` (lib/gfx.mjs), and there
+ *  check 1 (A plants plot 1, then B walks to the box and to plot 2) took 104-115 s, past plot 1's wither window (an
+ *  unwatered seed is gone after 4 garden days, 80 s at 20 s), so check 2 found plot 1 empty (3/5, twice, load 3-5).
+ *  The full profile keeps cycle 10's 60 s day; the test profile (e2e:all, SEEDHOUSE_SHOTS=0 or a dir outside docs/)
+ *  keeps ST's 20 s. */
+const DAY_MS_DEFAULT = gfxMode(process.env.E2E_GFX, SHOTS) === 'full' ? 60_000 : DAY_MS_DEFAULT_TEST;
 const DAY = Number(process.env.SEEDHOUSE_DAY_MS ?? DAY_MS_DEFAULT);
 if (!(Number.isInteger(DAY) && DAY >= 20_000)) throw new Error(`SEEDHOUSE_DAY_MS=${process.env.SEEDHOUSE_DAY_MS}: the server ignores a garden day under 20,000 ms`);
 const SPRING = ['tulip', 'daffodil'];

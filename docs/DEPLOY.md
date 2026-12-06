@@ -15,7 +15,7 @@ the repository root already holds the settings.
 | | |
 |---|---|
 | **Cost** | Fly.io is a paid service and asks for a payment card. One small always-on machine with a 1 GB disk costs a few dollars a month. |
-| **Which code** | Deploy a commit that has been verified. At the time of writing that is the cycle 10 QA commit, the tip of the `cycle10-qa` branch (once merged, the merge commit named in the project's updates): the cycle 10 tree (TS, MQ, MM, SL, SD) with QA's test and doc fixes, no product change. Deploy it **before 15 February** (the cool winter and the snowdrops; ideally by 8 February) and in any case **before 1 March** (the Seed House garden's spring packets, rain, a week of memory numbers); by **16 February** paste the counts-only summary into the cycle 11 inputs (see the cycle 10 decisions, "Needs owner"). Before it, the cycle 09 QA commit (tip of `cycle9-qa`; deploy before 7 January so the holiday take-down note reaches players), the cycle 08 QA commit (tip of `cycle8-qa`), and `e1f3547` (winter cycle). Newer verified commits are named in the project's updates. |
+| **Which code** | Deploy a commit that has been verified, one cycle at a time. **First, the cycle 10 tree: merge commit `9b85599` on the integration branch** (the cycle 10 QA commit, once the tip of `cycle10-qa`, merged with the same content: TS, MQ, MM, SL, SD with QA's test and doc fixes, no product change). Deploy it **before 20 December** (recommended: the cycle 09 holiday take-down note must be live before 7 January, and SL, SD and MM then get weeks of real use), in any case **before 15 February** (the cool winter and the snowdrops) and **before 1 March** (the Seed House garden's spring packets, rain, a week of memory numbers); by **16 February** paste the counts-only summary into the next cycle's inputs (see the cycle 10 and 11 decisions, "Needs owner"). **Then, separately, the cycle 11 tree: the cycle 11 QA commit, the tip of `cycle11-qa`** (once merged, the merge commit named in the project's updates): JR, ST, PO, TQ, GT, SG with QA's test and doc fixes, no product change. Deploy it after `9b85599` is live, ideally by **8 February** (the winter town and the snowdrops from 15 February), in any case before 1 March, and only after the ruling on the open-tab finding in README "Cycle 11 tree" (a page left open from the cycle 10 deploy shows an error line when someone places a flower bed or window box; the proposed remedy is a protocol version bump in that deploy, so every open tab gets the Reload card). Before these: the cycle 09 QA commit (tip of `cycle9-qa`), the cycle 08 QA commit (tip of `cycle8-qa`), and `e1f3547` (winter cycle). Newer verified commits are named in the project's updates. |
 | **One machine only** | The server cannot be spread over several machines. Always run exactly one. |
 | **You need** | A computer with `git` and a terminal. Docker is **not** needed on your computer: Fly builds the image. |
 
@@ -26,7 +26,7 @@ the repository root already holds the settings.
 ```sh
 git clone https://github.com/OpenIntro/elsewhere.git
 cd elsewhere
-git checkout COMMIT   # COMMIT: the verified commit named above (the cycle 10 QA commit on cycle10-qa; before it, the cycle 09 QA commit on cycle9-qa)
+git checkout COMMIT   # COMMIT: the verified commit named above (first 9b85599, the cycle 10 tree; later the cycle 11 QA commit on cycle11-qa)
 ```
 
 ### 2. Install the Fly command-line tool and sign in

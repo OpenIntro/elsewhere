@@ -120,6 +120,9 @@ const CHARACTERS = ['client/src/characters/**', 'shared/src/appearance.ts', 'cli
 const WORLD = [
   'client/src/world/{Architecture,Cutaway,Fountain,Lamps,Life,Lighting,MeadowDecor,Mechanisms,Nature,Pickups,Sky,Snowfall,Terrain,Unknown,Water,WinterLights}.tsx',
   'client/src/world/{billboard,coverage,cutawayRuntime,env,festiveTree,index,natureMask,objectState,seasonLook,signs,snowCover,winterLightsLayout}.ts',
+  // Cycle 11 QA: the town's seasonal palette (TQ); seasonLook.ts, arch/kit.ts and Architecture.tsx import it, so a
+  // change here must reach the town suites too, not only springgarden.
+  'client/src/world/bloomLook.ts',
   'client/src/world/arch/**',
 ];
 
