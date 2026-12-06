@@ -360,6 +360,10 @@ try {
       const roof = await stripPlace(b, HUT.x, HUT.z, top, { level: 1 });
       assert(roof.kind === 'house_roof' && roof.params, `roof ${JSON.stringify(roof)}`);
       mine.push(roof);
+      // Cycle 10 QA: the "<name> finished a roof" toast that follows sits at the top of the landscape screen, over
+      // the garden wall's spot (failed 4 of 6 runs with "UI covers 605,89 … finished a roof"); a player closes it.
+      if (await b.waitForSelector('[data-testid=toast] .toast__x', { timeout: 4000 }).catch(() => null))
+        for (const x of await b.$$('[data-testid=toast] .toast__x')) await x.tap().catch(() => undefined);
       // A garden wall, then a wall on top of it with the storey control (··· → ▲ → "Storey 2", locked).
       await stripChoose(b, 'wall');
       await stripRotateTo(b, GARDEN.rot);

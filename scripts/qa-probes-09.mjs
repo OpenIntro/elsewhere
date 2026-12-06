@@ -378,9 +378,13 @@ async function dwProbes() {
   const pre = path.join(tempDir('elsewhere-qa09-pre-'), 'fill.cjs');
   dataDirs.push(path.dirname(pre));
   writeFileSync(pre, "globalThis.__qaFill = Buffer.alloc(820 * 1024 * 1024, 1);\n");
-  await startMain({ NODE_OPTIONS: `--require ${pre}` }, dir);
-  const mem = await admin('/api/admin/backup');
-  probe('DW-9 the memory guard (server RSS held near 850 MB by a preload)', mem.status === 413 && /memory/i.test(mem.text), `${mem.status} "${(mem.body?.message ?? mem.text).slice(0, 200)}"`);
+  // Cycle 10 (Brief MM): the guard scales with the machine (refuses when RSS + 2 x the directory > 0.85 x the machine's
+  // memory, the machine read from the cgroup / os or MEMORY_LIMIT_MB). On this 16 GB QA machine an 850 MB RSS fits,
+  // so the probe names the production machine (1 GB) the old fixed 850 MB guard stood for.
+  await startMain({ NODE_OPTIONS: `--require ${pre}`, MEMORY_LIMIT_MB: '1024' }, dir);
+  const mem = await admin('/api/admin/backup', { binary: true });
+  const memText = mem.buf ? mem.buf.toString('utf8', 0, 400) : mem.text;
+  probe('DW-9 the memory guard (server RSS held near 850 MB by a preload, MEMORY_LIMIT_MB=1024)', mem.status === 413 && /memory/i.test(memText), `${mem.status} "${mem.status === 200 ? `(a ${mem.buf?.length ?? '?'}-byte backup)` : memText.slice(0, 200)}"`);
 
   // PRUNE_TRIVIA_DAYS 0 / -3 / abc: off, one warning each.
   const warns = [`abc: ${warnAbc.length} warning(s)`];

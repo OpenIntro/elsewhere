@@ -166,17 +166,29 @@ async function ipProbes() {
       const after = await rest('/api/session/guest', { method: 'POST', body: {} });
       probe(`IP-3b REST guest after the join burst shares the bucket (${tag})`, after.status === 429, `POST /api/session/guest -> ${after.status}`);
 
-      // IP-4: matchmake burst with rotating spoofed first XFF: 60 then 429.
+      // IP-4: matchmake burst with rotating spoofed first XFF: one key, so the per-address limits refuse.
+      // Cycle 10 QA: since Brief MQ's seat-burst guard (`matchmakeBurst`, 10 then 0.5/s, taken after `matchmake`
+      // on every POST) the first 429 is #11, not #61; the rule checked (a spoofed first entry does not pick the
+      // key) is unchanged. A refill token may let one more through while the 70 POSTs run (counted from the time).
       await server.restart();
       const mm = [];
+      const t4 = Date.now();
       for (let i = 0; i < 70; i++) {
         const r = await fetch(`${server.url}/matchmake/joinOrCreate/${ROOM_NAME}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${(i % 250) + 1}, 127.0.0.1` }, body: JSON.stringify({ protocolVersion: -1 }) });
         mm.push(r.status);
         await r.text();
       }
+      const took4 = (Date.now() - t4) / 1000;
+      const burst = CONFIG.rateLimits.matchmakeBurst;
       const n429 = mm.filter((c) => c === 429).length;
       const first429 = mm.indexOf(429);
-      probe(`IP-4 70 matchmake POSTs, spoofed first XFF (${tag})`, first429 === CONFIG.rateLimits.matchmake.capacity && n429 === 70 - CONFIG.rateLimits.matchmake.capacity, `first 429 at request #${first429 + 1}, ${n429} x 429; others ${[...new Set(mm.filter((c) => c !== 429))].join(',')}`);
+      const passed = 70 - n429;
+      const maxPassed = burst.capacity + Math.ceil(took4 * burst.refillPerSecond);
+      probe(
+        `IP-4 70 matchmake POSTs, spoofed first XFF (${tag})`,
+        first429 === burst.capacity && passed >= burst.capacity && passed <= maxPassed && mm.slice(CONFIG.rateLimits.matchmake.capacity).every((c) => c === 429),
+        `first 429 at request #${first429 + 1}, ${n429} x 429 (${passed} through in ${took4.toFixed(1)} s; at most ${maxPassed} with the burst refill); others ${[...new Set(mm.filter((c) => c !== 429))].join(',')}`,
+      );
       // IP-4b: a client-sent copy of the internal address header cannot pick its key (name is per-process random).
       const hdr = await fetch(`${server.url}/matchmake/joinOrCreate/${ROOM_NAME}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-elsewhere-addr': '1.2.3.4' }, body: '{}' });
       probe(`IP-4b forged address header (${tag})`, hdr.status === 429, `still ${hdr.status} with a guessed x-elsewhere-addr header`);
@@ -210,9 +222,9 @@ async function registered(display) {
 }
 const joinAs = (who, extra = {}) => join(main.url, { token: who.token, ...extra }, { 'x-forwarded-for': freshAddr() });
 
-async function startMain(extraEnv = {}) {
+async function startMain(extraEnv = {}, dir = dataDir) {
   if (main) await main.stop();
-  main = createServer({ port: PORT, label: 'qa-probes', dataDir, env: { ...baseEnv, ...extraEnv } });
+  main = createServer({ port: PORT, label: 'qa-probes', dataDir: dir, env: { ...baseEnv, ...extraEnv } });
   await main.start();
   rest = restFor(main.url);
 }
@@ -540,7 +552,9 @@ async function gaProbes() {
 // Rate limits (new buckets and reused ones) + auto-mute; RS resync
 // ---------------------------------------------------------------------------------------------------------
 async function rlProbes() {
-  await startMain();
+  // Cycle 10 QA: a fresh world (GA-4 leaves 30 gatherings up in the shared data dir: the host's post was "full",
+  // so every RSVP and report below answered bad_request when the probes ran in one go).
+  await startMain({}, tempDir('elsewhere-qa-probes-rl-'));
   // rest: /api/today and /api/perf-reading from one address.
   for (const [label, p, method, body] of [['/api/today', '/api/today', 'GET'], ['/api/perf-reading GET', '/api/perf-reading', 'GET']]) {
     const who = await guest(`Rest ${p.length}`);
@@ -568,7 +582,7 @@ async function rlProbes() {
   const okN = outs.filter((x) => x === 'ok').length;
   await sleep(700);
   const muted = (await admin('/api/admin/sanctions?active=1')).body.sanctions.filter((s) => s.profileId === spam.id && s.kind === 'chat_mute');
-  probe('RL-2 gathering bucket burst', hp?.ok && okN === CONFIG.rateLimits.gathering.capacity && outs.slice(okN).every((x) => x === 'rate_limited'), `${outs.join(',')}`);
+  probe('RL-2 gathering bucket burst', hp?.ok && okN === CONFIG.rateLimits.gathering.capacity && outs.slice(okN).every((x) => x === 'rate_limited'), `host post ${hp?.ok ? 'ok' : JSON.stringify(hp)}; gathering ${gid}; ${outs.join(',')}`);
   probe('RL-3 auto-mute after repeated gathering rate-limit refusals', muted.length === 1 && /auto: repeated rate-limit abuse \(gathering\)/.test(muted[0].reason), `${muted.length} chat mute(s): ${muted.map((s) => `${s.reason} by ${s.createdBy}`).join('; ')}`);
   await sleep(10_500);
   const rec = await sc.ask(C2S.gathering, { action: 'rsvp', id: gid }, S2C.gatheringResult);
@@ -620,7 +634,8 @@ async function rsProbes() {
 
 // GA-8 (live): two tabs of one profile at a gathering count once. Needs ~6 min (next 5-minute step + 1-minute hour).
 async function ga2Probes() {
-  await startMain({ GATHERING_LEAD_MINUTES: '0', GATHERING_DURATION_MINUTES: '1' });
+  // Cycle 10 QA: a fresh world. In the shared data dir GA-4's 30 gatherings are still up, so this post was "full".
+  await startMain({ GATHERING_LEAD_MINUTES: '0', GATHERING_DURATION_MINUTES: '1' }, tempDir('elsewhere-qa-probes-ga8-'));
   const a = await guest('Tabby');
   const b = await guest('Birch');
   const host = await guest('Hosty');

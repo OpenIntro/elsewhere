@@ -112,11 +112,13 @@ const ALL_VIEWS = [
   // Cycle 05: Cove Meadow, the new land (bare in stage 1; the seeding plan keeps to the old island).
   { name: 'meadow', query: '&cam=-55.5,46.5,30' },
 ];
+/** Diagnostics only (never in the baseline): the Seed House garden's beds and seed box (Brief SD), for `--views garden`. */
+const DIAG_VIEWS = [...ALL_VIEWS, { name: 'garden', query: '&cam=-41.2,32,30' }];
 /** `--views a,b,a` (diagnostics: measure some views, repeats allowed, in that order); the baseline uses all four. */
 const VIEWS = arg('views', '')
   ? arg('views', '')
       .split(',')
-      .map((n, i, a) => ({ ...ALL_VIEWS.find((v) => v.name === n), name: a.indexOf(n) === i ? n : `${n}#${i}` }))
+      .map((n, i, a) => ({ ...DIAG_VIEWS.find((v) => v.name === n), name: a.indexOf(n) === i ? n : `${n}#${i}` }))
   : ALL_VIEWS;
 const MEDIUM = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium' }, version: 1 })); } catch {}`;
 /** Brief WS: `--tier`: the stored graphics-tier choice (client/src/game/gfxTier.ts TIER_STORAGE_KEY). */
@@ -419,8 +421,9 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
           const p = window.__ELSEWHERE__.query('worldToScreen', x, z, 0);
           return p ? [Math.round(p.x), Math.round(p.y)] : null;
         };
-        const programs = window.__ELSEWHERE_WORLD__?.info?.().programs ?? null;
-        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)], programs, gfx: s.gfx ?? null };
+        const info = window.__ELSEWHERE_WORLD__?.info?.() ?? null;
+        const programs = info?.programs ?? null;
+        return { buildRender: s.buildRender, frame: s.frame, local: s.local, camera: s.camera, pieces: s.build.count, players: s.players.length, probe: [q(0, 0), q(20, 20)], programs, gfx: s.gfx ?? null, info };
       }));
     }
     const last = samples.at(-1);
@@ -448,6 +451,10 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
       // Brief WS: compiled programs at the end of the view (the phone fault is about these) and the tier state.
       programs: last.programs,
       gfx: last.gfx,
+      // Cycle 10 QA (diagnostics only, never compared): the renderer's own state at the last sample (shadow map,
+      // quality level, pixel ratio, geometries, textures) and the heaviest meshes, to tell two runs' scenes apart.
+      info: last.info,
+      breakdown: await page.evaluate(() => window.__ELSEWHERE_WORLD__?.breakdown?.(40) ?? null).catch(() => null),
     };
   } finally {
     await page.close();
