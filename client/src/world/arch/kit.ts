@@ -7,6 +7,7 @@
  */
 import { BufferAttribute, BufferGeometry, Color, Matrix4, Quaternion, Vector3 } from 'three';
 import { archFrame, archPanel, box, cone, cyl, gableRoof, gableWall, lathe, rbox, sphere, T, torus, type ColorLike, type GeoBuilder } from '../geom.js';
+import type { BloomTag } from '../bloomLook.js';
 
 // ---------------------------------------------------------------------------
 // Dynamic anchors collected while building
@@ -200,8 +201,8 @@ export function flowerBox(B: GeoBuilder, w: number): void {
   const n = Math.max(3, Math.round(w * 4));
   for (let i = 0; i < n; i++) {
     const x = -w / 2 + 0.1 + ((i + 0.5) / n) * (w - 0.2);
-    B.add('plant', sphere(0.1 + B.random() * 0.04, 8, 6), P.leaf, T(x, -0.02, 0.2 + (B.random() - 0.5) * 0.1), { ao: false });
-    if (B.random() < 0.75) B.add('solid', sphere(0.055, 7, 5), P.petals[Math.floor(B.random() * P.petals.length)]!, T(x + 0.03, 0.08, 0.26), { ao: false, jitter: 0.1 });
+    B.add('plant', sphere(0.1 + B.random() * 0.04, 8, 6), P.leaf, T(x, -0.02, 0.2 + (B.random() - 0.5) * 0.1), { ao: false, tag: 'bloomLeaf' });
+    if (B.random() < 0.75) B.add('solid', sphere(0.055, 7, 5), P.petals[Math.floor(B.random() * P.petals.length)]!, T(x + 0.03, 0.08, 0.26), { ao: false, jitter: 0.1, tag: 'bloom' });
   }
 }
 
@@ -529,17 +530,17 @@ export function shrub(B: GeoBuilder, r: number, color: ColorLike = P.leaf, flowe
   for (let i = 0; i < flowers; i++) {
     const a = B.random() * Math.PI * 2;
     const y = r * (0.5 + B.random() * 0.8);
-    B.add('solid', sphere(0.06, 6, 5), P.petals[Math.floor(B.random() * P.petals.length)]!, T(Math.cos(a) * r * 0.75, y, Math.sin(a) * r * 0.75), { ao: false, jitter: 0.12 });
+    B.add('solid', sphere(0.06, 6, 5), P.petals[Math.floor(B.random() * P.petals.length)]!, T(Math.cos(a) * r * 0.75, y, Math.sin(a) * r * 0.75), { ao: false, jitter: 0.12, tag: 'bloom' });
   }
 }
 
-export function flowerPatch(B: GeoBuilder, w: number, d: number, count: number, palette: readonly string[] = P.petals): void {
+export function flowerPatch(B: GeoBuilder, w: number, d: number, count: number, palette: readonly string[] = P.petals, tag: BloomTag = 'bedBloom'): void {
   for (let i = 0; i < count; i++) {
     const x = (B.random() - 0.5) * w;
     const z = (B.random() - 0.5) * d;
     const h = 0.18 + B.random() * 0.22;
     B.add('plant', cyl(0.012, 0.016, h, 4, true), '#6f8f4d', T(x, h / 2, z));
-    B.add('plant', sphere(0.075, 6, 5), palette[Math.floor(B.random() * palette.length)]!, T(x, h, z), { ao: false, jitter: 0.1 });
-    if (B.random() < 0.5) B.add('plant', sphere(0.09, 6, 5), P.leaf, T(x + 0.05, 0.06, z), { ao: false });
+    B.add('plant', sphere(0.075, 6, 5), palette[Math.floor(B.random() * palette.length)]!, T(x, h, z), { ao: false, jitter: 0.1, tag });
+    if (B.random() < 0.5) B.add('plant', sphere(0.09, 6, 5), P.leaf, T(x + 0.05, 0.06, z), { ao: false, tag: 'bloomLeaf' });
   }
 }

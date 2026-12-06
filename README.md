@@ -1658,6 +1658,22 @@ cart and window boxes are part of the town's merged building geometry and do not
 are cycle 11's); the square changes through the light, the lawns around it and the rain.
 `npm run e2e:seasonlook` (port `SEASONLOOK_PORT`, 2722; noon screenshots with `SEASONLOOK_SHOTS`) checks the looks.
 
+**The town through the seasons** (cycle 11, Brief TQ; `client/src/world/bloomLook.ts`). The town's own flowers
+now follow the phase too (this supersedes the note above that the cart and window boxes never change): in deep
+winter the Town Square's flower beds are bare mulch, and the flower cart, the cottages' and shops' window boxes and
+the flowering shrubs hold evergreen sprigs with a few red berries; snowdrops in late winter; crocus in the first
+half of March, then daffodils; tulips in April and May; today's flowers in summer; asters in autumn. Leaves in the
+boxes and beds are a little darker in winter. Colours only: the same merged geometry (positions and every untagged
+vertex colour pinned against the cycle 10 build in `client/test/townBlooms.test.ts`), recoloured on the CPU from a
+kept copy of just the tagged flower and leaf vertices and uploaded range by range, inside the season look's
+per-frame budget and never before the first weather message; no new mesh, program or draw call on any tier.
+Indoor pots keep blooming all year. **One switch:** `TOWN_BLOOMS` in `client/src/world/bloomLook.ts`
+(`'seasonal'`, the default); `'summer'` and a redeploy give today's town bit for bit (nothing is registered).
+`snapshot().seasonLook.town` reports the stage, the chunks and ranges registered, colour and position hashes per
+chunk and the last step's time (`lastMs`). `npm run e2e:townseasons` (port `TOWNSEASONS_PORT`, 2760; noon
+screenshots with `TOWNSEASONS_SHOTS=docs/screenshots/townseasons`) checks it; it moves its server's clock to
+March and later April with a Node preload, because the admin phase always forces progress 0.5.
+
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`, `RAIN_ENABLED`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
@@ -1895,6 +1911,13 @@ Labelled "Planned" in the UI (Home panel), not implemented:
 ## Not verified / known limitations
 
 These were not checked, or were checked only in a limited way:
+
+- **Cycle 11 (Brief TQ, the town through the seasons):** the town's winter sprigs, berries and mulch beds and its
+  spring flowers were judged only on SwiftShader screenshots (desktop and Pixel 7 emulation, noon,
+  `docs/screenshots/townseasons/`), never on a real phone or GPU; the palette is a first pass for the owner's eye
+  (`TOWN_BLOOMS = 'summer'` restores today's town; `summer-blooms-town-square-deep-winter-*.jpg` shows it). The
+  recolour time was measured only under Pixel 7 emulation on this machine's CPU, not on a real phone. Snow on the
+  cart, the fountain, trees and holiday decorations are unchanged by this brief.
 
 - **Cycle 10 (Brief SL, seasons you can read):** the cool winter, the snowdrops, the green spring and the noon rain
   were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;

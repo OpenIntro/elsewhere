@@ -31,7 +31,11 @@ import {
   templateLook,
   type TemplateKind,
   type WinterLook,
+  setTownTemplates,
+  townPetalColour,
+  townTemplate,
 } from '../src/world/seasonLook.js';
+import { bloomPalette } from '../src/world/bloomLook.js';
 import { buildTree, bushTemplate, type MarkedTemplate } from '../src/world/Nature.js';
 
 const PROGRESS = [0, 1 / 16, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 0.9375, 1];
@@ -510,5 +514,97 @@ describe('Brief SL: snowdrops you can see (petal scale)', () => {
     // Hard constraint 3: instance counts change only through the share; the capacity never.
     expect(snap.flowerInstances).toEqual({ drawn: 8, total: 8 });
     resetSeasonTemplates();
+  });
+});
+
+describe('Brief TQ: town templates (synthetic)', () => {
+  /** A fake colour attribute: 10 vertices, ranges at 1-2 (bloom), 3 (bloomLeaf), 6-7 (bedBloom). */
+  function fake() {
+    const array = new Float32Array(30).map((_, i) => 0.1 + (i % 7) * 0.05);
+    const calls: [number, number][] = [];
+    const attribute = { array, needsUpdate: false, addUpdateRange: (s: number, c: number) => void calls.push([s, c]) };
+    const ranges = [
+      { tag: 'bloom' as const, start: 1, count: 2 },
+      { tag: 'bloomLeaf' as const, start: 3, count: 1 },
+      { tag: 'bedBloom' as const, start: 6, count: 2 },
+    ];
+    return { attribute, calls, ranges, before: array.slice() };
+  }
+  const run = (phase: SeasonPhase, progress: number) => {
+    for (let i = 0; i < 20; i++) {
+      seasonLookFrame(phase, progress);
+      if (seasonLookSnapshot().town.pending === null) return;
+    }
+  };
+
+  it('townTemplate copies only the tagged ranges, in range order', () => {
+    const f = fake();
+    const t = townTemplate('x:plant', f.attribute, f.ranges);
+    expect(t.kind).toBe('town');
+    expect(Array.from(t.offsets)).toEqual([0, 6, 9]);
+    expect(Array.from(t.baked)).toEqual([...f.before.slice(3, 9), ...f.before.slice(9, 12), ...f.before.slice(18, 24)]);
+  });
+
+  it('bare: petals and berries / mulch / darker leaves; untagged vertices untouched; only tagged ranges uploaded; summer restores exactly', () => {
+    const f = fake();
+    const t = townTemplate('x:plant', f.attribute, f.ranges);
+    resetSeasonTemplates();
+    setTownTemplates([t]);
+    expect(seasonLookFrame(null, 0)).toBe(false);
+    expect(f.calls).toEqual([]);
+    expect(seasonLookSnapshot().town.stage).toBeNull();
+    run('deep_winter', 0.5);
+    const snap = seasonLookSnapshot().town;
+    expect(snap.stage).toBe('bare');
+    expect(snap.chunks['x:plant']!.colour).not.toBe(snap.chunks['x:plant']!.baked);
+    const a = f.attribute.array;
+    for (const i of [0, 4, 5, 8, 9]) for (let k = 0; k < 3; k++) expect(a[i * 3 + k]).toBe(f.before[i * 3 + k]);
+    // leaf: baked × the bare multiplier
+    const leaf = bloomPalette('bare').leaf;
+    expect(a[9]).toBeCloseTo(f.before[9]! * leaf.r, 6);
+    // ground bed: mulch (linear), times a per-range shade
+    const mulch = new Color(bloomPalette('bare').bedPetal!);
+    expect(a[18]! / a[20]!).toBeCloseTo(mulch.r / mulch.b, 4);
+    // uploads: the adjacent bloom + leaf ranges as one, the bed as another, nothing else
+    expect(f.calls).toEqual([
+      [3, 9],
+      [18, 6],
+    ]);
+    expect(f.attribute.needsUpdate).toBe(true);
+    run('summer', 0.5);
+    expect(Array.from(f.attribute.array)).toEqual(Array.from(f.before));
+    expect(seasonLookSnapshot().town.chunks['x:plant']!.colour).toBe(colourHash(f.before));
+    setTownTemplates([]);
+  });
+
+  it('a stage that does not change writes nothing', () => {
+    const f = fake();
+    setTownTemplates([townTemplate('x:plant', f.attribute, f.ranges)]);
+    run('summer', 0.2);
+    expect(f.calls).toEqual([]);
+    run('late_winter', 0.1);
+    const n = f.calls.length;
+    expect(n).toBeGreaterThan(0);
+    run('late_winter', 0.9);
+    expect(f.calls.length).toBe(n);
+    setTownTemplates([]);
+  });
+
+  it('townPetalColour: summer → null; berries only in bare and by index (deterministic); leaves never', () => {
+    const bare = bloomPalette('bare');
+    expect(townPetalColour('bloom', 3, bloomPalette('summer'))).toBeNull();
+    expect(townPetalColour('bloomLeaf', 3, bare)).toBeNull();
+    const berry = new Color(bare.berry!.colour);
+    let berries = 0;
+    for (let i = 0; i < 2000; i++) {
+      const c = townPetalColour('bloom', i, bare)!;
+      expect(c).toEqual(townPetalColour('bloom', i, bare));
+      if (c[0] === berry.r && c[1] === berry.g) berries++;
+    }
+    expect(berries / 2000).toBeGreaterThan(bare.berry!.share - 0.05);
+    expect(berries / 2000).toBeLessThan(bare.berry!.share + 0.05);
+    // beds in bare are all mulch
+    const mulch = new Color(bare.bedPetal!);
+    for (let i = 0; i < 50; i++) expect(townPetalColour('bedBloom', i, bare)).toEqual([mulch.r, mulch.g, mulch.b]);
   });
 });
