@@ -5,13 +5,28 @@
  *   npm run build && npm run e2e:seedhouse
  *
  * Own production server (scripts/lib/server.mjs; port $SEEDHOUSE_PORT or 2723, fresh temp DATA_DIR) with
- * GARDEN_DAY_MS=60000 (a garden day is one real minute), GARDEN_MIN_PROFILE_AGE_MINUTES=1, SEASON_PHASE_FORCE=spring
- * (packets: tulips or daffodils) and an ADMIN_TOKEN. A staging boot on the same data dir with a 2-minute world day
+ * GARDEN_DAY_MS=$SEEDHOUSE_DAY_MS (default DAY_MS_DEFAULT below; see "Garden days"), GARDEN_MIN_PROFILE_AGE_MINUTES=1, SEASON_PHASE_FORCE=spring
+ * (packets: tulips or daffodils) and an ADMIN_TOKEN. A staging boot on the same data dir with a 1-minute world day
  * brings the world clock to about noon; the real server then runs with a very long world day, so it stays there
  * for the screenshots. A: desktop (1440x900, mouse). B: Pixel 7 (touch only). Both are guests made at the start
  * (so they count as waterers once older than a minute). C: a desktop guest made just before its check. A protocol
  * client (its own guest session) sends what a page cannot. Garden days follow the server's clock
- * (floor(now / 60 s)); the suite does each same-day pair inside one day.
+ * (floor(now / DAY)); the suite does each same-day pair inside one day.
+ *
+ * Garden days (cycle 11, Brief ST, R4). The server's minimum is 20 s (GARDEN_DAY_MS_MIN). The suite runs at the
+ * shortest day that kept it green under load: DAY_MS_DEFAULT (measurements in the comment there). Nothing waits a
+ * fixed number of seconds for a day any more: every `within()` margin is the sum of this run's own measured times
+ * of the steps that must share a day (the slowest seen so far of each kind: a walk up to a station and its panel,
+ * a button's answer, a step off the beds, a server restart, a protocol join), times 1.5, plus 1 s; `nextDay()`
+ * waits for the day turn and then for each page to see it (its "watered today" marks cleared), measured too.
+ * Every margin and every measured time is logged ("[seedhouse] timing …"), and the summary at the end.
+ *
+ * One page at the beds at a time (cycle 10 QA, check 2, forced deep winter: B's tap on plot 1 picked A, who stood
+ * on that bed, and opened A's player card; check 3 then failed on the state check 2 left). The plots are about a
+ * metre apart and a character standing on one covers it (and its neighbours) on another page's screen, while
+ * useThing's pick check before a tap cannot see a character walking in after it. So before a page walks up to
+ * any garden station, every other page that is at the beds steps off them first (`ASIDE`, west of the beds),
+ * and check 2's day is done in turn (B, then A) instead of both at once.
  *
  * Checks (named; exit 0 only if all pass):
  *  1. A walks to the seed box, takes a packet, and a second take the same garden day is refused with the panel's
@@ -53,7 +68,17 @@ const VERBOSE = !!process.env.SEEDHOUSE_VERBOSE;
 const ADMIN = randomBytes(18).toString('hex');
 const DATA_DIR = tempDir('elsewhere-seedhouse-');
 const SECRET = randomBytes(32).toString('hex');
-const DAY = 60_000;
+/** Cycle 11 (Brief ST): the garden day this suite runs at (GARDEN_DAY_MS; the server's minimum is 20,000).
+ *  Measured while building it (4 CPUs shared with three other builders, load average 8-24 throughout): at 20 s the
+ *  slowest steps that must share a day were two button answers (0.4-2.5 s each; margin 4-8 s) and, in check 4,
+ *  an answer, a restart (0.7-2.1 s) and a protocol join (≤ 0.15 s) (margin ≈ 7 s); a walk up from the next bed
+ *  took 0.7-20 s and a step off the beds 2.3-9.8 s, which is why they happen before a margin is taken, never
+ *  inside one. Check 2's plants need three watered days, each round of it spans one to two garden days, and plot
+ *  1's flower (5 days) and plot 2 (withers after 4 days unwatered) both kept with room at 20 s. The final figures
+ *  (runs in a row, wall time, load) are in README Testing. A longer day only makes the suite slower. */
+const DAY_MS_DEFAULT = 20_000;
+const DAY = Number(process.env.SEEDHOUSE_DAY_MS ?? DAY_MS_DEFAULT);
+if (!(Number.isInteger(DAY) && DAY >= 20_000)) throw new Error(`SEEDHOUSE_DAY_MS=${process.env.SEEDHOUSE_DAY_MS}: the server ignores a garden day under 20,000 ms`);
 const SPRING = ['tulip', 'daffodil'];
 const serverOpts = {
   port: PORT,
@@ -162,30 +187,83 @@ async function admin(method, p, body) {
   return JSON.parse(text);
 }
 
+// --- measured times (cycle 11, Brief ST) --------------------------------------------------------------------
+/** Durations seen in this run, by kind (ms). The margins below are built from them, never from fixed seconds. */
+const timing = { approach: [], open: [], act: [], aside: [], restart: [], boot: [], join: [], dayTurn: [] };
+/** Before a kind has been seen in this run: a first guess (generous; replaced by this run's own measurements).
+ *  `approach` (a walk up from afar, e.g. from the spawn) is logged only: no margin covers it. */
+const FIRST_GUESS = { approach: 0, open: 12_000, act: 3_000, aside: 8_000, restart: 15_000, boot: 15_000, join: 3_000, dayTurn: 3_000 };
+const slowest = (kind) => (timing[kind].length ? Math.max(...timing[kind]) : FIRST_GUESS[kind]);
+async function timed(kind, fn) {
+  const t0 = Date.now();
+  const r = await fn();
+  timing[kind].push(Date.now() - t0);
+  return r;
+}
+/** The margin for steps that must share one garden day: their slowest measured times × 1.5, plus 1 s. */
+const need = (...kinds) => Math.round(kinds.reduce((t, k) => t + slowest(k), 0) * 1.5 + 1000);
+
 // --- garden days (the server's clock: same machine) ---------------------------------------------------------
 const dayOf = (t = Date.now()) => Math.floor(t / DAY);
 const left = () => DAY - (Date.now() % DAY);
-/** At least `sec` seconds of this garden day left, else wait for the next one. */
-async function within(sec) {
-  if (left() < sec * 1000) await sleep(left() + 1500);
+/** At least `ms` of this garden day left, else wait for the start of the next one. `what` names the steps. */
+async function within(ms, what) {
+  const l = left();
+  // A margin longer than a day can never be met: then start as early in a day as can be (3 s after the turn), and
+  // the check's own same-day assertion says whether it fitted.
+  const target = Math.min(ms, DAY - 3000);
+  if (ms > target) log(`timing: ${what} needs ${ms} ms, about a whole ${DAY} ms garden day: starting at the turn of a day`);
+  const wait = l < target ? l + 300 : 0;
+  log(`timing: ${what}: margin ${ms} ms, ${l} ms of the day left${wait ? `, waited ${wait} ms for the next day` : ''}`);
+  if (wait) await sleep(wait);
 }
-async function nextDay() {
-  await sleep(left() + 2500);
+/** Wait for the next garden day and for these pages to have seen it (their "watered today" marks cleared). */
+const nextDay = (...pgs) => dayAfter(dayOf(), ...pgs);
+/** Wait until garden day `d` is over and these pages have seen the turn. */
+async function dayAfter(d, ...pgs) {
+  const wait = (d + 1) * DAY - Date.now();
+  if (wait <= 0) {
+    // Already a later day (the steps took longer than the rest of day d): the turn's push has had its time if this
+    // day is older than the slowest turn seen; else wait out the rest of that.
+    const into = Date.now() % DAY;
+    if (into < slowest('dayTurn') + 1500) await sleep(slowest('dayTurn') + 1500 - into);
+    return;
+  }
+  await sleep(wait + 200);
+  const t0 = Date.now();
+  const marked = (s) => (s?.garden?.plots ?? []).some((q) => q.wateredByMe);
+  // The server looks for the day turn once a second and pushes at most once a second (server/src/garden).
+  for (const pg of pgs) await waitSnap(pg, (s) => s.garden?.synced && !marked(s), 'the page saw the day turn', 10 * slowest('dayTurn')).catch(() => undefined);
+  timing.dayTurn.push(Date.now() - t0);
+  await sleep(300);
 }
 
 // --- the garden through the UI ------------------------------------------------------------------------------
 const PANEL = (id) => (id === 'station_garden_box' ? 'panel-garden-box' : 'panel-garden-plot');
 const plotOf = (s, id) => s?.garden?.plots?.find((p) => p.id === id);
-/** Walk to a garden station (the shared click / tap-and-walk helper) and open its own panel. */
+/** Pages whose character is at the beds (walked up to a garden station and not stepped off since). */
+const atBeds = new Set();
+/** Each page's own spot off the beds (an index into ASIDE). */
+const asideOf = new Map();
+/** Walk to a garden station (the shared click / tap-and-walk helper) and open its own panel. Every other page at
+ *  the beds steps off them first: no tap on a station while another character stands on or walks onto it. */
 async function open(page, id) {
   const panel = PANEL(id);
   const name = getInteractable(id).name;
   const sel = `[data-testid=${panel}]`;
+  for (const other of [...atBeds]) if (other !== page && !other.isClosed()) await stepAside(other);
   if (await page.$(sel)) {
     const txt = (await page.textContent(sel).catch(() => '')) ?? '';
     if (txt.includes(name)) return;
     await closePanel(page);
   }
+  atBeds.add(page);
+  // From near the beds (a step off them, the next bed) it is an `open`; from afar (the spawn) an `approach`.
+  const at = getInteractable(id).position;
+  const me = (await snap(page)).local;
+  await timed(Math.hypot(me.x - at.x, me.z - at.z) <= 6 ? 'open' : 'approach', () => openPanel(page, id, panel, name, sel));
+}
+async function openPanel(page, id, panel, name, sel) {
   // The beds sit side by side: a tap meant for one can land on its neighbour (its panel then names the other
   // plot). Close it and tap again, as a player would.
   let txt = '';
@@ -199,10 +277,12 @@ async function open(page, id) {
 }
 /** Press one of the panel's buttons and wait for the server's answer to it (snapshot().garden.last). */
 async function act(page, btn) {
-  const before = (await snap(page)).garden.last?.reqId ?? 0;
-  await press(page, `[data-testid=${btn}]`);
-  const s = await waitSnap(page, (q) => (q.garden.last?.reqId ?? 0) > before, `${btn} answered`, 30_000);
-  return s.garden.last;
+  return timed('act', async () => {
+    const before = (await snap(page)).garden.last?.reqId ?? 0;
+    await press(page, `[data-testid=${btn}]`);
+    const s = await waitSnap(page, (q) => (q.garden.last?.reqId ?? 0) > before, `${btn} answered`, 30_000);
+    return s.garden.last;
+  });
 }
 async function water(page, id) {
   await open(page, id);
@@ -218,9 +298,17 @@ const ASIDE = [
 ].filter((q) => isWalkable(q, 0.5));
 /** Just north of the seed box, on the path in. */
 const BOX_FRONT = { x: -40.6, z: 28.9 };
-async function stepAside(page, i) {
+/** On the path in north-east of BOX_FRONT, 4.4 m from the box (clear of the beds and the box). */
+const PATH_IN = { x: -38, z: 27 };
+/** In front of the seed box, 0.8 m from it (the box is the nearest station: plot 1 is 1.9 m away). */
+const BOX_NEAR = { x: -40.65, z: 29.7 };
+/** Beside plot 6, on the side away from plots 3 and 5 (0.8 m from its centre; plot 6 is the nearest station). */
+const PLOT6_FRONT = { x: -42.15, z: 34.13 };
+async function stepAside(page) {
+  if (!asideOf.has(page)) asideOf.set(page, asideOf.size);
   await closePanel(page);
-  await hop(page, ASIDE[i % ASIDE.length], 0.7, 90_000);
+  await timed('aside', () => hop(page, ASIDE[asideOf.get(page) % ASIDE.length], 0.7, 90_000));
+  atBeds.delete(page);
 }
 const stages = (s) => Object.fromEntries((s?.garden?.plots ?? []).filter((p) => p.stage).map((p) => [p.id, `${p.stage}:${p.kind}`]));
 
@@ -383,21 +471,25 @@ async function frameCalls(page, n = 7) {
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const suiteStart = Date.now();
-// Staging boot: a 2-minute world day from 07:12 reaches about noon in ~22 s; the real server keeps that time of
-// day (the epoch is rebased when the day length changes) and then barely moves.
+// Staging boot: a 1-minute world day from 07:12 reaches about noon (11:36) in 11 s (cycle 10: a 2-minute day for
+// 22 s, the same time of day); the real server keeps that time of day (the epoch is rebased when the day length
+// changes) and then barely moves.
 let server = createServer({
   ...serverOpts,
-  env: { ...gardenEnv, DAY_LENGTH_MINUTES: '2' },
+  env: { ...gardenEnv, DAY_LENGTH_MINUTES: '1' },
 });
-await server.start();
-await sleep(22_000);
-await server.stop();
-server = createServer({
-  ...serverOpts,
-  env: { ...gardenEnv, DAY_LENGTH_MINUTES: '100000' },
+await timed('boot', () => server.start());
+await sleep(11_000);
+// The switch to the real server is a stop and a start on the same data dir, as check 4's restart: its first sample.
+await timed('restart', async () => {
+  await server.stop();
+  server = createServer({
+    ...serverOpts,
+    env: { ...gardenEnv, DAY_LENGTH_MINUTES: '100000' },
+  });
+  await server.start();
 });
-await server.start();
-log(`server ${server.url}; data dir ${server.dataDir}`);
+log(`server ${server.url}; data dir ${server.dataDir}; garden day ${DAY} ms`);
 const browser = await launchBrowser(chromium, {
   args: SWIFTSHADER_ARGS,
   shots: SHOTS,
@@ -443,8 +535,13 @@ try {
     );
     assert(!s.garden.packet && s.garden.canTake, `${l}: no packet, may take one`);
   }
-  // Both walk up to the seed box (a click / tap on it walks there and opens its panel).
-  await Promise.all([open(a, 'station_garden_box'), open(b, 'station_garden_box')]);
+  // Both come over from the spawn at once with the keys (no tap, so neither can pick the other on the way): A to
+  // the path in front of the seed box, B to the path in a few metres short of it (clear of the beds). Then each
+  // walks up to the seed box in turn (a click / tap on it walks the rest of the way and opens its panel). Cycle 11:
+  // the two tap-walks from the spawn, one after the other, took 67-112 s each at load 12-20; together by keys 24 s.
+  await timed('approach', () => Promise.all([keyboardRoute(a, [BOX_FRONT], { timeout: 150_000 }), keyboardRoute(b, [PATH_IN], { timeout: 150_000 })]));
+  await open(a, 'station_garden_box');
+  await open(b, 'station_garden_box');
   await closePanel(a);
   await closePanel(b);
   await sleep(800);
@@ -454,8 +551,8 @@ try {
   await check(
     '1. A takes a packet at the seed box; a second take the same garden day is refused with the panel’s text; A plants plot 1 and B sees the seed within 5 s',
     async () => {
-      await Promise.all([open(a, 'station_garden_box'), open(b, 'station_garden_box')]);
-      await within(45);
+      await open(a, 'station_garden_box');
+      await within(need('act', 'act'), 'check 1: A takes twice');
       const d = dayOf();
       const r1 = await act(a, 'garden-take');
       assert(r1.ok && r1.action === 'take', `take ${JSON.stringify(r1)}`);
@@ -469,15 +566,18 @@ try {
       const refusal = (await a.textContent('[data-testid=garden-result][data-error=already_taken]')).trim();
       assert(/today’s packet/.test(refusal), `refusal text "${refusal}"`);
       await shot(a, 'seedhouse-desktop-panel-box');
-      const rb = await act(b, 'garden-take');
-      assert(rb.ok, `B's take ${JSON.stringify(rb)}`);
-      await shot(b, 'seedhouse-phone-panel-box');
+      // A plants straight away (a held packet lasts the day it was taken and the next: 2 x DAY at most), then B.
       await open(a, 'garden_plot_1');
       const rp = await act(a, 'garden-plant');
       assert(rp.ok, `A plants ${JSON.stringify(rp)}`);
       const t0 = Date.now();
       await waitSnap(b, (s) => plotOf(s, 'garden_plot_1')?.stage === 'seed', 'B sees the seed', 5_000);
       const seen = Date.now() - t0;
+      await shot(a, 'seedhouse-desktop-panel-plot');
+      await open(b, 'station_garden_box');
+      const rb = await act(b, 'garden-take');
+      assert(rb.ok, `B's take ${JSON.stringify(rb)}`);
+      await shot(b, 'seedhouse-phone-panel-box');
       const sa1 = await snap(a);
       assert(
         plotOf(sa1, 'garden_plot_1')?.mine === true && !sa1.garden.packet,
@@ -488,7 +588,6 @@ try {
       await open(b, 'garden_plot_2');
       const rb2 = await act(b, 'garden-plant');
       assert(rb2.ok, `B plants plot 2 ${JSON.stringify(rb2)}`);
-      await shot(a, 'seedhouse-desktop-panel-plot');
       return `packet ${kindA} ("${packetText}"); second take: already_taken "${refusal}"; B saw the seed ${seen} ms after A's answer; B planted plot 2`;
     },
   );
@@ -498,29 +597,47 @@ try {
     async () => {
       const log2 = [];
       let refused = null;
-      for (let day = 0; day < 7; day++) {
+      let aCounted = false;
+      const aWatered1 = [];
+      /** A's waterings of plot 2: the garden day each answer came back in (the server's day is at most that). */
+      const aPlot2Days = [];
+      // Until plot 1 flowers on both pages AND plot 2 has had at least three ended days of A's water (as many as
+      // plot 1 needed: seed → sprout → bud → flower), so plot 2 staying a bud shows that one waterer is not enough.
+      for (let day = 0; day < 9; day++) {
         const [s0a, s0b] = [await snap(a), await snap(b)];
-        if (plotOf(s0a, 'garden_plot_1')?.stage === 'flower' && plotOf(s0b, 'garden_plot_1')?.stage === 'flower') break;
-        await within(55);
-        const d = dayOf();
-        // B and A at the same time (each on its own page); a watering that slips into the next day only delays
-        // the growth by a day (the loop goes on until it flowers), but B's same-day refusal is asserted.
-        const bSide = async () => {
-          const rb = await water(b, 'garden_plot_1');
+        const flowering = plotOf(s0a, 'garden_plot_1')?.stage === 'flower' && plotOf(s0b, 'garden_plot_1')?.stage === 'flower';
+        if (flowering && aPlot2Days.filter((x) => x < dayOf()).length >= 3) break;
+        let d = null;
+        // B first, then A (one page at the beds at a time: see the header). B walks up to plot 1 first; its water
+        // and its refused second water must share a day. A's waterings may fall on a later day: a watering that
+        // slips into the next day only delays the growth by a day (the loop goes on until it flowers).
+        if (!flowering) {
+          await open(b, 'garden_plot_1');
+          await within(need('act', 'act'), `check 2 round ${day + 1}: B's water and its refusal`);
+          d = dayOf();
+          const rb = await act(b, 'garden-water');
           assert(rb.ok, `B waters plot 1: ${JSON.stringify(rb)}`);
-          if (refused) return;
-          const again = await act(b, 'garden-water');
-          assert(dayOf() === d, 'B’s second water crossed a garden day');
-          assert(!again.ok && again.error === 'already_watered', `B's second water ${JSON.stringify(again)}`);
-          refused = (await b.textContent('[data-testid=garden-result][data-error=already_watered]')).trim();
-        };
-        const aSide = async () => {
+          if (!refused) {
+            const again = await act(b, 'garden-water');
+            assert(dayOf() === d, 'B’s second water crossed a garden day');
+            assert(!again.ok && again.error === 'already_watered', `B's second water ${JSON.stringify(again)}`);
+            refused = (await b.textContent('[data-testid=garden-result][data-error=already_watered]')).trim();
+          }
+        }
+        // A: plot 2 every round (only A waters it; it must keep up to stay alive and reach a bud), plot 1 in every
+        // round until A has watered it once while older than the age rule (GARDEN_MIN_PROFILE_AGE_MINUTES=1, plus
+        // 5 s for the clocks), so A counts as plot 1's second waterer. Plot 1 has B's water every round.
+        const ra2 = await water(a, 'garden_plot_2');
+        assert(ra2.ok, `A waters plot 2: ${JSON.stringify(ra2)}`);
+        aPlot2Days.push(dayOf());
+        if (!aCounted && !flowering) {
+          const old = Date.now() - born.A > 65_000;
           const ra1 = await water(a, 'garden_plot_1');
-          const ra2 = await water(a, 'garden_plot_2');
-          assert(ra1.ok && ra2.ok, `A waters: ${JSON.stringify(ra1)} ${JSON.stringify(ra2)}`);
-        };
-        await Promise.all([bSide(), aSide()]);
-        if (dayOf() !== d) log2.push(`(day ${day + 1}: a watering slipped into the next garden day)`);
+          assert(ra1.ok, `A waters plot 1: ${JSON.stringify(ra1)}`);
+          aWatered1.push(day + 1);
+          if (old) aCounted = true;
+        }
+        if (d !== null && dayOf() !== d) log2.push(`(round ${day + 1}: a watering slipped into the next garden day)`);
         if (day === 0) {
           const [qa, qb] = [await snap(a), await snap(b)];
           if (dayOf() === d)
@@ -533,9 +650,11 @@ try {
         }
         await closePanel(a);
         await closePanel(b);
-        await nextDay();
+        // The next round needs a new garden day for every waterer (each waters a plant once a day): wait until the
+        // day of this round's last watering is over, unless it already is.
+        await dayAfter(dayOf(), a, b);
         const [sa, sb] = [await waitSnap(a, (s) => !!s.garden.synced, 'A', 5_000), await snap(b)];
-        log2.push(`day ${day + 1}: ${JSON.stringify(stages(sa))}`);
+        log2.push(`round ${day + 1}: ${JSON.stringify(stages(sa))}`);
         if (day === 0) {
           await sleep(600);
           await shot(a, 'seedhouse-desktop-sprouts');
@@ -554,7 +673,7 @@ try {
       await sleep(600);
       await shot(a, 'seedhouse-desktop-flower');
       await shot(b, 'seedhouse-phone-flower');
-      return `second water: already_watered "${refused}"; ${log2.join('; ')}`;
+      return `second water: already_watered "${refused}"; A watered plot 1 in round(s) ${aWatered1.join(', ')}, plot 2 on ${aPlot2Days.length} garden days; ${log2.join('; ')}`;
     },
   );
 
@@ -563,14 +682,15 @@ try {
     async () => {
       // Plot 2 watered today (by A, as every day), so it cannot wither while C is on the way. C is a protocol player
       // (a guest session, its own server-validated walk): a browser joining under load can take longer than the
-      // one-minute age rule, and a one-minute garden day leaves no slack for that.
-      await within(50);
-      const ra = await water(a, 'garden_plot_2');
+      // one-minute age rule, and a short garden day leaves no slack for that.
+      await open(a, 'garden_plot_2');
+      await within(need('act'), 'check 3: A waters plot 2');
+      const ra = await act(a, 'garden-water');
       assert(ra.ok || ra.error === 'already_watered', `A waters plot 2: ${JSON.stringify(ra)}`);
       await closePanel(a);
       born.C = Date.now();
       tok.C = await guest('Cedar');
-      const C = await protocolPlayer(tok.C, 'C(protocol)');
+      const C = await timed('join', () => protocolPlayer(tok.C, 'C(protocol)'));
       const joinedAt = (Date.now() - born.C) / 1000;
       const players = (await admin('GET', '/api/admin/players')).players;
       pid.C = players.find((q) => q.sessionId === C.room.sessionId)?.profileId;
@@ -596,8 +716,7 @@ try {
         mine?.plots?.find((q) => q.id === 'garden_plot_2')?.wateredByMe === true,
         `C's copy: watered today ${JSON.stringify(mine?.plots?.find((q) => q.id === 'garden_plot_2'))}`,
       );
-      while (dayOf() === d) await sleep(1000);
-      await sleep(2500);
+      await dayAfter(d, a, b);
       for (const [pg, l] of [
         [a, 'A'],
         [b, 'B'],
@@ -631,10 +750,12 @@ try {
     '4. Protocol client: too_far, bad_request (forged plot), bad_request (array), rate_limited + one auto-mute; no garden frame carries a profile id; restart on the same data dir keeps plots, stages and A’s held packet',
     async () => {
       const token = await guest('Pebble');
-      const room = await new Client(server.url.replace(/^http/, 'ws')).joinOrCreate(ROOM_NAME, {
-        protocolVersion: CONFIG.protocolVersion,
-        token,
-      });
+      const room = await timed('join', () =>
+        new Client(server.url.replace(/^http/, 'ws')).joinOrCreate(ROOM_NAME, {
+          protocolVersion: CONFIG.protocolVersion,
+          token,
+        }),
+      );
       const got = [];
       room.onMessage('*', (type, m) => {
         got.push({ type, m });
@@ -674,7 +795,7 @@ try {
       // nothing grows, withers or goes to seed in between; A's own session (a protocol join with A's token, right
       // after the restart) and A's page then read the garden back.
       await open(a, 'station_garden_box');
-      await within(45);
+      await within(need('act', 'restart', 'join', 'dayTurn'), "check 4: A's take, the restart and A's protocol join");
       const d = dayOf();
       const rt = await act(a, 'garden-take');
       assert(rt.ok, `A's take before the restart ${JSON.stringify(rt)}`);
@@ -684,7 +805,7 @@ try {
       await closePanel(a);
       const t0 = Date.now();
       outage = true;
-      await server.restart();
+      await timed('restart', () => server.restart());
       const restartMs = Date.now() - t0;
       const roomA = await new Client(server.url.replace(/^http/, 'ws')).joinOrCreate(ROOM_NAME, {
         protocolVersion: CONFIG.protocolVersion,
@@ -722,7 +843,7 @@ try {
       await sleep(2000);
       outage = false;
       assert(frameStats.leaks.length === 0, `profile ids in garden frames: ${frameStats.leaks.slice(0, 5).join(', ')}`);
-      await stepAside(a, 0);
+      await stepAside(a);
       return `too_far / bad_request / bad_request; burst: ${limited} rate_limited of 20, one chat_mute; ${frameStats.garden} garden frames scanned on pages and P, no profile id; restart ${restartMs} ms the same garden day: ${plotsAfter} and A's ${held} packet back (A's page: ${JSON.stringify(stages(sa))}, packet ${sa.garden.packet}); ${outageErrors} connection errors during the outage`;
     },
   );
@@ -752,6 +873,7 @@ try {
         pg.__touch = true;
         watch(pg, `D(${label})`);
         pages[`D${label}`] = pg;
+        const tJoin = Date.now();
         await pg.goto(`${server.url}/?autojoin=1`);
         const s0 = await waitSnap(pg, ready, `${label} joined`, 150_000);
         pids.add(s0.world?.self?.profileId);
@@ -764,9 +886,16 @@ try {
         // By the seed box (the way the others came), then to plot 6.
         // To the front of the seed box with the keys first (the houses north of the garden can hide it from a
         // phone's camera, and the tap-to-walk helper then cannot find a spot to tap), then the box and plot 6 by tap.
-        await keyboardRoute(pg, [BOX_FRONT], { timeout: 150_000 });
+        const tWalk = Date.now();
+        // Cycle 11: up to the box and on to plot 6 with the keys, each panel then from where the page stands (the
+        // action button): the last metre by tap-to-walk took 15-160 s at load 13-20 (taps meant for the box or a
+        // plot landing on a neighbour among the close-set stations, then closed and tapped again).
+        await keyboardRoute(pg, [BOX_FRONT, BOX_NEAR], { timeout: 150_000 });
         await open(pg, 'station_garden_box');
+        await closePanel(pg);
+        await keyboardRoute(pg, [PLOT6_FRONT], { timeout: 150_000 });
         await open(pg, 'garden_plot_6');
+        log(`timing: ${label}: joined in ${((tWalk - tJoin) / 1000).toFixed(1)} s, at plot 6's panel ${((Date.now() - tWalk) / 1000).toFixed(1)} s later`);
         if (w !== 390 || h !== 844) {
           await pg.setViewportSize({ width: w, height: h });
           await sleep(1500);
@@ -792,6 +921,7 @@ try {
         rows.push(
           `${label} tier ${tier}${w === 390 ? '' : ' (walked upright, turned at the plot)'}: programs ${off.programs} → ${on.programs}, calls ${off.calls} → ${on.calls}, garden ${gm.drawn} meshes / ${gm.triangles} triangles; ${clear.why}`,
         );
+        atBeds.delete(pg);
         await x.close();
         delete pages[`D${label}`];
       }
@@ -808,6 +938,11 @@ try {
   await browser.close().catch(() => undefined);
   await server.stop().catch(() => undefined);
 }
+log(
+  `timing summary (garden day ${DAY} ms; slowest / all, ms): ${Object.entries(timing)
+    .map(([k, v]) => `${k} ${v.length ? `${Math.max(...v)} / [${v.join(', ')}]` : '-'}`)
+    .join('; ')}; suite ${((Date.now() - suiteStart) / 1000).toFixed(0)} s`,
+);
 const failed = results.filter((r) => !r.ok);
 log(`${results.length - failed.length}/${results.length} checks passed`);
 process.exitCode = failed.length ? 1 : 0;

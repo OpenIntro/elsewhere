@@ -70,7 +70,8 @@
     "memory-profile": "node scripts/memory-profile.mjs",
     "restore-backup": "node scripts/restore-backup.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
-    "e2e:all": "node scripts/e2e-all.mjs"
+    "e2e:all": "node scripts/e2e-all.mjs",
+    "e2e:affected": "node scripts/e2e-all.mjs --affected"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
