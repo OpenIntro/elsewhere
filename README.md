@@ -1899,10 +1899,14 @@ These were not checked, or were checked only in a limited way:
 - **Cycle 11 (Brief JR, joining from a shared address):** measured only against a local production server with
   `TRUST_PROXY=1` and a spoofed `X-Forwarded-For` (`QA_PROBE_PORT=2764 node scripts/qa-probes-10.mjs --only sj`: 30
   joins from one address in 3 s with the page's own retry helpers). Behind the real Fly proxy, and behind a real
-  school or carrier NAT, it is still untried. Known limit: every page load first POSTs `/api/session/guest`, which
-  takes the per-address `auth` bucket (10 at once, then one every 5 s) even with a saved session, and a 429 there is
-  not "busy" (five quick retries, then the error); this brief leaves `auth` as it is, so 30 real pages opened at once
-  on one address are still held by that bucket (the `sj` probe gives its 30 players sessions made elsewhere).
+  school or carrier NAT, it is still untried. JR-2 (same cycle): every page load first POSTs `/api/session/guest`;
+  with a valid saved session (it resumes a profile and makes nothing) that POST no longer spends the per-address
+  `auth` bucket, while a POST without one (or with an invalid one) spends it as before (10 new guests at once, then
+  one every 5 s; the 429 now says `…; try again in N s` with `Retry-After`). The page treats that 429 as "busy" too
+  and keeps waiting for up to 180 s (30 brand-new guests on one address need (30 - 10) × 5 s = 100 s of refill).
+  `sj` probe SJ-3, the page's whole path for 30 pages on one address: with saved sessions 30/30 in, the last after
+  about 40 s (before JR-2: 13/30); brand-new 30/30, the last after about 107 s (before: 13/30). Real browser pages
+  were used for one page only (SJ-2), the 30 are protocol clients following the page's retry rules.
 
 - **Cycle 10 (Brief SL, seasons you can read):** the cool winter, the snowdrops, the green spring and the noon rain
   were judged only on SwiftShader screenshots (Pixel 7 emulation and desktop, noon, `docs/screenshots/seasonlook/`;
