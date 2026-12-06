@@ -1322,7 +1322,12 @@ once per piece style (not per piece), spread over frames (at most 2 ms of a fram
 with no new shader program or draw call; palette tiles always show the summer look. `TOWN_BLOOMS = 'summer'` in
 `client/src/world/bloomLook.ts` keeps the town and these pieces in their summer flowers all year. Cost: each new
 kind is one ordinary build group per style (one draw call in view, plus one in the shadow pass); the bed is at most
-600 triangles, the box at most 400. Screenshots: `docs/screenshots/springgarden/`.
+600 triangles, the box at most 400. Measured (SwiftShader): with one bed and one box in view the build layer drew
++2 calls on desktop and on a Pixel 7 page, with no program added (`e2e:springgarden` check 2); in a 2,000-piece world
+of planters and beds (`e2e:springgarden --scale 2000`, Pixel 7, tier phone: 6 styles, 60 groups) a season step took
+2 ms of CPU in all (deep winter), 0.8 ms (spring), 0.7 ms (back to summer); `perf:baseline --phase deep_winter`
+counts phone 48 programs / 548 calls and safe 38 / 322 in the default view, as the baseline. Screenshots:
+`docs/screenshots/springgarden/`.
 
 ## Cove Meadow (new land)
 
