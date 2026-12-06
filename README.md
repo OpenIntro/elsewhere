@@ -1656,14 +1656,19 @@ plots are honest, and keepers never water.
   fences, nature, clearable nature and the click-to-move grid are unchanged (pinned by
   `shared/test/gardenStations.test.ts`).
 - **Reading it (cycle 11, Brief GT).** A planted seed is a soil mound with a short marker peg in the packet's
-  colour; sprouts are drawn 1.6× and buds 1.15× their cycle 10 size (flowers as before; the crocus and snowdrop
-  sprouts, the smallest, are floored to read like the others: 1.74× and 1.86×), and on the `phone` graphics tier
-  every plant is ×1.25 again (the same meshes and program, a matrix change). At 390×844 and the default zoom the
-  tallest plant of a plot stands about 10 px (seed), 14-31 px (sprout) and 24-60 px (bud) tall, against about 1,
-  6-16 and 16-42 px before. Each bed (now 0.68 m square) and its plants are drawn 0.5 m behind its plot's station,
-  away from House 4, so a tap on a plot stops you in front of the bed rather than on its soil; the stations, their
-  reach and the server's checks are unchanged. A tap on a back-row plot (4-6) from the front still stops on the
-  front edge of the bed in front of it (the rows are 1 m apart).
+  colour; sprouts are drawn 1.6× and buds 1.15× their cycle 10 size, flowers as before. The crocus and snowdrop
+  sprouts (the winter packets, the smallest) are floored so they read like the others: 1.86× and 1.74× their
+  cycle 10 size, over the 1.6× the rest keep — an approved exception, the only way a winter sprout reaches 14 px
+  on a phone. On the `phone` graphics tier every plant is ×1.25 again (the same meshes and program, a matrix
+  change). Measured by `e2e:gardenlook` on a Pixel 7 (412×839, default zoom; the tallest plant of a plot through
+  the page's own projection): seed 10.3 px, crocus / snowdrop sprout 14.5 px, snowdrop bud 25.4 px, against 1.3,
+  6.3-6.7 and 17.7 px for the cycle 10 shapes at the same scale; programs unchanged and +3 or +4 draw calls with
+  the garden in view. Each bed (now 0.68 m square) and its plants are drawn 0.5 m behind its plot's station, away
+  from House 4: a tap on plot 1 or 2 stops you about 0.5-0.7 m in front of the bed (within reach); the stations,
+  their reach and the server's checks are unchanged. A tap on a back-row plot (4-6) from the front stops you on
+  the edge of the front-row bed before it (0.07 m off to 0.02 m on), where your figure covers that bed's plant on
+  screen at the default camera turn. House 4's roof covers 5 of the 6 beds at one camera turn of four (the same
+  as before the move), House 5's roof all six at another.
 - **Tests.** `shared/test/gardenStations.test.ts`, `server/test/garden.test.ts`, `server/test/gazette.test.ts`
   (the bloom line), `client/test/garden.test.ts`, `client/test/gardenLook.test.ts` (sizes, bed clearances, where a
   tap-walk ends); `npm run build && npm run e2e:gardenlook` (port `GARDENLOOK_PORT`, default 2762; a 20 s garden
@@ -2003,8 +2008,10 @@ These were not checked, or were checked only in a limited way:
   restart.
 - **Cycle 11 (Brief GT, a garden you can read):** plant sizes are measured from the meshes' bounds through the
   page's own projection, not read from pixels, and on SwiftShader, not a real phone. A back-row plot (4-6) tapped
-  from the front still ends on the front strip of the bed before it (about 0.1 m in). House 4's roof still hides
-  some beds at some camera turns (measured per turn by `e2e:gardenlook`, not changed: R7).
+  from the front still ends at the edge of the front-row bed before it, covering that bed's plant on screen.
+  House 4's roof hides 5 of 6 beds at one camera turn and House 5's roof all six at another (measured per turn by
+  `e2e:gardenlook`; not changed this cycle: R7). The cycle 10 sizes are its shapes' heights at the page's
+  measured scale, not a run of the cycle 10 build.
 - **Cycle 10 (Brief MQ, reports per profile, the seat-burst guard, the weather override log):** gathering reports
   now take the `report` bucket per profile, so a reconnect no longer gives a fresh allowance. **Player reports**
   (reporting a player from their card, `C2S.report` in the room) still take it **per session**: a reconnect gives a

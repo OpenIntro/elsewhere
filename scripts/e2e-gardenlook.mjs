@@ -24,9 +24,11 @@
  *  4. Desktop: every plant stage at most 1.6× its cycle 10 size (the winter sprouts' floor: at most 1.9×, named in
  *     the detail; the seed is a new shape, reported), screenshots
  *  5. Zero console errors on both pages; no garden frame (pages or protocol players) carries a profile id
+ *  6. (reported) Pixel 7 taps a back-row plot (6) from the front: where the walk ends against every drawn bed, and
+ *     whether the walker's figure covers the front plant (plot 3) on screen
  *
  * Env: GARDENLOOK_PORT, GARDENLOOK_SHOTS (screenshot dir, default docs/screenshots/gardenlook; 0 = none),
- * GARDENLOOK_VERBOSE=1, E2E_RESULT.
+ * GARDENLOOK_EXTRA_SHOTS=1 (also the four camera turns and the back-row tap), GARDENLOOK_VERBOSE=1, E2E_RESULT.
  */
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -45,6 +47,8 @@ const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const PORT = Number(process.env.GARDENLOOK_PORT ?? 2762);
 const SHOTS = shotsDir(process.env.GARDENLOOK_SHOTS, 'docs/screenshots/gardenlook', ROOT);
 const VERBOSE = !!process.env.GARDENLOOK_VERBOSE;
+/** The per-turn and back-row shots (evidence for checks 3 and 6) only when asked: the brief commits the stage and at-bed shots. */
+const EXTRA_SHOTS = !!process.env.GARDENLOOK_EXTRA_SHOTS;
 const ADMIN = randomBytes(18).toString('hex');
 const DATA_DIR = tempDir('elsewhere-gardenlook-');
 const SECRET = randomBytes(32).toString('hex');
@@ -410,7 +414,12 @@ try {
       rows.push(`${stage} (${plotOf(s, id).kind}) ${h.px.toFixed(1)} px (${h.metres.toFixed(3)} m)`);
       assert(h.px >= min, `${stage} ${h.px.toFixed(1)} px < ${min}`);
     }
+    // The stage shot from beside the beds (from B's spot House 5's roof and the trees hide most of them).
+    await keyboardRoute(b, [{ x: -43.2, z: 31.6 }], { timeout: 90_000 });
+    await cameraSettled(b, 6_000);
+    await sleep(500);
     await shot(b, 'gardenlook-phone-stages');
+    await keyboardRoute(b, [B_SPOT], { timeout: 90_000 });
     const vp = b.viewportSize();
     return `${rows.join(', ')}; ${vp.width}x${vp.height} plant scale ${gm.plantScale}; programs ${off.programs} → ${on.programs}, calls ${off.calls} → ${on.calls}; garden ${gm.drawn} meshes / ${gm.triangles} triangles`;
   });
@@ -433,6 +442,42 @@ try {
     }
     await shot(a, 'gardenlook-desktop-stages');
     return rows.join(', ');
+  });
+
+  await check('6. Pixel 7: a back-row plot (6) tapped from the front — where the walk ends and whether the front plant (plot 3) stays in sight (reported)', async () => {
+    await closePanel(b);
+    await keyboardRoute(b, [B_SPOT], { timeout: 150_000 });
+    await cameraSettled(b, 6_000);
+    const beds = (await snap(b)).gardenMeshes.beds;
+    const { at } = await tapPlot(b, 'garden_plot_6');
+    await closePanel(b);
+    await cameraSettled(b, 6_000);
+    const s = await snap(b);
+    const it = getInteractable('garden_plot_6');
+    const onBeds = beds.map((q) => ({ id: q.id, d: outsideBed(q, at) })).sort((x, y) => x.d - y.d);
+    const reach = Math.hypot(at.x - it.position.x, at.z - it.position.z);
+    // The front plant's top against the walker's figure on screen (feet to head, ±0.4 m wide), and who is nearer the camera.
+    const bed3 = beds.find((q) => q.id === 'garden_plot_3');
+    const soil3 = groundHeight(bed3.center.x, bed3.center.z) + 0.12;
+    // If the seed has gone (it withers after three dry days), a nominal 0.26 m plant at the bed's centre.
+    const front = boundsOf(s, 'garden_plot_3') ?? { min: [bed3.center.x, soil3, bed3.center.z], max: [bed3.center.x, soil3 + 0.26, bed3.center.z] };
+    const fc = { x: (front.min[0] + front.max[0]) / 2, z: (front.min[2] + front.max[2]) / 2 };
+    const top = await query(b, 'worldToScreen', fc.x, fc.z, front.max[1]);
+    const foot = await query(b, 'worldToScreen', fc.x, fc.z, front.min[1]);
+    const gy = groundHeight(at.x, at.z);
+    const feet = await query(b, 'worldToScreen', at.x, at.z, gy);
+    const head = await query(b, 'worldToScreen', at.x, at.z, gy + 1.8);
+    const pxPerM = Math.hypot(feet.x - head.x, feet.y - head.y) / 1.8 / Math.cos((37 * Math.PI) / 180);
+    const halfW = 0.4 * pxPerM;
+    const covered = (p) => p.y >= Math.min(feet.y, head.y) - halfW && p.y <= Math.max(feet.y, head.y) + halfW && Math.abs(p.x - feet.x) <= halfW;
+    const yaw = s.camera.yaw;
+    const nearer = (at.x - fc.x) * Math.sin(yaw) + (at.z - fc.z) * Math.cos(yaw); // > 0: the walker is nearer the camera
+    if (EXTRA_SHOTS) await shot(b, 'gardenlook-phone-back-row');
+    await keyboardRoute(b, [B_SPOT], { timeout: 150_000 });
+    return `walker at (${at.x.toFixed(2)}, ${at.z.toFixed(2)}), ${reach.toFixed(2)} m from plot 6's station; vs beds: ${onBeds
+      .slice(0, 3)
+      .map((q) => `${q.id} ${q.d.toFixed(2)} m${q.d <= 0 ? ' (ON it)' : ''}`)
+      .join(', ')}; plot 3 (${plotOf(s, 'garden_plot_3')?.stage}) top ${covered(top) ? 'COVERED' : 'clear'}, foot ${covered(foot) ? 'covered' : 'clear'} by the walker's figure (walker ${nearer > 0 ? 'nearer' : 'farther from'} the camera, ${Math.abs(nearer).toFixed(2)} m), camera turn ${s.camera.rotation}`;
   });
 
   await check('2. A taps plot 1 (desktop), B taps plot 2 (Pixel 7): each walk ends outside its drawn bed, within reach, its panel opens', async () => {
@@ -481,7 +526,7 @@ try {
       const drawn = await count(beds.map((q) => q.center));
       const stations = await count(beds.map((q) => getInteractable(q.id).position));
       turns.push(`turn ${turn}: ${drawn.roof}/6 drawn beds under House 4's roof${drawn.off ? ` (${drawn.off} off screen)` : ''}${drawn.other.length ? ` (other roofs: ${drawn.other.join(', ')})` : ''}, cycle 10 spots ${stations.roof}/6`);
-      await shot(b, `gardenlook-phone-turn${turn}`);
+      if (EXTRA_SHOTS) await shot(b, `gardenlook-phone-turn${turn}`);
       await b.locator('[data-testid=cam-rotate-right]').tap();
       await sleep(900);
     }
