@@ -40,7 +40,15 @@ export async function screenOf(page, x, z, y) {
   assert(p, `no screen point for (${x.toFixed(1)}, ${z.toFixed(1)})`);
   const vp = page.viewportSize();
   assert(p.x > 6 && p.y > 6 && p.x < vp.width - 6 && p.y < vp.height - 6, `(${x.toFixed(1)}, ${z.toFixed(1)}) is off screen at ${p.x.toFixed(0)},${p.y.toFixed(0)}`);
-  assert(await onCanvas(page, p.x, p.y), `UI covers ${p.x.toFixed(0)},${p.y.toFixed(0)} (world ${x.toFixed(1)}, ${z.toFixed(1)})`);
+  if (!(await onCanvas(page, p.x, p.y))) {
+    // Cycle 10 QA: name what covers it (e2e:phone check 2 failed this way in both full runs, never alone).
+    const what = await page.evaluate(([px, py]) => {
+      const e = document.elementFromPoint(px, py);
+      const t = e?.closest('[data-testid]');
+      return e ? `${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? `.${e.className.split(' ')[0]}` : ''}${t ? ` in [${t.getAttribute('data-testid')}] "${(t.textContent ?? '').trim().slice(0, 80)}"` : ` "${(e.textContent ?? '').trim().slice(0, 40)}"`}` : 'nothing';
+    }, [p.x, p.y]);
+    assert(false, `UI covers ${p.x.toFixed(0)},${p.y.toFixed(0)} (world ${x.toFixed(1)}, ${z.toFixed(1)}): ${what}`);
+  }
   return p;
 }
 

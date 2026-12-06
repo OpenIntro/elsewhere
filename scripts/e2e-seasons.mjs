@@ -148,6 +148,22 @@ async function frameStats(page, n = 12) {
   return { names, programs: Math.max(...reads.map((r) => r.programs)), calls: med(reads.map((r) => r.calls)), triangles: med(reads.map((r) => r.triangles)), reads };
 }
 /**
+ * frameStats until at least one read draws the same characters as one of `before`'s (the keepers walk in and out of
+ * view; cycle 10 QA saw two keepers walk into C's view between the summer and autumn samples, so no set was common).
+ * At most `rounds` rounds of reads; the reads of every round are kept.
+ */
+async function frameStatsLike(page, before, rounds = 6) {
+  const want = new Set(before.reads.map((r) => r.sig));
+  const st = await frameStats(page);
+  for (let i = 1; i < rounds && !st.reads.some((r) => want.has(r.sig)); i++) {
+    const more = await frameStats(page);
+    st.reads.push(...more.reads);
+    st.programs = Math.max(st.programs, more.programs);
+    if (more.names.length > st.names.length) st.names = more.names;
+  }
+  return st;
+}
+/**
  * `after` not above `before` for calls and triangles, compared on reads with the same characters drawn (medians per
  * character set). Returns a summary line; throws when a common set shows an increase or there is no common set.
  */
@@ -289,7 +305,7 @@ try {
     await Promise.all([waitPhase(a, 'early_spring', 'A'), waitPhase(b, 'early_spring', 'B')]);
     const ms = Date.now() - t0;
     await sleep(1500);
-    const [ea, eb] = [await frameStats(a), await frameStats(b)];
+    const [ea, eb] = [await frameStatsLike(a, summerA), await frameStatsLike(b, summerB)];
     const added = (from, to) => to.names.filter((x, i) => to.names.indexOf(x) === i && to.names.filter((y) => y === x).length > from.names.filter((y) => y === x).length);
     assert(ea.programs <= summerA.programs && eb.programs <= summerB.programs, `programs: A ${summerA.programs} → ${ea.programs}, B ${summerB.programs} → ${eb.programs}; new programs A [${added(summerA, ea).join(', ')}], B [${added(summerB, eb).join(', ')}]`);
     const lineA = notAbove(summerA, ea, 'A');
@@ -329,7 +345,7 @@ try {
     await admin({ phase: 'autumn' });
     const [sc, sb] = await Promise.all([waitPhase(c, 'autumn', 'C'), waitPhase(b, 'autumn', 'B')]);
     await sleep(1000);
-    const st1 = await frameStats(c);
+    const st1 = await frameStatsLike(c, st0);
     const tc = templatesOf(sc);
     const tb = templatesOf(sb);
     const differ = Object.keys(tb).filter((k) => tc[k] !== tb[k]);
@@ -338,7 +354,18 @@ try {
     assert(changed.includes('oak0') && changed.includes('birch0') && changed.includes('fruit0'), `autumn changed only ${changed.join(', ')}`);
     // No extra instances: the flower capacity and the template set are unchanged, and nothing draws more.
     assert(st1.programs <= st0.programs, `safe programs ${st0.programs} → ${st1.programs}`);
-    const lineC = notAbove(st0, st1, 'C summer → autumn');
+    // Cycle 10 QA: two keepers (the clerk and the shopkeeper) can walk into C's view between the two samples and
+    // stay there; then summer is sampled again, with them drawn, and compared with autumn on those reads.
+    let base = st0;
+    if (!st1.reads.some((r) => st0.reads.some((q) => q.sig === r.sig))) {
+      await admin({ phase: 'summer' });
+      await waitPhase(c, 'summer', 'C');
+      await sleep(1000);
+      base = await frameStatsLike(c, st1);
+      await admin({ phase: 'autumn' });
+      await waitPhase(c, 'autumn', 'C');
+    }
+    const lineC = `${base === st0 ? '' : 'summer sampled again (keepers walked into view); '}${notAbove(base, st1, 'C summer → autumn')}`;
     assert(sc.seasonLook.flowerInstances.total === s0.seasonLook.flowerInstances.total, 'flower capacity changed');
     return `${Object.keys(tc).length} templates identical on safe and phone (${changed.length} recoloured); ${lineC}, programs ${st0.programs} → ${st1.programs}; flowers ${sc.seasonLook.flowerInstances.drawn}/${sc.seasonLook.flowerInstances.total}`;
   });
