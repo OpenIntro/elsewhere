@@ -53,6 +53,11 @@ const ADMIN_TOKEN = `winterlights-${randomBytes(12).toString("hex")}`;
 const env = {
   FESTIVE_FORCE: 'on',
   WEATHER_ENABLED: '0',
+  // WEATHER_ENABLED=0 never beats an explicit force: the run's own WEATHER_FORCE / WEATHER_FORCE_COVER
+  // (E2E_WEATHER=on plans) and YETI_* must not reach this server (frame calls and programs are compared).
+  WEATHER_FORCE: '',
+  WEATHER_FORCE_COVER: '',
+  YETI_ENABLED: '0',
   DAY_LENGTH_MINUTES: '4',
   ADMIN_TOKEN,
   ...(process.env.WINTERLIGHTS_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.WINTERLIGHTS_CLIENT_DIST) } : {}),

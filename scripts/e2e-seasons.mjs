@@ -55,6 +55,10 @@ const env = {
   WEATHER_FORCE: 'clear',
   WEATHER_FORCE_COVER: '0',
   FESTIVE_FORCE: 'off',
+  // Pinned against the run's own SEASON_FORCE / YETI_* (E2E_WEATHER=on, E2E_YETI=on plans): programs and
+  // frame calls are compared across phase switches and a walk is compared, so no yeti may appear mid-run.
+  SEASON_FORCE: '',
+  YETI_ENABLED: '0',
   DAY_LENGTH_MINUTES: '240',
   ADMIN_TOKEN,
   ...(process.env.SEASONS_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.SEASONS_CLIENT_DIST) } : {}),

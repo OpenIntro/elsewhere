@@ -68,6 +68,8 @@ const env = {
   WEATHER_FORCE_COVER: '0.6',
   SEASON_FORCE: 'winter',
   FESTIVE_FORCE: 'off',
+  // Pinned against the run's E2E_YETI=on / YETI_FORCE: winter with snow lying brings the yeti out.
+  YETI_ENABLED: '0',
   ADMIN_TOKEN,
   ...(process.env.SNOWPLAY_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.SNOWPLAY_CLIENT_DIST) } : {}),
 };

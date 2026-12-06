@@ -53,6 +53,11 @@ const env = {
   FESTIVE_FORCE: 'on',
   WEATHER_FORCE: 'clear',
   WEATHER_FORCE_COVER: '0',
+  // The snowman's tile shows only in winter, and the run's own SEASON_FORCE / YETI_* (E2E_WEATHER=on,
+  // E2E_YETI=on plans) must not reach this server: it pins the season and keeps the yeti away itself.
+  SEASON_FORCE: 'winter',
+  SEASON_PHASE_FORCE: '',
+  YETI_ENABLED: '0',
   WEATHER_SEED: 'e2e-festive-build',
   DAY_LENGTH_MINUTES: '4',
   ADMIN_TOKEN,
