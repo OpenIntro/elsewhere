@@ -44,7 +44,6 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@colyseus/sdk';
-import { Unpackr } from 'msgpackr';
 import { C2S, CONFIG, INTERACTABLES, PIECES, PieceIndex, ROOM_NAME, S2C, YETI_TEXT, footprintOf, groundHeight, interiorAnchor, interiorAt, isWalkable, protectedZoneAt, snowOutdoors, yetiPoseAt, yetiWaypoint } from '@elsewhere/shared';
 import { assert, hopToward, keyboardRoute, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
@@ -58,17 +57,30 @@ const PORT = Number(process.env.YETI_PORT ?? 2721);
 const SHOTS = shotsDir(process.env.YETI_SHOTS, null, ROOT);
 const ADMIN_TOKEN = `yeti-admin-${Math.random().toString(36).slice(2, 14)}`;
 const SECRET = randomBytes(32).toString('hex');
+/**
+ * Every switch the suite depends on, pinned for every server start: scripts/lib/server.mjs spreads
+ * process.env first, so an outer value (a QA plan's YETI_FORCE=on, WEATHER_FORCE=rain:0.8, SEASON_FORCE=spring…)
+ * would otherwise leak in. An empty string reads as unset on the server and also keeps a local .env out.
+ */
 const baseEnv = {
   YETI_ENABLED: '1',
+  YETI_FORCE: '',
+  SNOWPLAY_ENABLED: '1',
   SEASON_FORCE: 'winter',
+  SEASON_PHASE_FORCE: '',
   WEATHER_ENABLED: '1',
   WEATHER_FORCE: 'clear',
   WEATHER_FORCE_COVER: '0.6',
+  WEATHER_SLOT_MINUTES: '',
+  WEATHER_SEED: '',
+  WEATHER_PHONE_PARTICLES: '',
+  RAIN_ENABLED: '1',
+  RAIN_PHONE_PARTICLES: '',
   FESTIVE_FORCE: 'off',
   BUILD_RANGE: '400',
   ADMIN_TOKEN,
   SESSION_SECRET: SECRET,
-  ...(SHOTS ? { DAY_LENGTH_MINUTES: '4' } : {}),
+  DAY_LENGTH_MINUTES: SHOTS ? '4' : '',
   ...(process.env.YETI_CLIENT_DIST ? { CLIENT_DIST: path.resolve(process.env.YETI_CLIENT_DIST) } : {}),
 };
 const serverOpts = (env, dataDir) => ({ port: PORT, env, label: 'yeti', verbose: !!process.env.YETI_VERBOSE, tmpPrefix: 'elsewhere-yeti-', ...(dataDir ? { dataDir } : {}) });
@@ -101,12 +113,59 @@ const frames = { A: { limited: 0, muted: 0 }, B: { limited: 0, muted: 0 } };
 /** The corrections themselves (S2C.correction decoded from the frame: the type, then its msgpack payload). */
 const correctionLog = { A: [], B: [] };
 const CORRECTION_TYPE = Buffer.concat([Buffer.from([0xa0 | 'correction'.length]), Buffer.from('correction')]);
-const unpackr = new Unpackr();
+/**
+ * A minimal msgpack reader for the correction payload (the server packs with `useRecords: false`, so plain
+ * msgpack: maps, strings, numbers, nil/bools). Anything else (an extension) throws, which reads as 'undecoded'
+ * and fails check 4, so an unknown frame is never taken for a harmless one. Kept here so the suite needs no
+ * msgpack package of its own.
+ */
+function unpackOne(buf, start = 0) {
+  let o = start;
+  const u8 = () => buf[o++];
+  const take = (n) => { const s = buf.subarray(o, o + n); if (s.length < n) throw new Error('short'); o += n; return s; };
+  const str = (n) => take(n).toString('utf8');
+  const read = () => {
+    const b = u8();
+    if (b === undefined) throw new Error('short');
+    if (b <= 0x7f) return b;
+    if (b >= 0xe0) return b - 0x100;
+    if ((b & 0xf0) === 0x80) return map(b & 0x0f);
+    if ((b & 0xf0) === 0x90) return arr(b & 0x0f);
+    if ((b & 0xe0) === 0xa0) return str(b & 0x1f);
+    switch (b) {
+      case 0xc0: return null;
+      case 0xc2: return false;
+      case 0xc3: return true;
+      case 0xca: return take(4).readFloatBE(0);
+      case 0xcb: return take(8).readDoubleBE(0);
+      case 0xcc: return take(1).readUInt8(0);
+      case 0xcd: return take(2).readUInt16BE(0);
+      case 0xce: return take(4).readUInt32BE(0);
+      case 0xcf: return Number(take(8).readBigUInt64BE(0));
+      case 0xd0: return take(1).readInt8(0);
+      case 0xd1: return take(2).readInt16BE(0);
+      case 0xd2: return take(4).readInt32BE(0);
+      case 0xd3: return Number(take(8).readBigInt64BE(0));
+      case 0xd9: return str(take(1).readUInt8(0));
+      case 0xda: return str(take(2).readUInt16BE(0));
+      case 0xdb: return str(take(4).readUInt32BE(0));
+      case 0xdc: return arr(take(2).readUInt16BE(0));
+      case 0xdd: return arr(take(4).readUInt32BE(0));
+      case 0xde: return map(take(2).readUInt16BE(0));
+      case 0xdf: return map(take(4).readUInt32BE(0));
+      default: throw new Error(`msgpack type 0x${b.toString(16)} not expected in a correction`);
+    }
+  };
+  const arr = (n) => Array.from({ length: n }, read);
+  const map = (n) => { const m = {}; for (let k = 0; k < n; k++) { const key = read(); m[String(key)] = read(); } return m; };
+  return read();
+}
 function decodeCorrection(buf) {
+  buf = Buffer.from(buf);
   const i = buf.indexOf(CORRECTION_TYPE);
   if (i < 0) return { reason: 'undecoded' };
   try {
-    const [c] = unpackr.unpackMultiple(buf.subarray(i + CORRECTION_TYPE.length));
+    const c = unpackOne(buf, i + CORRECTION_TYPE.length);
     return c && typeof c.reason === 'string' ? { reason: c.reason, x: c.x, z: c.z } : { reason: 'undecoded' };
   } catch {
     return { reason: 'undecoded' };
@@ -1146,7 +1205,7 @@ try {
     // Programs: the page counts them just before and just after the one render that first drew the yeti
     // (frame-exact; the sampled counts around it also catch avatars and other things loading then, under load).
     const pm = (await snap(b)).yetiModel;
-    assert(m.with.programs === m.without.programs && pm.programsBeforeFirstDraw !== null && pm.programsAfterFirstDraw === pm.programsBeforeFirstDraw, `programs just before its first draw ${pm.programsBeforeFirstDraw}, after it ${pm.programsAfterFirstDraw}; sampled: just before ${progBefore} (${lastBefore?.t} ms), as it is made ${progJustAfter} (${firstWith?.t} ms), then ${after.join(',')}; with ${m.with.programs}, without ${m.without.programs}`);
+    assert(m.with.programs === m.without.programs && pm.programsBeforeFirstDraw !== null && pm.programsAfterFirstDraw === pm.programsBeforeFirstDraw, `programs just before its first draw ${pm.programsBeforeFirstDraw}, after it ${pm.programsAfterFirstDraw}; sampled: just before ${progBefore} (${lastBefore?.t} ms), as it is made ${progJustAfter} (${firstWith?.t} ms), then ${after.join(',')}; with ${m.with.programs}, without ${m.without.programs}; added that render: ${JSON.stringify(pm.programsAddedAtFirstDraw ?? [])}`);
     // No extra WebGL context: the page's live contexts are just the world's before the mesh, with it and without it.
     const ctxBefore = early.filter((e) => !e.created).at(-1)?.contexts ?? null;
     assert(JSON.stringify(m.with.contexts) === '["world"]' && JSON.stringify(m.without.contexts) === '["world"]' && (ctxBefore === null || ctxBefore === '["world"]') && m.with.canvases === m.without.canvases, `contexts before ${ctxBefore}, with ${JSON.stringify(m.with.contexts)} (${m.with.canvases} canvases), without ${JSON.stringify(m.without.contexts)} (${m.without.canvases})`);

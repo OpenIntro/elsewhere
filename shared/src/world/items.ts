@@ -29,7 +29,9 @@ export type ItemId =
   // Brief MN: an order from a player's menu board (held only; never part of the collection).
   | 'order_cup'
   | 'order_parcel'
-  // Brief YT: the snow yeti's once-only keepsake (collection only; never held, never tradeable).
+  // Brief YT: the snow yeti's once-only keepsake (collection only, never tradeable). No server path puts it in
+  // a player's hand (`held` is set only by pickups and café treats); client/src/characters/held.ts still has a
+  // prop for it only because every item id has one (client/test/characters.test.ts).
   | 'yeti_tuft';
 
 export interface ItemDef {
