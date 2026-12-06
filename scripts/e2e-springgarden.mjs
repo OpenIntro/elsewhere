@@ -348,7 +348,9 @@ async function checks() {
   }
 }
 
-const hoursOf = async (page) => (await snap(page)).snow.hours;
+async function hoursOf(page) {
+  return (await snap(page)).snow.hours;
+}
 async function waitNoon(page, label) {
   const h = await hoursOf(page);
   if (h >= 11 && h < 12.2) return h;
@@ -365,7 +367,7 @@ async function reviewShots(tokenA) {
     for (const p of [
       { kind: 'wall_window', x: -15, z: 3, rot: 0, variant: 'cream' },
       { kind: 'window_box', x: -15, z: 3, rot: 0, variant: 'oak' },
-      { kind: 'flower_bed', x: -13.5, z: 6, rot: 0, variant: 'brick' },
+      { kind: 'flower_bed', x: -21.5, z: 6, rot: 0, variant: 'brick' },
       { kind: 'flower_bed', x: -18, z: 5.5, rot: 1, variant: 'oak' },
     ]) {
       const r = await h.place(p);
