@@ -136,13 +136,18 @@ async function frameStats(page, n = 10) {
     const keepers = Object.entries(q.activities?.keepers ?? {}).filter(([, k]) => k.drawn).map(([id]) => id);
     const remotes = (q.remotes ?? []).filter((r) => r.visible).map((r) => r.id);
     const br = q.buildRender;
-    reads.push({ calls: br.frame.calls, programs: br.programs, build: (br.passes?.main ?? 0) + (br.passes?.shadow ?? 0), groups: br.drawCalls, sig: [...keepers, ...remotes].sort().join(',') });
+    reads.push({ calls: br.frame.calls, flowers: q.seasonLook?.flowersVisible ?? 0, programs: br.programs, build: (br.passes?.main ?? 0) + (br.passes?.shadow ?? 0), groups: br.drawCalls, sig: [...keepers, ...remotes].sort().join(',') });
     await sleep(250);
   }
-  return { programs: Math.max(...reads.map((r) => r.programs)), build: Math.min(...reads.map((r) => r.build)), groups: Math.max(...reads.map((r) => r.groups)), reads };
+  return { flowers: Math.max(...reads.map((r) => r.flowers)), programs: Math.max(...reads.map((r) => r.programs)), build: Math.min(...reads.map((r) => r.build)), groups: Math.max(...reads.map((r) => r.groups)), reads };
 }
-/** `after` calls equal `before` calls, compared on reads with the same characters drawn (fewest per set). */
-function callsUnchanged(before, after, label) {
+/**
+ * `after` calls equal `before` calls, compared on reads with the same characters drawn (fewest per set), up to
+ * `allow`: the land's own wildflower meshes (cycle 10, seasonLook.ts) are hidden in deep winter and drawn in spring,
+ * one call each in the main pass and at most one in the shadow pass — not this brief's pieces, whose own calls are
+ * compared exactly (`build`, `groups`).
+ */
+function callsUnchanged(before, after, label, allow = 0) {
   const by = (st) => {
     const m = new Map();
     for (const r of st.reads) (m.get(r.sig) ?? m.set(r.sig, []).get(r.sig)).push(r.calls);
@@ -152,12 +157,12 @@ function callsUnchanged(before, after, label) {
   const common = [...bm.keys()].filter((k) => am.has(k));
   if (!common.length) {
     const [cb, ca] = [Math.min(...before.reads.map((r) => r.calls)), Math.min(...after.reads.map((r) => r.calls))];
-    assert(ca <= cb, `${label} (fewest calls; no common character set): calls ${cb} → ${ca}`);
+    assert(Math.abs(ca - cb) <= allow, `${label} (fewest calls; no common character set): calls ${cb} → ${ca} (wildflower allowance ${allow})`);
     return `${label} calls ${cb} → ${ca} (fewest of each run)`;
   }
   const parts = common.map((k) => {
     const [cb, ca] = [Math.min(...bm.get(k)), Math.min(...am.get(k))];
-    assert(ca === cb, `${label} (characters drawn: ${k || 'none'}): calls ${cb} → ${ca}`);
+    assert(Math.abs(ca - cb) <= allow, `${label} (characters drawn: ${k || 'none'}): calls ${cb} → ${ca} (wildflower allowance ${allow})`);
     return `${cb} → ${ca}`;
   });
   return `${label} calls ${parts[0]}`;
@@ -225,6 +230,14 @@ async function checks() {
   await zoomOut(a, 1);
   await hop(b, STAND_B, 1.2, 180_000);
   await waitSnap(b, (s) => Object.values(staged).every((id) => s.build.pieces.some((p) => p.id === id)), 'B has the staged pieces', 20_000);
+  // Warm-up: build mode's own programs (palette thumbnails, ghost, footprint, overlay) compile the first time A opens
+  // it, with an existing kind's ghost shown; the base is read after that, so the new kinds are measured alone.
+  await openBuild(a);
+  await choosePiece(a, 'planter', { category: 'garden' });
+  await aimGhost(a, BED.x, BED.z).catch(() => undefined);
+  await sleep(1000);
+  await closeBuild(a);
+  await sleep(1000);
   const base = { a: await frameStats(a, 6), b: await frameStats(b, 6) };
   let bedId = '';
   let boxId = '';
@@ -245,9 +258,11 @@ async function checks() {
     await openBuild(a);
     await choosePiece(a, 'window_box', { category: 'garden', variant: 'green' });
     const blocked = refusalText('mount_blocked');
-    const plain = await aimGhost(a, PLAIN.x, PLAIN.z, 1.3, { level: 0, aim: face(PLAIN) });
+    // Heights above each wall's own base (the meadow stands about a metre above sea level).
+    const yOf = async (id) => (await snap(a)).build.pieces.find((q) => q.id === id).y;
+    const plain = await aimGhost(a, PLAIN.x, PLAIN.z, (await yOf(staged.wall)) + 1.3, { level: 0, aim: face(PLAIN) });
     assert(plain.build.ghost.ok === false && plain.build.ghost.message === blocked, `plain-wall ghost ${JSON.stringify(plain.build.ghost)}`);
-    const door = await aimGhost(a, DOOR.x, DOOR.z, 2.35, { level: 0, aim: face(DOOR) });
+    const door = await aimGhost(a, DOOR.x, DOOR.z, (await yOf(staged.doorway)) + 2.35, { level: 0, aim: face(DOOR) });
     assert(door.build.ghost.ok === false && door.build.ghost.message === blocked, `doorway ghost ${JSON.stringify(door.build.ghost)}`);
     // The server decides: a forged place on each (A's own walls, A's own token) is refused the same.
     const h2 = await builderClient(BASE, { token: tokenA });
@@ -258,7 +273,7 @@ async function checks() {
       await h2.leave();
     }
     for (const f of forged) assert(!f.ok && f.reason === 'mount_blocked', `forged window box ${JSON.stringify(f)}`);
-    const box = await placeHere(a, WINDOW.x, WINDOW.z, 0.5, { level: 0, aim: face(WINDOW) });
+    const box = await placeHere(a, WINDOW.x, WINDOW.z, (await yOf(staged.wall_window)) + 0.5, { level: 0, aim: face(WINDOW) });
     assert(box.kind === 'window_box' && box.rot === 0 && box.x === WINDOW.x && box.z === WINDOW.z, `box ${JSON.stringify(box)}`);
     boxId = box.id;
     await closeBuild(a);
@@ -297,7 +312,8 @@ async function checks() {
       const af = after[label.toLowerCase()];
       assert(af.programs === bf.programs, `${label}: programs ${bf.programs} → ${af.programs}`);
       assert(af.build === bf.build && af.groups === bf.groups, `${label}: build calls ${bf.build} → ${af.build}, groups ${bf.groups} → ${af.groups}`);
-      parts.push(`${label}: ${Object.keys(hs).length} templates rewritten (e.g. planter ${hw['planter:rose']?.now} → ${hs['planter:rose']?.now}), step ${s.bloomPieces.lastMs} ms, programs ${af.programs}, build calls ${af.build}, ${callsUnchanged(bf, af, label)}`);
+      const allow = 2 * Math.abs(af.flowers - bf.flowers);
+      parts.push(`${label}: wildflower meshes ${bf.flowers} → ${af.flowers}; ${Object.keys(hs).length} templates rewritten (e.g. planter ${hw['planter:rose']?.now} → ${hs['planter:rose']?.now}), step ${s.bloomPieces.lastMs} ms, programs ${af.programs}, build calls ${af.build}, ${callsUnchanged(bf, af, label, allow)}`);
     }
     return parts.join('; ');
   });
