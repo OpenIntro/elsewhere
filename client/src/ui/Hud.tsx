@@ -4,7 +4,7 @@
  * toasts, one-time controls hint, location title card, camera buttons and the
  * panel host.
  */
-import { Suspense, lazy, useEffect, useReducer, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { LOCATIONS, OPENING_HOURS, S2C, getInteractable, worldTimeAt } from '@elsewhere/shared';
 import { DrinkChip, insideCount, isOpen, liveStationLabel } from '../activities/index.js';
 import { BuildNavButton, BuildUi, useBuildStore } from '../build/index.js';
@@ -34,6 +34,8 @@ import { badgeCount, badgeLabel, installLetterNotice, useLetterNote } from './le
 import { PerfPrompt } from './PerfPrompt.js';
 import { UpdatePill, useUpdatePillShown } from './UpdatePill.js';
 import { useUpdateStore } from '../net/buildInfo.js';
+import { fitTopBar } from './topBarFit.js';
+import { readShieldRects } from './labelShield.js';
 import { KeepPlaceToast } from './KeepPlaceToast.js';
 import { SnowInviteToast } from './SnowInviteToast.js';
 import { TodayCard, touchHintLines, walkedAway } from './TodayCard.js';
@@ -177,8 +179,33 @@ function TopBar() {
   // Brief VR: while the update pill shows, phones make room for it on the one row (ui.css "Brief VR: top bar").
   const update = useUpdatePillShown();
   const confirming = useUpdateStore((s) => s.confirming) && update;
+  const bar = useRef<HTMLElement>(null);
+  // One row whatever pills show: the wordmark yields first (topBarFit.ts). Re-fitted when the pills or their
+  // words change, on resize and once the fonts are in.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const fit = () => fitTopBar(el);
+    fit();
+    const status = el.querySelector('.topbar__status');
+    const mo = new MutationObserver(fit);
+    if (status) mo.observe(status, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    addEventListener('resize', fit);
+    addEventListener('orientationchange', fit);
+    let live = true;
+    void document.fonts?.ready.then(() => live && fit());
+    return () => {
+      live = false;
+      mo.disconnect();
+      removeEventListener('resize', fit);
+      removeEventListener('orientationchange', fit);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (bar.current) fitTopBar(bar.current);
+  }, [update, confirming, loc?.name]);
   return (
-    <header className="topbar" data-testid="hud-status" data-update-pill={update ? '' : undefined} data-update-confirm={confirming ? '' : undefined}>
+    <header ref={bar} className="topbar" data-testid="hud-status" data-update-pill={update ? '' : undefined} data-update-confirm={confirming ? '' : undefined}>
       <div className="topbar__brand">
         <span className="topbar__mark">Elsewhere</span>
         <span className="topbar__place" aria-live="polite">
@@ -577,9 +604,27 @@ function LocationCard() {
     const t = setTimeout(() => setCard(null), first ? 3600 : 2800);
     return () => clearTimeout(t);
   }, [locId]);
+  // No place card under the readings prompt, a top-bar pill or a toast (labelShield.ts): it hides for the
+  // rest of its few seconds if it meets one.
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = el.current;
+    if (!card || !node) return;
+    const check = () => {
+      if (node.dataset.shielded !== undefined) return;
+      const r = node.getBoundingClientRect();
+      if (readShieldRects().some((q) => r.left < q.x1 && r.right > q.x0 && r.top < q.y1 && r.bottom > q.y0)) {
+        node.dataset.shielded = '';
+        node.style.visibility = 'hidden';
+      }
+    };
+    check();
+    const t = setInterval(check, 250);
+    return () => clearInterval(t);
+  }, [card]);
   if (!card) return null;
   return (
-    <div className="placecard" key={card.key} aria-hidden="true">
+    <div ref={el} className="placecard" key={card.key} aria-hidden="true" data-testid="placecard">
       <span className="placecard__rule" />
       <span className="placecard__name">{card.name}</span>
       <span className="placecard__rule" />
