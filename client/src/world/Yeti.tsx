@@ -4,7 +4,9 @@
  *
  * Mounted lazily: nothing until the first payload with `phase !== 'absent'`, never in the world's first
  * frame, and on phones not before PHONE_DELAY_MS after it. One merged low-poly geometry on the EXISTING
- * `solidMaterial` (no new program):
+ * `solidMaterial` (no new program). Body and arm are one-instance InstancedMeshes, because the world draws
+ * solidMaterial instanced (birds, snowballs, footprints) but not always as a plain mesh, and a plain Mesh
+ * would compile the material's non-instanced variant on the yeti's first draw:
  *  - high: body + right arm (2 draw calls, ≤ 900 triangles), casting a shadow; footprints in one
  *    InstancedMesh (+1 call while snow lies; ≤ YETI_FOOTPRINTS).
  *  - phone / safe: one mesh (1 draw call, ≤ 500 triangles), no shadow, no footprints.
@@ -14,7 +16,7 @@
  */
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef } from 'react';
-import { Group, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { Group, InstancedMesh, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
 import { CONFIG, YETI_LABEL, groundHeight, spaceAt, type YetiPayload } from '@elsewhere/shared';
 import { audio } from '../audio/index.js';
 import { useCurrentTier, type GfxTier } from '../game/gfxTier.js';
@@ -44,8 +46,8 @@ export function yetiMountGate(i: { tier: GfxTier; present: boolean; msSinceFirst
 interface Built {
   tier: GfxTier;
   root: Group;
-  body: Mesh;
-  arm: Mesh | null;
+  body: InstancedMesh;
+  arm: InstancedMesh | null;
   prints: InstancedMesh | null;
   triangles: number;
   /** Phones: the body at rest and its arm-raised wave pose (the same triangles; one of them is drawn). */
@@ -70,6 +72,8 @@ const stats = {
   /** The renderer's program count before and after the one render that first drew the yeti (e2e: it adds none). */
   programsBeforeFirstDraw: null as number | null,
   programsAfterFirstDraw: null as number | null,
+  /** The programs that same render added, each by its difference from the closest older one (diagnosis). */
+  programsAddedAtFirstDraw: [] as string[],
 };
 
 /** e2e measurement only (`query('yetiMeasureHidden', on)`): draw the frame without the yeti, to compare. */
@@ -182,15 +186,16 @@ export function Yeti() {
     const count = () => {
       stats.drawsThisFrame++;
     };
-    const body = new Mesh(geo.body, solidMaterial);
+    // One instance at the identity: the instanced program the world already has (see the header).
+    const body = new InstancedMesh(geo.body, solidMaterial, 1);
     body.name = 'yeti-body';
     body.castShadow = hi;
     body.receiveShadow = true;
     body.onBeforeRender = count;
     root.add(body);
-    let arm: Mesh | null = null;
+    let arm: InstancedMesh | null = null;
     if (geo.arm) {
-      arm = new Mesh(geo.arm, solidMaterial);
+      arm = new InstancedMesh(geo.arm, solidMaterial, 1);
       arm.name = 'yeti-arm';
       arm.position.set(YETI_SHOULDER[0], YETI_SHOULDER[1], YETI_SHOULDER[2]);
       arm.castShadow = hi;
@@ -221,6 +226,23 @@ export function Yeti() {
       if (stats.drawsLastFrame > 0 && built.current) {
         stats.programsBeforeFirstDraw = programsPrevFrame.current;
         stats.programsAfterFirstDraw = n;
+        // Which programs that frame added (any object's, not only the yeti's): names the culprit in a report.
+        // Each is told by how its cache key differs from the closest older program of the same name.
+        type P = { name?: string; cacheKey?: string };
+        const all = (gl.info.programs ?? []) as P[];
+        const older = all.slice(0, programsPrevFrame.current);
+        stats.programsAddedAtFirstDraw = all.slice(programsPrevFrame.current).map((p) => {
+          const toks = (p.cacheKey ?? '').split(',');
+          let best: string[] | null = null;
+          for (const o of older) {
+            if (o.name !== p.name) continue;
+            const ot = (o.cacheKey ?? '').split(',');
+            const diff = toks.flatMap((t, i) => (t === ot[i] ? [] : [`#${i}:${ot[i] ?? '∅'}→${t}`]));
+            if (ot.length !== toks.length) diff.push(`len ${ot.length}→${toks.length}`);
+            if (!best || diff.length < best.length) best = diff;
+          }
+          return `${p.name ?? '?'} ${best ? (best.slice(0, 8).join(' ') || 'same key') : 'no older program of that name'}`;
+        });
       } else programsPrevFrame.current = n;
     }
     const nowPerf = performance.now();
@@ -320,7 +342,10 @@ export function Yeti() {
     root.scale.set(1, breathe, 1);
     if (b.poses) {
       const pose = gesture === 'wave' ? b.poses.wave : b.poses.rest;
-      if (b.body.geometry !== pose) b.body.geometry = pose;
+      if (b.body.geometry !== pose) {
+        b.body.geometry = pose;
+        b.body.boundingSphere = null; // an InstancedMesh caches its bounds; the raised arm reaches higher
+      }
     }
     if (b.arm) {
       // Positive z-rotation lifts the right arm out to the side and up.
