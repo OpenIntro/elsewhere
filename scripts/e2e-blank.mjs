@@ -29,7 +29,9 @@
  *  9. WebGL cannot be created at tier `safe` (remembered step-down + every context refused): the error
  *     screen tells the player in plain words to reload / close other tabs, with the diagnostics
  *     (8 also: after the step-down the small "simpler graphics" notice shows; 9: it never shows with the error screen)
- * 10. a remembered step-down (seeded): the notice shows once, near the top, and opens Settings → Display;
+ * 10. a remembered step-down (seeded): the notice shows once and opens Settings → Display; while the first-visit
+ *     hint shows it sits 8 px under it, on screen, over no touch control or camera button; once the hint is
+ *     closed it sits near the top (bottom < 40% of the height; read on the next page load), again over no control;
  *     picking Auto while Auto is already selected clears the memory, remounts the world at tier
  *     `phone` (drawing), updates the hint, and the notice does not come back
  * 11. no uncaught page errors on any page
@@ -40,7 +42,7 @@
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { assert, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { assert, query, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { ROOT, createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -387,17 +389,182 @@ try {
         localStorage.setItem('elsewhere.gfxTier.v1', JSON.stringify({ choice: 'auto', memory: { cap: 'safe', capUntil: at + 7 * 864e5, backoffMs: 7 * 864e5, healthyAtCap: 0, retry: null, pending: null, good: null, faults: 1, last: { tier: 'phone', kind: 'context-lost', at }, exhausted: false } }));
       } catch {}
     });
+    // When the notice and the hint come and go, by the page's own clock (for failure messages; see (b) below).
+    await page.context().addInitScript(() => {
+      const seen = (window.__tjSeen = []);
+      const state = { notice: false, hint: false };
+      const t0 = Date.now();
+      const look = () => {
+        for (const [k, sel] of [['notice', '[data-testid=gfx-notice]'], ['hint', '[data-testid=controls-hint]']]) {
+          const on = !!document.querySelector(sel);
+          if (on !== state[k]) {
+            state[k] = on;
+            seen.push(`${k}${on ? '+' : '-'} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+            if (k === 'notice' && on) window.__tjNoticeAt = Date.now();
+          }
+        }
+      };
+      new MutationObserver(look).observe(document, { childList: true, subtree: true });
+    });
     await page.goto(`${BASE}/?autojoin=1`);
+    // Brief TJ, measured-window run t-bl5 (blank + roofs at --jobs 2 with an e2e:drag partner, load median 8.3):
+    // "timed out waiting for first-visit controls hint": the check reached that wait about 20 s after the page
+    // load (it failed at 50.4 s with the wait's 30 s), the page with the HUD up and no sheet. The hint's own 16 s
+    // timer starts when the HUD mounts (Hud.tsx), so a slow join can outlast it before the check looks (the run
+    // did not record how it closed; the wait's failure now prints snapshot().controlsHint). So the hint is held
+    // as soon as its timers exist, as e2e:arrival does (the hold only cancels that timer; a first walk or its
+    // close button still end it).
+    let held = false;
+    for (const t0 = Date.now(); !held && Date.now() - t0 < 120_000; ) {
+      held = !!(await query(page, 'holdControlsHint').catch(() => false));
+      if (!held) await sleep(200);
+    }
+    assert(held, `the first-visit hint was gone before it could be held: ${JSON.stringify((await snap(page).catch(() => null))?.controlsHint ?? null)}`);
     await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'joined at tier safe (remembered)', 120_000);
     await present(page, '[data-testid=hud]', 'HUD', T);
     await present(page, '[data-testid=gfx-notice]', 'stepped-down notice', 10_000);
+    const noticeSeen = Date.now();
+    const steps = [];
+    const mark = (what) => steps.push(`${what} ${((Date.now() - noticeSeen) / 1000).toFixed(1)}s`);
     const text = await page.textContent('[data-testid=gfx-notice]');
     assert(/simpler graphics after a problem/i.test(text ?? ''), `notice "${text}"`);
-    const box = await page.locator('[data-testid=gfx-notice]').boundingBox();
+    // Brief TJ (cycle 12), diagnosis (measured on port 2777, Pixel 10 Pro XL class 412x915): the notice shows
+    // in the toast stack, which on a portrait phone sits under the first-visit controls hint (Brief PO, cycle 11;
+    // ui.css `.hud:has(> .hint--touch) .toasts`). It first stands at y = 70 (top bar), moves to y = 174 when the
+    // hint shows (1.6 s after the HUD), then to y = 267 (2-line "On the island today" card, check 10 alone) or
+    // y = 305 (full suite: checks 1-9 leave 9 visitors and a Gazette issue, a 3-line wrapped card, hint 226 px)
+    // about 0.3 s later, and back to y = 70 when the hint goes (16 s). The old single read (bottom < 40% of the
+    // height) passed when it came early (quiet machine) and failed at y = 305 (bottom 371 > 366) when it came
+    // after the card had loaded (cycle 11 run B, --jobs 2, load 8-12). Re-specified by the cycle 12 TJ ruling
+    // (Q1), both states measured in every run, each after layout is stable (two equal reads 300 ms apart, at
+    // most 5 s): (a) while the hint shows: directly under the hint (top = hint bottom + 8 px, ±2), fully on
+    // screen, and no touch control or camera button under it (elementFromPoint at each one's centre); (b) once
+    // the hint is gone (its own close button, as a player would): near the top, bottom < 40% of the height.
+    //
+    // Each state is measured on its own page load. Measured-window run v-bl2 (blank + roofs at --jobs 2 with an
+    // e2e:drag partner, load median 7.9) failed "without the hint: notice null, hint null": (a) passed, then the
+    // notice was gone when (b) was read. The notice closes by itself 20 s after it shows (Hud.tsx GFX_NOTICE_MS,
+    // a timer that starts with the HUD and has no hold), and (a) with its card wait, two stable-layout reads,
+    // the point test and the hint's close took most of that under load. The notice shows again on every page
+    // load while the step-down is remembered and the closed hint does not come back, so the second load reads
+    // (b) right after the notice shows, then takes the shot and taps Settings. The page's own record of when the
+    // notice and the hint came and went (a MutationObserver from the first script) is in every failure here.
+    const seen = async () => JSON.stringify(await page.evaluate(() => window.__tjSeen ?? null).catch(() => null));
+    /** How long ago the notice showed on this page load, by the page's own clock. */
+    const age = async () => `${((Date.now() - ((await page.evaluate(() => window.__tjNoticeAt ?? null).catch(() => null)) ?? NaN)) / 1000).toFixed(1)}s`;
     const vp = page.viewportSize();
-    assert(box && box.y + box.height < vp.height * 0.4, `notice not near the top, out of the way: ${JSON.stringify(box)}`);
+    const stableRects = async (label) => {
+      const read = () =>
+        page.evaluate(() => {
+          const r = (sel) => {
+            const b = document.querySelector(sel)?.getBoundingClientRect();
+            return b ? { x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, w: Math.round(b.width * 10) / 10, h: Math.round(b.height * 10) / 10 } : null;
+          };
+          return { notice: r('[data-testid=gfx-notice]'), hint: r('[data-testid=controls-hint]') };
+        });
+      const t0 = Date.now();
+      let prev = await read();
+      while (Date.now() - t0 < 5000) {
+        await sleep(300);
+        const cur = await read();
+        if (JSON.stringify(cur) === JSON.stringify(prev)) return { ...cur, ms: Date.now() - t0 };
+        prev = cur;
+      }
+      throw new Error(`${label}: layout not stable within 5 s (last ${JSON.stringify(prev)}; seen ${await seen()})`);
+    };
+    /** Each touch control and camera button: its rect and whether elementFromPoint at its centre finds the notice. */
+    const controlsUnder = () =>
+      page.evaluate(() => {
+        const notice = document.querySelector('[data-testid=gfx-notice]');
+        const out = [];
+        for (const sel of ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=touch-jump]', '[data-testid=camera-buttons] button']) {
+          for (const el of document.querySelectorAll(sel)) {
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const onNotice = (h) => !!(notice && h && (h === notice || notice.contains(h)));
+            // Where the two boxes meet (if they do): every point of the shared box on a 1 px grid, and how many
+            // of them hit the control and how many the notice (rounded corners leave some to the world).
+            const n = notice?.getBoundingClientRect();
+            let shared = null;
+            if (n && n.left < r.right && r.left < n.right && n.top < r.bottom && r.top < n.bottom) {
+              const box = { x0: Math.max(n.left, r.left), x1: Math.min(n.right, r.right), y0: Math.max(n.top, r.top), y1: Math.min(n.bottom, r.bottom) };
+              shared = { x: Math.round(box.x0), y: Math.round(box.y0), w: Math.round(box.x1 - box.x0), h: Math.round(box.y1 - box.y0), control: 0, notice: 0, other: 0 };
+              for (let x = Math.ceil(box.x0); x < box.x1; x++)
+                for (let y = Math.ceil(box.y0); y < box.y1; y++) {
+                  const h = document.elementFromPoint(x + 0.5, y + 0.5);
+                  if (onNotice(h)) shared.notice++;
+                  else if (h && (h === el || el.contains(h))) shared.control++;
+                  else shared.other++;
+                }
+            }
+            out.push({ name: el.getAttribute('data-testid') ?? `cam-${el.getAttribute('aria-label') ?? '?'}`, rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }, underNotice: onNotice(hit), ...(shared ? { shared } : {}) });
+          }
+        }
+        return out;
+      });
+    const met = (list) => list.map((c) => `${c.name} ${c.shared.w}x${c.shared.h} px, ${c.shared.control} points the control, ${c.shared.notice} the notice`).join('; ');
+    // (a) While the hint shows (first page load). Held past its 16 s timer (debug hook, as e2e:arrival does) so
+    // the timer cannot close it between the reads; the card under it has answered (or failed) first, so its
+    // final height counts.
+    await present(page, '[data-testid=controls-hint]', 'first-visit controls hint', 30_000).catch(async (e) => {
+      throw new Error(`${e.message}; hint ${JSON.stringify((await snap(page).catch(() => null))?.controlsHint ?? null)}, panel ${(await snap(page).catch(() => null))?.ui?.panel ?? null}; seen ${await seen()}`);
+    });
+    mark('hint');
+    await waitSnap(page, (s) => s.today?.status === 'ok' || s.today?.status === 'error', 'the "On the island today" card answered', 30_000);
+    mark('card');
+    const a = await stableRects('with the hint');
+    mark('(a) read');
+    const aAge = await age();
+    assert(a.notice && a.hint, `with the hint: notice ${JSON.stringify(a.notice)}, hint ${JSON.stringify(a.hint)}; after the notice showed: ${steps.join(', ')}; seen ${await seen()}`);
+    const gap = a.notice.y - (a.hint.y + a.hint.h);
+    assert(Math.abs(gap - 8) <= 2, `with the hint: the notice's top is ${gap.toFixed(1)} px under the hint's bottom, not 8 (±2): notice ${JSON.stringify(a.notice)}, hint ${JSON.stringify(a.hint)}`);
+    assert(a.notice.x >= 0 && a.notice.y >= 0 && a.notice.x + a.notice.w <= vp.width && a.notice.y + a.notice.h <= vp.height, `with the hint: the notice is not fully on screen: ${JSON.stringify(a.notice)}`);
+    const ctl = await controlsUnder();
+    assert(ctl.some((c) => c.name === 'joystick') && ctl.filter((c) => c.name.startsWith('cam-')).length >= 4, `with the hint: controls missing: ${JSON.stringify(ctl.map((c) => c.name))}`);
+    const covered = ctl.filter((c) => c.underNotice);
+    assert(!covered.length, `with the hint: the notice ${JSON.stringify(a.notice)} is over ${JSON.stringify(covered)}`);
+    // Stricter than the centre read: where a control's box meets the notice's box (the zoom-out button's bottom
+    // 5 px with a 3-line card: 42 x 5 px, measured), no point of it may hit the notice.
+    const touching = ctl.filter((c) => c.shared);
+    assert(!touching.some((c) => c.shared.notice > 0), `with the hint: the notice ${JSON.stringify(a.notice)} draws over part of ${JSON.stringify(touching)}`);
+    const todayLines = (await snap(page)).today?.lines?.length ?? 0;
+    if (process.env.BLANK_VERBOSE) log(`check 10 with the hint: notice ${JSON.stringify(a.notice)}, hint ${JSON.stringify(a.hint)}, controls ${JSON.stringify(ctl)}`);
+    const stepsA = steps.join(', ');
+    // The hint's own close button, as a player would; it does not come back on the next page load.
+    await tap(page, '[data-testid=hint-close]');
+    await page.waitForSelector('[data-testid=controls-hint]', { state: 'detached', timeout: 10_000 });
+    // (b) The hint gone (second page load): the notice near the top, out of the way, as before.
+    // Measured-window run x-bl4 (load median 8.0): the Settings tap below timed out ("<html> intercepts pointer
+    // events", then the button detached) about 42 s into the check: this load used to wait for the rejoin
+    // (connected, own player ready) before looking for the notice, but the notice shows, and its 20 s start,
+    // when the HUD mounts, which under load comes well before the player is ready. So this load reads the
+    // notice as soon as it shows, and the rejoin is checked after the Settings tap.
+    await page.reload();
+    await present(page, '[data-testid=gfx-notice]', 'stepped-down notice on the next page load', 120_000);
+    const noticeAgain = Date.now();
+    assert(!(await page.$('[data-testid=controls-hint]')), 'the controls hint came back on the next page load');
+    const b = await stableRects('without the hint');
+    const bReadS = ((Date.now() - noticeAgain) / 1000).toFixed(1);
+    assert(b.notice && !b.hint, `without the hint: notice ${JSON.stringify(b.notice)}, hint ${JSON.stringify(b.hint)}; read ${bReadS}s after the notice showed; seen ${await seen()}`);
+    assert(b.notice.y + b.notice.h < vp.height * 0.4, `notice not near the top, out of the way: ${JSON.stringify(b.notice)}`);
+    // The same point test as in (a) (cycle 12 TJ ruling): no control's centre, and no point where a control's
+    // box meets the notice's, hits the notice. Measured: the rotate-left button's box meets it (42 x 20 px),
+    // every point there on the button (it draws over the notice's corner; older than Brief TJ, backlog).
+    const ctlB = await controlsUnder();
+    assert(ctlB.some((c) => c.name === 'joystick') && ctlB.filter((c) => c.name.startsWith('cam-')).length >= 4, `without the hint: controls missing: ${JSON.stringify(ctlB.map((c) => c.name))}`);
+    const touchingB = ctlB.filter((c) => c.shared || c.underNotice);
+    assert(!ctlB.some((c) => c.underNotice || c.shared?.notice > 0), `without the hint: the notice ${JSON.stringify(b.notice)} is over ${JSON.stringify(touchingB)}`);
+    const placed = `with the hint (card ${todayLines} lines) at y ${a.notice.y} (hint bottom ${a.hint.y + a.hint.h}, gap ${gap.toFixed(1)}), ${ctl.length} controls clear${touching.length ? ` (boxes meet: ${met(touching)})` : ''}, after the notice was found: ${stepsA} (read ${aAge} after it showed); without it (next page load) at y ${b.notice.y}, read ${bReadS}s after the notice was found${touchingB.length ? ` (boxes meet: ${met(touchingB.filter((c) => c.shared))})` : ''}`;
     await shot(page, 'phone-gfx-notice');
-    await tap(page, '[data-testid=gfx-notice-settings]');
+    // Its Settings button, still within the notice's 20 s (once per page: the remembered step-down shows it on
+    // every load).
+    assert(await page.$('[data-testid=gfx-notice]'), `the notice closed before its Settings button could be tapped (${await age()} after it showed; seen ${await seen()})`);
+    const tapAge = await age();
+    await tap(page, '[data-testid=gfx-notice-settings]').catch(async (e) => {
+      throw new Error(`Settings tap ${tapAge} after the notice showed (by the page's clock): ${e.message.split('\n')[0]}; seen ${await seen()}`);
+    });
+    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'rejoined at tier safe (remembered)', 120_000);
     await present(page, '#set-display', 'Settings → Display', 10_000);
     assert(!(await page.$('[data-testid=gfx-notice]')), 'notice still shown after opening Settings');
     const hint0 = await page.textContent('[data-testid=gfx-mode-hint]');
@@ -425,7 +592,7 @@ try {
     await sleep(800);
     assert(!(await page.$('[data-testid=gfx-notice]')), 'notice back after the pick');
     await page.context().close();
-    return `notice "${text.trim()}"; Auto on Auto → tier phone, memory cleared, hint "Auto picked Phone…", ${draws} draws`;
+    return `notice "${text.trim()}"; ${placed}; Settings tapped ${tapAge} after the notice showed; Auto on Auto → tier phone, memory cleared, hint "Auto picked Phone…", ${draws} draws`;
   });
 
   await check('11. no uncaught page errors', async () => {

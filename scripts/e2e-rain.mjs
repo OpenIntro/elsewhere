@@ -41,7 +41,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '@elsewhere/shared';
-import { assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { HOP_PROGRESS, assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -144,6 +144,58 @@ async function waitRain(page, pred, label, timeout) {
     throw new Error(`timed out waiting for ${label}: navReady ${q?.navReady}, local ${JSON.stringify(q?.local ?? null)}, snow ${JSON.stringify(q?.snow ?? null).slice(0, 600)}; weather ${JSON.stringify({ payload: q?.weather?.payload, rendered: q?.weather?.rendered })}`);
   }
 }
+/**
+ * Brief TJ (cycle 12): a check that forces server state (an admin weather, a restart with other env) puts it
+ * back when it fails, so the next checks start from the suite's own weather. The body calls `restored()` once
+ * it has put the state back itself; otherwise `undo` (default: admin reset) runs, and the failure is rethrown.
+ */
+let restoredFlag = false;
+const restored = () => {
+  restoredFlag = true;
+};
+async function restoring(body, undo = () => admin({ reset: true })) {
+  restoredFlag = false;
+  try {
+    return await body();
+  } finally {
+    if (!restoredFlag) {
+      log('restoring the server weather after a failed check');
+      await undo().catch((e) => log(`could not restore: ${e?.message ?? e}`));
+    }
+  }
+}
+/**
+ * Check 1's frame-calls comparison across the admin `clear` fade (Brief TJ, cycle 12). The rain layer is one
+ * Points object: the renderer counts its draw in `calls` and nothing in `triangles`. Every other change of
+ * the frame between two samples (a keeper or a quad coming into view, a shadow caster) changes the triangles
+ * too. So the raining and the clear frame compared are the latest raining sample and the earliest clear one
+ * (of the last 4 / first 4, as before) with the SAME triangle count: their difference in calls is what the
+ * rain adds. No such pair: no comparison is made and the check fails.
+ * Diagnosis (measured on port 2777): with nothing changed but the layer, 107 → 106 at 436,588 triangles; 3 s
+ * before the layer went out a 1-call, 2-triangle object came into the frame (106 → 107 calls, 436,586 →
+ * 436,588 triangles) and stayed after it. The old comparison (median calls of 4 raining vs 4 clear samples,
+ * whatever else changed) counted such an object as rain whenever it came or went between the two windows:
+ * cycle 11 run B read 105 vs 103 there (load 8-12, samples further apart under load).
+ */
+function callsAcrossFade(seq, firstOff) {
+  const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+  const rainingSamples = seq.slice(Math.max(0, firstOff - 4), firstOff);
+  const clearSamples = seq.slice(firstOff, firstOff + 4);
+  let pair = null;
+  for (let i = rainingSamples.length - 1; i >= 0 && !pair; i--) {
+    const c = clearSamples.find((x) => x.tris === rainingSamples[i].tris);
+    if (c) pair = { r: rainingSamples[i], c, tris: c.tris, dtMs: c.t - rainingSamples[i].t };
+  }
+  return {
+    pair,
+    raining: pair?.r.calls ?? null,
+    clear: pair?.c.calls ?? null,
+    medRaining: rainingSamples.length ? med(rainingSamples.map((x) => x.calls)) : null,
+    medClear: clearSamples.length ? med(clearSamples.map((x) => x.calls)) : null,
+    rainingSamples: rainingSamples.map((x) => `${x.calls}/${x.tris}`),
+    clearSamples: clearSamples.map((x) => `${x.calls}/${x.tris}`),
+  };
+}
 /** The snowfall programs are the same after as before (an unrelated first-time object may compile meanwhile). */
 function sameSnowPrograms(before, after, label) {
   assert(after.snowPrograms === before.snowPrograms, `${label}: snowfall programs ${before.snowPrograms} → ${after.snowPrograms}`);
@@ -176,6 +228,45 @@ const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
 const WALK_FROM = { x: 14, z: 0 };
 const WALK_TO = { x: 26, z: 0 };
 const WALK_STAGE = { x: 24, z: 0 };
+/**
+ * Brief TJ (cycle 12): the hops that end each walk (to WALK_STAGE, then WALK_TO) ask for 0.1 m. Measured-window
+ * runs r-ra5 and w-ra5 (rain + activities at --jobs 2 with an e2e:drag partner, load median 8.8) lost the clear
+ * reference walk, so check 5 failed, with "hop gave up at (25.90, 0.02), 0.10 m from target (26.00, 0.00) ...
+ * (last tap ground (25.937, -0.006))": the last click's goal was 0.063 m from the target and the walk stopped
+ * 0.044 m short of it. Click-to-move arrives when the player is within 0.12 m of its last waypoint, judged per
+ * frame (LocalPlayer.tsx), so a frame's step decides where in those 0.12 m it stops, and frames are long under
+ * load; the passing runs ended 0.04-0.10 m from (26, 0) (the six logged today). From under HOP_PROGRESS m no tap
+ * can make the helper's progress (Brief TS), so it gives up instead of tapping again. The hop still asks for
+ * 0.1 m; when it gives up, the walk counts as ended only if click-to-move has arrived on a click whose goal is
+ * within 0.1 m of the target (path done, the player within the product's 0.12 m of that goal); anything else
+ * fails as before. Check 5 compares no end point (see there), and each walk logs how it ended.
+ */
+async function hopArrive(page, target, ends) {
+  await page.evaluate(() => {
+    clearInterval(window.__tjGoalT);
+    window.__tjGoal = null;
+    window.__tjGoalT = setInterval(() => {
+      const g = window.__ELSEWHERE__.snapshot().motion?.path?.goal;
+      if (g) window.__tjGoal = { x: g.x, z: g.z };
+    }, 50);
+  });
+  try {
+    const s = await hopToward(page, target, 0.1, 60_000);
+    ends.push(`(${target.x}, ${target.z}) ${Math.hypot(s.local.x - target.x, s.local.z - target.z).toFixed(3)} m`);
+    return s;
+  } catch (err) {
+    const goal = await page.evaluate(() => window.__tjGoal);
+    const s = await snap(page);
+    const dT = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+    const gT = goal ? Math.hypot(goal.x - target.x, goal.z - target.z) : Infinity;
+    const dG = goal ? Math.hypot(s.local.x - goal.x, s.local.z - goal.z) : Infinity;
+    if (!/hop gave up/.test(err?.message ?? '') || s.motion?.path || !(dT < HOP_PROGRESS && gT <= 0.1 && dG <= 0.12)) throw err;
+    ends.push(`(${target.x}, ${target.z}) ${dT.toFixed(3)} m, arrived on a goal ${gT.toFixed(3)} m from it (${dG.toFixed(3)} m short)`);
+    return s;
+  } finally {
+    await page.evaluate(() => clearInterval(window.__tjGoalT)).catch(() => undefined);
+  }
+}
 async function grassWalk(page, label) {
   // No panel open (a panel takes the keys): its nav button closes it.
   const panel = (await snap(page))?.ui?.panel;
@@ -187,7 +278,8 @@ async function grassWalk(page, label) {
   await sleep(800);
   const c0 = counters[label].corrections;
   await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
-  await hopToward(page, WALK_STAGE, 0.1, 60_000);
+  const ends = [];
+  await hopArrive(page, WALK_STAGE, ends);
   await sleep(600);
   // Cycle 09 QA: record the goal click-to-move was given by the last click (the ground point under the clicked
   // pixel). Where that pixel lands moves by a few cm with the camera's exact pose, so two walks get goals a few cm
@@ -199,7 +291,7 @@ async function grassWalk(page, label) {
       if (g) window.__qaGoal = { x: g.x, z: g.z };
     }, 50);
   });
-  await hopToward(page, WALK_TO, 0.1, 60_000);
+  await hopArrive(page, WALK_TO, ends);
   await sleep(1500);
   const goal = await page.evaluate(() => {
     clearInterval(window.__qaGoalT);
@@ -214,7 +306,7 @@ async function grassWalk(page, label) {
     for (let x = from.x - 1; x <= to.x + 1 + 1e-9; x += 0.25) for (let z = from.z - 1; z <= from.z + 1 + 1e-9; z += 0.25) bits += window.__ELSEWHERE__.query('isWalkable', x, z) ? '1' : '0';
     return bits;
   }, { from: WALK_FROM, to: WALK_TO });
-  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, goal, walkable, corrections: counters[label].corrections - c0 };
+  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, goal, walkable, corrections: counters[label].corrections - c0, ends };
 }
 /** The page's lag behind the server clock during a fade (as e2e:snow measures it). */
 async function skewOf(page, kind) {
@@ -257,13 +349,13 @@ try {
     await admin({ weather: 'clear' });
     await waitRain(a, (q) => q.weather.payload?.kind === 'clear' && q.snow.mode === 'none' && q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'A: clear and dry', RAMP_MS + 120_000);
     walkClear = await grassWalk(a, 'A');
-    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, goal ${JSON.stringify(walkClear.goal)}, ${walkClear.corrections} corrections`);
+    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, goal ${JSON.stringify(walkClear.goal)}, ${walkClear.corrections} corrections; hops ended ${walkClear.ends.join(', ')}`);
   } catch (err) {
     log(`reference walk failed: ${err?.message ?? err}`);
   }
   await admin({ reset: true });
 
-  await check('1. A (high): mode rain, 0 < count ≤ 2,400; frame calls within +1 of a clear frame; admin snow:0.8 → rain:0.8 compiles nothing', async () => {
+  await check('1. A (high): mode rain, 0 < count ≤ 2,400; frame calls within +1 of a clear frame; admin snow:0.8 → rain:0.8 compiles nothing', () => restoring(async () => {
     // Fully raining: the fade in is over (after the reference walk's clear and the reset it is still under way).
     const s = await waitRain(a, (q) => q.snow.mode === 'rain' && q.snow.visible && q.snow.rain === 1 && q.snow.drawRange >= q.snow.count * 0.75, 'A: raining', RAMP_MS + 60_000);
     assert(s.snow.count > 0 && s.snow.count <= 2400, `count ${s.snow.count}`);
@@ -289,22 +381,23 @@ try {
       pairs.push(`${on.frame.calls}/${off.frame.calls}`);
     }
     await a.click('[data-testid=nav-settings]');
-    const med = (xs) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
     // Against a clear frame: admin clear, the last frames with the layer vs the first without, as the fade ends.
     await admin({ weather: 'clear' });
     const seq = [];
     const tc = Date.now();
     while (Date.now() - tc < RAMP_MS + 15_000) {
       const q = await snap(a);
-      seq.push({ calls: q.frame.calls, drawn: q.snow.visible && q.snow.drawRange > 0 });
+      seq.push({ t: Date.now() - tc, calls: q.frame.calls, tris: q.frame.triangles, drawn: q.snow.visible && q.snow.drawRange > 0, own: q.snow.drawCalls });
       if (seq.filter((x) => !x.drawn).length >= 4) break;
       await sleep(150);
     }
     const firstOff = seq.findIndex((x) => !x.drawn);
     assert(firstOff > 0 && seq.slice(firstOff).every((x) => !x.drawn), `the layer did not go out cleanly: ${JSON.stringify(seq.slice(-8))}`);
-    const raining = med(seq.slice(Math.max(0, firstOff - 4), firstOff).map((x) => x.calls));
-    const clear = med(seq.slice(firstOff, firstOff + 4).map((x) => x.calls));
-    assert(raining - clear <= 1, `frame calls raining ${raining} vs clear ${clear}`);
+    const fade = callsAcrossFade(seq, firstOff);
+    if (process.env.RAIN_VERBOSE || !fade.pair || fade.raining - fade.clear > 1) log(`check 1 clear fade, samples around the layer going out: ${JSON.stringify(seq.slice(Math.max(0, firstOff - 6), firstOff + 6))}`);
+    assert(fade.pair, `no raining and clear frames with the same triangles to compare (raining ${JSON.stringify(fade.rainingSamples)}, clear ${JSON.stringify(fade.clearSamples)})`);
+    const { raining, clear } = fade;
+    assert(raining - clear <= 1, `frame calls raining ${raining} vs clear ${clear} (frames of ${fade.pair.tris} triangles, ${fade.pair.dtMs} ms apart; medians ${fade.medRaining} vs ${fade.medClear})`);
     // Snow, then rain again: uniforms only.
     await admin({ weather: 'snow:0.8' });
     const sn = await waitRain(a, (q) => q.snow.mode === 'snow' && q.snow.visible && q.snow.rain === 0, 'A: snowing', RAMP_MS + 30_000);
@@ -316,31 +409,47 @@ try {
     const own = after.programNames.filter((n) => /snowfall/.test(n)).length;
     assert(own === 1, `programs named snowfall: ${own}`);
     await admin({ reset: true });
-    return `count ${s.snow.count}, drawRange ${s.snow.drawRange}, own calls ${s.snow.drawCalls}, uRain ${s.snow.rain}; layer 1 call on / 0 off ×3 (frame calls on/off ${pairs.join(', ')}); frame calls raining ${raining} vs clear ${clear} (Δ ${raining - clear}); programs ${progLine} (rain drawRange ${rn.snow.drawRange})`;
-  });
+    restored();
+    return `count ${s.snow.count}, drawRange ${s.snow.drawRange}, own calls ${s.snow.drawCalls}, uRain ${s.snow.rain}; layer 1 call on / 0 off ×3 (frame calls on/off ${pairs.join(', ')}); frame calls raining ${raining} vs clear ${clear} (Δ ${raining - clear}; same ${fade.pair.tris} triangles, ${fade.pair.dtMs} ms apart; medians ${fade.medRaining} vs ${fade.medClear}); programs ${progLine} (rain drawRange ${rn.snow.drawRange})`;
+  }));
 
   await check('2. B (phone): no layer before 8 s after the first frame; then ≤ 600 particles in rain; applied wet step > 0', async () => {
     const b = await newPage('B', { ...devices['Pixel 7'] });
     await b.goto(`${BASE}/?autojoin=1`);
+    // Brief TJ (cycle 12): the clock starts at B's first rain payload (by state), not at the page load, and the
+    // gate's reasons are kept over time. Diagnosis (cycle 11 run B log, --jobs 2, load 8-12): B's gate read
+    // `no-snow` for 176 s because no rain ever reached it. Check 1 had failed before its `admin({ reset })`,
+    // so the admin `clear` it set stayed in force (checks 1, 3 and 4 now restore the weather in a `finally`).
+    // The 8 s rule itself is unchanged: no layer before 8 s after B's first frame (createdAfterMs).
     const t0 = Date.now();
     let early = null;
     let before = null;
     let created = null;
-    while (Date.now() - t0 < 180_000) {
+    let rainAt = null;
+    let createdAt = null;
+    const gates = [];
+    for (;;) {
       const s = await snap(b).catch(() => null);
       const sn = s?.snow;
+      if (rainAt === null && s?.weather?.payload?.kind === 'rain') rainAt = Date.now();
       if (sn) {
+        if (gates.at(-1)?.gate !== (sn.created ? 'created' : sn.gateReason)) gates.push({ gate: sn.created ? 'created' : sn.gateReason, ms: Date.now() - t0, sinceFirstFrameMs: sn.sinceFirstFrameMs ?? null, payload: s.weather?.payload?.kind ?? null });
         if (sn.created && sn.createdAfterMs < 8000) early = sn;
         if (!sn.created) before = sn;
         else {
           created = sn;
+          createdAt = Date.now();
           break;
         }
       }
+      if (rainAt === null && Date.now() - t0 > 300_000) break;
+      if (rainAt !== null && Date.now() - rainAt > 180_000) break;
       await sleep(200);
     }
+    const gateLine = gates.map((g) => `${g.gate}@${(g.ms / 1000).toFixed(1)}s(${g.payload})`).join(' → ');
+    assert(rainAt !== null, `B never got a rain payload in 300 s (gates ${gateLine}; payload ${JSON.stringify((await snap(b).catch(() => null))?.weather?.payload ?? null)})`);
     assert(!early, `B created the layer ${early?.createdAfterMs} ms after its first frame`);
-    assert(created, `B never created the layer (gate ${before?.gateReason}, ${before?.sinceFirstFrameMs} ms after the first frame)`);
+    assert(created, `B never created the layer in 180 s after its first rain payload (gate ${before?.gateReason}, ${before?.sinceFirstFrameMs} ms after the first frame; gates ${gateLine})`);
     assert(created.tier === 'phone', `B runs at tier ${created.tier}`);
     assert(created.createdAfterMs >= 8000, `created ${created.createdAfterMs} ms after the first frame`);
     const s = await waitRain(b, (q) => q.snow.visible && q.snow.drawRange > 0 && q.snow.mode === 'rain', 'B: rain visible', 30_000);
@@ -351,10 +460,10 @@ try {
     const lost = await b.evaluate(() => window.__rainLost ?? -1);
     assert(lost === 0, `${lost} webglcontextlost event(s)`);
     await shotAt(b, 'rain-day-phone', isDay, 'day');
-    return `created ${created.createdAfterMs} ms after the first frame (gate before: ${before?.gateReason}); count ${s.snow.count}, drawRange ${s2.snow.drawRange}, mode ${s2.snow.mode}; wet step ${w.snow.cover.wetStep} (eased wetness ${w.weather.rendered.wetness}); programs ${before?.programs} → ${s2.snow.programs}; 0 context losses`;
+    return `created ${created.createdAfterMs} ms after the first frame, ${((createdAt - rainAt) / 1000).toFixed(1)} s after B's first rain payload (gates ${gateLine}); count ${s.snow.count}, drawRange ${s2.snow.drawRange}, mode ${s2.snow.mode}; wet step ${w.snow.cover.wetStep} (eased wetness ${w.weather.rendered.wetness}); programs ${before?.programs} → ${s2.snow.programs}; 0 context losses`;
   });
 
-  await check('3. WEATHER_PHONE_PARTICLES=0: phones draw no particles but keep the rain sky and wet ground; desktop still rains', async () => {
+  await check('3. WEATHER_PHONE_PARTICLES=0: phones draw no particles but keep the rain sky and wet ground; desktop still rains', () => restoring(async () => {
     const b = pages.B;
     assert(b, 'no B from check 2');
     await restartWith({ WEATHER_PHONE_PARTICLES: '0' });
@@ -378,11 +487,16 @@ try {
     await c.context().close();
     delete pages.C;
     await restartWith({});
+    restored();
     await waitRain(b, (q) => q.weather.payload?.particlesOnPhones === true && q.snow.visible && q.snow.mode === 'rain', 'B: rain back after the default restart', 60_000);
     return `B: hidden, rainfall ${sb.weather.rendered.rainfall.toFixed(2)}, wet step ${sb.snow.cover.wetStep}; C: ${Math.round(sc.snow.sinceFirstFrameMs / 1000)} s without the layer (gate ${sc.snow.gateReason}), rainfall ${sc.weather.rendered.rainfall.toFixed(2)}, wet step ${sc.snow.cover.wetStep}; A drawRange ${sa.snow.drawRange}; default restored, B rains again`;
-  });
+  }, async () => {
+    // Failed with the server still on WEATHER_PHONE_PARTICLES=0 (or the admin weather of a later step): back to the defaults.
+    if (Object.values(pages).some((p) => p && !p.isClosed())) await restartWith({});
+    else await admin({ reset: true });
+  }));
 
-  await check('4. admin clear: particles hidden after the ramp, payload wetness 0, applied wet step 0 within 120 s', async () => {
+  await check('4. admin clear: particles hidden after the ramp, payload wetness 0, applied wet step 0 within 120 s', () => restoring(async () => {
     const b = pages.B;
     assert(b, 'no B');
     await waitRain(a, (q) => q.snow.visible && q.snow.mode === 'rain', 'A: raining', RAMP_MS + 30_000);
@@ -400,8 +514,9 @@ try {
       waitRain(b, (q) => q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'B: wet step 0', Math.max(1000, t0 + 120_000 - Date.now())),
     ]);
     const dryMs = Date.now() - t0;
+    restored(); // the admin `clear` stays on purpose: check 5 starts from it (its reference is a clear walk) and resets it
     return `hidden on both after ${(hiddenMs / 1000).toFixed(1)} s (limit ${limit / 1000} s + clock lag A ${skewA} ms, B ${skewB} ms); wetness 0 in both payloads; wet step 0 on both after ${(dryMs / 1000).toFixed(1)} s`;
-  });
+  }));
 
   await check('5. 12 m walk in rain: 0 corrections, prediction = server (±0.05 m), the same walkable cells as in clear weather; phone reading precip rain; zero console errors', async () => {
     assert(walkClear, 'the clear reference walk (start of the run) failed');
@@ -439,7 +554,7 @@ try {
       await shot(b, 'rain-dusk-phone');
     }
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
-    return `ends ${d.toFixed(3)} m apart (goals ${dGoal} m apart; not asserted); rain prediction vs server ${pr.toFixed(3)} m; ${walkRain.walkable.length} walkable-grid cells identical; 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
+    return `ends ${d.toFixed(3)} m apart (goals ${dGoal} m apart; not asserted; hops ended: clear ${walkClear.ends.join(', ')}; rain ${walkRain.ends.join(', ')}); rain prediction vs server ${pr.toFixed(3)} m; ${walkRain.walkable.length} walkable-grid cells identical; 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });

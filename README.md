@@ -686,6 +686,46 @@ both players' walk to The Unknown and varies by ±10 s from run to run. `e2e:lef
 7.9-18.5, max 9.3-26.6; 5m 19s-8m 56s; check 4 106-207 s, check 5 33-45 s): checks 4 and 5 did not recur, so they
 are unchanged (R11).
 
+**Cycle 12, Brief TJ (`homedoor` 3, `blank` 10, `rain` under `--jobs 2`).** Diagnoses (runs alone on port 2777,
+load 5-9, plus cycle 11 run B's logs): **`blank` 10** was not a timing race: on a portrait phone the toast stack
+sits under the first-visit controls hint (Brief PO), so the notice stands at y = 70, then 174 once the hint shows,
+then 267 (2-line "On the island today" card) or 305 (the full suite leaves a 3-line card: hint 226 px), and back at 70
+when the hint goes. The old single read passed when it came early and failed at 305 (bottom 371 > 40% of 915) when it
+came after the card. Re-specified by ruling: while the hint shows (held, the card answered, two equal reads 300 ms
+apart) the notice is 8 px (±2) under the hint, on screen, and no touch control or camera button has the notice at its
+centre or at any point where their boxes meet (the zoom-out button's bottom 5 px: 42 x 5 px, 0 points on the notice);
+after the hint's close button, near the top (< 40%) as before, with the same point test (the rotate-left button's
+box meets the notice's there, 42 x 20 px, every point on the button: a layout nit older than TJ, backlog). The
+notice closes itself 20 s after it shows (Hud.tsx, no hold) and its timer starts with the HUD, while the emulated
+phone's page is still busy building the world: under load the suite first finds it 14-16 s after it showed (the
+page's own clock). So (a) is read on the first page load, the hint closed, and (b), the shot and the Settings tap
+come on the next load as soon as the notice shows there (the remembered step-down shows it again; the closed hint
+does not come back); every failure carries when the notice and the hint came and went. **`rain`**: run B's red came from check 1 ("frame calls raining
+105 vs clear 103"), which threw before its `admin({ reset })`, so the admin `clear` stayed in force and B's gate
+read `no-snow` for 176 s (check 2), then checks 3 and 5 followed. Checks 1, 3 and 4 now put the server's weather back
+when they fail. Check 1 compares a raining and a clear frame with the same triangle count (the layer is Points: it
+adds a call and no triangles), measured: a 1-call, 2-triangle object came into the frame 3 s before the layer went
+out and stayed; the old median compare counts such an object as rain. On recorded and forced sequences the new compare
+still fails when the rain costs 2 calls (Δ 2) or adds a mesh (no comparable frames). Check 2's 180 s now start at
+B's first rain payload, and its gate reasons are listed over time; the 8 s rule is unchanged. Check 5's walk ends
+with hops that ask for 0.1 m; click-to-move arrives within 0.12 m of its last waypoint, judged per frame, so under
+load it can stop 0.10-0.12 m out, where the hop helper (Brief TS) has no tap left that makes progress: two window
+runs lost the reference walk that way. A hop that gives up there now counts only if click-to-move has arrived on a
+click whose goal is within 0.1 m of the target (check 5 compares no end point). **`homedoor` 3**: B's
+player card sheet (A's) was open over the book's aim point while `useThing` aimed for 180 s (it never closes a
+sheet; `hop` returns on arrival without closing one its last tap opened); checks 3 and 4 now close a sheet the suite
+did not open, by `snapshot().ui.panel`, and log B's last pointer downs (not reproduced at load 7-11 with
+`E2E_DIAG=1`). No `scripts/lib` change. **Measured** in an exclusive window (same client build, 1-minute load
+sampled every 15 s; each pair ran with an `e2e:drag` loop as a third partner, since two suites alone held the median
+near 4): `homedoor,build2` 5 of 5 green (median load 8.1-10.0), `blank,roofs` 5 of 5 green on the final blank code
+(median 7.6-8.8), `rain,activities` with the forced deep-winter env 5 of 5 green on the final rain code (median
+7.6-8.0); alone at `--jobs 1`: homedoor 7/7, blank 11/11, rain 5/5 (13:46 and 20:49 UTC, after midday). Three
+earlier window runs failed and each led to a change above (blank: the hint gone before it was held; blank: the
+notice gone before (b) was read, then before the Settings tap; rain: the reference walk's last hop), so the sets
+were run again on the changed code. Margin: the Settings tap came 16.0-17.4 s into the notice's 20 s under load (10.0 s
+alone); the rain walk's hops ended 0.08-0.09 m from (26, 0) under load and the new arrival rule was not needed in
+those runs.
+
 **Cycle 11 re-check (`69ecb1c`, cycle 11 with SG-2; on `cycle11-recheck`).** Same 4-CPU machine, now shared with
 cycle 12 builders; load is the 1-minute average sampled every 15 s, and measured browser runs start under 8. The
 container restarted twice during the re-check (see Not verified, Cycle 11 re-check). Typecheck clean (load 7-8.7);
@@ -2234,6 +2274,17 @@ These were not checked, or were checked only in a limited way:
   (`Retry-After: 2`) on the guest-session request, not behind a real shared network; a busy wait during a later
   rejoin keeps its own screens (`reconnecting`, not the entering step). `App.tsx`'s `Loading` ("Finding your way
   back…", autojoin test pages and returning players) is unchanged.
+- **Cycle 12 (Brief TJ, suites under `--jobs 2`):** measured in Pixel 7 / 412x915 emulation only. Layout nit for the
+  owner (accepted by ruling, not a defect): on a portrait phone with the first-visit hint and a 3-line "On the island
+  today" card up, the stepped-down notice's box meets the zoom-out button's (42 x 5 px; every sampled point there is
+  the button); with the hint gone it meets the rotate-left button's (42 x 20 px; the button draws over the notice's
+  right end; older than TJ, backlog). The homedoor stray player-card sheet was never reproduced in the window, so
+  which tap opens it is still unknown (the suite now logs B's last pointer downs when it closes one). The stepped-down
+  notice's 20 s start when the HUD mounts, while an emulated phone under load is still building the world: the
+  suite taps its Settings button 16-17.4 s in, so a slower machine can still lose `blank` 10 to that timer (no hold
+  exists for the notice; a debug hold like `holdControlsHint` would be a client change, not made). Rain 5's new
+  arrival rule (a hop that gives up within 0.12 m of a goal within 0.1 m) was matched by hand against the two failed
+  walks' logs only (goals 0.063-0.064 m from the target, the walker 0.04-0.05 m short); no window run needed it.
 - **Cycle 11 (Brief TQ, the town through the seasons):** the town's winter sprigs, berries and mulch beds and its
   spring flowers were judged only on SwiftShader screenshots (desktop and Pixel 7 emulation, noon,
   `docs/screenshots/townseasons/`), never on a real phone or GPU; the palette is a first pass for the owner's eye
