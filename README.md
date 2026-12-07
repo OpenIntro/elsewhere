@@ -685,6 +685,7 @@ no fallback taken the code that runs is the base's own, so the gap is not the fa
 both players' walk to The Unknown and varies by ±10 s from run to run. `e2e:leftovers` 10 runs 6/6 (load median
 7.9-18.5, max 9.3-26.6; 5m 19s-8m 56s; check 4 106-207 s, check 5 33-45 s): checks 4 and 5 did not recur, so they
 are unchanged (R11).
+
 **Cycle 11 re-check (`69ecb1c`, cycle 11 with SG-2; on `cycle11-recheck`).** Same 4-CPU machine, now shared with
 cycle 12 builders; load is the 1-minute average sampled every 15 s, and measured browser runs start under 8. The
 container restarted twice during the re-check (see Not verified, Cycle 11 re-check). Typecheck clean (load 7-8.7);
