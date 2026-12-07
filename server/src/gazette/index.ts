@@ -38,6 +38,11 @@ export interface GazetteService {
   compileIssue(periodStart: number, periodEnd: number): Promise<GazetteIssue | null>;
   /** Compile from the persisted cursor up to now (what the schedule does). */
   compileDue(): Promise<GazetteIssue | null>;
+  /**
+   * Cycle 12 (Brief AL): the issue already compiled for exactly [periodStart, periodEnd), else null. Scans the latest
+   * FIND_ISSUE_SCAN issues (newest first). Read only.
+   */
+  findIssueForPeriod(periodStart: number, periodEnd: number): Promise<GazetteIssue | null>;
   /** Begin the periodic compile schedule. */
   start(): void;
   stop(): void;
@@ -54,6 +59,8 @@ export interface GazetteOptions {
 }
 
 const CURSOR_KEY = 'gazette:cursor';
+/** Cycle 12 (Brief AL): how many of the latest issues findIssueForPeriod scans. */
+export const FIND_ISSUE_SCAN = 50;
 const BELL_SNAPSHOT_KEY = 'gazette:bellRings';
 const placeName = (id?: string) => (id ? (LOCATIONS.find((l) => l.id === id)?.name ?? id) : 'the island');
 
@@ -360,6 +367,10 @@ export function createGazette(persistence: PersistenceService, options: GazetteO
     get: (id) => persistence.gazette.get(id),
     compileIssue,
     compileDue,
+    async findIssueForPeriod(periodStart, periodEnd) {
+      const issues = await persistence.gazette.list(FIND_ISSUE_SCAN);
+      return issues.find((i) => i.periodStart === periodStart && i.periodEnd === periodEnd) ?? null;
+    },
     start() {
       if (timer) return;
       const run = () => void compileDue().catch((err) => console.error('[gazette] compile failed', err));

@@ -21,8 +21,9 @@ import { createModeration, type ModerationService } from './moderation/index.js'
 import { createModeratorTools, type ModeratorTools } from './moderation/moderators.js';
 import { createPersistence, type PersistenceService } from './persistence/index.js';
 import type { RoomHooks } from './rooms/RoomContext.js';
-import { createWeather, type WeatherService } from './weather/index.js';
-import { logEnvOverrideAtBoot } from './weather/overrideLog.js';
+import { createAlmanac, type AlmanacService } from './weather/almanac.js';
+import { createWeather, weatherModelParams, type WeatherService } from './weather/index.js';
+import { OVERRIDE_LOG_MAX, logEnvOverrideAtBoot, readOverrides } from './weather/overrideLog.js';
 
 export interface ServerServices {
   persistence: PersistenceService;
@@ -47,6 +48,8 @@ export interface ServerServices {
   housekeeping: Housekeeping;
   /** Brief SD: the Seed House garden (C2S.gardenTake / gardenPlant / gardenWater; S2C.garden). */
   garden: GardenService;
+  /** Cycle 12 (Brief AL): the island almanac (GET API.almanac; four world_kv keys). */
+  almanac: AlmanacService;
   /** Services with room lifecycle hooks, in call order. */
   hooks: RoomHooks[];
 }
@@ -99,6 +102,10 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief WS: deterministic weather seeded by the persisted world id (or WEATHER_SEED); created before the links below (BL's seasonal gate reads it); its hooks run last.
   const weather = createWeather({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId });
   await logEnvOverrideAtBoot(persistence, ENV.weather.override); // Brief MQ: one `source: 'env'` entry in the weather override log when env forces are set
+  // Cycle 12 (Brief AL): the almanac's boot marker (`since` once, this boot's entry) and its snowman tally (additions only).
+  const almanac = createAlmanac({ persistence, enabled: ENV.weather.enabled, envOverride: ENV.weather.override, params: weatherModelParams({ ...ENV.weather, seed: ENV.weather.seed ?? collective.worldId }), readOverrides: () => readOverrides(persistence, OVERRIDE_LOG_MAX) });
+  await almanac.boot();
+  building.onChange((change) => almanac.noteChange(change));
   activities.linkBuilding(building); // Brief GZ: finishing the glazes unlocks their styles for every builder
   building.setSeasonal(() => weather.gate()); // Brief BL: holiday pieces in the period, snowmen with snow; snowmen melt when it goes
   // Brief RS: a same-session resume (the client's time-sync resync, at most 1/s per session) gets the pushes it may have missed, to that session only.
@@ -123,7 +130,7 @@ export async function initServices(opts: InitOptions = {}): Promise<ServerServic
   // Brief DW: disk watch + nightly tidy-up (timers unref'd; stopped in index.ts shutdown).
   const housekeeping = createHousekeeping({ persistence, dataDir: ENV.dataDir, databaseUrl: ENV.databaseUrl, options: ENV.housekeeping });
   housekeeping.start();
-  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, garden, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings, garden] };
+  current = { persistence, auth, moderation, chat, memory, collective, interactions, gazette, building, activities, homes, letters, weather, moderators, gatherings, housekeeping, garden, almanac, hooks: [moderation, chat, collective, interactions, building, homes, activities, letters, weather, moderators, gatherings, garden] };
   return current;
 }
 

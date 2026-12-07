@@ -14,6 +14,7 @@ import {
   type RelationsResponse,
   type SessionResponse,
   type TodayResponse,
+  type AlmanacResponse,
   type WorldEventKind,
   type LocationId,
 } from '@elsewhere/shared';
@@ -279,6 +280,15 @@ export function createApiRouter(): Router {
     route(async (req): Promise<TodayResponse> => {
       const profile = await requireProfile(req);
       return todayFor(services()).get(profile.id);
+    }),
+  );
+
+  // Cycle 12 (Brief AL): the island almanac (session required, the `rest` per-address limit above). Counts only.
+  r.get(
+    API.almanac,
+    route(async (req): Promise<AlmanacResponse> => {
+      await requireProfile(req);
+      return services().almanac.response();
     }),
   );
 

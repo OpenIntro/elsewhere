@@ -139,6 +139,14 @@ const describe = (o: WeatherOverride): string => {
   return parts.length ? parts.join(' ') : 'none';
 };
 
+/**
+ * Cycle 12 (Brief AL): the unforced model's params for `opts` — the same seed, slot, front length, rain rule and
+ * showers createWeather's evaluate() passes when no season or phase is forced (the almanac samples with these).
+ */
+export function weatherModelParams(opts: Pick<WeatherOptions, 'seed' | 'slotMs' | 'rain'>): WeatherParams {
+  return { seed: opts.seed, slotMs: opts.slotMs, slotsPerFront: CONFIG.weather.slotsPerFront, rain: (opts.rain ?? CONFIG.weather.rainEnabled) && CONFIG.weather.rainEnabled, seasonOf: seasonAt, showers: true };
+}
+
 export function createWeather(opts: WeatherOptions): WeatherService {
   const now = opts.now ?? Date.now;
   /** Brief RA: rain on in this process (the hard rule, the model's rain table, wetness). */
