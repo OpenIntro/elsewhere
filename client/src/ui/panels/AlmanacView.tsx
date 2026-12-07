@@ -5,7 +5,7 @@
  * labelled "set by the keeper" and hours with the weather switched off "weather off": never told as weather. DOM
  * only: nothing is drawn in the 3D view.
  *
- * Fetched when the tab opens, again when the weather message turns forced or back (an admin force shows within
+ * Fetched when the tab opens, again when the weather message changes (an admin force or reset shows within
  * moments), when a snowman the page had not seen goes up, and every five minutes while open. Counts only; the server decides every number.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -28,6 +28,10 @@ const parseDate = (date: string) => new Date(`${date}T00:00:00Z`);
 /** "2.5 h", "2 h", "0 h". */
 export function hoursText(h: number): string {
   return `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
+}
+/** "2.5", "2", "0" (the cells: the legend says hours). */
+export function hoursNumber(h: number): string {
+  return Number.isInteger(h) ? String(h) : h.toFixed(1);
 }
 /** "Mon 7 Dec" (UTC). */
 export function shortDay(date: string): string {
@@ -76,8 +80,8 @@ export function almanacCells(days: readonly AlmanacDay[]): AlmanacCell[] {
       month: MONTHS[date.getUTCMonth()]!,
       icon,
       look,
-      snow: hoursText(d.snowHours),
-      rain: hoursText(d.rainHours),
+      snow: hoursNumber(d.snowHours),
+      rain: hoursNumber(d.rainHours),
       cover: `${Math.round(d.maxCover * 100)}%`,
       snowmen: d.snowmen,
       keeper: d.forcedHours > 0,
@@ -124,6 +128,11 @@ export function startsLine(r: AlmanacResponse): string | null {
   return `The almanac starts on ${longDay(new Date(r.since).toISOString().slice(0, 10), true)}.`;
 }
 
+/** What in the weather message can mean an operator changed something (or the model moved on). */
+export function weatherKey(p: { forced: boolean; kind: string; intensity: number; snowCover: number; season: string; phase?: string } | null): string | null {
+  return p ? [p.forced ? 1 : 0, p.kind, p.intensity, p.snowCover, p.season, p.phase ?? '-'].join('|') : null;
+}
+
 type State = { status: 'loading' } | { status: 'error'; unavailable: boolean } | { status: 'ok'; data: AlmanacResponse };
 
 function DayCell({ c }: { c: AlmanacCell }) {
@@ -165,8 +174,8 @@ function DayCell({ c }: { c: AlmanacCell }) {
 }
 
 const LEGEND = [
-  ['snow', 'Snow'],
-  ['rain', 'Rain'],
+  ['snow', 'Snow h'],
+  ['rain', 'Rain h'],
   ['cover', 'Cover'],
   ['snowmen', 'Snowmen'],
 ] as const;
@@ -236,8 +245,9 @@ export function AlmanacBody({ data, now }: { data: AlmanacResponse; now: number 
 
 export function AlmanacView() {
   const [state, setState] = useState<State>({ status: 'loading' });
-  // Refetch when the weather turns forced or back (an operator's force shows at once), and every 5 minutes.
-  const forced = useWeatherStore((s) => s.payload?.forced ?? null);
+  // Refetch when the weather message changes (an operator's force or reset shows at once; `forced` alone may stay
+  // true all along, e.g. under FESTIVE_FORCE), and every 5 minutes. The server's answer is cached, so this is cheap.
+  const wkey = useWeatherStore((s) => weatherKey(s.payload));
   const load = useCallback((quiet: boolean) => {
     if (!quiet) setState({ status: 'loading' });
     rest
@@ -248,12 +258,12 @@ export function AlmanacView() {
       });
   }, []);
   useEffect(() => load(false), [load]);
-  const [seenForced, setSeenForced] = useState(forced);
+  const [seenKey, setSeenKey] = useState(wkey);
   useEffect(() => {
-    if (forced === seenForced) return;
-    setSeenForced(forced);
+    if (wkey === seenKey) return;
+    setSeenKey(wkey);
     load(true);
-  }, [forced, seenForced, load]);
+  }, [wkey, seenKey, load]);
   // A new snowman in the world: the day's count moved (the server counts it; this only asks again).
   const buildVersion = useBuildStore((s) => s.version);
   const snowmen = useRef<Set<string> | null>(null);

@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AlmanacDay, AlmanacResponse } from '@elsewhere/shared';
-import { AlmanacBody, almanacCells, almanacNotes, almanacWeeks, firstSnowLine, hoursText, inWinter, longDay, shortDay, startsLine } from '../src/ui/panels/AlmanacView.js';
+import { AlmanacBody, almanacCells, hoursNumber, weatherKey, almanacNotes, almanacWeeks, firstSnowLine, hoursText, inWinter, longDay, shortDay, startsLine } from '../src/ui/panels/AlmanacView.js';
 
 const day = (date: string, patch: Partial<AlmanacDay> = {}): AlmanacDay => ({ date, snowHours: 0, rainHours: 0, maxCover: 0, snowmen: 0, forcedHours: 0, offHours: 0, stored: true, ...patch });
 const DEC7 = Date.UTC(2026, 11, 7, 12);
@@ -22,6 +22,8 @@ describe('almanac view helpers', () => {
     expect(hoursText(0)).toBe('0 h');
     expect(hoursText(2)).toBe('2 h');
     expect(hoursText(2.5)).toBe('2.5 h');
+    expect(hoursNumber(2.5)).toBe('2.5');
+    expect(hoursNumber(24)).toBe('24');
     expect(shortDay('2026-12-07')).toBe('Mon 7 Dec');
     expect(longDay('2026-12-07')).toBe('Monday 7 December');
     expect(longDay('2026-11-24', true)).toBe('Tuesday 24 November 2026');
@@ -36,11 +38,11 @@ describe('almanac view helpers', () => {
       day('2026-12-09', { forcedHours: 0.3, snowHours: 3 }),
     ]);
     expect(cells.map((c) => [c.weekday, c.look, c.icon, c.snow, c.rain, c.cover, c.snowmen, c.keeper, c.off])).toEqual([
-      ['Sat', 'snow', 'sparkle', '2.5 h', '0 h', '42%', 1, false, false],
-      ['Sun', 'rain', 'drop', '0 h', '1 h', '0%', 0, false, false],
-      ['Mon', 'keeper', 'key', '0 h', '0 h', '0%', 0, true, false],
-      ['Tue', 'off', 'block', '0 h', '0 h', '0%', 0, false, true],
-      ['Wed', 'snow', 'sparkle', '3 h', '0 h', '0%', 0, true, false],
+      ['Sat', 'snow', 'sparkle', '2.5', '0', '42%', 1, false, false],
+      ['Sun', 'rain', 'drop', '0', '1', '0%', 0, false, false],
+      ['Mon', 'keeper', 'key', '0', '0', '0%', 0, true, false],
+      ['Tue', 'off', 'block', '0', '0', '0%', 0, false, true],
+      ['Wed', 'snow', 'sparkle', '3', '0', '0%', 0, true, false],
     ]);
     expect(cells.map((c) => c.today)).toEqual([false, false, false, false, true]);
     expect(cells[0]!.label).toBe('Saturday 5 December: 2.5 h of snow, 0 h of rain, deepest cover 42%, 1 snowman.');
@@ -50,6 +52,14 @@ describe('almanac view helpers', () => {
       'Tue 8 Dec: 1 h set by the keeper — not counted as weather.',
       'Tue 8 Dec: 3 h weather off — nothing counted.',
     ]);
+  });
+
+  it('the refetch key moves with an operator force or reset even when `forced` stays true (FESTIVE_FORCE)', () => {
+    const p = { forced: true, kind: 'clear', intensity: 0, snowCover: 0.2, season: 'winter', phase: 'deep_winter' };
+    expect(weatherKey(null)).toBeNull();
+    expect(weatherKey({ ...p, kind: 'snow', intensity: 0.8 })).not.toBe(weatherKey(p));
+    expect(weatherKey({ ...p, snowCover: 0.6 })).not.toBe(weatherKey(p));
+    expect(weatherKey({ ...p })).toBe(weatherKey(p));
   });
 
   it('rows of 7; the first-snow line in winter; "The almanac starts on …" while fewer than 14 days exist', () => {

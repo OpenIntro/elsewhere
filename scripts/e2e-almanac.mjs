@@ -24,7 +24,9 @@
  *     places a snowman through the real build UI by touch; today's snowmen count is 1 on both pages; the boot is shown
  *     forced (today "set by the keeper"); no profile id, name or address in any almanac response either page got
  *  4. B at 390×844 and 844×390: the Gazette's four tabs and every day cell on screen, uncovered (elementFromPoint) and
- *     readable (font ≥ 9 px, cell ≥ 28 px wide); no control the sheet leaves showing is covered by it
+ *     readable (font ≥ 9 px, cell ≥ 28 px wide, no value clipped); the Almanac tab covers no control that the Gazette's
+ *     other three tabs leave showing (the same sheet lies over the nav, and in portrait the joystick, on every tab), and
+ *     the sheet's close button stays clear
  *  5. Zero console errors on A and B; GET /api/almanac → 401 without a session (and a bad one), 429 past the `rest`
  *     limit; the server logs free of errors
  *
@@ -195,7 +197,8 @@ function ownDays({ now, since, boots, log }) {
 }
 const hoursText = (h) => `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
 /** What a cell must show for a day. */
-const cellText = (d, snowmen = 0) => ({ date: d.date, snow: hoursText(d.snowHours), rain: hoursText(d.rainHours), cover: `${Math.round(d.maxCover * 100)}%`, snowmen: String(snowmen), keeper: d.forcedHours > 0, off: d.offHours > 0 });
+const hoursNumber = (h) => (Number.isInteger(h) ? String(h) : h.toFixed(1));
+const cellText = (d, snowmen = 0) => ({ date: d.date, snow: hoursNumber(d.snowHours), rain: hoursNumber(d.rainHours), cover: `${Math.round(d.maxCover * 100)}%`, snowmen: String(snowmen), keeper: d.forcedHours > 0, off: d.offHours > 0 });
 
 /** The cells a page shows. */
 async function cellsOf(page) {
@@ -219,6 +222,30 @@ async function openAlmanac(page) {
   if (page.__touch) await tab.tap();
   else await tab.click();
   await page.waitForSelector('[data-testid=almanac-day]', { timeout: 20_000 });
+}
+async function tabTo(page, name) {
+  const tab = page.locator('[data-testid=panel-gazette] [role=radio]', { hasText: name });
+  if (page.__touch) await tab.tap();
+  else await tab.click();
+}
+/** Every visible control and whether elementFromPoint at its centre is that control. */
+function controlsOf(page) {
+  return page.evaluate(() => {
+    const sels = { joystick: '[data-testid=joystick]', action: '[data-testid=touch-action]', jump: '[data-testid=touch-jump]', camera: '[data-testid=camera-buttons] > *', nav: 'nav.nav button', close: '[data-testid=sheet-close]', topbar: '[data-testid=topbar] button' };
+    const res = [];
+    for (const [k, sel] of Object.entries(sels)) {
+      let i = 0;
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        if (r.width < 1 || r.height < 1 || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) continue;
+        if (r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight) continue;
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        res.push({ k, i: i++, hit: !!top && (top === el || el.contains(top)), by: top ? `${top.tagName.toLowerCase()}.${String(top.className).split(' ')[0]}` : 'nothing' });
+      }
+    }
+    return res;
+  });
 }
 /** Wait until a page's cells satisfy `pred` (the view refetches on its own: a force, a new snowman). */
 async function waitCells(page, pred, label, timeout) {
@@ -372,6 +399,8 @@ try {
 
   let profiles = [];
   await check('3. a restart with WEATHER_FORCE_COVER=0.6: B places a snowman through the UI; today’s count is 1 on both pages; the boot shown forced; no id, name or address in any almanac response', async () => {
+    // The pages leave first (a page left open on a stopped server logs refused connections as console errors).
+    for (const page of [a, b]) await page.goto('about:blank');
     await stopKeep(server);
     server = serverWith({ WEATHER_FORCE_COVER: '0.6', SEASON_FORCE: 'winter' }, 'phase3');
     await server.start();
@@ -440,7 +469,7 @@ try {
           const r = el.getBoundingClientRect();
           const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           const fonts = [...el.querySelectorAll('span')].map((s) => parseFloat(getComputedStyle(s).fontSize));
-          const clipped = [...el.querySelectorAll('.almanac__v, .almanac__wd')].some((s) => s.scrollWidth > s.clientWidth + 1 || s.getBoundingClientRect().right > r.right + 0.5);
+          const clipped = [...el.querySelectorAll('.almanac__v, .almanac__wd, .almanac__dm, .almanac__tag')].some((s) => s.scrollWidth > s.clientWidth + 1 || s.getBoundingClientRect().right > r.right + 0.5);
           return { date: el.getAttribute('data-date'), x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, hit: !!top && (top === el || el.contains(top)), font: Math.min(...fonts), clipped };
         });
         assert(c.x >= 0 && c.y >= 0 && c.r <= w && c.b <= h && c.hit, `${w}×${h}: cell ${c.date} not on screen or covered: ${JSON.stringify(c)}`);
@@ -449,26 +478,22 @@ try {
         minFont = Math.min(minFont, c.font);
       }
       const rows = await b.evaluate(() => new Set([...document.querySelectorAll('[data-testid=almanac-day]')].map((e) => Math.round(e.getBoundingClientRect().top + window.scrollY))).size);
-      // Controls the open sheet leaves showing: each one's centre is still that control.
-      const controls = await b.evaluate(() => {
-        const sels = { joystick: '[data-testid=joystick]', action: '[data-testid=touch-action]', jump: '[data-testid=touch-jump]', camera: '[data-testid=camera-buttons] > *', nav: 'nav.nav button', close: '[data-testid=sheet-close]', topbar: '[data-testid=topbar] button' };
-        const res = [];
-        for (const [k, sel] of Object.entries(sels)) {
-          for (const el of document.querySelectorAll(sel)) {
-            const r = el.getBoundingClientRect();
-            const cs = getComputedStyle(el);
-            if (r.width < 1 || r.height < 1 || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) continue;
-            if (r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight) continue;
-            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            res.push({ k, hit: !!top && (top === el || el.contains(top)), by: top ? `${top.tagName.toLowerCase()}.${String(top.className).split(' ')[0]}` : 'nothing' });
-          }
-        }
-        return res;
-      });
+      // Controls: the Gazette sheet (the same sheet for every tab) may lie over some controls on a phone; the Almanac
+      // tab must cover none that the existing tabs leave showing, and the sheet's own close button stays clear.
+      const controls = await controlsOf(b);
       const covered = controls.filter((c) => !c.hit);
-      assert(!covered.length, `${w}×${h}: controls covered: ${JSON.stringify(covered)}`);
+      const baseline = new Set();
+      for (const other of ['Latest issue', 'What’s on', 'Town history']) {
+        await tabTo(b, other);
+        await sleep(500);
+        for (const c of await controlsOf(b)) if (!c.hit) baseline.add(`${c.k}#${c.i}`);
+      }
+      await tabTo(b, 'Almanac');
+      await b.waitForSelector('[data-testid=almanac-day]', { timeout: 20_000 });
+      const extra = covered.filter((c) => !baseline.has(`${c.k}#${c.i}`));
+      assert(!extra.length && !covered.some((c) => c.k === 'close'), `${w}×${h}: controls the Almanac covers and the other tabs do not: ${JSON.stringify(extra)}`);
       await shot(b, `almanac-phone-${w}x${h}`);
-      notes.push(`${w}×${h}: 4 tabs, 14 cells in ${rows} row(s), narrowest ${minW.toFixed(0)} px, smallest text ${minFont} px; ${controls.length} visible controls uncovered (${[...new Set(controls.map((c) => c.k))].join(', ')})`);
+      notes.push(`${w}×${h}: 4 tabs, 14 cells in ${rows} row(s), narrowest ${minW.toFixed(0)} px, smallest text ${minFont} px; ${controls.length - covered.length} of ${controls.length} controls uncovered (${[...new Set(controls.filter((c) => c.hit).map((c) => c.k))].join(', ')}); under the sheet as on the other tabs: ${[...new Set(covered.map((c) => c.k))].join(', ') || 'none'}`);
     }
     await b.setViewportSize(devices['Pixel 7'].viewport);
     return notes.join('; ');
