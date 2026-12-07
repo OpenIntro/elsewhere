@@ -471,7 +471,7 @@ async function sceneState(page) {
     const matProg = (m) => {
       const p = m && gl.properties.get(m).currentProgram;
       if (!p) return `${m?.type ?? '?'}#none`;
-      const label = `${m.type}${m.name ? `(${m.name})` : ''}`;
+      const label = `${m.type.replace(/^Mesh/, '').replace(/Material$/, '')}${m.name ? `(${m.name})` : ''}`;
       (users.get(p) ?? users.set(p, new Set()).get(p)).add(label);
       return `${label}${progKey(p)}`;
     };
@@ -513,13 +513,13 @@ async function sceneState(page) {
       const d = draws.get(o) ?? { main: 0, shadow: 0 };
       // The bounding sphere the renderer culls with (an InstancedMesh keeps its own, computed once from its instances).
       const sphere = o.isInstancedMesh ? o.boundingSphere : g.boundingSphere;
-      let bound = sphere ? `r ${sphere.radius.toFixed(1)} at ${sphere.center.x.toFixed(1)},${sphere.center.y.toFixed(1)},${sphere.center.z.toFixed(1)}` : 'r none';
+      let bound = sphere ? `r${sphere.radius.toFixed(1)}@${sphere.center.x.toFixed(1)},${sphere.center.y.toFixed(1)},${sphere.center.z.toFixed(1)}` : 'r?';
       // Instances drawn at zero scale (a cleared plant, a covered flower): the bounding sphere may include them.
       if (o.isInstancedMesh) {
         const a = o.instanceMatrix.array;
         let zero = 0;
         for (let i = 0; i < o.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) zero++;
-        if (zero) bound += ` zero-scale ${zero}`;
+        if (zero) bound += ` zero${zero}`;
       }
       rows.push({ name: `${o.parent?.name ?? ''}/${o.name}`, tris: Math.round(n * c), count: c, visible: shown(o), main: d.main, shadow: d.shadow, program: prog, bound });
     });
@@ -529,7 +529,9 @@ async function sceneState(page) {
 }
 
 /** A mesh row as one comparable string (visibility, draws, program, size). */
-const meshSig = (r) => `${r.visible ? 'shown' : 'hidden'} drawn ${r.main}+${r.shadow} ${r.program} ${r.tris} tris x${r.count} ${r.bound}`;
+const meshSig = (r) => `${r.visible ? 'shown' : 'hidden'} ${r.main}+${r.shadow} ${r.program} ${r.tris}t x${r.count} ${r.bound}`;
+/** JSON with one line per array of strings (a mesh's signatures), so the tier reference stays short and diffable. */
+const compactJson = (v) => JSON.stringify(v, null, 1).replace(/\[\n\s+("(?:[^"\\]|\\.)*"(?:,\n\s+"(?:[^"\\]|\\.)*")*)\n\s+\]/g, (_, body) => `[${body.replace(/,\n\s+/g, ', ')}]`);
 /** Mesh rows grouped by name: name → sorted signatures (names repeat: one per chunk bucket or instance group). */
 function meshesByName(rows) {
   const out = {};
@@ -787,7 +789,7 @@ function tierReference(views, result) {
     const identical = last3.length === 3 && last3.every((h) => h.ok) && same(last3[1], last3[0]) && same(last3[2], last3[0]);
     if (identical && !dirty) {
       const file = readTiers() ?? {
-        note: 'Brief PV (cycle 12): programs and whole-frame calls per tier and phase in the views default, town_square and garden (headless Chromium, SwiftShader, 1440x900, the 2,000-piece mix), compared exactly by `perf-baseline.mjs --tier phone|safe --phase <p> --compare-tiers`; each entry written by `--write-tiers` from three consecutive identical runs of one commit. `state` (every mesh by name: shown/hidden, draws in one frame main+shadow, program; the program list) is kept for the diff only.',
+        note: 'Brief PV (cycle 12): programs and whole-frame calls per tier and phase in the views default, town_square and garden (headless Chromium, SwiftShader, 1440x900, the 2,000-piece mix), compared exactly by `perf-baseline.mjs --tier phone|safe --phase <p> --compare-tiers`; each entry written by `--write-tiers` from three consecutive identical runs of one commit. `state` (every mesh by `parent/name`: shown/hidden, draws in one frame main+shadow, program, bounding sphere `r<radius>@<centre>`, `zero<n>` instances at zero scale; the program list) is kept for the diff only.',
         tiers: {},
       };
       file.tiers[TIER] ??= {};
@@ -797,7 +799,7 @@ function tierReference(views, result) {
         runs: last3.map((h) => ({ at: h.at, load: h.load })),
         views: now,
       };
-      writeFileSync(path.join(ROOT, TIERS_REL), `${JSON.stringify(file, null, 1)}\n`);
+      writeFileSync(path.join(ROOT, TIERS_REL), `${compactJson(file)}\n`);
       record(`tier reference written (${TIER}, ${phase})`, true, `three identical runs of ${commit}: ${TIER_VIEW_NAMES.map((n) => `${n} ${now[n].programs} / ${now[n].calls}`).join(', ')}; ${loads}`);
     } else {
       const why = dirty
