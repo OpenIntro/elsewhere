@@ -15,14 +15,15 @@
  *
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
  *  1. A places a flower bed through the real build UI (Garden tab); B (Pixel 7) has it and draws it
- *  2. A window box: A's ghost is refused (mount_blocked) on a plain wall and on a doorway, and a forged place on
- *     each is refused by the server; A places one under a window that has curtains on the same face, through the
+ *  2. A window box: A's ghost is refused (mount_blocked, "Window box needs a wall with a window") on a plain wall
+ *     and on a doorway, and a forged place on each is refused by the server with the same text; A places one under a window that has curtains on the same face, through the
  *     real UI; B has it. The build layer's draw calls with both new kinds (main + shadow pass) are reported
- *  3. Admin phase deep_winter → spring: the planter's, the flower bed's and the window box's template colour
+ *  3. Admin phase deep_winter → spring: the planter's, the flower bed's, the window box's and (SG-2) the window
+ *     wall's built-in box's template colour
  *     hashes change on A and B; programs unchanged; build-layer calls unchanged; whole-frame calls unchanged
  *     (compared on reads with the same characters drawn, as e2e:seasonlook)
- *  4. A planter rests in deep_winter (stage bare: its colours differ from baked) and blooms in summer (its colour
- *     hash equals the baked one), on A and B
+ *  4. A planter and the window wall's built-in box rest in deep_winter (stage bare: colours differ from baked) and
+ *     bloom in summer (colour hash equals the baked one), on A and B
  *  5. Zero console errors on both pages
  *
  * `--scale N` (or SPRINGGARDEN_SCALE=N) instead measures only: the server with generous build rates, N pieces
@@ -257,7 +258,9 @@ async function checks() {
   await check('2. Window box: refused on a plain wall and a doorway (A’s ghost, and the server), placed under a window with curtains through the real UI; B has it', async () => {
     await openBuild(a);
     await choosePiece(a, 'window_box', { category: 'garden', variant: 'green' });
-    const blocked = refusalText('mount_blocked');
+    // SG-2 (QA F2): the refusal names what the piece needs, the same text from A's ghost and from the server.
+    const blocked = `${PIECES.window_box.name} needs a wall with a window`;
+    assert(!/plain wall/.test(blocked) && refusalText('mount_blocked') !== blocked, `refusal text ${blocked}`);
     // Heights above each wall's own base (the meadow stands about a metre above sea level).
     const yOf = async (id) => (await snap(a)).build.pieces.find((q) => q.id === id).y;
     const plain = await aimGhost(a, PLAIN.x, PLAIN.z, (await yOf(staged.wall)) + 1.3, { level: 0, aim: face(PLAIN) });
@@ -272,7 +275,7 @@ async function checks() {
     } finally {
       await h2.leave();
     }
-    for (const f of forged) assert(!f.ok && f.reason === 'mount_blocked', `forged window box ${JSON.stringify(f)}`);
+    for (const f of forged) assert(!f.ok && f.reason === 'mount_blocked' && f.message === blocked, `forged window box ${JSON.stringify(f)}`);
     const box = await placeHere(a, WINDOW.x, WINDOW.z, (await yOf(staged.wall_window)) + 0.5, { level: 0, aim: face(WINDOW) });
     assert(box.kind === 'window_box' && box.rot === 0 && box.x === WINDOW.x && box.z === WINDOW.z, `box ${JSON.stringify(box)}`);
     boxId = box.id;
@@ -287,11 +290,11 @@ async function checks() {
     const dB = now.b.build - base.b.build;
     assert(dA <= 4 && dB <= 4, `build calls with both new kinds: A ${base.a.build} → ${now.a.build}, B ${base.b.build} → ${now.b.build}`);
     assert(now.a.programs <= base.a.programs && now.b.programs <= base.b.programs, `programs: A ${base.a.programs} → ${now.a.programs}, B ${base.b.programs} → ${now.b.programs}`);
-    return `ghost "${blocked}" on the plain wall and the doorway; forged: ${forged.map((f) => f.reason).join(', ')}; box ${boxId} under curtains ${staged.curtains}; build calls with both new kinds: A ${base.a.build} → ${now.a.build} (+${dA}), B ${base.b.build} → ${now.b.build} (+${dB}); programs A ${now.a.programs}, B ${now.b.programs}`;
+    return `ghost "${blocked}" on the plain wall and the doorway; forged: ${forged.map((f) => `${f.reason} "${f.message}"`).join(', ')}; box ${boxId} under curtains ${staged.curtains}; build calls with both new kinds: A ${base.a.build} → ${now.a.build} (+${dA}), B ${base.b.build} → ${now.b.build} (+${dB}); programs A ${now.a.programs}, B ${now.b.programs}`;
   });
 
   let winter = null;
-  await check('3. Admin deep_winter → spring: the three kinds’ template colour hashes change (A, B); programs, build calls and frame calls unchanged', async () => {
+  await check('3. Admin deep_winter → spring: the three kinds’ (and the window wall’s built-in box’s) template colour hashes change (A, B); programs, build calls and frame calls unchanged', async () => {
     const [wa, wb] = await phase('deep_winter', [a, b]);
     winter = { a: wa, b: wb };
     await sleep(600);
@@ -303,7 +306,7 @@ async function checks() {
     for (const [label, w, s] of [['A', wa, sa], ['B', wb, sb]]) {
       const hw = hashes(w);
       const hs = hashes(s);
-      for (const kind of ['planter', 'flower_bed', 'window_box']) {
+      for (const kind of ['planter', 'flower_bed', 'window_box', 'wall_window']) {
         const keys = Object.keys(hs).filter((k) => k.startsWith(`${kind}:`));
         assert(keys.length, `${label}: no ${kind} template`);
         for (const k of keys) assert(hw[k] && hw[k].now !== hs[k].now && hs[k].now !== hs[k].baked, `${label} ${k}: winter ${hw[k]?.now} → spring ${hs[k].now} (baked ${hs[k].baked})`);
@@ -318,7 +321,7 @@ async function checks() {
     return parts.join('; ');
   });
 
-  await check('4. A planter rests in deep_winter (stage bare, colours ≠ baked) and blooms in summer (hash = baked), on A and B', async () => {
+  await check('4. A planter and the window wall’s built-in box rest in deep_winter (stage bare, colours ≠ baked) and bloom in summer (hash = baked), on A and B', async () => {
     const [wa, wb] = await phase('deep_winter', [a, b]);
     const [sa, sb] = await phase('summer', [a, b]);
     const parts = [];
@@ -327,8 +330,13 @@ async function checks() {
       const ps = hashes(s)['planter:rose'];
       assert(pw && pw.stage === 'bare' && pw.now !== pw.baked, `${label} planter in deep winter ${JSON.stringify(pw)}`);
       assert(ps && ps.stage === 'summer' && ps.now === ps.baked, `${label} planter in summer ${JSON.stringify(ps)}`);
+      // SG-2 (QA F4): the window wall's own flower box follows the same bloom tags.
+      const ww = hashes(w)[`wall_window:${WINDOW.variant}`];
+      const ws = hashes(s)[`wall_window:${WINDOW.variant}`];
+      assert(ww && ww.stage === 'bare' && ww.now !== ww.baked, `${label} window wall in deep winter ${JSON.stringify(ww)}`);
+      assert(ws && ws.stage === 'summer' && ws.now === ws.baked, `${label} window wall in summer ${JSON.stringify(ws)}`);
       for (const t of s.bloomPieces.templates) assert(t.now === t.baked, `${label} ${t.kind}:${t.variant} not baked in summer`);
-      parts.push(`${label}: winter ${pw.now} (baked ${pw.baked}) → summer ${ps.now}`);
+      parts.push(`${label}: planter winter ${pw.now} (baked ${pw.baked}) → summer ${ps.now}; window wall winter ${ww.now} (baked ${ww.baked}) → summer ${ws.now}`);
     }
     void winter;
     return parts.join('; ');

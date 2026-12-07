@@ -173,12 +173,13 @@ function wallWindow(B: GeoBuilder, c: Readonly<Record<string, string>>): void {
     put(B, rb(0.4, y1 - y0 + 0.04, 0.05, 0.02), shutter, sx * 0.66, (y0 + y1) / 2, 0.15);
     for (let k = 0; k < 4; k++) put(B, rb(0.34, 0.03, 0.03, 0.01), shade(shutter, 0.85), sx * 0.66, y0 + 0.15 + k * 0.24, 0.18, 0, 0, 0, FLAT);
   }
-  // Flower box (outside, +Z).
+  // Flower box (outside, +Z). Cycle 11 SG-2: its leaves and flowers carry the bloom tags (tags consume no
+  // randomness; positions and baked colours as before), so it rests in winter like the planters (bloomPieces.ts).
   put(B, rb(0.86, 0.18, 0.2, 0.04), shade(c.trim!, 1.05), 0, y0 - 0.16, 0.25);
   for (let k = 0; k < 7; k++) {
     const fx = -0.36 + k * 0.12 + (B.random() - 0.5) * 0.04;
-    put(B, sphere(0.075, 8, 6), k % 2 ? LEAF : LEAF_LIGHT, fx, y0 - 0.04, 0.26 + (B.random() - 0.5) * 0.05, 0, 0, 0, FLAT);
-    if (k % 2 === 0) put(B, sphere(0.05, 8, 6), ['#e7a0a6', '#f1d27a', '#f4efe6'][k % 3]!, fx, y0 + 0.03, 0.3, 0, 0, 0, FLAT);
+    put(B, sphere(0.075, 8, 6), k % 2 ? LEAF : LEAF_LIGHT, fx, y0 - 0.04, 0.26 + (B.random() - 0.5) * 0.05, 0, 0, 0, FLAT_LEAF);
+    if (k % 2 === 0) put(B, sphere(0.05, 8, 6), ['#e7a0a6', '#f1d27a', '#f4efe6'][k % 3]!, fx, y0 + 0.03, 0.3, 0, 0, 0, FLAT_BLOOM);
   }
 }
 

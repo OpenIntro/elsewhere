@@ -80,6 +80,41 @@ describe('the planter keeps its 9b85599 template', () => {
   });
 });
 
+describe("the window wall's built-in flower box rests in winter too (SG-2, QA F4)", () => {
+  // Recorded at 011a847, before the tags (meshes.ts otherwise unchanged): per bucket, vertices and FNV-1a of
+  // positions and colours. The tags consume no randomness, so nothing moves and the baked colours are the same.
+  const AT_011A847: Record<string, Record<string, [number, string, string]>> = {
+    cream: { solid: [2484, '53c79237', '6ef156fb'], glass: [36, '406001bf', '7d6af0b1'] },
+    rose: { solid: [2484, '539e3b07', 'd448d8f1'], glass: [36, '406001bf', '7d6af0b1'] },
+    sage: { solid: [2484, '539e3b07', '3eb095d9'], glass: [36, '406001bf', '7d6af0b1'] },
+    stone: { solid: [2484, '53c79237', '8a36b129'], glass: [36, '406001bf', '7d6af0b1'] },
+    painted_sage: { solid: [2484, 'b2b73309', 'e5dd94c3'], glass: [36, '406001bf', '7d6af0b1'] },
+    oxblood: { solid: [2484, '061eeecf', '537f5031'], glass: [36, '406001bf', '7d6af0b1'] },
+  };
+  it('positions and baked colours hash as at 011a847, every variant and bucket (no new bucket)', () => {
+    expect(PIECES.wall_window.variants.map((v) => v.id)).toEqual(Object.keys(AT_011A847));
+    for (const v of PIECES.wall_window.variants) {
+      const t = templateFor('wall_window', v.id);
+      const got: Record<string, [number, string, string]> = {};
+      for (const [b, g] of t) got[b] = [g.getAttribute('position').count, bloomHash(positions(g)), bloomHash(colours(g))];
+      expect(got, v.id).toEqual(AT_011A847[v.id]);
+    }
+  });
+  it('tags: the seven leaves (bloomLeaf) and four flower heads (bloom) of the box, solid bucket only; bare in deep winter, baked in summer', () => {
+    expect(BLOOM_PIECE_KINDS).toContain('wall_window');
+    const r = refOf('wall_window', 'sage');
+    expect([...r.tagged.keys()]).toEqual(['solid']);
+    const tags = r.tagged.get('solid')!.map((x) => x.tag);
+    expect(tags).toEqual(['bloomLeaf', 'bloom', 'bloomLeaf', 'bloomLeaf', 'bloom', 'bloomLeaf', 'bloomLeaf', 'bloom', 'bloomLeaf', 'bloomLeaf', 'bloom']);
+    const g = r.template.get('solid')!;
+    const baked = bloomHash(colours(g));
+    recolourTemplate(r, 'bare');
+    expect(bloomHash(colours(g))).not.toBe(baked);
+    recolourTemplate(r, 'summer');
+    expect(bloomHash(colours(g))).toBe(AT_011A847.sage!.solid[2]);
+  });
+});
+
 describe('recolouring touches only tagged ranges', () => {
   it('every stage, every kind and variant: untagged vertices equal baked; tagged ones follow the palette', () => {
     for (const kind of BLOOM_PIECE_KINDS) {
