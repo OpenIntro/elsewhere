@@ -390,6 +390,19 @@ try {
       } catch {}
     });
     await page.goto(`${BASE}/?autojoin=1`);
+    // Brief TJ, measured-window run t-bl5 (blank + roofs at --jobs 2 with an e2e:drag partner, load median 8.3):
+    // "timed out waiting for first-visit controls hint": the check reached that wait about 20 s after the page
+    // load (it failed at 50.4 s with the wait's 30 s), the page with the HUD up and no sheet. The hint's own 16 s
+    // timer starts when the HUD mounts (Hud.tsx), so a slow join can outlast it before the check looks (the run
+    // did not record how it closed; the wait's failure now prints snapshot().controlsHint). So the hint is held
+    // as soon as its timers exist, as e2e:arrival does (the hold only cancels that timer; a first walk or its
+    // close button still end it).
+    let held = false;
+    for (const t0 = Date.now(); !held && Date.now() - t0 < 120_000; ) {
+      held = !!(await query(page, 'holdControlsHint').catch(() => false));
+      if (!held) await sleep(200);
+    }
+    assert(held, `the first-visit hint was gone before it could be held: ${JSON.stringify((await snap(page).catch(() => null))?.controlsHint ?? null)}`);
     await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'joined at tier safe (remembered)', 120_000);
     await present(page, '[data-testid=hud]', 'HUD', T);
     await present(page, '[data-testid=gfx-notice]', 'stepped-down notice', 10_000);
@@ -463,8 +476,9 @@ try {
       });
     // (a) While the hint shows. Held past its 16 s timer (debug hook, as e2e:arrival does) so the timer cannot
     // close it between the reads; the card under it has answered (or failed) first, so its final height counts.
-    await present(page, '[data-testid=controls-hint]', 'first-visit controls hint', 30_000);
-    assert(await query(page, 'holdControlsHint'), 'could not hold the controls hint');
+    await present(page, '[data-testid=controls-hint]', 'first-visit controls hint', 30_000).catch(async (e) => {
+      throw new Error(`${e.message}; hint ${JSON.stringify((await snap(page).catch(() => null))?.controlsHint ?? null)}, panel ${(await snap(page).catch(() => null))?.ui?.panel ?? null}`);
+    });
     mark('hint');
     await waitSnap(page, (s) => s.today?.status === 'ok' || s.today?.status === 'error', 'the "On the island today" card answered', 30_000);
     mark('card');

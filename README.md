@@ -2258,6 +2258,12 @@ These were not checked, or were checked only in a limited way:
   (`Retry-After: 2`) on the guest-session request, not behind a real shared network; a busy wait during a later
   rejoin keeps its own screens (`reconnecting`, not the entering step). `App.tsx`'s `Loading` ("Finding your way
   back…", autojoin test pages and returning players) is unchanged.
+- **Cycle 12 (Brief TJ, suites under `--jobs 2`):** measured in Pixel 7 / 412x915 emulation only. Layout nit for the
+  owner (accepted by ruling, not a defect): on a portrait phone with the first-visit hint and a 3-line "On the island
+  today" card up, the stepped-down notice's box meets the zoom-out button's (42 x 5 px; every sampled point there is
+  the button); with the hint gone it meets the rotate-left button's (42 x 20 px; the button draws over the notice's
+  right end; older than TJ, backlog). The homedoor stray player-card sheet was never reproduced in the window, so
+  which tap opens it is still unknown (the suite now logs B's last pointer downs when it closes one).
 - **Cycle 11 (Brief TQ, the town through the seasons):** the town's winter sprigs, berries and mulch beds and its
   spring flowers were judged only on SwiftShader screenshots (desktop and Pixel 7 emulation, noon,
   `docs/screenshots/townseasons/`), never on a real phone or GPU; the palette is a first pass for the owner's eye
