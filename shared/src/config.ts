@@ -12,8 +12,12 @@ export interface RateLimitRule {
 }
 
 export const CONFIG = {
-  /** Protocol version; bump on breaking wire changes. Sent in join options. */
-  protocolVersion: 1,
+  /**
+   * Protocol version; bump on breaking wire changes. Sent in join options. 2 (cycle 11): the catalog gained
+   * `flower_bed` and `window_box`, which a cycle 10 page cannot draw (it threw on them live); a page from an
+   * older build is refused `protocol_mismatch` on its next (re)join and shows the Reload card.
+   */
+  protocolVersion: 2,
 
   movement: {
     walkSpeed: 3.2,

@@ -217,6 +217,20 @@ describe('Brief SG: the flower bed and the window box', () => {
     // One box per face.
     expect(reason(ix, req('window_box', -21, -1, 0))).toBe('overlap');
   });
+  it('mount_blocked names what the piece needs (QA F2): a window, for the window box and curtains; "a plain wall" only for the rest', () => {
+    const ix = new PieceIndex();
+    put(ix, req('wall', -19, -1, 0));
+    put(ix, req('wall_window', -17, -1, 0));
+    put(ix, req('doorway', -19, 3, 0));
+    for (const [x, z] of [[-19, -1], [-19, 3]] as const) {
+      expect(text(ix, req('window_box', x, z, 0))).toBe('Window box needs a wall with a window');
+      expect(text(ix, req('curtains', x, z, 0))).toBe('Curtains need a wall with a window');
+    }
+    // A picture on a window wall, a plaque at door height: the wall is not plain, so the old advice stands.
+    expect(text(ix, req('picture', -17, -1, 0))).toBe('Not on that wall — try a plain wall');
+    expect(text(ix, req('name_plaque', -19, 3, 0))).toBe('Not on that wall — try a plain wall');
+    expect(refusalText('mount_blocked')).toBe('Not on that wall — try a plain wall');
+  });
   it('the flower bed stands where a planter stands (open meadow), and not overlapping a wall', () => {
     const ix = new PieceIndex();
     expect(reason(ix, req('flower_bed', -18, 1, 0))).toBe(reason(ix, req('planter', -18, 1, 0)));

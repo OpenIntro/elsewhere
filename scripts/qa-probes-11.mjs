@@ -22,8 +22,10 @@
  *      curtains on the same face (placed); by an accepted helper on the owner's window wall (placed, hosted) and on
  *      the owner's plain wall (refused); 30 placements in a burst (the existing `build` bucket: rate_limited with
  *      noteRateLimited → one auto-mute notice)
- *  st  Brief SG: a stale tab (QA_OLD_CLIENT_DIST, a cycle 10 client build: 62 kinds) on the cycle 11 server sees a
- *      flower bed and a window box placed: they are skipped, no console error, the page keeps its other pieces
+ *  st  Brief SG / SG-2: a stale tab (QA_OLD_CLIENT_DIST, a cycle 10 client build: 62 kinds, protocol 1; its checkout
+ *      QA_OLD_ROOT, default two levels up) open on the cycle 10 server across a "deploy" to this server (same port and
+ *      data dir) while a flower bed and a window box are placed: on its rejoin it shows the Reload card (no TypeError,
+ *      no further joins); Reload runs this build, which draws them
  *  tq  TQ / SG: a client built with TOWN_BLOOMS = 'summer' (QA_SUMMER_CLIENT_DIST) at deep_winter: every town chunk's
  *      colour hash equals its baked hash; the planter / flower bed / window box templates equal baked
  *  cd  (orchestrator item 11) QA_C10_ROOT = a built checkout of 9b85599: its server writes a data dir with pieces of
@@ -95,8 +97,12 @@ async function guest(name, addr = freshAddr()) {
   if (r.status !== 200) throw new Error(`guest ${name}: ${r.status} ${JSON.stringify(j)}`);
   return { token: j.token, id: j.profile.profileId, name, addr };
 }
+/** The protocol version the probe clients send: this build's, or an older build's while its server runs (cd, st). */
+let joinProtocol = CONFIG.protocolVersion;
+/** An older checkout's own protocol version (its shared/dist), for joining its server. */
+const protocolOf = async (root) => (await import(path.join(path.resolve(root), 'shared/dist/index.js'))).CONFIG.protocolVersion;
 async function join(who, addr = who.addr ?? freshAddr()) {
-  const room = await new Client(base.replace(/^http/, 'ws'), { headers: { 'x-forwarded-for': addr } }).joinOrCreate(ROOM_NAME, { protocolVersion: CONFIG.protocolVersion, token: who.token });
+  const room = await new Client(base.replace(/^http/, 'ws'), { headers: { 'x-forwarded-for': addr } }).joinOrCreate(ROOM_NAME, { protocolVersion: joinProtocol, token: who.token });
   const got = [];
   const pl = { room, got, pos: null, seq: 0, req: 1000, who };
   room.onMessage('*', (type, m) => {
@@ -365,88 +371,95 @@ async function sgProbes() {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// ST: a stale tab (cycle 10 client: 62 kinds) sees the two new kinds
+// ST: a stale tab (cycle 10 client: 62 kinds) across the deploy to cycle 11 (two new kinds, protocol 2)
 // ---------------------------------------------------------------------------------------------------------
 async function stProbes() {
+  // SG-2 (QA F1): the cycle 11 protocol version is 2, so a cycle 10 page is never in a cycle 11 room: what the stale
+  // tab does is tested along the path it actually takes. It is open on the cycle 10 server (its own checkout,
+  // QA_OLD_ROOT, default the build QA_OLD_CLIENT_DIST belongs to); the "deploy" stops that server and starts this
+  // one on the same port and data dir; new kinds are placed while the old page reconnects; on its rejoin it is
+  // refused protocol_mismatch and shows the Reload card (no TypeError); Reload loads this build, which draws them.
   const dist = process.env.QA_OLD_CLIENT_DIST;
   if (!dist) return probe('ST-1 stale tab', 'note', 'QA_OLD_CLIENT_DIST not set: skipped');
-  await startMain({ BUILD_RANGE: '400', CLIENT_DIST: path.resolve(dist) });
+  const oldRoot = path.resolve(process.env.QA_OLD_ROOT ?? path.join(dist, '..', '..'));
+  const { createServer: createServerOld } = await import(path.join(oldRoot, 'scripts/lib/server.mjs'));
+  const oldProtocol = await protocolOf(oldRoot);
+  if (main) await main.stop();
+  main = null;
+  const dir = tempDir('elsewhere-qa11-st-');
+  const env = { ...QUIET, BUILD_RANGE: '400' };
+  const old = createServerOld({ port: PORT, label: 'qa-probes-11-old', dataDir: dir, env: { ...env, CLIENT_DIST: path.resolve(dist) } });
+  await old.start();
+  base = old.url;
+  joinProtocol = oldProtocol;
   const browser = await launchBrowser(chromium, { args: SWIFTSHADER_ARGS, suite: 'qa-probes-11' });
   const errors = [];
+  const thrown = () => errors.filter((e) => /TypeError|pageerror/.test(e));
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 160)));
     page.on('pageerror', (e) => errors.push(`pageerror ${e.message}`));
+    const matchmakes = [];
+    page.on('request', (r) => /\/matchmake\//.test(r.url()) && matchmakes.push(Date.now()));
     await page.goto(`${base}/?autojoin=1&gfx=test`);
-    await waitSnap(page, (s) => s?.local?.ready && s.build?.synced, 'old page ready', 120_000);
-    const before = (await snap(page)).build.count;
+    await waitSnap(page, (q) => q?.local?.ready && q.build?.synced, 'old page ready on the old server', 120_000);
     const D = await guest('Dahlia');
     const d = await join(D);
-    const control = await d.place({ kind: 'crate', x: -6, z: -17 });
+    const before = [await d.place({ kind: 'planter', x: -4, z: -14 }), await d.place({ kind: 'wall_window', x: -10, z: -16, rot: 0 })];
     await sleep(2000);
-    const inst0 = (await snap(page)).buildRender?.instances ?? null;
-    const placed = [];
-    for (const p of [{ kind: 'planter', x: -4, z: -14 }, { kind: 'flower_bed', x: -7, z: -14 }, { kind: 'wall_window', x: -10, z: -16, rot: 0 }]) placed.push(await d.place(p));
-    await sleep(600);
-    placed.push(await d.place({ kind: 'window_box', x: -10, z: -16, rot: 0 }));
-    await sleep(3000);
-    const s = await snap(page);
-    const kinds = s.build.pieces.map((p) => p.kind);
-    await page.screenshot({ path: path.join(SHOTS, 'st-stale-tab.jpg'), type: 'jpeg', quality: 80 });
-    probe(
-      'ST-1 a cycle 10 page (62 kinds) on the cycle 11 server: a flower bed and a window box are skipped without an error',
-      placed.every((r) => r.ok) && errors.length === 0 && kinds.includes('planter') && kinds.includes('wall_window') && !kinds.some((k) => k === undefined || k === 'flower_bed' || k === 'window_box'),
-      `placed ${placed.map((r) => (r.ok ? 'ok' : r.reason)).join(',')}; the old page holds ${s.build.count} pieces (was ${before}): ${[...new Set(kinds)].join(',')}; console errors: ${errors.join(' | ') || 'none'}`,
-    );
-    // What the stale page does next: a known piece placed after, frames still drawn, the player still walks, the
-    // error screen; then the new kinds removed; then a reload (the snapshot path).
-    const nErr = errors.length;
-    const f0 = (await snap(page)).frame?.frames ?? null;
-    const inst1 = (await snap(page)).buildRender?.instances ?? null;
-    const later = await d.place({ kind: 'crate', x: -2, z: -17 });
-    await sleep(3000);
-    const s2 = await snap(page);
-    const inst2 = s2.buildRender?.instances ?? null;
-    await page.screenshot({ path: path.join(SHOTS, 'st-stale-tab-crates.jpg'), type: 'jpeg', quality: 80 });
-    const f1 = s2.frame?.frames ?? null;
-    const hasCrate = s2.build.pieces.some((p) => p.id === later.pieceId);
-    const errScreen = await page.evaluate(() => /Try again|Reload the page/.test(document.body.innerText)).catch(() => null);
-    const p0 = { x: s2.local.x, z: s2.local.z };
-    await page.keyboard.down('KeyS');
-    await sleep(1200);
-    await page.keyboard.up('KeyS');
-    await sleep(500);
-    const s3 = await snap(page);
-    const moved = Math.hypot(s3.local.x - p0.x, s3.local.z - p0.z);
-    await page.screenshot({ path: path.join(SHOTS, 'st-stale-tab-after.jpg'), type: 'jpeg', quality: 80 });
-    probe(
-      'ST-2 the stale page after those deltas: a later crate arrives, frames advance, the player walks, no error screen',
-      hasCrate && moved > 0.5 && !errScreen ? 'note' : false,
-      `build-layer solid instances: ${inst0} with a control crate (${control.ok ? 'placed' : control.reason}), ${inst1} after the planter / bed / window wall / box, ${inst2} after a second crate (st-stale-tab-crates.jpg: control crate at (-6, -17), second at (-2, -17)); crate ${later.ok ? 'placed' : later.reason}, in the old page's index ${hasCrate}; frames ${f0} → ${f1}; walked ${moved.toFixed(2)} m with S; error screen ${errScreen}; new console errors since ST-1: ${errors.slice(nErr).join(' | ') || 'none'}; st-stale-tab-after.jpg`,
-    );
-    const bedId = placed[1]?.pieceId;
-    const boxId = placed[3]?.pieceId;
-    const nErr2 = errors.length;
-    for (const id of [boxId, bedId]) if (id) {
-      d.room.send(C2S.buildRemove ?? 'build_remove', { reqId: ++d.req, id });
-      await sleep(800);
-    }
-    await sleep(1500);
-    const s4 = await snap(page);
-    const nErr3 = errors.length;
-    await page.reload();
-    await waitSnap(page, (q) => q?.local?.ready && q.build?.synced, 'old page ready after reload', 120_000);
-    const again = [];
-    for (const p of [{ kind: 'flower_bed', x: -7, z: -19 }]) again.push(await d.place(p));
-    await sleep(2000);
-    const s5 = await snap(page);
-    probe(
-      'ST-3 removal of the new kinds on the stale page, then a reload (snapshot path) with a flower bed in the world',
-      'note',
-      `after removing box + bed: old page holds ${s4.build.count} (${[...new Set(s4.build.pieces.map((p) => p.kind))].join(',')}), new errors ${errors.slice(nErr2, nErr3).join(' | ') || 'none'}; after a reload + one more bed placed: ${s5.build.count} pieces (${[...new Set(s5.build.pieces.map((p) => p.kind))].join(',')}), new errors ${errors.slice(nErr3).join(' | ') || 'none'}`,
-    );
+    const s1 = await snap(page);
     await d.leave();
+    // The deploy.
+    await old.stop();
+    joinProtocol = CONFIG.protocolVersion;
+    main = createServer({ port: PORT, label: 'qa-probes-11', dataDir: dir, env });
+    await main.start();
+    base = main.url;
+    const tDeploy = Date.now();
+    const d2 = await join(D);
+    const placed = [await d2.place({ kind: 'flower_bed', x: -7, z: -14 }), await d2.place({ kind: 'window_box', x: -10, z: -16, rot: 0 })];
+    let card = false;
+    try {
+      await page.waitForSelector('[data-testid=outdated-card]', { timeout: 90_000 });
+      card = true;
+    } catch {
+      /* reported below */
+    }
+    const tCard = Date.now();
+    const s2 = await snap(page).catch(() => null);
+    const cardText = card ? (await page.textContent('[data-testid=outdated-card]'))?.replace(/\s+/g, ' ').trim() : null;
+    await page.screenshot({ path: path.join(SHOTS, 'st-stale-tab-reload-card.jpg'), type: 'jpeg', quality: 80 });
+    const mmAtCard = matchmakes.length;
+    await sleep(15_000);
+    const mmAfter = matchmakes.length - mmAtCard;
+    const kinds2 = new Set((s2?.build?.pieces ?? []).map((p) => p.kind));
+    probe(
+      'ST-1 a cycle 10 page open across the deploy: on its rejoin to the cycle 11 server it shows the Reload card; no TypeError; no further join attempts',
+      card && s2?.update?.outdated === true && thrown().length === 0 && mmAfter === 0 && !kinds2.has(undefined) && placed.every((r) => r.ok),
+      `old protocol ${oldProtocol} → ${CONFIG.protocolVersion}; before the deploy the old page held ${s1.build.count} pieces (${[...new Set(s1.build.pieces.map((p) => p.kind))].join(',')}; placed ${before.map((r) => (r.ok ? 'ok' : r.reason)).join(',')}); after it, flower bed + window box placed ${placed.map((r) => (r.ok ? 'ok' : r.reason)).join(',')}; card ${card} ${Math.round((tCard - tDeploy) / 1000)} s after the new server started ("${cardText}"); update.outdated ${s2?.update?.outdated}, connection ${s2?.connection}; matchmake requests in the 15 s after the card: ${mmAfter}; TypeErrors / page errors: ${thrown().join(' | ') || 'none'}; other console errors (connection lines while the server was away): ${errors.length - thrown().length}; st-stale-tab-reload-card.jpg`,
+    );
+    // Reload: the page loads the deployed (this) build, joins and draws the new kinds.
+    const nErr = errors.length;
+    if (card) await page.click('[data-testid=outdated-reload]');
+    else await page.reload();
+    const s3 = await waitSnap(page, (q) => q?.local?.ready && q.build?.synced && q.bloomPieces, 'reloaded page ready', 120_000).catch(() => null);
+    await sleep(2000);
+    const s4 = await snap(page);
+    const kinds4 = new Set(s4.build.pieces.map((p) => p.kind));
+    await page.screenshot({ path: path.join(SHOTS, 'st-stale-tab-after-reload.jpg'), type: 'jpeg', quality: 80 });
+    probe(
+      'ST-2 Reload: the page runs the deployed build, holds and draws the flower bed and the window box; no new console error',
+      !!s3 && kinds4.has('flower_bed') && kinds4.has('window_box') && s4.update?.outdated === false && errors.length === nErr,
+      `pieces ${s4.build.count} (${[...kinds4].join(',')}); drawn bloom templates ${(s4.bloomPieces?.templates ?? []).map((t) => `${t.kind}:${t.variant}`).join(',') || 'none'}; update ${JSON.stringify(s4.update)}; new console errors ${errors.slice(nErr).join(' | ') || 'none'}; st-stale-tab-after-reload.jpg`,
+    );
+    await d2.leave();
+    await ctx.close();
+    probe(
+      'ST-3 the limit',
+      'note',
+      'a page that never reconnects after the deploy is in no room of the new server, so it is sent no build deltas and cannot throw on new kinds; nothing on the server can reach it (it shows its own reconnecting state). The live TypeError of QA F1 needed a cycle 10 page inside a cycle 11 room, which the protocol bump now refuses; this build\'s own pages also skip unknown kinds in live updates (client/test/buildSyncUnknownKind.test.ts) for the next catalog addition',
+    );
   } finally {
     await browser.close();
   }
@@ -656,6 +669,8 @@ async function cdProbes() {
   const old = createServer10({ port: PORT, label: 'qa-probes-11-c10', dataDir: dir, env });
   await old.start();
   base = old.url;
+  // SG-2: the cycle 11 protocol version differs from cycle 10's; speak the old server's while it runs.
+  joinProtocol = await protocolOf(c10Root);
   const G = await guest('Gardener');
   const g = await join(G);
   // Clear the site, then try every one of the first 62 kinds at candidate spots until one is accepted.
@@ -752,6 +767,7 @@ async function cdProbes() {
   await g.leave();
   await old.stop();
   // The cycle 11 server on the same data dir.
+  joinProtocol = CONFIG.protocolVersion;
   main = createServer({ port: PORT, label: 'qa-probes-11', dataDir: dir, env });
   await main.start();
   base = main.url;

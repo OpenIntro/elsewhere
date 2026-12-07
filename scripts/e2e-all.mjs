@@ -105,6 +105,8 @@ const SUITES = [
   { name: 'springgarden', script: 'scripts/e2e-springgarden.mjs', port: ['SPRINGGARDEN_PORT', 2761], ifExists: true },
   { name: 'overlays', script: 'scripts/e2e-overlays.mjs', port: ['OVERLAYS_PORT', 2763], shots: 'OVERLAYS_SHOTS', ifExists: true },
   { name: 'townseasons', script: 'scripts/e2e-townseasons.mjs', port: ['TOWNSEASONS_PORT', 2760], ifExists: true },
+  { name: 'almanac', script: 'scripts/e2e-almanac.mjs', port: ['ALMANAC_PORT', 2770], ifExists: true },
+  { name: 'gardenmap', script: 'scripts/e2e-gardenmap.mjs', port: ['GARDENMAP_PORT', 2771], shots: 'GARDENMAP_SHOTS', ifExists: true },
 ];
 const OPTIONAL = {
   player: { name: 'player', script: 'scripts/e2e-player.mjs', port: ['E2E_SERVER_PORT', 2604] },

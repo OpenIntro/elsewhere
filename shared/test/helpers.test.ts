@@ -43,6 +43,16 @@ import {
   type Rect,
 } from '../src/index.js';
 
+/**
+ * Cycle 11 SG-2 (QA F2): the recorded verdicts stand; a window-only mount (curtains, window box) refused
+ * `mount_blocked` now also carries the label naming what it needs (refusalText's message only, no rule change).
+ */
+const WINDOW_ONLY_LABEL: Record<string, string> = { curtains: 'Curtains need a wall with a window', window_box: 'Window box needs a wall with a window' };
+function withWindowLabel<R extends { ok: boolean; reason?: string }>(kind: unknown, res: R): R {
+  const label = typeof kind === 'string' ? WINDOW_ONLY_LABEL[kind] : undefined;
+  return !res.ok && res.reason === 'mount_blocked' && label ? { ...res, label } : res;
+}
+
 const OWNER = 'ash';
 const HELPER = 'birch';
 const HELPER2 = 'cedar';
@@ -417,7 +427,7 @@ describe('4. the recorded placements stand while nobody has helpers', () => {
       for (const [i, o] of fx.out.entries()) {
         const now = validatePlacement(o.req, { index: ix, builderId: o.owner, builderPos: o.builderPos, players: o.players, cleared: CLEARED, ...(helping ? { helping } : {}) });
         // Cycle 10 SD (R7): #892 was already refused as protected; the nearest protected thing is now Garden plot 6.
-        expect(now, `#${i} ${String(o.req.kind)}@${String(o.req.x)},${String(o.req.z)} L${String(o.req.level)}`).toEqual(i === 892 ? { ...o.res, label: 'Garden plot 6' } : o.res);
+        expect(now, `#${i} ${String(o.req.kind)}@${String(o.req.x)},${String(o.req.z)} L${String(o.req.level)}`).toEqual(i === 892 ? { ...o.res, label: 'Garden plot 6' } : withWindowLabel(o.req.kind, o.res));
         if (now.ok) {
           accepted++;
           ix.add({ id: `f${++n}`, kind: now.kind, x: now.x, z: now.z, rot: now.rot, level: now.level, y: now.y, ownerId: o.owner, ...(now.params ? { params: now.params } : {}) });
