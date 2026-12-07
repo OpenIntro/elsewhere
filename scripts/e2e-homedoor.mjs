@@ -147,6 +147,41 @@ async function walkInB() {
   await hop(b, DOORSTEP, 1.0, 180_000);
   await hop(b, INSIDE_B, 1.0, 120_000);
 }
+/**
+ * Brief TJ (cycle 12): the page's last pointer downs (where, on what), for the log when a sheet was found open
+ * that the suite did not open. Installed on B after it joins.
+ */
+async function logTaps(page) {
+  await page.evaluate(() => {
+    if (window.__tjTaps) return;
+    const log = (window.__tjTaps = []);
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        const up = e.target?.closest?.('[data-testid]');
+        const pick = window.__ELSEWHERE__?.query?.('pick', e.clientX, e.clientY, 'touch') ?? null;
+        log.push({ t: Math.round(performance.now()), x: Math.round(e.clientX), y: Math.round(e.clientY), on: `${e.target?.tagName}${up ? `<${up.getAttribute('data-testid')}>` : ''}`, pick: pick ? `${pick.kind}:${pick.id}` : null });
+        if (log.length > 12) log.shift();
+      },
+      true,
+    );
+  });
+}
+/**
+ * Brief TJ (cycle 12): close a sheet the suite did not open, by its own state (snapshot().ui.panel), before
+ * looking for a thing behind it. Diagnosis (cycle 11 run B, --jobs 2, load 8-12): check 3 failed with B's
+ * `profile` sheet (A's player card) open over the book's aim point (263, 426; the sheet's header) while B's
+ * prompt target was A; useThing aims at the book every 600 ms for 180 s and never closes a sheet, and hop()
+ * returns once B has arrived without closing a sheet its last tap opened. Logged with B's last pointer downs.
+ */
+async function closeStraySheet(page, where) {
+  const s = await snap(page);
+  if (!s.ui?.panel) return;
+  const taps = await page.evaluate(() => (window.__tjTaps ?? []).slice(-6)).catch(() => null);
+  log(`${where}: a "${s.ui.panel}" sheet the suite did not open is up (prompt target ${JSON.stringify(s.target)}, at (${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)}), ${Math.round(performance.now())} ms); last pointer downs ${JSON.stringify(taps)}; closing it`);
+  await closePanel(page);
+  await waitSnap(page, (q) => !q.ui?.panel, `${where}: the stray sheet closed`, 15_000);
+}
 const NEAR_A = { x: -16.6, z: 6.6 };
 let sidA = '';
 let sidB = '';
@@ -176,6 +211,7 @@ try {
   const sb0 = await waitSnap(b, ready, 'B ready');
   sidA = sa0.sessionId;
   sidB = sb0.sessionId;
+  await logTaps(b);
   tokenA = await a.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
   tokenB = await b.evaluate(() => localStorage.getItem('elsewhere.session.v1'));
   assert(tokenA && tokenB, 'no session tokens');
@@ -273,6 +309,7 @@ try {
     // B walks in through the doorway first (the book stands 0.7 m inside it; walking straight at it can
     // stop outside the wall within reach of the tap helper's 1.3 m, where nothing can be signed).
     await walkInB();
+    await closeStraySheet(b, 'check 3, B inside, before the book');
     await useThing(b, book, { panel: 'panel-homebook', approach: INSIDE_B, near: 1.0, timeout: 180_000 });
     await waitSnap(b, (x) => x.homeDoor?.book?.owner === pidA && Array.isArray(x.homeDoor.book.entries), 'B has the book open', 15_000);
     const sb0 = await snap(b);
@@ -310,6 +347,7 @@ try {
     while (Date.now() - t0 < 120_000) {
       await closePanel(b);
       await walkInB();
+      await closeStraySheet(b, 'check 4, B inside, before the book');
       await useThing(b, book, { panel: 'panel-homebook', approach: INSIDE_B, near: 1.0, timeout: 60_000 });
       form = !!(await b.waitForSelector('[data-testid=homebook-input]', { timeout: 4000 }).catch(() => null));
       if (form) break;

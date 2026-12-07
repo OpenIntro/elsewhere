@@ -686,6 +686,29 @@ both players' walk to The Unknown and varies by ±10 s from run to run. `e2e:lef
 7.9-18.5, max 9.3-26.6; 5m 19s-8m 56s; check 4 106-207 s, check 5 33-45 s): checks 4 and 5 did not recur, so they
 are unchanged (R11).
 
+**Cycle 12, Brief TJ (`homedoor` 3, `blank` 10, `rain` under `--jobs 2`).** Diagnoses (runs alone on port 2777,
+load 5-9, plus cycle 11 run B's logs): **`blank` 10** was not a timing race: on a portrait phone the toast stack
+sits under the first-visit controls hint (Brief PO), so the notice stands at y = 70, then 174 once the hint shows,
+then 267 (2-line "On the island today" card) or 305 (the full suite leaves a 3-line card: hint 226 px), and back at 70
+when the hint goes. The old single read passed when it came early and failed at 305 (bottom 371 > 40% of 915) when it
+came after the card. Re-specified by ruling: while the hint shows (held, the card answered, two equal reads 300 ms
+apart) the notice is 8 px (±2) under the hint, on screen, and no touch control or camera button has the notice at its
+centre or at any point where their boxes meet (the zoom-out button's bottom 5 px: 42 x 5 px, 0 points on the notice);
+after the hint's close button, near the top (< 40%) as before (recorded there, not asserted: the rotate-left
+button's box meets the notice's, 42 x 20 px, every point on the button); the Settings tap then comes on the next page load,
+since the notice closes itself 20 s after it shows. **`rain`**: run B's red came from check 1 ("frame calls raining
+105 vs clear 103"), which threw before its `admin({ reset })`, so the admin `clear` stayed in force and B's gate
+read `no-snow` for 176 s (check 2), then checks 3 and 5 followed. Checks 1, 3 and 4 now put the server's weather back
+when they fail. Check 1 compares a raining and a clear frame with the same triangle count (the layer is Points: it
+adds a call and no triangles), measured: a 1-call, 2-triangle object came into the frame 3 s before the layer went
+out and stayed; the old median compare counts such an object as rain. On recorded and forced sequences the new compare
+still fails when the rain costs 2 calls (Δ 2) or adds a mesh (no comparable frames). Check 2's 180 s now start at
+B's first rain payload, and its gate reasons are listed over time; the 8 s rule is unchanged. **`homedoor` 3**: B's
+player card sheet (A's) was open over the book's aim point while `useThing` aimed for 180 s (it never closes a
+sheet; `hop` returns on arrival without closing one its last tap opened); checks 3 and 4 now close a sheet the suite
+did not open, by `snapshot().ui.panel`, and log B's last pointer downs (not reproduced at load 7-11 with
+`E2E_DIAG=1`). No `scripts/lib` change. The paired `--jobs 2` runs: see the backlog row until the quiet window.
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
