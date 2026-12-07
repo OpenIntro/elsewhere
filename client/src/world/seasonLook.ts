@@ -35,7 +35,14 @@
 import { Color } from 'three';
 import type { SeasonPhase } from '@elsewhere/shared';
 import { NO_TINT, type GroundLook } from './snowCover.js';
-import { TOWN_BLOOMS, bloomPalette, bloomStage, type BloomPalette, type BloomStage, type BloomTag } from './bloomLook.js';
+import { TOWN_BLOOMS, WINTER_BEDS, bloomPalette, bloomStage, winterBedsFrom, type BloomPalette, type BloomStage, type BloomTag, type WinterBeds } from './bloomLook.js';
+
+/**
+ * Cycle 12 (Brief WB): the winter-beds look of this page, read once at boot (`?winterBeds=frost|mulch`, else
+ * WINTER_BEDS). The town (below) and the garden pieces (client/src/build/bloomPieces.ts) both pass it to
+ * `bloomPalette`, so they always agree. Nothing stored, nothing sent.
+ */
+export const PAGE_WINTER_BEDS: WinterBeds = (typeof window === 'undefined' ? null : winterBedsFrom(window.location.search)) ?? WINTER_BEDS;
 
 /** Steps per phase. */
 export const LOOK_STEPS = 8;
@@ -869,7 +876,7 @@ function townLookFrame(stage: BloomStage, clock: () => number, frameStart: numbe
       townJob = null;
       return;
     }
-    townJob = { stage, palette: bloomPalette(stage), t: 0, r: 0, ms: 0, written: 0 };
+    townJob = { stage, palette: bloomPalette(stage, PAGE_WINTER_BEDS), t: 0, r: 0, ms: 0, written: 0 };
   }
   const job = townJob;
   const t0 = clock();
