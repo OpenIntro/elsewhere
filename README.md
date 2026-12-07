@@ -1561,6 +1561,33 @@ the same cycle 04 commit measures 547 / 694 / 154 today, so that file's whole-fr
 different browser or renderer setup and are not comparable — the compare gate holds the world's share at
 the reference and so never noticed. Build counts were identical on both days.
 
+**Cycle 12, Brief PV: the tier reference.** `docs/perf/baseline-tiers.json` holds, per tier (`phone`, `safe`) and
+phase, the programs and whole-frame calls of the views `default`, `town_square` and `garden`, plus each view's full
+state for the diff (every mesh by `parent/name`: shown or hidden, its draws in one frame main + shadow, the program it
+is drawn with, its bounding sphere and zero-scale instances; the program list). It is keyed by phase because summer
+and deep winter differ (the garden at phone: 44 programs in summer, 45 in deep winter).
+
+- `node scripts/perf-baseline.mjs --tier phone --phase deep_winter --compare-tiers` (also `--tier safe`, any phase in
+  the file) compares programs and calls **exactly**; a mismatch fails with "a different state" and prints the full
+  mesh diff. `perf:baseline` (default) and `docs/perf/baseline.json` are unchanged by it.
+- `--write-tiers` (same options) keeps every run in `e2e-results/perf-tiers-history-<tier>-<phase>.json` and writes
+  the entry only when the last three runs of one clean commit passed and are identical; otherwise it refuses and
+  prints the differences.
+- Every view first waits until the world reports itself settled (season look on the server's phase with no town
+  recolour pending, the tier asked for, then 3 s and 10 frames with no change in programs, season step, town stage,
+  pieces or build groups). The town's architecture is built in one synchronous pass, so there is no chunk to wait for.
+- The scene is read through three.js's own `__THREE_DEVTOOLS__` announcement (an init script of these runs only): no
+  client code was added.
+
+**The second state (cycle 11 QA: Town Square at phone 54 / 565 instead of 52 / 686, the garden 48 / 427 instead of
+45 / 472) is a real client state, not a measuring fault**, so it is reported, not fixed (backlog: "Nature's meshes
+depend on when the join snapshot arrives"). The mesh diff puts every difference in `nature/`: Nature lays out its
+ground cover with `collidesAt` (which sees the build's pieces and the cleared nature) and zero-scales cleared plants
+before it computes each cell's culling sphere, so what it draws depends on whether the join snapshot arrived before its
+last build. After it (the usual state, the reference's): 199 nature meshes, 71 of them wholly cleared with a sphere of
+radius 0 at the origin (still drawn) and 55 with spheres stretched to the origin. Before it: 202 meshes with true
+spheres and fewer draws. The settle wait cannot change it (the state is fixed when Nature builds).
+
 ## Homes
 
 A player who has built a house can make it their **home** (one per player). In build mode, pick
