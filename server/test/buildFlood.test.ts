@@ -55,11 +55,8 @@ async function world(): Promise<World> {
   shared ??= await makeWorld({ building: { range: 400 }, keepNature: true });
   return shared;
 }
-let open: World[] = [];
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  for (const w of open) await w.close();
-  open = [];
 });
 beforeAll(async () => {
   await world(); // set up once, outside any test's time budget
@@ -272,9 +269,32 @@ describe('one burst, one mute (constraint 3)', () => {
 });
 
 describe('what never counts (constraints 4 and 5)', () => {
+  // Their own worlds (a bucket that never empties; the constant injected as 0), set up in hooks so each test's
+  // time budget covers only its own work (a world's setup ran past 5 s in a full `npm test` at load ~14).
+  let roomy: World;
+  let off: World;
+  beforeAll(async () => {
+    roomy = await makeWorld({ building: { range: 400, rate: { capacity: 10_000, refillPerSecond: 10_000 } }, keepNature: true });
+    vi.resetModules();
+    vi.doMock('../src/building/refusalStrikes.js', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../src/building/refusalStrikes.js')>()),
+      BUILD_REFUSALS_PER_STRIKE: 0,
+    }));
+    try {
+      const fresh = await import('./helpers.js');
+      off = await fresh.makeWorld({ building: { range: 400 }, keepNature: true });
+    } finally {
+      vi.doUnmock('../src/building/refusalStrikes.js');
+      vi.resetModules();
+    }
+  });
+  afterAll(async () => {
+    await roomy?.close();
+    await off?.close();
+  });
+
   it('a non-rate_limited refusal never counts (not_found, banned, malformed), however many', async () => {
-    const w = await makeWorld({ building: { range: 400, rate: { capacity: 10_000, refillPerSecond: 10_000 } }, keepNature: true });
-    open.push(w);
+    const w = roomy;
     const a = await w.join('Many', STAND.x, STAND.z);
     const noted = vi.spyOn(w.moderation, 'noteRateLimited');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -315,27 +335,15 @@ describe('what never counts (constraints 4 and 5)', () => {
   });
 
   it('BUILD_REFUSALS_PER_STRIKE = 0 (injected): building never calls noteRateLimited', async () => {
-    vi.resetModules();
-    vi.doMock('../src/building/refusalStrikes.js', async (importOriginal) => ({
-      ...(await importOriginal<typeof import('../src/building/refusalStrikes.js')>()),
-      BUILD_REFUSALS_PER_STRIKE: 0,
-    }));
-    try {
-      const fresh = await import('./helpers.js');
-      const w = await fresh.makeWorld({ building: { range: 400 }, keepNature: true });
-      open.push(w);
-      const a = await w.join('Off', STAND.x, STAND.z);
-      const noted = vi.spyOn(w.moderation, 'noteRateLimited');
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      await drain(w, a);
-      for (const action of ['place', 'remove', 'clear', 'editText'] as const) await refuse(w, a, 100, action);
-      expect(noted).not.toHaveBeenCalled();
-      expect(warn.mock.calls.filter((c) => String(c[0]).includes('reached a strike'))).toEqual([]);
-      await settle();
-      expect(await mutesOf(w, pid(w, a))).toEqual([]);
-    } finally {
-      vi.doUnmock('../src/building/refusalStrikes.js');
-      vi.resetModules();
-    }
+    const w = off;
+    const a = await w.join('Off', STAND.x, STAND.z);
+    const noted = vi.spyOn(w.moderation, 'noteRateLimited');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await drain(w, a);
+    for (const action of ['place', 'remove', 'clear', 'editText'] as const) await refuse(w, a, 100, action);
+    expect(noted).not.toHaveBeenCalled();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('reached a strike'))).toEqual([]);
+    await settle();
+    expect(await mutesOf(w, pid(w, a))).toEqual([]);
   });
 });
