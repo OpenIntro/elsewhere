@@ -1570,6 +1570,8 @@ and deep winter differ (the garden at phone: 44 programs in summer, 45 in deep w
 - `node scripts/perf-baseline.mjs --tier phone --phase deep_winter --compare-tiers` (also `--tier safe`, any phase in
   the file) compares programs and calls **exactly**; a mismatch fails with "a different state" and prints the full
   mesh diff. `perf:baseline` (default) and `docs/perf/baseline.json` are unchanged by it.
+- `--winter-beds frost` (Brief WB's `?winterBeds=frost`, that page's look only) can be added to `--compare-tiers`: the frost look
+  must match the default look's entry; `--write-tiers` refuses it.
 - `--write-tiers` (same options) keeps every run in `e2e-results/perf-tiers-history-<tier>-<phase>.json` and writes
   the entry only when the last three runs of one clean commit passed and are identical; otherwise it refuses and
   prints the differences.

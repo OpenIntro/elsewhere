@@ -69,6 +69,8 @@
  *   --write-tiers     measures the same and keeps the run in e2e-results/perf-tiers-history-<tier>-<phase>.json; writes the
  *                     entry only when the last three runs of the same clean commit passed and are identical (programs
  *                     and calls in every view, and the program lists); else refuses and prints the differences.
+ *   --winter-beds frost|mulch  Brief WB's `?winterBeds=` page query (a measuring option); allowed with --compare-tiers
+ *                     (the frost look must match the default look's entry), refused by --write-tiers.
  * Neither ever writes docs/perf/baseline.json. Every view of every run first waits until the world reports itself
  * settled (`waitSettled`: the season look holds the server's phase with no town recolour pending, the tier is the one
  * asked for, and programs, season step, town stage and the build's pieces / groups are unchanged for 3 s and 10
@@ -115,17 +117,22 @@ if (COVER && !(Number(COVER) >= 0 && Number(COVER) <= 1)) throw new Error('--cov
 // Cycle 12 (Brief PV, R8): the tier reference (docs/perf/baseline-tiers.json): `--compare-tiers` compares, `--write-tiers`
 // records (only from three consecutive identical runs). Both need `--tier phone|safe`, measure default, town_square and
 // garden, and take no other measuring option than `--phase` (the reference is of the default world state).
+// Cycle 12 (Brief PV): `--winter-beds frost|mulch` adds Brief WB's page query `?winterBeds=` (that page's look only); a
+// measuring option, and allowed with --compare-tiers (the frost look must draw what the default look draws).
+const WINTER_BEDS = arg('winter-beds', '');
+if (WINTER_BEDS && !['frost', 'mulch'].includes(WINTER_BEDS)) throw new Error('--winter-beds frost|mulch');
 const COMPARE_TIERS = args.includes('--compare-tiers');
 const WRITE_TIERS = args.includes('--write-tiers');
 const TIER_MODE = COMPARE_TIERS || WRITE_TIERS;
 if (TIER_MODE && !['phone', 'safe'].includes(TIER)) throw new Error('--compare-tiers / --write-tiers need --tier phone|safe');
+if (WRITE_TIERS && WINTER_BEDS) throw new Error('--write-tiers records the default look only (no --winter-beds)');
 if (TIER_MODE && (FESTIVE || WEATHER || COVER || arg('views', ''))) throw new Error('--compare-tiers / --write-tiers take only --tier and --phase (no --festive/--weather/--cover/--views)');
 const TIERS_REL = 'docs/perf/baseline-tiers.json';
 const TIER_VIEW_NAMES = ['default', 'town_square', 'garden'];
-const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER || PHASE);
+const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER || PHASE || WINTER_BEDS);
 const LABEL =
   arg('label', '') ||
-  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : TIER_MODE ? 'tiers' : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER, PHASE]
+  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : TIER_MODE ? 'tiers' : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER, PHASE, WINTER_BEDS && `beds-${WINTER_BEDS}`]
     .filter(Boolean)
     .join('-');
 const COMPARE = !args.includes('--no-compare') && !DIAG && !MEASURE_FLAGS;
@@ -138,7 +145,7 @@ if (MEASURE_FLAGS && OUT === path.resolve(ROOT, REF_REL)) throw new Error('a run
 const SEEDERS = 8;
 /** Fixed time, quality and world state (weather, doors, fountain, portal, runes follow the server otherwise). */
 // Brief WS: with a server weather force the dev `weather=clear` override would hide it, so it is dropped then.
-const QUERY = `autojoin=1&time=0.5&quality=medium${WEATHER || COVER ? '' : '&weather=clear'}&doors=0&fountain=0&portal=0&runes=0`;
+const QUERY = `autojoin=1&time=0.5&quality=medium${WEATHER || COVER ? '' : '&weather=clear'}&doors=0&fountain=0&portal=0&runes=0${WINTER_BEDS ? `&winterBeds=${WINTER_BEDS}` : ''}`;
 const ALL_VIEWS = [
   { name: 'default', query: '' },
   { name: 'town_square', query: '&cam=town_square' },
@@ -864,7 +871,7 @@ try {
   const busiest = Object.entries(views).sort((a, b) => b[1].build.visible.pieces - a[1].build.visible.pieces)[0][0];
   const result = {
     measuredAt: new Date().toISOString(),
-    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto', phase: PHASE || 'summer' } : {}) },
+    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto', phase: PHASE || 'summer', winterBeds: WINTER_BEDS || null } : {}) },
     note: 'Counts are what is compared; frame times on a software renderer say nothing about real devices.',
     busiest,
     views,
