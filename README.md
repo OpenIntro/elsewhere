@@ -686,6 +686,85 @@ both players' walk to The Unknown and varies by ±10 s from run to run. `e2e:lef
 7.9-18.5, max 9.3-26.6; 5m 19s-8m 56s; check 4 106-207 s, check 5 33-45 s): checks 4 and 5 did not recur, so they
 are unchanged (R11).
 
+**Cycle 12, Brief TJ (`homedoor` 3, `blank` 10, `rain` under `--jobs 2`).** Diagnoses (runs alone on port 2777,
+load 5-9, plus cycle 11 run B's logs): **`blank` 10** was not a timing race: on a portrait phone the toast stack
+sits under the first-visit controls hint (Brief PO), so the notice stands at y = 70, then 174 once the hint shows,
+then 267 (2-line "On the island today" card) or 305 (the full suite leaves a 3-line card: hint 226 px), and back at 70
+when the hint goes. The old single read passed when it came early and failed at 305 (bottom 371 > 40% of 915) when it
+came after the card. Re-specified by ruling: while the hint shows (held, the card answered, two equal reads 300 ms
+apart) the notice is 8 px (±2) under the hint, on screen, and no touch control or camera button has the notice at its
+centre or at any point where their boxes meet (the zoom-out button's bottom 5 px: 42 x 5 px, 0 points on the notice);
+after the hint's close button, near the top (< 40%) as before, with the same point test (the rotate-left button's
+box meets the notice's there, 42 x 20 px, every point on the button: a layout nit older than TJ, backlog). The
+notice closes itself 20 s after it shows (Hud.tsx, no hold) and its timer starts with the HUD, while the emulated
+phone's page is still busy building the world: under load the suite first finds it 14-16 s after it showed (the
+page's own clock). So (a) is read on the first page load, the hint closed, and (b), the shot and the Settings tap
+come on the next load as soon as the notice shows there (the remembered step-down shows it again; the closed hint
+does not come back); every failure carries when the notice and the hint came and went. **`rain`**: run B's red came from check 1 ("frame calls raining
+105 vs clear 103"), which threw before its `admin({ reset })`, so the admin `clear` stayed in force and B's gate
+read `no-snow` for 176 s (check 2), then checks 3 and 5 followed. Checks 1, 3 and 4 now put the server's weather back
+when they fail. Check 1 compares a raining and a clear frame with the same triangle count (the layer is Points: it
+adds a call and no triangles), measured: a 1-call, 2-triangle object came into the frame 3 s before the layer went
+out and stayed; the old median compare counts such an object as rain. On recorded and forced sequences the new compare
+still fails when the rain costs 2 calls (Δ 2) or adds a mesh (no comparable frames). Check 2's 180 s now start at
+B's first rain payload, and its gate reasons are listed over time; the 8 s rule is unchanged. Check 5's walk ends
+with hops that ask for 0.1 m; click-to-move arrives within 0.12 m of its last waypoint, judged per frame, so under
+load it can stop 0.10-0.12 m out, where the hop helper (Brief TS) has no tap left that makes progress: two window
+runs lost the reference walk that way. A hop that gives up there now counts only if click-to-move has arrived on a
+click whose goal is within 0.1 m of the target (check 5 compares no end point). **`homedoor` 3**: B's
+player card sheet (A's) was open over the book's aim point while `useThing` aimed for 180 s (it never closes a
+sheet; `hop` returns on arrival without closing one its last tap opened); checks 3 and 4 now close a sheet the suite
+did not open, by `snapshot().ui.panel`, and log B's last pointer downs (not reproduced at load 7-11 with
+`E2E_DIAG=1`). No `scripts/lib` change. **Measured** in an exclusive window (same client build, 1-minute load
+sampled every 15 s; each pair ran with an `e2e:drag` loop as a third partner, since two suites alone held the median
+near 4): `homedoor,build2` 5 of 5 green (median load 8.1-10.0), `blank,roofs` 5 of 5 green on the final blank code
+(median 7.6-8.8), `rain,activities` with the forced deep-winter env 5 of 5 green on the final rain code (median
+7.6-8.0); alone at `--jobs 1`: homedoor 7/7, blank 11/11, rain 5/5 (13:46 and 20:49 UTC, after midday). Three
+earlier window runs failed and each led to a change above (blank: the hint gone before it was held; blank: the
+notice gone before (b) was read, then before the Settings tap; rain: the reference walk's last hop), so the sets
+were run again on the changed code. Margin: the Settings tap came 16.0-17.4 s into the notice's 20 s under load (10.0 s
+alone); the rain walk's hops ended 0.08-0.09 m from (26, 0) under load and the new arrival rule was not needed in
+those runs.
+
+**Cycle 11 re-check (`69ecb1c`, cycle 11 with SG-2; on `cycle11-recheck`).** Same 4-CPU machine, now shared with
+cycle 12 builders; load is the 1-minute average sampled every 15 s, and measured browser runs start under 8. The
+container restarted twice during the re-check (see Not verified, Cycle 11 re-check). Typecheck clean (load 7-8.7);
+`npm test` 1,957 passed, 1 failed, 3 skipped (load median 16.6): `shared/test/meadow.test.ts` AC3 hit vitest's 5 s
+timeout, 15/15 alone (load 16), so 1,958 pass. **Probes** against a 9b85599 checkout (`QA_OLD_CLIENT_DIST`):
+`qa-probes-11 --only st` 2 PASS + 1 NOTE (an open cycle 10 page gets the Reload card 2 s after the new server
+starts, no TypeError or page error, 0 matchmake requests after it; Reload runs build 20e94a954c5f and draws the
+flower bed and the window box; load 7.8-9.2); `--only cd` 2/2 (82 pieces of 56 kinds written by 9b85599 load with
+identical rows, the seed too; a bed, a box and a seed survive a restart; load 7.9-9.1). **The unknown-kind guard**,
+with a server whose catalog had a 65th kind (`moon_lamp`, a light) and the re-check's client: a live place, an
+update and a removal of that kind never reach the index (`unknownKinds` 0→1→2, piece count unchanged), lamp halos
+keep refreshing (1→2, and 2→1 when a known lamp is removed), a reload skips the snapshot row, no error line: 5/5
+(load 8.1-11.1). **Fixtures:** the `helpers.test.ts` / `helpers2.test.ts` changes only add the label on window-only
+`mount_blocked` rows (no verdict changed, no fixture edited); `git diff 115a3a5 69ecb1c -- shared/test/fixtures
+server/test/fixtures shared/src/world` is empty; `COLLIDERS` 431 entries, hash unchanged. **Phones:** `qa-phone-11`
+12 checks, 0 FAIL (load median 15.2): the window wall's own box and a window box under it both rest in deep winter;
+the refusal reads "Window box needs a wall with a window" from the ghost, the status strip and the server.
+**Perf:** at load 0.8-3 the default `perf:baseline` passes in all four views (default measured 549 calls); `--tier
+phone` 48 / 548 and `--tier safe` 38 / 322 in the default view (load 1.5-8). At load 16-18 the default view drops
+to 49 / 370 (phone), 40 / 213 (safe) and 371 calls (high), the same build calls; the d1d80d6 tree on
+`cycle11-qa` measures the same 49 / 370 in two A/B runs alternating with this tree (load 7-14), so it is the
+load-linked two-state of the backlog, not SG-2. The default compare still PASSes in the reduced state (it copies
+the reference's non-build calls), so the compare cannot see it (backlog). **Screenshots:** SG-2's retaken
+`pieces-deep-winter-noon-*` shots show a resting town; the `planter-beside-town-window-boxes-deep-winter-noon-*`
+shots still had the summer town boxes and are retaken here. **Full pass:** `node scripts/e2e-all.mjs --jobs 1 --with-ui --with-player`, build 20e94a954c5f, completed
+in segments after two container restarts (one suite per `--only` call, ruling of the re-check): segment 1, the
+first 5 suites (acceptance to build2; 08:18-08:43, load 3.6-6.7); segment 2, the other 48 (roofs to ui;
+09:00-12:46, load 1.1-11.4, median 3.2). 51 of 53 green, 374/377 checks. Red: `blank` 10/11 and `rain` 3/5, each
+red again alone at load 1-3 (twice) and red in the same way on the cycle 11 QA tree (d1d80d6, `cycle11-qa`) run
+the same afternoon, so neither is SG-2. `blank` check 10: the stepped-down notice sits at y=305 (limit 40 % of 915
+px) because the first-visit hint and the "On the island today" card stand above the toast stack (with check 10
+alone the card is not up yet and the notice sits at y=174, PASS); the same y=305 as in cycle 11 QA run B. `rain`
+check 1: the whole frame drops 105-106 → 103 calls when the weather clears (the check allows the layer's 1);
+checks 2 and 3 then run without rain because check 1 stops before it sets rain again. `rain` was 5/5 on the
+same build at 05:55 UTC in the first, cut-off pass and red from 11:30 UTC on both trees: the whole-frame count
+moves with what is in view (the test's note: the walking keepers), so it depends on the hour. Both are test-side
+(backlog); neither is loosened here. The cut-off pass before the first restart had also shown `upstairs` 3/5
+("no tap point for level 1", load 7) and `blank` 10; `upstairs` was 5/5 in segment 2 (load 2.9-3.3).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
@@ -2230,6 +2309,17 @@ These were not checked, or were checked only in a limited way:
   (`Retry-After: 2`) on the guest-session request, not behind a real shared network; a busy wait during a later
   rejoin keeps its own screens (`reconnecting`, not the entering step). `App.tsx`'s `Loading` ("Finding your way
   back…", autojoin test pages and returning players) is unchanged.
+- **Cycle 12 (Brief TJ, suites under `--jobs 2`):** measured in Pixel 7 / 412x915 emulation only. Layout nit for the
+  owner (accepted by ruling, not a defect): on a portrait phone with the first-visit hint and a 3-line "On the island
+  today" card up, the stepped-down notice's box meets the zoom-out button's (42 x 5 px; every sampled point there is
+  the button); with the hint gone it meets the rotate-left button's (42 x 20 px; the button draws over the notice's
+  right end; older than TJ, backlog). The homedoor stray player-card sheet was never reproduced in the window, so
+  which tap opens it is still unknown (the suite now logs B's last pointer downs when it closes one). The stepped-down
+  notice's 20 s start when the HUD mounts, while an emulated phone under load is still building the world: the
+  suite taps its Settings button 16-17.4 s in, so a slower machine can still lose `blank` 10 to that timer (no hold
+  exists for the notice; a debug hold like `holdControlsHint` would be a client change, not made). Rain 5's new
+  arrival rule (a hop that gives up within 0.12 m of a goal within 0.1 m) was matched by hand against the two failed
+  walks' logs only (goals 0.063-0.064 m from the target, the walker 0.04-0.05 m short); no window run needed it.
 - **Cycle 11 (Brief TQ, the town through the seasons):** the town's winter sprigs, berries and mulch beds and its
   spring flowers were judged only on SwiftShader screenshots (desktop and Pixel 7 emulation, noon,
   `docs/screenshots/townseasons/`), never on a real phone or GPU; the palette is a first pass for the owner's eye
@@ -2394,6 +2484,13 @@ These were not checked, or were checked only in a limited way:
   a server without the almanac (a rollback in between) are known only from the override log's `env` entries; a gap
   with neither is not counted at all. The answer is cached per UTC hour, so today's hours move once an hour (a force,
   a boot or a new snowman shows at once). Real phones, WebKit and hosted Postgres not tried.
+- **Cycle 11 re-check (`69ecb1c`):** headless Chromium (SwiftShader) only, a local "deploy" (the 9b85599 server
+  stopped, this one started on the same port and data directory), not a real Fly deploy; nothing on a real phone.
+  The unknown-kind guard was tried with one invented kind on a patched server, not with a real later catalog. The
+  container restarted twice: the first, about 08:16 UTC, stopped a full pass (started 04:22, load 1.8-21) at `townseasons` (50 of 53 suites
+  done, every one green but `upstairs` 3/5 and `blank` 10/11; not counted, rerun from the start); the second
+  stopped the rerun in `roofs` at about 08:43 UTC (5 done, kept as segment 1). Nothing else was lost: logs, worktree and build
+  survived both. The full pass is segmented, not one sitting.
 - **Cycle 11 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
   in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or a carrier NAT, or on a real Fly deploy.
   - *Fixed on `cycle11-qa` (test side only, no product change):* `e2e:all` no longer passes `E2E_URL` to e2e-player
