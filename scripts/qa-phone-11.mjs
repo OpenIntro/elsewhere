@@ -213,7 +213,8 @@ async function poChecks(browser) {
 /** Cycle 12 (Brief WB): two shots of this run side by side (today's look left, frost right), for the owner. */
 async function sideBySide(browser, name, left, right) {
   const img = (f) => `data:image/jpeg;base64,${readFileSync(path.join(SHOTS, f)).toString('base64')}`;
-  const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+  const ctx = await browser.newContext({ viewport: { width: 400, height: 300 } });
+  const page = await ctx.newPage();
   try {
     await page.setContent(`<body style="margin:0;background:#222;font:14px sans-serif;color:#eee;display:flex;gap:8px;padding:8px;width:max-content">${[['today (mulch)', left], ['?winterBeds=frost', right]].map(([t, f]) => `<figure style="margin:0"><img src="${img(f)}" style="display:block"><figcaption style="padding:4px 0">${t}</figcaption></figure>`).join('')}</body>`);
     await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
@@ -224,11 +225,13 @@ async function sideBySide(browser, name, left, right) {
   } catch (e) {
     log(`side by side ${name}: ${e.message}`);
   } finally {
-    await page.close();
+    await ctx.close();
   }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+/** WB: the least time a town page runs after it is ready before it is measured (the first page waits for noon anyway). */
+const SETTLE_MS = 60_000;
 async function townChecks(browser) {
   await serve({ SEASON_PHASE_FORCE: 'deep_winter' });
   const errors = [];
@@ -240,9 +243,14 @@ async function townChecks(browser) {
     ['desktop', { viewport: { width: 1440, height: 900 } }, null],
   ];
   for (const [label, opts, tier] of runs) {
-    // Cycle 12 (Brief WB): each page twice, today's look then `?winterBeds=frost`, one after the other (never two
-    // players in view): programs and calls equal, the town's colours not, and the two shots side by side.
+    // Cycle 12 (Brief WB): each page twice at once on the same server, today's look (M) and `?winterBeds=frost` (F).
+    // A frame's programs and calls depend on the view (guests spawn at different spots), on the other guest in view
+    // and on what the page has done (a walk compiles its own programs), so both are measured from the same spot with
+    // the other guest on the same other spot, after the same walks: M at M's spawn with F at F's spawn, then the two
+    // swap spots (by a third spot) and F is measured at M's spawn with M at F's spawn. Programs and calls equal, the
+    // town's colours not; the shots side by side.
     const seen = {};
+    const pages = [];
     for (const look of ['mulch', 'frost']) {
       const frost = look === 'frost';
       const tag = frost ? `${label}-frost` : label;
@@ -251,28 +259,55 @@ async function townChecks(browser) {
       await ctx.addInitScript(`try { localStorage.setItem('elsewhere.ui.v1', JSON.stringify({ state: { controlsHintSeen: true }, version: 1 })); localStorage.setItem('elsewhere.perfPrompt.v1', 'answered:1'); } catch {}`);
       if (tier) await ctx.addInitScript(tierScript(tier));
       const page = await ctx.newPage();
+      if (tier) page.__touch = true;
       watchErrors(page, tag, errors);
       await page.goto(`${BASE}/?autojoin=1&gfx=test${frost ? '&winterBeds=frost' : ''}`);
-      const s = await waitSnap(page, (q) => ready(q) && q.seasonLook?.town?.stage === 'bare' && !q.seasonLook.town.pending, `${tag} ready, town bare`, 120_000);
-      await untilNoon();
-      await sleep(2500);
-      const q = await snap(page);
-      const gl = await page.evaluate(() => window.__qaGl);
-      const name = await shot(page, `${frost ? 'frost-' : ''}town-square-deep-winter-${label}`);
-      rows.push(`${tag}: tier ${q.gfx?.tier ?? '?'}, stage ${q.seasonLook.town.stage}, programs ${q.buildRender?.programs}, calls ${q.buildRender?.frame?.calls}, contexts ${gl.contexts}, lost ${gl.lost}, players ${q.players?.length ?? '?'}, ${name}`);
-      check(`TOWN-${tag} deep winter: one WebGL context, no loss, bare stage`, gl.contexts === 1 && gl.lost === 0 && s.seasonLook.town.stage === 'bare' && (!tier || q.gfx?.tier === tier), rows.at(-1));
-      seen[look] = { programs: q.buildRender?.programs, calls: q.buildRender?.frame?.calls, colours: Object.values(q.seasonLook.town.chunks).map((c) => c.colour).join(), shot: name };
-      // A close-up of the bed north-west of the spawn: walk a few metres towards it.
-      if (label === 'phone' || label === 'desktop') {
-        const beds = Object.keys(q.seasonLook.town.chunks).length;
-        if (label === 'phone') await hop(page, { x: q.local.x - 3, z: q.local.z - 5 }, 1.5, 60_000).catch(() => undefined);
-        else await hopToward(page, { x: q.local.x - 3, z: q.local.z - 5 }, 1.5, 60_000).catch(() => undefined);
-        await sleep(1500);
-        seen[look].closeup = await shot(page, `${frost ? 'frost-' : ''}town-bed-closeup-deep-winter-${label}`);
-        log(`${tag}: ${beds} town chunks; close-up taken`);
-      }
-      await ctx.close();
+      pages.push({ look, frost, tag, ctx, page });
     }
+    for (const p of pages) p.s = await waitSnap(p.page, (q) => ready(q) && q.seasonLook?.town?.stage === 'bare' && !q.seasonLook.town.pending, `${p.tag} ready, town bare`, 120_000);
+    for (const p of pages) await waitSnap(p.page, (q) => q.players?.length === pages.length, `${p.tag} sees both guests`, 60_000).catch(() => undefined);
+    const [M, F] = pages;
+    const here = { x: M.s.local.x, z: M.s.local.z };
+    const there = { x: F.s.local.x, z: F.s.local.z };
+    const d = Math.hypot(there.x - here.x, there.z - here.z) || 1;
+    const aside = { x: (here.x + there.x) / 2 - ((there.z - here.z) / d) * 3, z: (here.z + there.z) / 2 + ((there.x - here.x) / d) * 3 };
+    const walk = (p, to, near = 0.1) => (tier ? hop(p.page, to, near, 90_000) : hopToward(p.page, to, near, 90_000)).catch((e) => log(`${p.tag}: ${e.message}`));
+    const measure = async (p) => {
+      await cameraSettled(p.page);
+      await sleep(2500);
+      const q = await snap(p.page);
+      const gl = await p.page.evaluate(() => window.__qaGl);
+      const name = await shot(p.page, `${p.frost ? 'frost-' : ''}town-square-deep-winter-${label}`);
+      rows.push(`${p.tag}: at (${q.local.x.toFixed(2)}, ${q.local.z.toFixed(2)}), ${q.snow?.hours != null ? `${q.snow.hours.toFixed(2)} h, ` : ''}tier ${q.gfx?.tier ?? '?'}, stage ${q.seasonLook.town.stage}, programs ${q.buildRender?.programs}, calls ${q.buildRender?.frame?.calls}, contexts ${gl.contexts}, lost ${gl.lost}, players ${q.players?.length ?? '?'}, ${name}`);
+      check(`TOWN-${p.tag} deep winter: one WebGL context, no loss, bare stage`, gl.contexts === 1 && gl.lost === 0 && p.s.seasonLook.town.stage === 'bare' && (!tier || q.gfx?.tier === tier), rows.at(-1));
+      seen[p.look] = { programs: q.buildRender?.programs, calls: q.buildRender?.frame?.calls, colours: Object.values(q.seasonLook.town.chunks).map((c) => c.colour).join(), shot: name, q };
+    };
+    // The same walks before each measurement: out to the third spot and back.
+    await walk(M, aside, 1.2);
+    await walk(M, here);
+    await walk(F, aside, 1.2);
+    await walk(F, there);
+    const readyAt = Date.now();
+    await untilNoon();
+    if (Date.now() < readyAt + SETTLE_MS) await sleep(readyAt + SETTLE_MS - Date.now());
+    await measure(M);
+    await walk(F, aside, 1.2);
+    await walk(M, there);
+    await walk(F, here);
+    await measure(F);
+    for (const p of pages) {
+      // A close-up of the bed north-west of the spawn: walk a few metres towards it (one after the other).
+      if (label === 'phone' || label === 'desktop') {
+        const q = seen[p.look].q;
+        const beds = Object.keys(q.seasonLook.town.chunks).length;
+        if (label === 'phone') await hop(p.page, { x: here.x - 3, z: here.z - 5 }, 1.5, 60_000).catch(() => undefined);
+        else await hopToward(p.page, { x: here.x - 3, z: here.z - 5 }, 1.5, 60_000).catch(() => undefined);
+        await sleep(1500);
+        seen[p.look].closeup = await shot(p.page, `${p.frost ? 'frost-' : ''}town-bed-closeup-deep-winter-${label}`);
+        log(`${p.tag}: ${beds} town chunks; close-up taken`);
+      }
+    }
+    for (const p of pages) await p.ctx.close();
     const { mulch: m, frost: f } = seen;
     check(
       `TOWN-${label} ?winterBeds=frost: programs and calls equal to today's look, the town's colours not`,

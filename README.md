@@ -1844,6 +1844,29 @@ chunk and the last step's time (`lastMs`). `npm run e2e:townseasons` (port `TOWN
 screenshots with `TOWNSEASONS_SHOTS=docs/screenshots/townseasons`) checks it; it moves its server's clock to
 March and later April with a Node preload, because the admin phase always forces progress 0.5.
 
+**Winter beds: a frost look to compare** (cycle 12, Brief WB; `client/src/world/bloomLook.ts`). A second deep-winter
+look exists beside today's: the Town Square's beds a frosted pale straw (`#cfc29c`) instead of brown mulch, the
+flower cart, window boxes and shrubs a darker holly green (`#2c4a33`, `#34573b`, `#27432e`) with only a few berries
+(6 %, a deep red `#8c1c26`, instead of 30 % `#b3262e`), and the leaves a cooler shade (multiplier 0.64 / 0.74 / 0.80
+instead of 0.68 / 0.76 / 0.74). It changes only the deep-winter (`bare`) palette: every other phase, and the default
+look, are bit for bit as before. **Today's look stays the default:** `WINTER_BEDS = 'mulch'` in `bloomLook.ts`.
+**The query:** add `?winterBeds=frost` to the address (for example `https://<your host>/?winterBeds=frost`) to see
+the frost look on that page only; `?winterBeds=mulch` or no query gives today's look. It is read once when the page
+loads (`client/src/world/seasonLook.ts`, `PAGE_WINTER_BEDS`), and the town and the garden pieces (planters, flower
+beds, window boxes, the window wall's own box) both use it, so they always agree; nothing is stored or sent, and it
+works on production. Colours only, through the same recolour: no new program, draw call or light on any tier, and
+nothing in the first frame. To adopt the frost look for everyone: `WINTER_BEDS = 'frost'` (one line, a deploy). To
+take the query away: make `winterBedsFrom` return `null`. Only the tagged flower heads and leaves change: the beds'
+soil is part of the bed's own geometry and stays brown, so frosted beds read as pale straw stems on dark soil.
+Comparison shots: `docs/screenshots/townseasons/frost-*` (the Town Square at noon with no snow and with cover 0.6, and a
+cottage window box, desktop and Pixel 7; `frost-side-by-side-*` puts each beside today's look from the same spot and
+time). They were taken with `e2e:townseasons`' shot mode (`TOWNSEASONS_SHOT_PREFIX=frost
+TOWNSEASONS_LOOKS=deep-winter,deep-winter-snow`, `TOWNSEASONS_CLIENT_DIST` a build with `WINTER_BEDS = 'frost'`,
+which draws exactly what the query draws) and the same command on today's build for the left halves.
+`node scripts/qa-phone-11.mjs --only town` opens every page both ways at once and measures each look from the same
+spot with the other guest on the same other spot: programs and calls equal (cycle 12 run: phone 37 / 72, safe 35 /
+68, phone landscape 37 / 78, desktop 36 / 79, both looks), one WebGL context, the town's colours different.
+
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`, `RAIN_ENABLED`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
