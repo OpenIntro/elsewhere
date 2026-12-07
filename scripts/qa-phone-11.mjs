@@ -247,9 +247,9 @@ async function boxChecks(browser) {
     await untilNoon();
     await sleep(2000);
     const q = await snap(page);
-    const box = q.bloomPieces.templates.filter((t) => t.kind === 'window_box').map((t) => `${t.kind}:${t.variant} stage ${t.stage} ${t.now === t.baked ? '= baked' : '≠ baked'}`);
+    const box = q.bloomPieces.templates.filter((t) => t.kind === 'window_box' || t.kind === 'wall_window').map((t) => `${t.kind}:${t.variant} stage ${t.stage} ${t.now === t.baked ? '= baked' : '≠ baked'}`);
     const name = await shot(page, `window-box-under-window-deep-winter-${label}`);
-    check(`BOX-${label} a window box under a window in deep winter, beside the window's own flower box`, 'note', `${box.join(', ') || 'no window box template'}; the window piece's built-in box is part of wall_window (not recoloured); ${name}`);
+    check(`BOX-${label} a window box under a window in deep winter, beside the window's own flower box`, 'note', `${box.join(', ') || 'no window box template'}; the window piece's built-in box rests too (SG-2: wall_window carries the bloom tags); ${name}`);
     if (label === 'desktop') {
       await openBuild(page);
       await choosePiece(page, 'window_box', { category: 'garden', variant: 'green' });
@@ -258,7 +258,14 @@ async function boxChecks(browser) {
       await sleep(600);
       const status = await page.textContent('[data-testid=build-status]').catch(() => '');
       const n2 = await shot(page, 'window-box-ghost-plain-wall-desktop');
-      check('BOX-refusal the window box ghost on a plain wall: its refusal text', 'note', `ghost ok ${g?.build?.ghost?.ok}, message "${g?.build?.ghost?.message}" (refusalText('mount_blocked') = "${refusalText('mount_blocked')}"); status strip "${(status ?? '').replace(/\s+/g, ' ').trim()}"; ${n2}`);
+      // SG-2 (QA F2): the refusal names what the window box needs (a window), never "try a plain wall" on a plain wall;
+      // the ghost, the status strip and the server's verdict say the same thing.
+      const want = `${PIECES.window_box.name} needs a wall with a window`;
+      const strip = (status ?? '').replace(/\s+/g, ' ').trim();
+      const h2 = await builderClient(BASE, { name: 'Forger' });
+      const forged = await h2.place({ kind: 'window_box', variant: 'green', x: PLAIN.x, z: PLAIN.z, rot: 0 }).finally(() => h2.leave());
+      const pass = g?.build?.ghost?.ok === false && g.build.ghost.message === want && strip.includes(want) && !/plain wall/.test(strip) && forged.reason === 'mount_blocked' && forged.message === want;
+      check('BOX-refusal the window box ghost on a plain wall: its refusal text', pass, `ghost ok ${g?.build?.ghost?.ok}, message "${g?.build?.ghost?.message}" (want "${want}"; the generic refusalText('mount_blocked') = "${refusalText('mount_blocked')}"); status strip "${strip}"; server ${forged.reason} "${forged.message}"; ${n2}`);
     }
     await ctx.close();
   }

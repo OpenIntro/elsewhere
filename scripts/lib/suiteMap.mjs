@@ -94,9 +94,10 @@ const ACTIVITIES = [
   'shared/src/activities.ts',
   'server/src/collective/**',
 ];
-const GARDEN = ['server/src/garden/**', 'client/src/world/Garden.tsx', 'client/src/activities/{GardenPanel.tsx,garden.css}'];
+const GARDEN = ['server/src/garden/**', 'client/src/world/Garden.tsx', 'client/src/activities/{GardenPanel.tsx,garden.css}', 'client/src/activities/bedMap.ts'];
 const WEATHER = ['server/src/weather/**', 'shared/src/weather.ts'];
 const MEMORY = ['server/src/{memory,gazette}/**', 'shared/src/{memory,today}.ts', 'client/src/ui/{TodayCard.tsx,today.css}', 'client/src/ui/panels/GazettePanel.tsx'];
+const ALMANAC = ['server/src/weather/almanac.ts', 'client/src/ui/panels/{AlmanacView.tsx,almanac.css}'];
 const GATHERINGS = ['server/src/gatherings/**', 'shared/src/gatherings.ts', 'client/src/ui/GatheringToast.tsx', 'client/src/ui/panels/{GatheringsPanel.tsx,gatherings.css}'];
 const MENU = ['client/src/ui/panels/{MenuPanel.tsx,menu.css}'];
 const MODERATION = ['shared/src/modTools.ts', 'client/src/ui/panels/PlayerCard.tsx', 'server/src/chat/**'];
@@ -176,11 +177,13 @@ export const SUITE_MAP = {
   seasonlook: [own('seasonlook'), ...WEATHER, ...WORLD],
   seedhouse: [own('seedhouse'), ...GARDEN, ...WEATHER, ...MEMORY, ...MODERATION],
   seats: [own('seats'), ...ADDRESS, ...MODERATION, ...WEATHER],
-  memory: [own('memory'), ...MEMORY, ...HOUSEKEEPING],
+  memory: [own('memory'), ...MEMORY, ...HOUSEKEEPING, ...ALMANAC],
   gardenlook: [own('gardenlook'), ...GARDEN, ...WEATHER],
   springgarden: [own('springgarden'), ...BUILD, ...WEATHER, 'client/src/world/{bloomLook,geom}.ts', 'client/src/net/weather.ts'],
   overlays: [own('overlays'), ...UI, ...GATHERINGS, ...TAKEDOWN, ...CHARACTERS, ...READINGS],
   townseasons: [own('townseasons'), ...WEATHER, ...WORLD],
+  almanac: [own('almanac'), ...WEATHER, ...MEMORY, ...ALMANAC, 'server/src/http/admin.ts'],
+  gardenmap: [own('gardenmap'), ...GARDEN, ...WEATHER],
 };
 
 // --- matching ------------------------------------------------------------------------------------------------
