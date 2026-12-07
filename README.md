@@ -1748,8 +1748,10 @@ plots are honest, and keepers never water.
   you walk up if you are out of reach (or "Can't find a way there"), then the interact the server answers by
   opening the plot's sheet; nothing else is sent and the server checks reach as always. It answers the back-row
   problem above: standing at a back-row plot, the open sheet still says what the front-row plant hidden behind
-  your figure is doing. DOM only (`client/src/activities/{bedMap.ts,GardenPanel.tsx,garden.css}`): nothing new in
-  the canvas. Unit tests `client/test/bedMap.test.ts` (the order pinned from the stations' positions, every stage,
+  your figure is doing. On a phone's peek sheet the spacing is tighter so the map and the action button both show
+  without scrolling (the seed box's standing explanation moves under the button); in landscape the button stands
+  beside the plot's words (or the held packet), so nothing in the sheet reaches down over the bottom nav. DOM only
+  (`client/src/activities/{bedMap.ts,GardenPanel.tsx,garden.css}`): nothing new in the canvas. Unit tests `client/test/bedMap.test.ts` (the order pinned from the stations' positions, every stage,
   the viewer's own flags only, resting plots, nothing sent while rendering); `npm run build && npm run
   e2e:gardenmap` (port `GARDENMAP_PORT`, default 2771; four checks: "yours" for the planter only, "watered today"
   for the waterer only, a cell tap out of reach walks and opens the plot within the server's reach, map and

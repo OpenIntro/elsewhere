@@ -17,15 +17,16 @@
  * front row (by the seed box) on top, 3 · 2 · 1, the back row 6 · 5 · 4 below.
  *
  * Checks (named; exit 0 only if all pass):
- *  1. A takes a packet at the seed box, taps plot 1's cell and plants there; B opens the seed box: B's map shows
- *     plot 1's stage (A's kind) and no "yours"; A's map shows "yours"
+ *  1. A walks to plot 1 with its cell, takes a packet at the seed box, taps plot 1's cell again (in reach) and
+ *     plants; B opens the seed box: B's map shows plot 1's stage (A's kind) and no "yours"; A's map shows "yours"
  *  2. B taps plot 1's cell and waters it from the plot sheet: B's cell shows "watered today", A's (the same
  *     garden day) does not
  *  3. B, at the seed box, taps plot 6's cell (out of reach): B walks, plot 6's sheet opens, B's position on the
  *     server (as another player sees it) is within the station's reach; from there (the back row) the open
  *     sheet's map shows plot 3's stage (the plant a back-row walker's own figure hides in the world)
  *  4. 390x844 and 844x390, both sheets: every map cell and the sheet's action button are uncovered
- *     (elementFromPoint at their centres) and the button is above the fold (inside the sheet, unscrolled);
+ *     (elementFromPoint at their centres) and clear of the joystick, action, camera and jump buttons and the
+ *     bottom nav, and the button is above the fold (inside the sheet, unscrolled);
  *     zero console errors; no garden frame or garden panel text carries a profile id or a player's name
  *
  * Env: GARDENMAP_PORT, GARDENMAP_SHOTS (screenshot dir, default docs/screenshots/gardenmap; 0 = none),
@@ -378,9 +379,25 @@ async function layoutOf(page) {
     const button = sheet.querySelector('.garden__actions .btn, [data-testid=garden-plant], [data-testid=garden-water], [data-testid=garden-take]');
     const b = button ? hit(button) : null;
     const r = button?.getBoundingClientRect();
+    // Every button of the sheet (the map's cells, the action) clear of the on-screen controls that are not under
+    // the sheet (as e2e:seedhouse's check 5: joystick, action, camera, jump buttons and the bottom nav).
+    const over = [];
+    for (const btn of sheet.querySelectorAll('button')) {
+      const q = btn.getBoundingClientRect();
+      if (q.width < 1) continue;
+      for (const c of ['[data-testid=joystick]', '[data-testid=touch-action]', '[data-testid=camera-buttons]', 'nav.nav', '.ew-touch-jump']) {
+        for (const x of document.querySelectorAll(c)) {
+          const r = x.getBoundingClientRect();
+          if (r.width < 1 || r.height < 1) continue;
+          const shown = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (!shown || !(shown === x || x.contains(shown))) continue;
+          if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom) over.push(`${btn.getAttribute('data-plot') ?? btn.getAttribute('data-testid') ?? btn.textContent} over ${c}`);
+        }
+      }
+    }
     const visBottom = Math.min(H, sr.bottom, br.bottom);
     const fold = r ? r.bottom <= visBottom + 0.5 && r.top >= Math.max(0, sr.top) : false;
-    return { W, H, sheet: [Math.round(sr.left), Math.round(sr.top), Math.round(sr.width), Math.round(sr.height)], scrollTop: body.scrollTop, peek: sheet.className.includes('sheet--peek'), cells, button: b && { ...b, testid: button.getAttribute('data-testid'), fold } };
+    return { W, H, sheet: [Math.round(sr.left), Math.round(sr.top), Math.round(sr.width), Math.round(sr.height)], scrollTop: body.scrollTop, peek: sheet.className.includes('sheet--peek'), cells, over, button: b && { ...b, testid: button.getAttribute('data-testid'), fold } };
   });
 }
 
@@ -455,15 +472,20 @@ try {
     await openStation(a, 'station_garden_box');
     const order = (await mapCells(a)).map((c) => c.id.replace('garden_plot_', '')).join('');
     assert(order === '321654', `cell order ${order} (want 3 2 1 / 6 5 4)`);
-    // A held packet lasts the garden day it was taken and the next (20-40 s at the test day): take it at the start
-    // of a day, so the walk to plot 1 and the planting have at least 36 s.
-    await within(DAY - 4000, 'check 1: take, walk to plot 1, plant');
+    // A held packet lasts the garden day it was taken and the next (20-40 s at the test day). So A first walks to
+    // plot 1 with its cell (a tap out of reach), then opens the seed box again from there (both within reach of
+    // that spot) and takes the packet at the start of a garden day; the second tap on plot 1's cell is then in
+    // reach and opens its sheet at once. (Under load 14+ a take, walk and plant once took 51 s.)
+    const walk1 = await tapCell(a, 'garden_plot_1');
+    await openStation(a, 'station_garden_box');
+    await within(DAY - 4000, 'check 1: take, plot 1, plant');
     const tTake = Date.now();
     const rt = await act(a, 'garden-take');
     assert(rt.ok, `A's take ${JSON.stringify(rt)}`);
     kindA = (await waitSnap(a, (s) => !!s.garden.packet, 'A holds a packet', 10_000)).garden.packet;
     // (The sheet opens only once the server has A within reach: plant straight away, the packet's time is short.)
     const tap = await tapCell(a, 'garden_plot_1', { settle: false });
+    const near = Math.hypot(tap.at.x - getInteractable('garden_plot_1').position.x, tap.at.z - getInteractable('garden_plot_1').position.z);
     const rp = await act(a, 'garden-plant');
     const takeToPlant = Date.now() - tTake;
     assert(rp.ok, `A plants plot 1 ${JSON.stringify(rp)} (${takeToPlant} ms after the take)`);
@@ -484,7 +506,7 @@ try {
     await keepPanelText(b, 'B seed box');
     await cameraSettled(b, 6_000);
     await shot(b, 'gardenmap-phone-box');
-    return `order 3 2 1 / 6 5 4; A's packet ${kindA}, plot 1's sheet ${tap.opened} ms after the cell tap, planted ${takeToPlant} ms after the take; A: "${ca.text}"; B: "${cb.text}"; B's map: ${all.map((c) => `${c.id.slice(-1)} ${c.stage}`).join(', ')}`;
+    return `order 3 2 1 / 6 5 4; A's packet ${kindA}, plot 1's sheet ${walk1.opened} ms after the cell tap from the box (a walk), ${tap.opened} ms after the tap in reach (${near.toFixed(2)} m), planted ${takeToPlant} ms after the take; A: "${ca.text}"; B: "${cb.text}"; B's map: ${all.map((c) => `${c.id.slice(-1)} ${c.stage}`).join(', ')}`;
   });
 
   await check('2. B waters plot 1 from its sheet (opened from B’s map): B’s cell shows “watered today”, A’s does not', async () => {
@@ -551,6 +573,7 @@ try {
         const bad = L.cells.filter((c) => !c.on);
         assert(L.cells.length === 6 && !bad.length, `${w}x${h} ${id}: cells covered ${JSON.stringify(bad)}`);
         assert(L.button?.on, `${w}x${h} ${id}: button covered ${JSON.stringify(L.button)}`);
+        assert(!L.over.length, `${w}x${h} ${id}: ${L.over.join(', ')}`);
         assert(L.button.fold && L.scrollTop === 0, `${w}x${h} ${id}: button below the fold ${JSON.stringify({ button: L.button.rect, sheet: L.sheet, scrollTop: L.scrollTop })}`);
         rows.push(`${w}x${h} ${id === 'station_garden_box' ? 'box' : 'plot 6'}: sheet ${L.sheet.join(',')}${L.peek ? ' (peek)' : ''}, map ${L.cells[0].rect[1]}-${Math.max(...L.cells.map((c) => c.rect[1] + c.rect[3]))}, button ${L.button.testid} y ${L.button.rect[1]}-${L.button.rect[1] + L.button.rect[3]}`);
         await keepPanelText(b, `B ${w}x${h} ${id}`);

@@ -129,3 +129,30 @@
   flex-basis: 100%;
   margin-top: 0;
 }
+/* Landscape phones: the side sheet stands over the bottom nav's right half, so its buttons must end above it.
+   The action button goes beside the plot's words (or the held packet) instead of under the map. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .sheet--garden.sheet--peek .section.garden {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .sheet--garden.sheet--peek .section.garden > * {
+    grid-column: 1 / -1;
+  }
+  .sheet--garden.sheet--peek .garden__stage,
+  .sheet--garden.sheet--peek .garden__packet {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sheet--garden.sheet--peek .garden__stage + p {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .sheet--garden.sheet--peek .section.garden:has(.garden__stage, .garden__packet) .garden__actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
