@@ -92,7 +92,7 @@ function record(name, ok, detail = '') {
 }
 async function shot(page, name) {
   if (!SHOTS || !page) return;
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }).catch((e) => log('screenshot failed', name, e.message));
+  await page.screenshot({ path: path.join(SHOTS, `${name}.jpg`), type: 'jpeg', quality: 85 }).catch((e) => log('screenshot failed', name, e.message));
 }
 async function check(name, fn) {
   const t0 = Date.now();
