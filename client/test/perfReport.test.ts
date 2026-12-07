@@ -22,7 +22,7 @@ import {
   type ReadingInputs,
 } from '../src/ui/perfReport.js';
 import { slotTurn } from '../src/ui/promptSlot.js';
-import { promptMaxWidth } from '../src/ui/PerfPrompt.js';
+import { promptMaxWidth, promptTurn, type PromptTurnState } from '../src/ui/PerfPrompt.js';
 
 describe('browserOf (real user-agent strings)', () => {
   const table: [string, string, ReturnType<typeof browserOf>][] = [
@@ -257,6 +257,26 @@ describe('promptMaxWidth (placement)', () => {
     }
     expect(promptMaxWidth({ w: 360, h: 800 }, 12, { left: 302, top: 116 }, 56)).toBe(282);
     expect(promptMaxWidth({ w: 393, h: 851 }, 12, { left: 335, top: 116 }, 56)).toBe(315);
+  });
+});
+
+describe('promptTurn (Brief PL: one corner at a time)', () => {
+  const clear: PromptTurnState = { slotTurn: true, invite: false, letter: false, playing: true, busy: false, peek: false, hintShowing: false };
+  it('its turn when its slot is free and nothing else is in its corner', () => {
+    expect(promptTurn(clear)).toBe(true);
+  });
+  it('waits while the first-visit hint (with the today card) shows, then shows once it is gone', () => {
+    expect(promptTurn({ ...clear, hintShowing: true })).toBe(false);
+    expect(promptTurn({ ...clear, hintShowing: false })).toBe(true);
+  });
+  it('the hint does not take the slot: with the hint gone the other waits still hold', () => {
+    expect(promptTurn({ ...clear, slotTurn: false })).toBe(false);
+    expect(promptTurn({ ...clear, invite: true })).toBe(false);
+    expect(promptTurn({ ...clear, letter: true })).toBe(false);
+    expect(promptTurn({ ...clear, playing: false })).toBe(false);
+    expect(promptTurn({ ...clear, busy: true })).toBe(false);
+    expect(promptTurn({ ...clear, peek: true })).toBe(false);
+    expect(promptTurn({ ...clear, peek: true, hintShowing: true })).toBe(false);
   });
 });
 

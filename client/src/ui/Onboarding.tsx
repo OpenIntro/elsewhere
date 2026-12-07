@@ -12,6 +12,7 @@ import { CustomizationScreen, NAME_ERRORS } from './CustomizationScreen.js';
 import { useReducedMotion } from './hooks.js';
 import { Icon } from './icons.js';
 import { Spinner } from './primitives.js';
+import { useGameStore, type ConnectionStatus } from '../state/gameStore.js';
 import { Wordmark } from './Wordmark.js';
 import { CREDENTIAL_ERRORS, FlowError, validateCredentials, type EnterRequest } from './session.js';
 
@@ -435,12 +436,32 @@ export function Onboarding({ onEnter, onDone }: OnboardingProps) {
         </div>
       ) : null}
 
-      {step === 'entering' ? (
-        <div className="onboard__entering" role="status" data-testid="entering">
-          <Spinner label="Entering" />
-          <p>Stepping into the Town Square…</p>
-        </div>
-      ) : null}
+      {step === 'entering' ? <EnteringStep /> : null}
+    </div>
+  );
+}
+
+export const ENTERING_TEXT = 'Stepping into the Town Square…';
+/** Brief PL (cycle 12): shown while the server asks this network to wait (the guest-session or join 429). */
+export const ENTERING_BUSY_TEXT = 'Lots of people are arriving from your network — you’ll be in shortly.';
+
+/**
+ * Brief PL (cycle 12): the entering step's line. While the connection waits busy behind a shared network's limit
+ * (net/ sets `connecting` with the error `busy` and retries by itself), it says why; otherwise the usual line.
+ */
+export function enteringText(connection: ConnectionStatus, error: string | null): string {
+  return connection === 'connecting' && error === 'busy' ? ENTERING_BUSY_TEXT : ENTERING_TEXT;
+}
+
+function EnteringStep() {
+  const text = useGameStore((s) => enteringText(s.connection, s.connectionError));
+  return (
+    <div className="onboard__entering" role="status" data-testid="entering">
+      <Spinner label="Entering" />
+      {/* Centred: the busy line runs to two lines on a phone (the short usual line is centred by the column). */}
+      <p data-testid="entering-text" style={{ textAlign: 'center', maxWidth: 'min(32ch, calc(100vw - 48px))' }}>
+        {text}
+      </p>
     </div>
   );
 }

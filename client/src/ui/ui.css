@@ -1402,6 +1402,17 @@ kbd {
     .toasts.toasts--left { left: calc(var(--safe-l) + 12px); align-items: flex-start; }
     .toasts.toasts--right { left: auto; right: calc(var(--safe-r) + 124px); align-items: flex-end; }
     :root:has(.toasts--left > .toast) .chat-peek { left: auto; right: calc(var(--safe-r) + 124px); }
+    /* Brief PL (cycle 12): the first-visit card holds the top-left corner here too (today.css); while it shows, a
+       stack on the left sits under it (as in portrait; its height is --ew-hint-h) and the chat preview, top-left
+       here, stands at the top right. Under the card the stack reaches the joystick's height (its top is 142 px
+       above the bottom edge, about 250 px down on a 390 px tall screen), so it starts right of the joystick
+       (22 + 124 px from the left edge, + 12) and still ends left of the centre column, as the card does. */
+    .hud:has(> .hint--touch) .toasts.toasts--left {
+      top: calc(var(--hud-top) + 4px + var(--ew-hint-h, 0px) + 8px);
+      left: calc(var(--safe-l) + 158px);
+      width: min(330px, calc(50vw - 64px - 158px - var(--safe-l)));
+    }
+    :root:has(.hud > .hint--touch) .chat-peek { left: auto; right: calc(var(--safe-r) + 124px); }
   }
   .onboard { padding-top: calc(var(--safe-t) + 8px); padding-bottom: calc(var(--safe-b) + 8px); }
   .onboard__steps { display: none; }

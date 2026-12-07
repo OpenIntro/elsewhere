@@ -11,7 +11,8 @@
  *                 centre in landscape, where the player stands, and of every control); presses in its
  *                 first 600 ms, or from a touch that began before it appeared, are ignored. It takes the
  *                 prompt slot (promptSlot.ts) at the lowest priority and waits while the helper invite,
- *                 the letter note or a chat peek shows, while building or with a panel open.
+ *                 the letter note, a chat peek or the first-visit controls hint shows (Brief PL, cycle 12:
+ *                 one corner at a time), while building or with a panel open.
  *
  * The rule, the payload and the send live in perfReport.ts.
  */
@@ -25,6 +26,7 @@ import { frameReadout } from '../game/perf.js';
 import { useUiStore } from '../state/uiStore.js';
 import { safeStorage } from '../state/storage.js';
 import { useHelpersStore } from './panels/HomeHelpers.js';
+import { useHintShowing } from './Hud.js';
 import { useLetterNote } from './letterNotice.js';
 import { slotTurn, usePromptSlot } from './promptSlot.js';
 import {
@@ -194,6 +196,26 @@ export function promptMaxWidth(view: { w: number; h: number }, left: number, cam
   return Math.max(200, Math.floor(w));
 }
 
+/** What the prompt waits for (all must be clear before it is its turn). */
+export interface PromptTurnState {
+  slotTurn: boolean;
+  invite: boolean;
+  letter: boolean;
+  playing: boolean;
+  busy: boolean;
+  peek: boolean;
+  /** Brief PL (cycle 12): the first-visit controls hint (with the "On the island today" card) is on screen. */
+  hintShowing: boolean;
+}
+
+/**
+ * Is it the prompt's turn to show? Its own slot turn, nothing else in its corner (the helper invite, the letter
+ * note, a chat peek, the first-visit hint), playing, not building and no panel open.
+ */
+export function promptTurn(s: PromptTurnState): boolean {
+  return s.slotTurn && !s.invite && !s.letter && s.playing && !s.busy && !s.peek && !s.hintShowing;
+}
+
 function PhonePrompt() {
   const phase = useUiStore((s) => s.phase);
   const panel = useUiStore((s) => s.panel);
@@ -203,6 +225,7 @@ function PhonePrompt() {
   const wanting = usePromptSlot((s) => s.wanting);
   const want = usePromptSlot((s) => s.want);
   const prompt = usePerfReport((s) => s.prompt);
+  const hintShowing = useHintShowing((s) => s.on);
   const [due, setDue] = useState(false);
   const [asked] = useState(() => promptAsked(safeStorage));
   const [peek, setPeek] = useState(false);
@@ -245,7 +268,7 @@ function PhonePrompt() {
     return () => window.clearInterval(t);
   }, [due, shown]);
 
-  const myTurn = slotTurn(wanting, 'perfReading') && !invite && !letter && phase === 'playing' && !busy && !peek;
+  const myTurn = promptTurn({ slotTurn: slotTurn(wanting, 'perfReading'), invite, letter, playing: phase === 'playing', busy, peek, hintShowing });
   // Show it: the offer is written NOW (a crash or reload counts); a storage that does not keep it: never.
   useEffect(() => {
     if (!due || prompt !== 'none' || !myTurn) return;
