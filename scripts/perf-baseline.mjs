@@ -487,14 +487,19 @@ async function sceneState(page) {
       gl.__perfDraws = { on: false, map: new Map() };
       gl.renderBufferDirect = function (camera, sc, geometry, material, object, group) {
         const d = gl.__perfDraws;
-        if (d.on) {
+        if (!d.on) return orig.call(this, camera, sc, geometry, material, object, group);
+        // Only a real draw counts (the renderer's own call counter moved: an empty instance or range draws nothing).
+        const before = gl.info.render.calls;
+        const out = orig.call(this, camera, sc, geometry, material, object, group);
+        const n = gl.info.render.calls - before;
+        if (n > 0) {
           const e = d.map.get(object) ?? { main: 0, shadow: 0 };
           // Shadow passes hand renderBufferDirect no scene (WebGLShadowMap); the main pass always does.
-          if (sc === null) e.shadow++;
-          else e.main++;
+          if (sc === null) e.shadow += n;
+          else e.main += n;
           d.map.set(object, e);
         }
-        return orig.call(this, camera, sc, geometry, material, object, group);
+        return out;
       };
     }
     // One whole rendered frame: from one animation frame to the next (the render loop runs once in between).
@@ -528,7 +533,8 @@ async function sceneState(page) {
         for (let i = 0; i < o.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) zero++;
         if (zero) bound += ` zero${zero}`;
       }
-      rows.push({ name: `${o.parent?.name ?? ''}/${o.name}`, tris: Math.round(n * c), count: c, visible: shown(o), main: d.main, shadow: d.shadow, program: prog, bound });
+      // Name boards are grouped by their piece's server id (new every run): one name for all of them.
+      rows.push({ name: `${o.parent?.name ?? ''}/${o.name}`.replace(/^sign:[^/]*/, 'sign:*'), tris: Math.round(n * c), count: c, visible: shown(o), main: d.main, shadow: d.shadow, program: prog, bound });
     });
     const programs = (gl.info.programs ?? []).map((p) => `${[...(users.get(p) ?? ['(no mesh now)'])].sort().join(',')}${progKey(p)}`).sort();
     return { breakdown, meshes: rows, programs, frameCalls: gl.info.render.calls };
