@@ -1957,6 +1957,17 @@ Players can mute, block (server-enforced, persisted, manageable from Settings) a
 players (reports include recent chat as evidence). Chat is sanitized and profanity-masked;
 repeated rate-limit abuse triggers an automatic temporary chat mute.
 
+Build floods (cycle 12, Brief BM) end the same way. `build_place`, `build_remove`, `build_clear` and
+`build_edit_text` share the per-profile `build` bucket (8, 2/s); every 4 `rate_limited` refusals of one profile
+within a minute (`BUILD_REFUSALS_PER_STRIKE` in `server/src/building/refusalStrikes.ts`) count as one strike
+towards the same automatic mute as chat (8 strikes in 60 s → a 5-minute chat mute, a `chat_muted` notice and an
+`auto:` sanction; one burst gives one mute, also across two sessions of one profile, and chat and build strikes
+add up). So 32 refused build messages in a minute mute a client; the real client stops after its second refusal
+in a drag, and the drag, room-drag and helper suites log no strike. Only `rate_limited` refusals count (not
+`banned`, `world_cap`, `not_found`, …); a listed moderator's build flood counts too. Each strike writes one
+server log line, `[building] build refusals reached a strike (<message>)`, with no id. To stop counting build
+refusals, set `BUILD_REFUSALS_PER_STRIKE = 0` (one line).
+
 With `ADMIN_TOKEN` set, send `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-Token`):
 
 | Route | Purpose |

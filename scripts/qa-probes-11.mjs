@@ -20,8 +20,9 @@
  *      waiting page shows (screenshot at 390x844 while it is "busy")
  *  sg  Brief SG: a window box on a plain wall / doorway (refused, mount_blocked) / window wall (placed); under
  *      curtains on the same face (placed); by an accepted helper on the owner's window wall (placed, hosted) and on
- *      the owner's plain wall (refused); 30 placements in a burst (the existing `build` bucket: rate_limited with
- *      noteRateLimited → one auto-mute notice)
+ *      the owner's plain wall (refused); 30 placements in a burst (the existing `build` bucket: rate_limited); SG-5
+ *      (cycle 12 Brief BM): those 22 refusals = 5 strikes, no mute; a second burst of 200 = one `chat_muted` notice
+ *      and one `auto:` sanction (GET /api/admin/sanctions)
  *  st  Brief SG: a stale tab (QA_OLD_CLIENT_DIST, a cycle 10 client build: 62 kinds) on the cycle 11 server sees a
  *      flower bed and a window box placed: they are skipped, no console error, the page keeps its other pieces
  *  tq  TQ / SG: a client built with TOWN_BLOOMS = 'summer' (QA_SUMMER_CLIENT_DIST) at deep_winter: every town chunk's
@@ -358,9 +359,26 @@ async function sgProbes() {
     okN <= CONFIG.rateLimits.build.capacity + 2 && limited >= 30 - okN - 2,
     `${okN} placed (bucket ${CONFIG.rateLimits.build.capacity} + ${CONFIG.rateLimits.build.refillPerSecond}/s), ${limited} build_result rate_limited, other refusals ${[...new Set(reasons.filter((r) => r !== 'rate_limited'))].join(',') || '-'}`,
   );
-  // building.place takes the `build` bucket itself and answers build_result rate_limited without calling
-  // moderation.noteRateLimited (so no strike, no auto-mute): unchanged since before cycle 11 (server/src/building).
-  probe('SG-5 does a build_place rate-limit refusal call noteRateLimited (strikes towards the auto-mute)?', 'note', `${rl} rate_limited frames, ${notices} auto-mute notice(s) after ${limited} refusals (abuseStrikes ${CONFIG.moderation.abuseStrikes}): build_place refusals do not count as strikes (pre-existing; server/src/building/index.ts place)`);
+  // Cycle 12 (Brief BM): one strike per 4 rate_limited build refusals in 60 s (server/src/building/refusalStrikes.ts);
+  // 8 strikes = the automatic chat mute. The first burst's ~22 refusals = 5 strikes: no mute.
+  const strikeLines = () => main.logs().filter((l) => l.includes('build refusals reached a strike')).length;
+  const firstStrikes = strikeLines();
+  const firstNotices = notices;
+  // A second burst of 200 within the same minute: past 32 refusals → the 8th strike → exactly one mute.
+  const k2 = c.got.length;
+  for (let i = 0; i < 200; i++) c.room.send(C2S.buildPlace, { reqId: 6000 + i, kind: 'planter', variant: V('planter'), x: -40 + (i % 10) * 1.5, z: 52 + Math.floor(i / 10) * 0.1, rot: 0, level: 0 });
+  await sleep(4000);
+  const got2 = c.got.slice(k2);
+  const limited2 = got2.filter((g) => g.type === S2C.buildResult && !g.m.ok && g.m.reason === 'rate_limited').length;
+  const allNotices = c.got.filter((g) => g.type === S2C.notice && g.m?.code === 'chat_muted').length;
+  const sanctions = await fetch(`${base}/api/admin/sanctions`, { headers: { authorization: `Bearer ${ADMIN_TOKEN}` } }).then((r) => r.json());
+  const autos = (sanctions.sanctions ?? []).filter((x) => x.profileId === C.id && x.kind === 'chat_mute' && /^auto:/.test(x.reason ?? ''));
+  const totalStrikes = strikeLines();
+  probe(
+    'SG-5 build_place rate-limit refusals count (1 strike / 4): the first burst no mute; a 200-message flood = one chat_muted notice and one auto: sanction',
+    firstNotices === 0 && firstStrikes === Math.floor(limited / 4) && allNotices === 1 && autos.length === 1,
+    `first burst: ${limited} refusals (${rl} rate_limited frames) → ${firstStrikes} strike line(s), ${firstNotices} notice(s); second burst: ${limited2} refusals, ${totalStrikes} strike lines in all; chat_muted notices ${allNotices}; auto: sanctions ${autos.length} (${autos.map((x) => x.reason).join(' | ') || '-'}); load ${load()}`,
+  );
   await c.leave();
 }
 
