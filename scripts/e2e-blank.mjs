@@ -400,6 +400,7 @@ try {
           if (on !== state[k]) {
             state[k] = on;
             seen.push(`${k}${on ? '+' : '-'} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+            if (k === 'notice' && on) window.__tjNoticeAt = Date.now();
           }
         }
       };
@@ -449,6 +450,8 @@ try {
     // (b) right after the notice shows, then takes the shot and taps Settings. The page's own record of when the
     // notice and the hint came and went (a MutationObserver from the first script) is in every failure here.
     const seen = async () => JSON.stringify(await page.evaluate(() => window.__tjSeen ?? null).catch(() => null));
+    /** How long ago the notice showed on this page load, by the page's own clock. */
+    const age = async () => `${((Date.now() - ((await page.evaluate(() => window.__tjNoticeAt ?? null).catch(() => null)) ?? NaN)) / 1000).toFixed(1)}s`;
     const vp = page.viewportSize();
     const stableRects = async (label) => {
       const read = () =>
@@ -512,6 +515,7 @@ try {
     mark('card');
     const a = await stableRects('with the hint');
     mark('(a) read');
+    const aAge = await age();
     assert(a.notice && a.hint, `with the hint: notice ${JSON.stringify(a.notice)}, hint ${JSON.stringify(a.hint)}; after the notice showed: ${steps.join(', ')}; seen ${await seen()}`);
     const gap = a.notice.y - (a.hint.y + a.hint.h);
     assert(Math.abs(gap - 8) <= 2, `with the hint: the notice's top is ${gap.toFixed(1)} px under the hint's bottom, not 8 (±2): notice ${JSON.stringify(a.notice)}, hint ${JSON.stringify(a.hint)}`);
@@ -531,9 +535,13 @@ try {
     await tap(page, '[data-testid=hint-close]');
     await page.waitForSelector('[data-testid=controls-hint]', { state: 'detached', timeout: 10_000 });
     // (b) The hint gone (second page load): the notice near the top, out of the way, as before.
+    // Measured-window run x-bl4 (load median 8.0): the Settings tap below timed out ("<html> intercepts pointer
+    // events", then the button detached) about 42 s into the check: this load used to wait for the rejoin
+    // (connected, own player ready) before looking for the notice, but the notice shows, and its 20 s start,
+    // when the HUD mounts, which under load comes well before the player is ready. So this load reads the
+    // notice as soon as it shows, and the rejoin is checked after the Settings tap.
     await page.reload();
-    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'rejoined at tier safe (remembered)', 120_000);
-    await present(page, '[data-testid=gfx-notice]', 'stepped-down notice on the next page load', 10_000);
+    await present(page, '[data-testid=gfx-notice]', 'stepped-down notice on the next page load', 120_000);
     const noticeAgain = Date.now();
     assert(!(await page.$('[data-testid=controls-hint]')), 'the controls hint came back on the next page load');
     const b = await stableRects('without the hint');
@@ -547,12 +555,16 @@ try {
     assert(ctlB.some((c) => c.name === 'joystick') && ctlB.filter((c) => c.name.startsWith('cam-')).length >= 4, `without the hint: controls missing: ${JSON.stringify(ctlB.map((c) => c.name))}`);
     const touchingB = ctlB.filter((c) => c.shared || c.underNotice);
     assert(!ctlB.some((c) => c.underNotice || c.shared?.notice > 0), `without the hint: the notice ${JSON.stringify(b.notice)} is over ${JSON.stringify(touchingB)}`);
-    const placed = `with the hint (card ${todayLines} lines) at y ${a.notice.y} (hint bottom ${a.hint.y + a.hint.h}, gap ${gap.toFixed(1)}), ${ctl.length} controls clear${touching.length ? ` (boxes meet: ${met(touching)})` : ''}, after the notice showed: ${stepsA}; without it (next page load) at y ${b.notice.y}, read ${bReadS}s after the notice showed${touchingB.length ? ` (boxes meet: ${met(touchingB.filter((c) => c.shared))})` : ''}`;
+    const placed = `with the hint (card ${todayLines} lines) at y ${a.notice.y} (hint bottom ${a.hint.y + a.hint.h}, gap ${gap.toFixed(1)}), ${ctl.length} controls clear${touching.length ? ` (boxes meet: ${met(touching)})` : ''}, after the notice was found: ${stepsA} (read ${aAge} after it showed); without it (next page load) at y ${b.notice.y}, read ${bReadS}s after the notice was found${touchingB.length ? ` (boxes meet: ${met(touchingB.filter((c) => c.shared))})` : ''}`;
     await shot(page, 'phone-gfx-notice');
     // Its Settings button, still within the notice's 20 s (once per page: the remembered step-down shows it on
     // every load).
-    assert(await page.$('[data-testid=gfx-notice]'), `the notice closed before its Settings button could be tapped (${((Date.now() - noticeAgain) / 1000).toFixed(1)}s after it showed; seen ${await seen()})`);
-    await tap(page, '[data-testid=gfx-notice-settings]');
+    assert(await page.$('[data-testid=gfx-notice]'), `the notice closed before its Settings button could be tapped (${await age()} after it showed; seen ${await seen()})`);
+    const tapAge = await age();
+    await tap(page, '[data-testid=gfx-notice-settings]').catch(async (e) => {
+      throw new Error(`Settings tap ${tapAge} after the notice showed (by the page's clock): ${e.message.split('\n')[0]}; seen ${await seen()}`);
+    });
+    await waitSnap(page, (s) => s.connection === 'connected' && s.local?.ready && s.gfx?.tier === 'safe', 'rejoined at tier safe (remembered)', 120_000);
     await present(page, '#set-display', 'Settings → Display', 10_000);
     assert(!(await page.$('[data-testid=gfx-notice]')), 'notice still shown after opening Settings');
     const hint0 = await page.textContent('[data-testid=gfx-mode-hint]');
@@ -580,7 +592,7 @@ try {
     await sleep(800);
     assert(!(await page.$('[data-testid=gfx-notice]')), 'notice back after the pick');
     await page.context().close();
-    return `notice "${text.trim()}"; ${placed}; Auto on Auto → tier phone, memory cleared, hint "Auto picked Phone…", ${draws} draws`;
+    return `notice "${text.trim()}"; ${placed}; Settings tapped ${tapAge} after the notice showed; Auto on Auto → tier phone, memory cleared, hint "Auto picked Phone…", ${draws} draws`;
   });
 
   await check('11. no uncaught page errors', async () => {
