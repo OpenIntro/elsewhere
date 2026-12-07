@@ -41,7 +41,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from '@elsewhere/shared';
-import { assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
+import { HOP_PROGRESS, assert, hopToward, keyboardWalk, sleep, snap, waitSnap } from './lib/browser.mjs';
 import { createServer } from './lib/server.mjs';
 import { resultFile, shotsDir } from './lib/report.mjs';
 import { SWIFTSHADER_ARGS, launchBrowser } from './lib/gfx.mjs';
@@ -228,6 +228,45 @@ const selfServer = (s) => s.players.find((p) => p.id === s.sessionId);
 const WALK_FROM = { x: 14, z: 0 };
 const WALK_TO = { x: 26, z: 0 };
 const WALK_STAGE = { x: 24, z: 0 };
+/**
+ * Brief TJ (cycle 12): the hops that end each walk (to WALK_STAGE, then WALK_TO) ask for 0.1 m. Measured-window
+ * runs r-ra5 and w-ra5 (rain + activities at --jobs 2 with an e2e:drag partner, load median 8.8) lost the clear
+ * reference walk, so check 5 failed, with "hop gave up at (25.90, 0.02), 0.10 m from target (26.00, 0.00) ...
+ * (last tap ground (25.937, -0.006))": the last click's goal was 0.063 m from the target and the walk stopped
+ * 0.044 m short of it. Click-to-move arrives when the player is within 0.12 m of its last waypoint, judged per
+ * frame (LocalPlayer.tsx), so a frame's step decides where in those 0.12 m it stops, and frames are long under
+ * load; the passing runs ended 0.04-0.10 m from (26, 0) (the six logged today). From under HOP_PROGRESS m no tap
+ * can make the helper's progress (Brief TS), so it gives up instead of tapping again. The hop still asks for
+ * 0.1 m; when it gives up, the walk counts as ended only if click-to-move has arrived on a click whose goal is
+ * within 0.1 m of the target (path done, the player within the product's 0.12 m of that goal); anything else
+ * fails as before. Check 5 compares no end point (see there), and each walk logs how it ended.
+ */
+async function hopArrive(page, target, ends) {
+  await page.evaluate(() => {
+    clearInterval(window.__tjGoalT);
+    window.__tjGoal = null;
+    window.__tjGoalT = setInterval(() => {
+      const g = window.__ELSEWHERE__.snapshot().motion?.path?.goal;
+      if (g) window.__tjGoal = { x: g.x, z: g.z };
+    }, 50);
+  });
+  try {
+    const s = await hopToward(page, target, 0.1, 60_000);
+    ends.push(`(${target.x}, ${target.z}) ${Math.hypot(s.local.x - target.x, s.local.z - target.z).toFixed(3)} m`);
+    return s;
+  } catch (err) {
+    const goal = await page.evaluate(() => window.__tjGoal);
+    const s = await snap(page);
+    const dT = Math.hypot(s.local.x - target.x, s.local.z - target.z);
+    const gT = goal ? Math.hypot(goal.x - target.x, goal.z - target.z) : Infinity;
+    const dG = goal ? Math.hypot(s.local.x - goal.x, s.local.z - goal.z) : Infinity;
+    if (!/hop gave up/.test(err?.message ?? '') || s.motion?.path || !(dT < HOP_PROGRESS && gT <= 0.1 && dG <= 0.12)) throw err;
+    ends.push(`(${target.x}, ${target.z}) ${dT.toFixed(3)} m, arrived on a goal ${gT.toFixed(3)} m from it (${dG.toFixed(3)} m short)`);
+    return s;
+  } finally {
+    await page.evaluate(() => clearInterval(window.__tjGoalT)).catch(() => undefined);
+  }
+}
 async function grassWalk(page, label) {
   // No panel open (a panel takes the keys): its nav button closes it.
   const panel = (await snap(page))?.ui?.panel;
@@ -239,7 +278,8 @@ async function grassWalk(page, label) {
   await sleep(800);
   const c0 = counters[label].corrections;
   await keyboardWalk(page, [WALK_TO], { reach: 0.45, timeout: 150_000 });
-  await hopToward(page, WALK_STAGE, 0.1, 60_000);
+  const ends = [];
+  await hopArrive(page, WALK_STAGE, ends);
   await sleep(600);
   // Cycle 09 QA: record the goal click-to-move was given by the last click (the ground point under the clicked
   // pixel). Where that pixel lands moves by a few cm with the camera's exact pose, so two walks get goals a few cm
@@ -251,7 +291,7 @@ async function grassWalk(page, label) {
       if (g) window.__qaGoal = { x: g.x, z: g.z };
     }, 50);
   });
-  await hopToward(page, WALK_TO, 0.1, 60_000);
+  await hopArrive(page, WALK_TO, ends);
   await sleep(1500);
   const goal = await page.evaluate(() => {
     clearInterval(window.__qaGoalT);
@@ -266,7 +306,7 @@ async function grassWalk(page, label) {
     for (let x = from.x - 1; x <= to.x + 1 + 1e-9; x += 0.25) for (let z = from.z - 1; z <= from.z + 1 + 1e-9; z += 0.25) bits += window.__ELSEWHERE__.query('isWalkable', x, z) ? '1' : '0';
     return bits;
   }, { from: WALK_FROM, to: WALK_TO });
-  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, goal, walkable, corrections: counters[label].corrections - c0 };
+  return { server: { x: me.x, z: me.z }, local: { x: s.local.x, z: s.local.z }, goal, walkable, corrections: counters[label].corrections - c0, ends };
 }
 /** The page's lag behind the server clock during a fade (as e2e:snow measures it). */
 async function skewOf(page, kind) {
@@ -309,7 +349,7 @@ try {
     await admin({ weather: 'clear' });
     await waitRain(a, (q) => q.weather.payload?.kind === 'clear' && q.snow.mode === 'none' && q.snow.cover.wetStep === 0 && !q.snow.cover.busy, 'A: clear and dry', RAMP_MS + 120_000);
     walkClear = await grassWalk(a, 'A');
-    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, goal ${JSON.stringify(walkClear.goal)}, ${walkClear.corrections} corrections`);
+    log(`reference walk (clear): server ${JSON.stringify(walkClear.server)}, goal ${JSON.stringify(walkClear.goal)}, ${walkClear.corrections} corrections; hops ended ${walkClear.ends.join(', ')}`);
   } catch (err) {
     log(`reference walk failed: ${err?.message ?? err}`);
   }
@@ -514,7 +554,7 @@ try {
       await shot(b, 'rain-dusk-phone');
     }
     assert(pageErrors.length === 0, pageErrors.slice(0, 6).join(' | '));
-    return `ends ${d.toFixed(3)} m apart (goals ${dGoal} m apart; not asserted); rain prediction vs server ${pr.toFixed(3)} m; ${walkRain.walkable.length} walkable-grid cells identical; 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
+    return `ends ${d.toFixed(3)} m apart (goals ${dGoal} m apart; not asserted; hops ended: clear ${walkClear.ends.join(', ')}; rain ${walkRain.ends.join(', ')}); rain prediction vs server ${pr.toFixed(3)} m; ${walkRain.walkable.length} walkable-grid cells identical; 0 corrections; phone reading precip ${precip.value} ("${precip.text}"); 0 console errors`;
   });
 } catch (err) {
   results.push({ name: 'script', ok: false });
