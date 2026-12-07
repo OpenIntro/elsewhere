@@ -10,8 +10,8 @@ import type { BufferAttribute } from 'three';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SEASON_PHASES, type SeasonPhase } from '@elsewhere/shared';
 import { buildWorld, townTemplatesFor, type BuiltWorld } from '../src/world/Architecture.js';
-import { bloomStage } from '../src/world/bloomLook.js';
-import { SEASON_CHUNK_MS, colourHash, resetSeasonTemplates, seasonLookFrame, seasonLookSnapshot, setTownTemplates, type TownTemplate } from '../src/world/seasonLook.js';
+import { bloomPalette, bloomStage } from '../src/world/bloomLook.js';
+import { PAGE_WINTER_BEDS, SEASON_CHUNK_MS, colourHash, resetSeasonTemplates, seasonLookFrame, seasonLookSnapshot, setTownTemplates, type TownTemplate } from '../src/world/seasonLook.js';
 
 /** chunk → [vertices, position, normal, uv, cut, colour] hashes, from a build of 9b85599. */
 const AT_9B85599: Record<string, [number, string, string, string, string, string]> = {
@@ -258,5 +258,85 @@ describe('the town applier', () => {
     expect(s.stage).toBe('bare');
     expect(s.lastMs).toBeGreaterThan(0);
     runTo('summer', 0.5);
+  });
+});
+
+describe('winter beds (cycle 12, Brief WB)', () => {
+  it("default: the page's look is 'mulch' and the bare town is the same as before (pinned hashes above untouched)", () => {
+    expect(PAGE_WINTER_BEDS).toBe('mulch');
+  });
+
+  it('?winterBeds=frost: read once at boot; the town and the garden pieces both take the frost table, only tagged ranges change', async () => {
+    // The mulch bare town, from this (default) module.
+    setTownTemplates(town);
+    runTo('deep_winter', 0.5);
+    const mulch = town.map((t) => colourHash(t.attribute.array));
+    runTo('summer', 0.5);
+    setTownTemplates([]);
+    const untagged = town.map((t) => untaggedHash(t, t.attribute.array));
+
+    // A page opened with the query: fresh modules read it at boot (bloomPieces takes the value from seasonLook).
+    vi.resetModules();
+    vi.stubGlobal('window', { location: { search: '?winterBeds=frost' } });
+    let sl: typeof import('../src/world/seasonLook.js');
+    try {
+      sl = await import('../src/world/seasonLook.js');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const bp = await import('../src/build/bloomPieces.js');
+    const look = await import('../src/world/bloomLook.js');
+    expect(sl.PAGE_WINTER_BEDS).toBe('frost');
+    const frost = look.bloomPalette('bare', 'frost');
+    expect(frost).toEqual(bloomPalette('bare', 'frost'));
+
+    sl.setTownTemplates(town);
+    try {
+      const run = (phase: SeasonPhase, p: number) => {
+        for (let i = 0; i < 100_000; i++) {
+          sl.seasonLookFrame(phase, p);
+          if (sl.seasonLookSnapshot().town.pending === null) return;
+        }
+        throw new Error('town step never completed');
+      };
+      run('deep_winter', 0.5);
+      expect(sl.seasonLookSnapshot().town.stage).toBe('bare');
+      const now = town.map((t) => colourHash(t.attribute.array));
+      town.forEach((t, i) => expect(untaggedHash(t, t.attribute.array), t.key).toBe(untagged[i]));
+      expect(now.some((h, i) => h !== mulch[i])).toBe(true);
+
+      // The same table: a town bed range and a piece's bed vertex are the frost straw (channel ratios; each adds its own shade).
+      const sq = town.find((t) => t.key === 'town_square:plant')!;
+      const bed = sq.ranges.find((r) => r.tag === 'bedBloom')!;
+      const townBed = sq.attribute.array.slice(bed.start * 3, bed.start * 3 + 3);
+      const baked = new Float32Array(2 * 3).fill(0.5);
+      const pieceBed = baked.slice();
+      bp.recolourRanges(pieceBed, baked, [{ tag: 'bedBloom', start: 0, count: 2 }], 'bare'); // the page's look, by default
+      const [sr, sg, sb] = sl.townPetalColour('bedBloom', 0, frost)!;
+      expect(townBed[0]! / townBed[2]!).toBeCloseTo(sr / sb, 4);
+      expect(townBed[1]! / townBed[2]!).toBeCloseTo(sg / sb, 4);
+      expect(pieceBed[0]! / pieceBed[2]!).toBeCloseTo(sr / sb, 4);
+      expect(pieceBed[1]! / pieceBed[2]!).toBeCloseTo(sg / sb, 4);
+
+      // Every other stage is the default look exactly (each module from summer: the baked colours).
+      for (const [phase, p] of [['late_winter', 0.5], ['spring', 0.3], ['autumn', 0.5]] as [SeasonPhase, number][]) {
+        run('summer', 0.5);
+        run(phase, p);
+        const got = town.map((t) => colourHash(t.attribute.array));
+        run('summer', 0.5);
+        sl.setTownTemplates([]);
+        setTownTemplates(town);
+        runTo(phase, p);
+        expect(town.map((t) => colourHash(t.attribute.array)), phase).toEqual(got);
+        runTo('summer', 0.5);
+        setTownTemplates([]);
+        sl.setTownTemplates(town);
+      }
+      run('summer', 0.5);
+      town.forEach((t) => expect(sl.seasonLookSnapshot().town.chunks[t.key]!.colour, t.key).toBe(AT_9B85599[t.key]![5]));
+    } finally {
+      sl.setTownTemplates([]);
+      vi.resetModules();
+    }
   });
 });

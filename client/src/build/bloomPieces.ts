@@ -16,7 +16,8 @@ import { useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Color, type BufferAttribute, type BufferGeometry } from 'three';
 import type { PieceKind, SeasonPhase } from '@elsewhere/shared';
-import { bloomPalette, bloomStage, type BloomStage } from '../world/bloomLook.js';
+import { bloomPalette, bloomStage, type BloomStage, type WinterBeds } from '../world/bloomLook.js';
+import { PAGE_WINTER_BEDS } from '../world/seasonLook.js';
 import { registerDebugSection } from '../net/index.js';
 import { useWeatherStore } from '../net/weather.js';
 import { bloomTemplateCount, bloomTemplates, type BloomTemplateRef, type Template, type TaggedRange } from './meshes.js';
@@ -55,10 +56,11 @@ export function isBerry(i: number, share: number): boolean {
  * Recolour the tagged ranges of one bucket's colour array from its baked copy for a stage. Untagged vertices are
  * never written. `summer` (petals null) writes the baked colours back. The flower index runs over the `bloom` and
  * `bedBloom` ranges in insertion order (the palette cycles by it; berries and the shade are picked by it).
- * Returns true when the array now differs from the baked one.
+ * Returns true when the array now differs from the baked one. `winter` (cycle 12, Brief WB): the page's winter-beds
+ * look, read once at boot in seasonLook.ts (the town reads the same value).
  */
-export function recolourRanges(colour: Float32Array, baked: Float32Array, ranges: readonly TaggedRange[], stage: BloomStage): boolean {
-  const pal = bloomPalette(stage);
+export function recolourRanges(colour: Float32Array, baked: Float32Array, ranges: readonly TaggedRange[], stage: BloomStage, winter: WinterBeds = PAGE_WINTER_BEDS): boolean {
+  const pal = bloomPalette(stage, winter);
   let differs = false;
   let flower = 0;
   for (const r of ranges) {

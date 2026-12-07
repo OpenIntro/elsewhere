@@ -89,8 +89,32 @@ const PALETTES: Readonly<Record<BloomStage, BloomPalette>> = Object.freeze({
   }),
 });
 
-export function bloomPalette(stage: BloomStage): BloomPalette {
-  return PALETTES[stage];
+/** The palette of a stage; under `winter` 'frost' (cycle 12, Brief WB) only `bare` differs. */
+export function bloomPalette(stage: BloomStage, winter: WinterBeds = WINTER_BEDS): BloomPalette {
+  return stage === 'bare' && winter === 'frost' ? FROST_BARE : PALETTES[stage];
 }
 
 export type BloomTag = 'bloom' | 'bedBloom' | 'bloomLeaf';
+
+/**
+ * Cycle 12 (Brief WB): a second deep-winter look the owner can choose — beds of frosted straw, boxes and the cart
+ * in dark holly green with only a few deep-red berries, leaves a cooler shade. Colour values only: it replaces the
+ * `bare` palette and nothing else, through the same recolour of tagged ranges (no geometry, program or call).
+ */
+export type WinterBeds = 'mulch' | 'frost';
+
+/** Reversible owner-taste default (cycle 12, D1): 'mulch' is today's look; 'frost' adopts the frost look for all. */
+export const WINTER_BEDS: WinterBeds = 'mulch';
+
+const FROST_BARE: BloomPalette = Object.freeze({
+  petals: Object.freeze(['#2c4a33', '#34573b', '#27432e']),
+  berry: Object.freeze({ share: 0.06, colour: '#8c1c26' }),
+  bedPetal: '#cfc29c',
+  leaf: Object.freeze({ r: 0.64, g: 0.74, b: 0.8 }),
+});
+
+/** `?winterBeds=frost|mulch` → that look for this page only (nothing stored or sent); anything else → null. */
+export function winterBedsFrom(search: string): WinterBeds | null {
+  const v = new URLSearchParams(search).get('winterBeds');
+  return v === 'frost' || v === 'mulch' ? v : null;
+}

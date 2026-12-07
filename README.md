@@ -694,8 +694,9 @@ when the hint goes. The old single read passed when it came early and failed at 
 came after the card. Re-specified by ruling: while the hint shows (held, the card answered, two equal reads 300 ms
 apart) the notice is 8 px (±2) under the hint, on screen, and no touch control or camera button has the notice at its
 centre or at any point where their boxes meet (the zoom-out button's bottom 5 px: 42 x 5 px, 0 points on the notice);
-after the hint's close button, near the top (< 40%) as before (recorded there, not asserted: the rotate-left
-button's box meets the notice's, 42 x 20 px, every point on the button); the Settings tap then comes on the next page load,
+after the hint's close button, near the top (< 40%) as before, with the same point test (the rotate-left button's
+box meets the notice's there, 42 x 20 px, every point on the button: a layout nit older than TJ, backlog); the
+Settings tap then comes on the next page load,
 since the notice closes itself 20 s after it shows. **`rain`**: run B's red came from check 1 ("frame calls raining
 105 vs clear 103"), which threw before its `admin({ reset })`, so the admin `clear` stayed in force and B's gate
 read `no-snow` for 176 s (check 2), then checks 3 and 5 followed. Checks 1, 3 and 4 now put the server's weather back
@@ -708,6 +709,45 @@ player card sheet (A's) was open over the book's aim point while `useThing` aime
 sheet; `hop` returns on arrival without closing one its last tap opened); checks 3 and 4 now close a sheet the suite
 did not open, by `snapshot().ui.panel`, and log B's last pointer downs (not reproduced at load 7-11 with
 `E2E_DIAG=1`). No `scripts/lib` change. The paired `--jobs 2` runs: see the backlog row until the quiet window.
+
+**Cycle 11 re-check (`69ecb1c`, cycle 11 with SG-2; on `cycle11-recheck`).** Same 4-CPU machine, now shared with
+cycle 12 builders; load is the 1-minute average sampled every 15 s, and measured browser runs start under 8. The
+container restarted twice during the re-check (see Not verified, Cycle 11 re-check). Typecheck clean (load 7-8.7);
+`npm test` 1,957 passed, 1 failed, 3 skipped (load median 16.6): `shared/test/meadow.test.ts` AC3 hit vitest's 5 s
+timeout, 15/15 alone (load 16), so 1,958 pass. **Probes** against a 9b85599 checkout (`QA_OLD_CLIENT_DIST`):
+`qa-probes-11 --only st` 2 PASS + 1 NOTE (an open cycle 10 page gets the Reload card 2 s after the new server
+starts, no TypeError or page error, 0 matchmake requests after it; Reload runs build 20e94a954c5f and draws the
+flower bed and the window box; load 7.8-9.2); `--only cd` 2/2 (82 pieces of 56 kinds written by 9b85599 load with
+identical rows, the seed too; a bed, a box and a seed survive a restart; load 7.9-9.1). **The unknown-kind guard**,
+with a server whose catalog had a 65th kind (`moon_lamp`, a light) and the re-check's client: a live place, an
+update and a removal of that kind never reach the index (`unknownKinds` 0→1→2, piece count unchanged), lamp halos
+keep refreshing (1→2, and 2→1 when a known lamp is removed), a reload skips the snapshot row, no error line: 5/5
+(load 8.1-11.1). **Fixtures:** the `helpers.test.ts` / `helpers2.test.ts` changes only add the label on window-only
+`mount_blocked` rows (no verdict changed, no fixture edited); `git diff 115a3a5 69ecb1c -- shared/test/fixtures
+server/test/fixtures shared/src/world` is empty; `COLLIDERS` 431 entries, hash unchanged. **Phones:** `qa-phone-11`
+12 checks, 0 FAIL (load median 15.2): the window wall's own box and a window box under it both rest in deep winter;
+the refusal reads "Window box needs a wall with a window" from the ghost, the status strip and the server.
+**Perf:** at load 0.8-3 the default `perf:baseline` passes in all four views (default measured 549 calls); `--tier
+phone` 48 / 548 and `--tier safe` 38 / 322 in the default view (load 1.5-8). At load 16-18 the default view drops
+to 49 / 370 (phone), 40 / 213 (safe) and 371 calls (high), the same build calls; the d1d80d6 tree on
+`cycle11-qa` measures the same 49 / 370 in two A/B runs alternating with this tree (load 7-14), so it is the
+load-linked two-state of the backlog, not SG-2. The default compare still PASSes in the reduced state (it copies
+the reference's non-build calls), so the compare cannot see it (backlog). **Screenshots:** SG-2's retaken
+`pieces-deep-winter-noon-*` shots show a resting town; the `planter-beside-town-window-boxes-deep-winter-noon-*`
+shots still had the summer town boxes and are retaken here. **Full pass:** `node scripts/e2e-all.mjs --jobs 1 --with-ui --with-player`, build 20e94a954c5f, completed
+in segments after two container restarts (one suite per `--only` call, ruling of the re-check): segment 1, the
+first 5 suites (acceptance to build2; 08:18-08:43, load 3.6-6.7); segment 2, the other 48 (roofs to ui;
+09:00-12:46, load 1.1-11.4, median 3.2). 51 of 53 green, 374/377 checks. Red: `blank` 10/11 and `rain` 3/5, each
+red again alone at load 1-3 (twice) and red in the same way on the cycle 11 QA tree (d1d80d6, `cycle11-qa`) run
+the same afternoon, so neither is SG-2. `blank` check 10: the stepped-down notice sits at y=305 (limit 40 % of 915
+px) because the first-visit hint and the "On the island today" card stand above the toast stack (with check 10
+alone the card is not up yet and the notice sits at y=174, PASS); the same y=305 as in cycle 11 QA run B. `rain`
+check 1: the whole frame drops 105-106 → 103 calls when the weather clears (the check allows the layer's 1);
+checks 2 and 3 then run without rain because check 1 stops before it sets rain again. `rain` was 5/5 on the
+same build at 05:55 UTC in the first, cut-off pass and red from 11:30 UTC on both trees: the whole-frame count
+moves with what is in view (the test's note: the walking keepers), so it depends on the hour. Both are test-side
+(backlog); neither is loosened here. The cut-off pass before the first restart had also shown `upstairs` 3/5
+("no tap point for level 1", load 7) and `blank` 10; `upstairs` was 5/5 in segment 2 (load 2.9-3.3).
 
 ### If the screen goes blank on a phone
 
@@ -1885,6 +1925,29 @@ chunk and the last step's time (`lastMs`). `npm run e2e:townseasons` (port `TOWN
 screenshots with `TOWNSEASONS_SHOTS=docs/screenshots/townseasons`) checks it; it moves its server's clock to
 March and later April with a Node preload, because the admin phase always forces progress 0.5.
 
+**Winter beds: a frost look to compare** (cycle 12, Brief WB; `client/src/world/bloomLook.ts`). A second deep-winter
+look exists beside today's: the Town Square's beds a frosted pale straw (`#cfc29c`) instead of brown mulch, the
+flower cart, window boxes and shrubs a darker holly green (`#2c4a33`, `#34573b`, `#27432e`) with only a few berries
+(6 %, a deep red `#8c1c26`, instead of 30 % `#b3262e`), and the leaves a cooler shade (multiplier 0.64 / 0.74 / 0.80
+instead of 0.68 / 0.76 / 0.74). It changes only the deep-winter (`bare`) palette: every other phase, and the default
+look, are bit for bit as before. **Today's look stays the default:** `WINTER_BEDS = 'mulch'` in `bloomLook.ts`.
+**The query:** add `?winterBeds=frost` to the address (for example `https://<your host>/?winterBeds=frost`) to see
+the frost look on that page only; `?winterBeds=mulch` or no query gives today's look. It is read once when the page
+loads (`client/src/world/seasonLook.ts`, `PAGE_WINTER_BEDS`), and the town and the garden pieces (planters, flower
+beds, window boxes, the window wall's own box) both use it, so they always agree; nothing is stored or sent, and it
+works on production. Colours only, through the same recolour: no new program, draw call or light on any tier, and
+nothing in the first frame. To adopt the frost look for everyone: `WINTER_BEDS = 'frost'` (one line, a deploy). To
+take the query away: make `winterBedsFrom` return `null`. Only the tagged flower heads and leaves change: the beds'
+soil is part of the bed's own geometry and stays brown, so frosted beds read as pale straw stems on dark soil.
+Comparison shots: `docs/screenshots/townseasons/frost-*` (the Town Square at noon with no snow and with cover 0.6, and a
+cottage window box, desktop and Pixel 7; `frost-side-by-side-*` puts each beside today's look from the same spot and
+time). They were taken with `e2e:townseasons`' shot mode (`TOWNSEASONS_SHOT_PREFIX=frost
+TOWNSEASONS_LOOKS=deep-winter,deep-winter-snow`, `TOWNSEASONS_CLIENT_DIST` a build with `WINTER_BEDS = 'frost'`,
+which draws exactly what the query draws) and the same command on today's build for the left halves.
+`node scripts/qa-phone-11.mjs --only town` opens every page both ways at once and measures each look from the same
+spot with the other guest on the same other spot: programs and calls equal (cycle 12 run: phone 37 / 72, safe 35 /
+68, phone landscape 37 / 78, desktop 36 / 79, both looks), one WebGL context, the town's colours different.
+
 **Switches.** The env table above (`WEATHER_ENABLED`, `WEATHER_FORCE`, `WEATHER_FORCE_COVER`, `SEASON_PHASE_FORCE`,
 `SEASON_FORCE`, `FESTIVE_FORCE`, `WEATHER_SEED`, `WEATHER_SLOT_MINUTES`, `WEATHER_PHONE_PARTICLES`, `RAIN_ENABLED`). A bad
 value logs a warning at boot and is ignored. The server logs one `[weather]` line at boot (season,
@@ -2359,6 +2422,13 @@ These were not checked, or were checked only in a limited way:
   a server without the almanac (a rollback in between) are known only from the override log's `env` entries; a gap
   with neither is not counted at all. The answer is cached per UTC hour, so today's hours move once an hour (a force,
   a boot or a new snowman shows at once). Real phones, WebKit and hosted Postgres not tried.
+- **Cycle 11 re-check (`69ecb1c`):** headless Chromium (SwiftShader) only, a local "deploy" (the 9b85599 server
+  stopped, this one started on the same port and data directory), not a real Fly deploy; nothing on a real phone.
+  The unknown-kind guard was tried with one invented kind on a patched server, not with a real later catalog. The
+  container restarted twice: the first, about 08:16 UTC, stopped a full pass (started 04:22, load 1.8-21) at `townseasons` (50 of 53 suites
+  done, every one green but `upstairs` 3/5 and `blank` 10/11; not counted, rerun from the start); the second
+  stopped the rerun in `roofs` at about 08:43 UTC (5 done, kept as segment 1). Nothing else was lost: logs, worktree and build
+  survived both. The full pass is segmented, not one sitting.
 - **Cycle 11 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
   in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or a carrier NAT, or on a real Fly deploy.
   - *Fixed on `cycle11-qa` (test side only, no product change):* `e2e:all` no longer passes `E2E_URL` to e2e-player

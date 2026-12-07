@@ -31,7 +31,7 @@
  *     (8 also: after the step-down the small "simpler graphics" notice shows; 9: it never shows with the error screen)
  * 10. a remembered step-down (seeded): the notice shows once and opens Settings → Display; while the first-visit
  *     hint shows it sits 8 px under it, on screen, over no touch control or camera button; once the hint is
- *     closed it sits near the top (bottom < 40% of the height);
+ *     closed it sits near the top (bottom < 40% of the height), again over no control;
  *     picking Auto while Auto is already selected clears the memory, remounts the world at tier
  *     `phone` (drawing), updates the hint, and the notice does not come back
  * 11. no uncaught page errors on any page
@@ -493,10 +493,14 @@ try {
     mark('(b) read');
     assert(b.notice && !b.hint, `without the hint: notice ${JSON.stringify(b.notice)}, hint ${JSON.stringify(b.hint)}`);
     assert(b.notice.y + b.notice.h < vp.height * 0.4, `notice not near the top, out of the way: ${JSON.stringify(b.notice)}`);
-    // Recorded, not asserted (the ruling's (b) is the 40% bound): where a control's box meets the notice here.
+    // The same point test as in (a) (cycle 12 TJ ruling): no control's centre, and no point where a control's
+    // box meets the notice's, hits the notice. Measured: the rotate-left button's box meets it (42 x 20 px),
+    // every point there on the button (it draws over the notice's corner; older than Brief TJ, backlog).
     const ctlB = await controlsUnder();
+    assert(ctlB.some((c) => c.name === 'joystick') && ctlB.filter((c) => c.name.startsWith('cam-')).length >= 4, `without the hint: controls missing: ${JSON.stringify(ctlB.map((c) => c.name))}`);
     const touchingB = ctlB.filter((c) => c.shared || c.underNotice);
-    const placed = `with the hint (card ${todayLines} lines) at y ${a.notice.y} (hint bottom ${a.hint.y + a.hint.h}, gap ${gap.toFixed(1)}), ${ctl.length} controls clear${touching.length ? ` (boxes meet: ${touching.map((c) => `${c.name} ${c.shared.w}x${c.shared.h} px, ${c.shared.control} points the control, ${c.shared.notice} the notice`).join('; ')})` : ''}; without it at y ${b.notice.y}${touchingB.length ? ` (boxes meet: ${touchingB.map((c) => `${c.name} ${c.shared ? `${c.shared.w}x${c.shared.h} px, ${c.shared.control} points the control, ${c.shared.notice} the notice` : 'centre under the notice'}`).join('; ')})` : ''}; after it showed: ${steps.join(', ')}`;
+    assert(!ctlB.some((c) => c.underNotice || c.shared?.notice > 0), `without the hint: the notice ${JSON.stringify(b.notice)} is over ${JSON.stringify(touchingB)}`);
+    const placed = `with the hint (card ${todayLines} lines) at y ${a.notice.y} (hint bottom ${a.hint.y + a.hint.h}, gap ${gap.toFixed(1)}), ${ctl.length} controls clear${touching.length ? ` (boxes meet: ${touching.map((c) => `${c.name} ${c.shared.w}x${c.shared.h} px, ${c.shared.control} points the control, ${c.shared.notice} the notice`).join('; ')})` : ''}; without it at y ${b.notice.y}${touchingB.length ? ` (boxes meet: ${touchingB.map((c) => `${c.name} ${c.shared.w}x${c.shared.h} px, ${c.shared.control} points the control, ${c.shared.notice} the notice`).join('; ')})` : ''}; after it showed: ${steps.join(', ')}`;
     await shot(page, 'phone-gfx-notice');
     mark('shot');
     // The notice closes by itself 20 s after it shows (Hud.tsx GFX_NOTICE_MS); the two measurements above take

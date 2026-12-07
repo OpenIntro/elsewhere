@@ -10,7 +10,7 @@
  *  - thumbnails stay summer after a winter recolour.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { BufferAttribute, type BufferGeometry } from 'three';
+import { BufferAttribute, Color, type BufferGeometry } from 'three';
 import { PIECES, WALL_HALF, type PieceKind, type SeasonPhase } from '@elsewhere/shared';
 import {
   BLOOM_CHUNK_MS,
@@ -27,7 +27,7 @@ import {
 } from '../src/build/bloomPieces.js';
 import { bloomTemplates, templateFor, templateTriangles, type BloomTemplateRef } from '../src/build/meshes.js';
 import { bloomPalette, type BloomStage } from '../src/world/bloomLook.js';
-import { SEASON_CHUNK_MS } from '../src/world/seasonLook.js';
+import { PAGE_WINTER_BEDS, SEASON_CHUNK_MS } from '../src/world/seasonLook.js';
 
 const colours = (g: BufferGeometry) => g.getAttribute('color').array as Float32Array;
 const positions = (g: BufferGeometry) => g.getAttribute('position').array as Float32Array;
@@ -174,6 +174,63 @@ describe('recolouring touches only tagged ranges', () => {
       t += 1;
       expect(bloomHash(colours(g)), p).toBe(baked);
     }
+  });
+});
+
+describe('winter beds (cycle 12, Brief WB)', () => {
+  it("the page's look defaults to 'mulch' (no query) and recolouring follows it", () => {
+    expect(PAGE_WINTER_BEDS).toBe('mulch');
+    const r = refOf('flower_bed', PIECES.flower_bed.variants[0]!.id);
+    const g = r.template.get('solid')!;
+    const baked = colours(g).slice();
+    const ranges = r.tagged.get('solid')!;
+    const byDefault = baked.slice();
+    const mulch = baked.slice();
+    recolourRanges(byDefault, baked, ranges, 'bare');
+    recolourRanges(mulch, baked, ranges, 'bare', 'mulch');
+    expect(bloomHash(byDefault)).toBe(bloomHash(mulch));
+  });
+
+  it("'frost' changes only the bare stage and only tagged ranges, every kind and variant", () => {
+    for (const kind of BLOOM_PIECE_KINDS) {
+      for (const v of PIECES[kind].variants) {
+        const r = refOf(kind, v.id);
+        const g = r.template.get('solid')!;
+        const baked = colours(g).slice();
+        const ranges = r.tagged.get('solid')!;
+        const tagged = new Uint8Array(baked.length / 3);
+        for (const x of ranges) tagged.fill(1, x.start, x.start + x.count);
+        for (const stage of STAGES) {
+          const mulch = baked.slice();
+          const frost = baked.slice();
+          recolourRanges(mulch, baked, ranges, stage, 'mulch');
+          recolourRanges(frost, baked, ranges, stage, 'frost');
+          for (let i = 0; i < tagged.length; i++) {
+            if (tagged[i]) continue;
+            for (let k = 0; k < 3; k++) if (frost[i * 3 + k] !== baked[i * 3 + k]) throw new Error(`${kind}:${v.id} ${stage}: untagged vertex ${i} changed`);
+          }
+          if (stage === 'bare') expect(bloomHash(frost), `${kind}:${v.id}`).not.toBe(bloomHash(mulch));
+          else expect(bloomHash(frost), `${kind}:${v.id} ${stage}`).toBe(bloomHash(mulch));
+        }
+      }
+    }
+  });
+
+  it('frost: beds a pale straw, sprigs and berries from the frost table', () => {
+    const frost = bloomPalette('bare', 'frost');
+    const baked = new Float32Array(6 * 3).fill(0.5);
+    const out = baked.slice();
+    recolourRanges(out, baked, [{ tag: 'bloom', start: 0, count: 2 }, { tag: 'bedBloom', start: 2, count: 2 }, { tag: 'bloomLeaf', start: 4, count: 2 }], 'bare', 'frost');
+    expect(out[12]).toBeCloseTo(0.5 * frost.leaf.r, 6);
+    expect(out[14]).toBeCloseTo(0.5 * frost.leaf.b, 6);
+    // the bed vertex is the frost bed colour up to the per-index shade (0.92..1.08): its channel ratios match
+    const straw = new Color(frost.bedPetal!);
+    expect(out[6]! / out[8]!).toBeCloseTo(straw.r / straw.b, 4);
+    expect(out[7]! / out[8]!).toBeCloseTo(straw.g / straw.b, 4);
+    // the first flower (index 0) is a berry or a sprig from the frost table
+    const head = new Color(out[0]!, out[1]!, out[2]!);
+    const options = [...frost.petals!, frost.berry!.colour].map((h) => new Color(h));
+    expect(options.some((c) => Math.abs(head.r / head.g - c.r / c.g) < 1e-4)).toBe(true);
   });
 });
 
