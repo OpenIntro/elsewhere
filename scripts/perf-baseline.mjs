@@ -513,7 +513,14 @@ async function sceneState(page) {
       const d = draws.get(o) ?? { main: 0, shadow: 0 };
       // The bounding sphere the renderer culls with (an InstancedMesh keeps its own, computed once from its instances).
       const sphere = o.isInstancedMesh ? o.boundingSphere : g.boundingSphere;
-      const bound = sphere ? `r ${sphere.radius.toFixed(1)} at ${sphere.center.x.toFixed(1)},${sphere.center.y.toFixed(1)},${sphere.center.z.toFixed(1)}` : 'r none';
+      let bound = sphere ? `r ${sphere.radius.toFixed(1)} at ${sphere.center.x.toFixed(1)},${sphere.center.y.toFixed(1)},${sphere.center.z.toFixed(1)}` : 'r none';
+      // Instances drawn at zero scale (a cleared plant, a covered flower): the bounding sphere may include them.
+      if (o.isInstancedMesh) {
+        const a = o.instanceMatrix.array;
+        let zero = 0;
+        for (let i = 0; i < o.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) zero++;
+        if (zero) bound += ` zero-scale ${zero}`;
+      }
       rows.push({ name: `${o.parent?.name ?? ''}/${o.name}`, tris: Math.round(n * c), count: c, visible: shown(o), main: d.main, shadow: d.shadow, program: prog, bound });
     });
     const programs = (gl.info.programs ?? []).map((p) => `${[...(users.get(p) ?? ['(no mesh now)'])].sort().join(',')}${progKey(p)}`).sort();
