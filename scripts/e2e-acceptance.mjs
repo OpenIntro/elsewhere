@@ -33,7 +33,7 @@ import { resultFile, shotsDir } from './lib/report.mjs';
 import { launchBrowser } from './lib/gfx.mjs';
 import { tempDir } from './lib/tempdir.mjs';
 import { CONFIG, interiorAt, isWalkable } from '@elsewhere/shared';
-import { roofAt, route } from './lib/browser.mjs';
+import { cameraSettled, hopToward, roofAt, route } from './lib/browser.mjs';
 
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 
@@ -177,6 +177,8 @@ function densify(from, waypoints) {
   return out;
 }
 
+/** Brief FL: every fallback goInteract took (logged as it happens; check 6 reports its own). */
+const fallbackLog = [];
 async function goInteract(page, id, done, tries = 40) {
   const it = await query(page, 'interactable', id);
   assert(it, `no interactable ${id}`);
@@ -184,6 +186,8 @@ async function goInteract(page, id, done, tries = 40) {
   const pickType = isTouch(page) ? 'touch' : 'mouse';
   /** A* route over the shared collision from where the walk starts (computed once, followed by taps). */
   let plan = null;
+  /** Brief FL: fallbacks taken in this walk when the search finds no free ground (see the diagnosis below). */
+  const fallbacks = { hops: 0, turns: 0 };
   for (let i = 0; i < tries; i++) {
     await closeOverlays(page);
     const ground = await query(page, 'worldToScreen', it.position.x, it.position.z);
@@ -254,7 +258,57 @@ async function goInteract(page, id, done, tries = 40) {
         break search;
       }
     }
-    if (!tap) await shot(page, `fail-${isTouch(page) ? 'phone' : 'desktop'}-${id}-noground`);
+    if (!tap) {
+      // Cycle 12 (Brief FL), diagnosis of check 6's "no free ground to walk toward rune_2" (cycle 11 QA run A,
+      // 1 in 4 runs; its fail-phone-rune_2-noground shot and logged position). Phone B stood at (-6.30, -27.75),
+      // just off the Town Hall's west wall (the hall spans x -5.5…9.5, z -35…-23), outdoors, no panel open,
+      // with rune_2 31 m north and projected far off screen (1305, -310). The shot shows the Town Hall's roof
+      // filling every part of the phone's close view toward the target: each planned-route point past the hall
+      // and each fan point was on that roof (a roof tap walks to the hall's door, so `free` rightly refused
+      // them). So: the cone finds no free screen point because the Town Hall stands between the walker and the
+      // target from this camera — not a stale snapshot (the logged position matches the shot), not a slow page,
+      // not a product cause (the A* route west of the hall exists; the player can walk it: the hop below does).
+      // The search above stays as it was; when it finds nothing, fall back, and log each fallback taken:
+      //   1. hopToward (scripts/lib/browser.mjs): its own way round a roof (roofDetour, then the keys);
+      //   2. if the hop moved the walker at all, search again from there; if it did not, turn the camera one
+      //      step and search again.
+      const who = isTouch(page) ? 'phone' : 'desktop';
+      const where = `(${s.local.x.toFixed(2)}, ${s.local.z.toFixed(2)})`;
+      await shot(page, `fallback-${who}-${id}-${fallbacks.hops + fallbacks.turns + 1}`);
+      if (fallbacks.hops < 2) {
+        fallbacks.hops++;
+        const t0 = Date.now();
+        try {
+          const end = await hopToward(page, walkableNear(it.position), 3, 60_000);
+          fallbackLog.push(`${who} hop toward ${id} from ${where} to (${end.local.x.toFixed(1)}, ${end.local.z.toFixed(1)}) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+          log(`fallback: ${fallbackLog.at(-1)}`);
+          plan = null;
+          continue;
+        } catch (err) {
+          // A hop that stopped short (its timeout at a slow frame rate, or no tap within reach made progress)
+          // still counts when it moved the walker: search again from there before turning the camera.
+          const now = (await snap(page))?.local ?? s.local;
+          const moved = Math.hypot(now.x - s.local.x, now.z - s.local.z);
+          fallbackLog.push(`${who} hop toward ${id} from ${where} stopped at (${now.x.toFixed(1)}, ${now.z.toFixed(1)}) after ${((Date.now() - t0) / 1000).toFixed(1)}s, ${moved.toFixed(1)} m walked`);
+          log(`fallback: ${fallbackLog.at(-1)}: ${String(err?.message ?? err).slice(0, 300)}`);
+          if (moved > 1) {
+            plan = null;
+            continue;
+          }
+        }
+      }
+      if (fallbacks.turns < 3) {
+        fallbacks.turns++;
+        if (isTouch(page)) await page.locator('[data-testid=cam-rotate-right]').tap();
+        else await page.click('[data-testid=cam-rotate-right]');
+        await cameraSettled(page);
+        fallbackLog.push(`${who} camera turned one step right at ${where} toward ${id}`);
+        log(`fallback: ${fallbackLog.at(-1)}`);
+        plan = null;
+        continue;
+      }
+      await shot(page, `fail-${who}-${id}-noground`);
+    }
     assert(tap, `no free ground to walk toward ${id}: at ${JSON.stringify({ x: +s.local.x.toFixed(2), z: +s.local.z.toFixed(2) })} in ${interiorAt(s.local)?.id ?? 'outdoors'}, target ${JSON.stringify(it.position)} on screen ${JSON.stringify(ground)}, panel ${JSON.stringify(s.ui?.panel ?? null)}`);
     await tapOrClick(page, tap.tx, tap.ty);
     await sleep(1600);
@@ -581,6 +635,7 @@ try {
   // --- 6. portal -------------------------------------------------------------------
   await check('6. both players light runes together; the portal wakes and both see it awake', async () => {
     // Walk both to The Unknown first (real click/tap-to-move), then touch two different runes close together in time.
+    const fb0 = fallbackLog.length;
     const near = (page, id, r) => async () => {
       const it = await query(page, 'interactable', id);
       await waitSnap(page, (x) => Math.hypot(x.local.x - it.position.x, x.local.z - it.position.z) < r, `near ${id}`, 2500);
@@ -597,7 +652,8 @@ try {
     await sleep(1500);
     await shot(a, 'desktop-12-portal-awake');
     await shot(b, 'phone-12-portal-awake');
-    return `runes lit within ${spread}s; portal awake on A (${sa.world.portalAwake}) and B (${sb.world.portalAwake})`;
+    const fb = fallbackLog.slice(fb0);
+    return `runes lit within ${spread}s; portal awake on A (${sa.world.portalAwake}) and B (${sb.world.portalAwake}); fallbacks: ${fb.length ? fb.join('; ') : 'none'}`;
   });
 
   // --- 7. gazette ---------------------------------------------------------------
