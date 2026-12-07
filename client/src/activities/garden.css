@@ -24,3 +24,135 @@
 .garden__actions .btn {
   min-height: 44px;
 }
+
+/* Cycle 12 (Brief GB): the bed map (BedMap in GardenPanel.tsx). Two rows of three as the beds lie at camera
+   turn 0 (front row, by the seed box, on top). Compact enough that the map and the sheet's action button both
+   fit a phone's peek sheet at 390x844 and 844x390 (e2e:gardenmap check 4). DOM only. */
+.bedmap {
+  margin: 0.55rem 0 0;
+}
+.bedmap__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.bedmap__cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--fill);
+  text-align: left;
+  font-size: 0.72rem;
+  line-height: 1.15;
+  cursor: pointer;
+}
+.bedmap__cell:hover {
+  border-color: rgba(255, 238, 214, 0.22);
+}
+.bedmap__cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bedmap__cell.is-open {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.bedmap__cell.is-empty .bedmap__words,
+.bedmap__cell.is-resting .bedmap__words {
+  color: var(--text-2);
+}
+.bedmap__n {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.bedmap__words {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bedmap__marks {
+  margin-top: 1px;
+  font-size: 0.66rem;
+  color: var(--accent);
+}
+.bedmap__caption {
+  margin-top: 3px;
+  font-size: 0.68rem;
+  color: var(--text-2);
+  text-align: center;
+}
+/* Phones, peek sheet: tighter spacing so the map and the action button both show without scrolling; the seed
+   box's standing explanation moves below the button (the full sheet shows it in place; desktop unchanged). */
+.sheet--garden.sheet--peek .sheet__body {
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.sheet--garden.sheet--peek .section.garden {
+  gap: 6px;
+}
+.sheet--garden.sheet--peek .act-result {
+  padding: 6px 10px;
+}
+.sheet--garden.sheet--peek .garden__stage,
+.sheet--garden.sheet--peek .garden__packet,
+.sheet--garden.sheet--peek .bedmap {
+  margin: 0;
+}
+.sheet--garden.sheet--peek .garden__packet {
+  padding: 0.35rem 0.6rem;
+}
+.sheet--garden.sheet--peek .garden__actions {
+  margin-top: 0;
+}
+.sheet--garden.sheet--peek .garden__intro {
+  order: 9;
+}
+.sheet--garden.sheet--peek .section.garden p {
+  margin: 0;
+}
+.sheet--garden.sheet--peek .bedmap__cell {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  column-gap: 5px;
+  min-height: 34px;
+  padding: 3px 6px;
+}
+.sheet--garden.sheet--peek .bedmap__marks {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+/* Landscape phones: the side sheet stands over the bottom nav's right half, so its buttons must end above it.
+   The action button goes beside the plot's words (or the held packet) instead of under the map. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .sheet--garden.sheet--peek .section.garden {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: center;
+  }
+  .sheet--garden.sheet--peek .section.garden > * {
+    grid-column: 1 / -1;
+  }
+  .sheet--garden.sheet--peek .garden__stage,
+  .sheet--garden.sheet--peek .garden__packet {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .sheet--garden.sheet--peek .garden__stage + p {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .sheet--garden.sheet--peek .section.garden:has(.garden__stage, .garden__packet) .garden__actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}

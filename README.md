@@ -1739,6 +1739,23 @@ plots are honest, and keepers never water.
   the edge of the front-row bed before it (0.07 m off to 0.02 m on), where your figure covers that bed's plant on
   screen at the default camera turn. House 4's roof covers 5 of the 6 beds at one camera turn of four (the same
   as before the move), House 5's roof all six at another.
+- **The bed map (cycle 12, Brief GB).** The seed box sheet (above **Take a packet**) and every plot sheet (under
+  the plot's own words) show the six beds as a small 2 × 3 map, laid out as the beds lie on screen at the default
+  camera turn: the front row (by the seed box) on top, plots 3 · 2 · 1, the back row 6 · 5 · 4 below; the caption
+  says "From the path". Each cell gives the plot's number and its words ("An empty plot", "Tulips, sprouting", …;
+  "Resting" for a plot out of service), and, only in your own copy of the garden, "yours" and "watered today". In a
+  plot sheet that plot's cell is outlined. A tap on a cell does exactly what a tap on that plot in the world does:
+  you walk up if you are out of reach (or "Can't find a way there"), then the interact the server answers by
+  opening the plot's sheet; nothing else is sent and the server checks reach as always. It answers the back-row
+  problem above: standing at a back-row plot, the open sheet still says what the front-row plant hidden behind
+  your figure is doing. On a phone's peek sheet the spacing is tighter so the map and the action button both show
+  without scrolling (the seed box's standing explanation moves under the button); in landscape the button stands
+  beside the plot's words (or the held packet), so nothing in the sheet reaches down over the bottom nav. DOM only
+  (`client/src/activities/{bedMap.ts,GardenPanel.tsx,garden.css}`): nothing new in the canvas. Unit tests `client/test/bedMap.test.ts` (the order pinned from the stations' positions, every stage,
+  the viewer's own flags only, resting plots, nothing sent while rendering); `npm run build && npm run
+  e2e:gardenmap` (port `GARDENMAP_PORT`, default 2771; four checks: "yours" for the planter only, "watered today"
+  for the waterer only, a cell tap out of reach walks and opens the plot within the server's reach, map and
+  button uncovered and above the fold at 390×844 and 844×390; screenshots in `docs/screenshots/gardenmap/`).
 - **Tests.** `shared/test/gardenStations.test.ts`, `server/test/garden.test.ts`, `server/test/gazette.test.ts`
   (the bloom line), `client/test/garden.test.ts`, `client/test/gardenLook.test.ts` (sizes, bed clearances, where a
   tap-walk ends); `npm run build && npm run e2e:gardenlook` (port `GARDENLOOK_PORT`, default 2762; a 20 s garden
@@ -2111,6 +2128,10 @@ These were not checked, or were checked only in a limited way:
   House 4's roof hides 5 of 6 beds at one camera turn and House 5's roof all six at another (measured per turn by
   `e2e:gardenlook`; not changed this cycle: R7). The cycle 10 sizes are its shapes' heights at the page's
   measured scale, not a run of the cycle 10 build.
+- **Cycle 12 (Brief GB, the bed map):** checked on SwiftShader (desktop 1440×900 and a Pixel 7 profile, also at
+  390×844 and 844×390), not on a real phone or WebKit. The map's left-to-right order is the default camera turn's;
+  after the player turns the camera the map keeps that order (it does not turn with the view). The roof and the
+  back-row walk end are unchanged (cycle 11 R7).
 - **Cycle 10 (Brief MQ, reports per profile, the seat-burst guard, the weather override log):** gathering reports
   now take the `report` bucket per profile, so a reconnect no longer gives a fresh allowance. **Player reports**
   (reporting a player from their card, `C2S.report` in the room) still take it **per session**: a reconnect gives a
