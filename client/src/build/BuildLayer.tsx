@@ -59,6 +59,7 @@ import { pickPieceHit, pickTargets, rayPieces, type PickTarget } from './picking
 import { pieces, useBuildStore, variantFor } from './store.js';
 import { renderThumbnails } from './thumbnails.js';
 import { useBloomPieces } from './bloomPieces.js';
+import { haloLamps } from './sync.js';
 import { BuildableOverlay } from './BuildableOverlay.js';
 import { DragGhosts } from './dragGhosts.js';
 import { BuiltBulbs, NO_SHADOW_KINDS } from './BuiltBulbs.js';
@@ -829,7 +830,7 @@ export function BuildLayer() {
   };
   const _g = { x: 0, y: 0, z: 0 };
   function syncHalos(): void {
-    const lamps = [...pieces.index.all()].filter((p) => PIECES[p.kind].light);
+    const lamps = haloLamps(pieces.index.all());
     lampList.current = lamps;
     const n = Math.min(lamps.length, 256);
     const hidden = cutaway.current.hidden;

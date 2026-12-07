@@ -13,6 +13,7 @@ import {
   PIECE_KINDS,
   defaultCollisionWorld,
   footprint,
+  isPieceKind,
   natureItem,
   pieceColliders,
   pieceIdOfInteract,
@@ -86,12 +87,12 @@ function refreshNature(id: string, on: boolean): void {
 
 /** Accumulates the snapshot until the last chunk arrives (applied in one go). */
 let incoming: PieceRecord[] | null = null;
-const stats = { snapshots: 0, snapshotChunks: 0, snapshotBytes: 0, lastSnapshotMs: 0, placed: 0, removed: 0, cleared: 0, restored: 0, results: { ok: 0, refused: 0 } };
+const stats = { snapshots: 0, snapshotChunks: 0, snapshotBytes: 0, lastSnapshotMs: 0, placed: 0, removed: 0, cleared: 0, restored: 0, unknownKinds: 0, results: { ok: 0, refused: 0 } };
 let snapshotStartedAt = 0;
 
 function fromWire(w: PieceWire, owners: [string, string][]): PieceRecord | null {
   const kind = PIECE_KINDS[w[1]];
-  if (!kind) return null;
+  if (!knownKind(kind)) return null;
   const owner = owners[w[8]] ?? ['', ''];
   const p: PieceRecord = {
     id: w[0],
@@ -110,6 +111,31 @@ function fromWire(w: PieceWire, owners: [string, string][]): PieceRecord | null 
   // Helper pieces (shared/src/helpers.ts): the home owner it was placed for.
   if (w[11]) p.hostId = w[11];
   return p;
+}
+
+/**
+ * The one guard for piece kinds arriving from the server (snapshot rows and live deltas alike). A page
+ * from an older build can still be open when the server gains a catalog kind (cycle 11: `flower_bed`
+ * and `window_box` threw in a cycle 10 page's build_placed); such a piece is skipped, never indexed, so
+ * nothing downstream (colliders, nav, meshes, halos, removal) ever sees a kind missing from `PIECES`.
+ * The protocol bump sends that page to the Reload card on its next rejoin; this keeps it alive until then.
+ */
+function knownKind(kind: unknown): kind is PieceRecord['kind'] {
+  if (isPieceKind(kind)) return true;
+  stats.unknownKinds++;
+  return false;
+}
+
+/** A live delta's piece as a record, or null for a kind this build does not know (see `knownKind`). */
+function liveRecord(v: PieceView): PieceRecord | null {
+  return knownKind(v.kind) ? fromView(v) : null;
+}
+
+/** Lamps whose halos BuildLayer draws; tolerant of a kind missing from `PIECES` (none should be indexed). */
+export function haloLamps(all: Iterable<PieceRecord>): PieceRecord[] {
+  const out: PieceRecord[] = [];
+  for (const p of all) if (PIECES[p.kind]?.light) out.push(p);
+  return out;
 }
 
 function fromView(v: PieceView): PieceRecord {
@@ -205,7 +231,8 @@ export function installBuildSync(): () => void {
       }
     }),
     net.on(S2C.buildPlaced, ({ piece }) => {
-      const p = fromView(piece);
+      const p = liveRecord(piece);
+      if (!p) return;
       addPiece(p);
       refreshNav(p);
       markDirty(p.kind);
@@ -249,7 +276,8 @@ export function installBuildSync(): () => void {
       st.set({ unlocked: new Set([...st.unlocked, ...unlocked]) });
     }),
     net.on(S2C.buildUpdated, ({ piece }) => {
-      const p = fromView(piece);
+      const p = liveRecord(piece);
+      if (!p) return;
       addPiece(p);
       markDirty(p.kind);
       const st = useBuildStore.getState();
