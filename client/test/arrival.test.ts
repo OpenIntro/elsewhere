@@ -7,6 +7,7 @@ import type { TodayResponse } from '@elsewhere/shared';
 import { FIRST_WALK_M, isQuietDay, todayLines, touchHintLines, walkedAway } from '../src/ui/TodayCard.js';
 import { keepPlaceShows, shouldOfferKeepPlace, triggerOf, useKeepPlace } from '../src/ui/keepPlace.js';
 import { slotTurn, usePromptSlot } from '../src/ui/promptSlot.js';
+import { ENTERING_BUSY_TEXT, ENTERING_TEXT, enteringText } from '../src/ui/Onboarding.js';
 
 const MIN = 60_000;
 // Thursday 3 Dec 2026, 18:00 UTC.
@@ -108,5 +109,25 @@ describe('keep your place', () => {
     expect(useKeepPlace.getState()).toMatchObject({ pending: true, trigger: 'piece' });
     useKeepPlace.getState().close();
     expect(useKeepPlace.getState().pending).toBe(false);
+  });
+});
+
+describe('the entering step (Brief PL: an honest wait)', () => {
+  it('busy: says why while the connection waits behind the network limit', () => {
+    expect(enteringText('connecting', 'busy')).toBe(ENTERING_BUSY_TEXT);
+    expect(ENTERING_BUSY_TEXT).toBe('Lots of people are arriving from your network — you’ll be in shortly.');
+  });
+  it('not busy: the usual line (connecting, or in)', () => {
+    expect(ENTERING_TEXT).toBe('Stepping into the Town Square…');
+    expect(enteringText('idle', null)).toBe(ENTERING_TEXT);
+    expect(enteringText('connecting', null)).toBe(ENTERING_TEXT);
+    expect(enteringText('connected', null)).toBe(ENTERING_TEXT);
+  });
+  it('an error, or a busy that is not this first connection, keeps the usual line', () => {
+    expect(enteringText('connecting', 'Server unreachable')).toBe(ENTERING_TEXT);
+    expect(enteringText('error', 'busy')).toBe(ENTERING_TEXT);
+    expect(enteringText('error', 'Too many requests')).toBe(ENTERING_TEXT);
+    expect(enteringText('reconnecting', 'busy')).toBe(ENTERING_TEXT);
+    expect(enteringText('disconnected', 'kicked')).toBe(ENTERING_TEXT);
   });
 });

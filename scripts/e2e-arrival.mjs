@@ -17,7 +17,11 @@
  * Named checks (PASS/FAIL each; exit 0 only if all pass):
  *  1. Pixel 7 new guest (P): the four hint lines exactly; the card's visitors and online numbers equal the
  *     server's (the admin players route for "here now"; for "visitors in the last day" the count of the
- *     profiles this test made on this fresh server, every one seen today)
+ *     profiles this test made on this fresh server, every one seen today). Brief PL (cycle 12): then a second,
+ *     fresh Pixel 7 page O goes through the real onboarding as a guest (no `?autojoin`), its first
+ *     `POST /api/session/guest` answered 429 with `Retry-After: 2` by a Playwright route (once): after
+ *     "enter-world" the entering step reads the busy line within 3 s, then O enters the world and the line is
+ *     gone; no console error on O other than the routed 429
  *  2. Hint and card at 390x844 and 844x390 with a whisper toast and chat preview showing: inside the
  *     screen, overlapping none of the joystick, the action button (showing, or its fixed slot), the jump
  *     button, the camera buttons, the toasts, the chat preview and the bottom nav; elementFromPoint at the
@@ -256,6 +260,91 @@ function actionSlot(jump, landscape) {
   return landscape ? { x: jump.r + 12, r: jump.r + 12 + 96, y: jump.y - 20, b: jump.b + 20 } : { x: jump.x - 20, r: jump.r + 20, y: jump.b + 12, b: jump.b + 12 + 96 };
 }
 
+const BUSY_TEXT = 'Lots of people are arriving from your network — you’ll be in shortly.';
+const ENTERING_TEXT = 'Stepping into the Town Square…';
+/**
+ * Brief PL (cycle 12): a fresh Pixel 7 page goes through the real onboarding as a guest (the steps of
+ * e2e-blank.mjs, copied), its first guest-session request answered 429 with `Retry-After: 2` by a route (once).
+ * Returns a summary; throws on a failure.
+ */
+async function busyArrival() {
+  const T = 30_000;
+  const x = await browser.newContext({ ...devices['Pixel 7'], locale: 'en-GB', timezoneId: 'Europe/London' });
+  await x.addInitScript(LOW);
+  const o = await x.newPage();
+  o.__touch = true;
+  pages.O = o;
+  // Its own console watch: the routed 429 (once) is the one expected error line.
+  let routed429 = 0;
+  o.on('pageerror', (e) => pageErrors.push(`O(phone): pageerror ${e.message}`));
+  o.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    if (routed429 === 1 && /status of 429/.test(m.text())) {
+      routed429 = 2;
+      return;
+    }
+    pageErrors.push(`O(phone): ${m.text()}`);
+  });
+  try {
+    await o.route('**/api/session/guest', async (route) => {
+      if (routed429 === 0 && route.request().method() === 'POST') {
+        routed429 = 1;
+        await route.fulfill({ status: 429, headers: { 'content-type': 'application/json', 'retry-after': '2' }, body: JSON.stringify({ error: { code: 'rate_limited', message: 'too many new guests from this address; try again in 2 s' } }) });
+        return;
+      }
+      await route.continue();
+    });
+    const tap = (sel) => o.locator(sel).first().tap();
+    // Intro → "Enter as a guest" → the avatar maker (the title sequence advances by itself).
+    await o.goto(BASE);
+    await o.waitForSelector('[data-testid=intro]', { timeout: T });
+    await o.waitForSelector('[data-testid=enter-guest]', { timeout: T });
+    await tap('[data-testid=enter-guest]');
+    await o.waitForSelector('[data-testid=customize]', { timeout: T });
+    // Avatar maker → name → enter.
+    await tap('[data-testid=customize-save]');
+    await o.waitForSelector('[data-testid=name-step]', { timeout: T });
+    await o.fill('[data-testid=name-input]', 'Ola');
+    await tap('[data-testid=enter-world]');
+    const t0 = Date.now();
+    // The entering step's line, every 50 ms, until the page is in the world.
+    const seen = [];
+    let busyAt = null;
+    let shotTaken = false;
+    let inAt = null;
+    while (Date.now() - t0 < 120_000) {
+      const text = await o.evaluate(() => document.querySelector('[data-testid=entering-text]')?.textContent ?? null);
+      if (text !== (seen.at(-1)?.text ?? undefined)) seen.push({ ms: Date.now() - t0, text });
+      if (text === BUSY_TEXT && busyAt === null) busyAt = Date.now() - t0;
+      if (text === BUSY_TEXT && !shotTaken) {
+        shotTaken = true;
+        await shot(o, 'arrival-busy-entering');
+      }
+      const s = await snap(o).catch(() => null);
+      if (s?.connection === 'connected' && s.local?.ready) {
+        inAt = Date.now() - t0;
+        break;
+      }
+      await sleep(50);
+    }
+    log(`O's entering line: ${JSON.stringify(seen)}`);
+    assert(routed429 >= 1, 'the guest-session request was never routed');
+    assert(busyAt !== null && busyAt <= 3000, `the busy line ${busyAt === null ? 'never showed' : `showed after ${busyAt} ms`} (lines ${JSON.stringify(seen)})`);
+    assert(inAt !== null, `O never entered the world (lines ${JSON.stringify(seen)})`);
+    await o.waitForSelector('[data-testid=hud]', { timeout: T });
+    await sleep(500);
+    const after = await o.evaluate(() => ({ entering: !!document.querySelector('[data-testid=entering]'), text: document.body.innerText }));
+    assert(!after.entering && !after.text.includes(BUSY_TEXT), `the busy line stayed after entering (entering step ${after.entering})`);
+    assert(seen.every((l) => l.text === null || l.text === BUSY_TEXT || l.text === ENTERING_TEXT), `an unexpected entering line ${JSON.stringify(seen)}`);
+    known.add((await profileOf(o)).id);
+    const busyFor = seen.find((l) => l.ms > busyAt && l.text !== BUSY_TEXT)?.ms;
+    return `O (onboarding, guest-session 429 routed once, Retry-After 2): busy line ${busyAt} ms after "enter-world", shown until ${busyFor ?? inAt} ms, in the world at ${inAt} ms, line gone (lines ${seen.map((l) => `${l.ms} ms ${l.text === BUSY_TEXT ? 'busy' : l.text === ENTERING_TEXT ? 'stepping' : 'none'}`).join(', ')})`;
+  } finally {
+    delete pages.O;
+    await x.close().catch(() => undefined);
+  }
+}
+
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 let browser = null;
 const known = new Set(); // every profile this test made (all seen today)
@@ -404,7 +493,11 @@ try {
     assert(here === online && pc.data.onlineNow === online, `here now on the card ${here} (response ${pc.data.onlineNow}), admin players ${online}`);
 
     await shot(p, 'arrival-phone-card');
-    return `hint ${JSON.stringify(lines)}; "${people}" = ${known.size} profiles made today, ${online} online (admin); card ${JSON.stringify(pc.lines.map((l) => l.text))}`;
+
+    // Brief PL (cycle 12): an honest wait on the screen a brand-new visitor sees (onboarding's entering step).
+    const made = known.size;
+    const busy = await busyArrival();
+    return `hint ${JSON.stringify(lines)}; "${people}" = ${made} profiles made today, ${online} online (admin); card ${JSON.stringify(pc.lines.map((l) => l.text))}; ${busy}`;
   });
 
   await check('2. Card and hint clear of every control at 390x844 and 844x390 (with a toast and a chat preview showing); gone after the first walk', async () => {

@@ -20,11 +20,15 @@
  *     note), at 390x844 and 844x390: the character's projected centre and its box are not covered by the prompt
  *     (elementFromPoint at the centre is the world; the rects do not overlap), nor is N's name tag; no control
  *     (joystick, action, jump, camera buttons, bottom nav, top bar) is covered (elementFromPoint at its centre is
- *     that control; the rects do not overlap)
+ *     that control; the rects do not overlap). Brief PL (cycle 12): the readings prompt, due (its play time met)
+ *     while the first-visit hint is still up, is not on screen in any frame sampled every 100 ms while the hint
+ *     shows, and shows once the hint is gone (one corner at a time)
  *  2. Portrait, first visit: a tap 3 m west of where P stands, on the default camera, reaches the ground (the
  *     world canvas at that point, not the arrival card) while the card is still up, and P walks (the card goes
  *     with the first walk, not with "Got it"); the card covers neither the character's box nor the points 1-5 m
- *     west of it
+ *     west of it. Brief PL (cycle 12): first, at 844x390 (landscape, the card top-left under the brand), the hint
+ *     and card cover neither the character's projected centre (elementFromPoint is the world) and box nor the
+ *     name tag beside it (N stands there), and no control (rects and elementFromPoint at each control's centre)
  *  3. Landscape with Settings open: no arrival card (nor hint) on screen
  *  4. A forced reconnect (the server restarts under P) with a prompt toast up (the readings prompt, which has the
  *     slot before the take-down note): the place-name banner and the prompt never overlap in any sampled frame
@@ -431,7 +435,62 @@ try {
     }
   });
 
-  await check('2. Portrait: a tap 3 m west of the spawn reaches the ground before "Got it"; the card clears the character', async () => {
+  // Brief PL (cycle 12): the readings prompt comes due (30 s of play here) while the hint is still held up. From
+  // then, every 100 ms: is the hint up, is the prompt on screen? Read in check 1 (the walk in check 2 ends the hint).
+  let hintWait = null;
+  try {
+    const due = await waitSnap(P, (s) => s.perfReading?.due === true, 'the readings prompt due', 120_000);
+    assert(await P.$('[data-testid=controls-hint]'), 'the hint went before the readings prompt came due');
+    await P.evaluate(() => {
+      window.__plFrames = [];
+      window.__plT = setInterval(() => {
+        const vis = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        window.__plFrames.push({ t: Date.now(), hint: vis('[data-testid=controls-hint]'), prompt: vis('[data-testid=perf-prompt]') });
+      }, 100);
+    });
+    await sleep(1500);
+    hintWait = { dueAtMs: due.perfReading.playedMs, startedAt: Date.now() };
+  } catch (err) {
+    hintWait = { error: String(err?.message ?? err).slice(0, 300) };
+  }
+
+  await check('2. Portrait: a tap 3 m west of the spawn reaches the ground before "Got it"; the card clears the character (and at 844x390, its centre and name tag)', async () => {
+    // Brief PL (cycle 12): landscape first, while the card is up (the tap below ends it).
+    const n = await neighbourNear(P);
+    let land = '';
+    try {
+      await P.setViewportSize({ width: 844, height: 390 });
+      await settle(P);
+      assert(await P.$('[data-testid=today-card]'), '844x390: no arrival card');
+      const ch = await characterBox(P);
+      const F = await frame(P, ch);
+      await shot(P, 'landscape-card');
+      const bad = [];
+      assert(ch && F.hint, `844x390: character ${!!ch}, hint ${R(F.hint)}`);
+      const chR = { x: Math.round(ch.x), y: Math.round(ch.y), r: Math.round(ch.r), b: Math.round(ch.b) };
+      if (F.centre) bad.push(`the character's centre is under ${F.centre}`);
+      for (const [k, q] of [['hint', F.hint], ['card', F.card]]) if (q && overlaps(q, ch)) bad.push(`${k} ${R(q)} over the character ${R(chR)}`);
+      const near = F.labels.filter((l) => Math.hypot((l.x + l.r) / 2 - ch.cx, (l.y + l.b) / 2 - ch.cy) < 220);
+      if (!near.length) bad.push(`no name tag beside the character (labels ${F.labels.length}; ${n})`);
+      for (const l of near) {
+        if (l.covered) bad.push(`name tag "${l.name}" under ${l.covered}`);
+        if (overlaps(F.hint, l)) bad.push(`hint over name tag "${l.name}" ${R(l)}`);
+      }
+      for (const [k, list] of Object.entries(F.controls)) for (const q of list) if (overlaps(F.hint, q)) bad.push(`hint over ${k} ${R(q)}`);
+      bad.push(...F.hits);
+      if (F.hint.x < 0 || F.hint.y < 0 || F.hint.r > F.W || F.hint.b > F.H) bad.push(`hint off screen ${R(F.hint)}`);
+      // The same limit as the readings prompt (promptMaxWidth): ends 64 px left of the centre.
+      if (F.hint.r > F.W / 2 - 64 + 1) bad.push(`hint ${R(F.hint)} reaches the centre column (right edge > ${F.W / 2 - 64})`);
+      assert(!bad.length, `844x390: ${bad.join('; ')}`);
+      land = `844x390: hint+card ${R(F.hint)} (card ${R(F.card)}), character ${R(chR)} centre on the world, tags ${near.map((l) => `"${l.name}" ${R(l)}`).join(' ')}; `;
+    } finally {
+      await P.setViewportSize({ width: 390, height: 844 });
+    }
     await P.setViewportSize({ width: 390, height: 844 });
     await settle(P);
     assert(await P.$('[data-testid=today-card]'), 'no arrival card');
@@ -459,7 +518,7 @@ try {
     await P.waitForSelector('[data-testid=controls-hint]', { state: 'detached', timeout: 8_000 });
     const hd = (await snap(P)).controlsHint;
     assert(hd?.closedBy === 'walk', `the hint closed by ${hd?.closedBy}`);
-    return `hint+card ${R(F.hint)}; west points ${west.map((w) => `${w.m} m (${w.x},${w.y})`).join(' ')} all on the ground; tap at 3 m → P moved to (${s1.local.x.toFixed(1)}, ${s1.local.z.toFixed(1)}) from (${s0.local.x.toFixed(1)}, ${s0.local.z.toFixed(1)}); hint closed by the walk`;
+    return `${land}390x844: hint+card ${R(F.hint)}; west points ${west.map((w) => `${w.m} m (${w.x},${w.y})`).join(' ')} all on the ground; tap at 3 m → P moved to (${s1.local.x.toFixed(1)}, ${s1.local.z.toFixed(1)}) from (${s0.local.x.toFixed(1)}, ${s0.local.z.toFixed(1)}); hint closed by the walk`;
   });
   await closePanel(P).catch(() => undefined);
   if (await P.$('[data-testid=hint-close]')) await press(P, '[data-testid=hint-close]').catch(() => undefined);
@@ -488,6 +547,17 @@ try {
   let sampled = null;
   try {
     await P.waitForSelector(PROMPTS.perfReading, { timeout: 120_000 });
+    if (hintWait && !hintWait.error) {
+      const frames = await P.evaluate(() => {
+        clearInterval(window.__plT);
+        return window.__plFrames;
+      });
+      const withHint = frames.filter((f) => f.hint);
+      const lastHint = withHint.at(-1)?.t ?? null;
+      const firstPrompt = frames.find((f) => f.prompt)?.t ?? Date.now();
+      hintWait = { ...hintWait, n: frames.length, withHint: withHint.length, both: frames.filter((f) => f.hint && f.prompt).length, afterMs: lastHint === null ? null : firstPrompt - lastHint };
+      log(`readings prompt with the hint up: ${JSON.stringify(hintWait)}`);
+    }
     for (let i = 0; i < 4 && !(await measureNow('perfReading')); i++) await sleep(1000);
     assert(await P.$(PROMPTS.perfReading), 'the readings prompt went before the reconnect');
     await P.setViewportSize({ width: 390, height: 844 });
@@ -626,10 +696,14 @@ try {
 
   await check('1. Each prompt due in turn at 390x844 and 844x390: the character, its name tag and every control uncovered', async () => {
     for (const id of Object.keys(PROMPTS)) if (!measured[id] && !promptBad.some((b) => b.startsWith(`${id}:`))) promptBad.push(`${id}: never measured`);
+    // Brief PL: one corner at a time — due while the hint was up, the prompt waited for it, then showed.
+    if (!hintWait || hintWait.error) promptBad.push(`hint wait: ${hintWait?.error ?? 'not sampled'}`);
+    else if (!(hintWait.withHint >= 10) || hintWait.both > 0 || hintWait.afterMs === null) promptBad.push(`hint wait: ${hintWait.both} of ${hintWait.withHint} frames with the hint up show the readings prompt (${JSON.stringify(hintWait)})`);
     assert(!promptBad.length, promptBad.join(' | '));
-    return Object.entries(measured)
+    const waited = `readings prompt due at ${Math.round(hintWait.dueAtMs / 1000)} s of play with the hint up: hidden in all ${hintWait.withHint} frames with the hint (of ${hintWait.n}), shown ${hintWait.afterMs} ms after the hint went`;
+    return `${waited} || ${Object.entries(measured)
       .map(([id, r]) => r.rows.join(' / '))
-      .join(' || ');
+      .join(' || ')}`;
   });
 
   // ----------------------------------------------------------------------- 5. Edit character (page E)
