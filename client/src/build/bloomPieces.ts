@@ -22,8 +22,8 @@ import { useWeatherStore } from '../net/weather.js';
 import { bloomTemplateCount, bloomTemplates, type BloomTemplateRef, type Template, type TaggedRange } from './meshes.js';
 import { pieces } from './store.js';
 
-/** The kinds whose templates carry bloom tags. */
-export const BLOOM_PIECE_KINDS: readonly PieceKind[] = ['planter', 'flower_bed', 'window_box'];
+/** The kinds whose templates carry bloom tags (SG-2: the window wall's own built-in flower box too). */
+export const BLOOM_PIECE_KINDS: readonly PieceKind[] = ['planter', 'flower_bed', 'window_box', 'wall_window'];
 /** CPU time one frame may spend recolouring (equal to seasonLook.ts's SEASON_CHUNK_MS; pinned by a test). */
 export const BLOOM_CHUNK_MS = 2;
 

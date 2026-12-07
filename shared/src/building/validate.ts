@@ -72,6 +72,16 @@ export type BuildRefusal =
   | 'snowman_cap';
 
 /** Short human text for a refusal (the client shows it next to the ghost). */
+/**
+ * `mount_blocked` names what the piece needs (cycle 11 SG-2, message only; the rule is `mountWall`'s): a
+ * window-only mount (curtains, window box) on any other wall says it needs a window; anything else was
+ * refused by a door or window in the way, where "try a plain wall" is the right advice.
+ */
+function mountBlocked(d: (typeof PIECES)[PieceKind]): PlacementResult {
+  if (!d.mount?.windowOnly) return { ok: false, reason: 'mount_blocked' };
+  return { ok: false, reason: 'mount_blocked', label: `${d.name} ${d.name.endsWith('s') ? 'need' : 'needs'} a wall with a window` };
+}
+
 export function refusalText(reason: BuildRefusal, label?: string): string {
   switch (reason) {
     case 'disabled':
@@ -141,7 +151,7 @@ export function refusalText(reason: BuildRefusal, label?: string): string {
     case 'clear_cap':
       return label ?? 'You’ve cleared enough plants for today';
     case 'mount_blocked':
-      return 'Not on that wall — try a plain wall';
+      return label ?? 'Not on that wall — try a plain wall';
     case 'not_a_seat':
       return 'You can’t sit on that';
     case 'occupied':
@@ -444,7 +454,7 @@ export function validatePlacement<P extends PieceLike>(req: PlaceRequest, ctx: P
   let supports: P[] = [];
   if (d.mount) {
     const m = mountWall(ctx.index, kind, x, z, rot, level);
-    if (!m.wall) return m.reason === 'mount_blocked' ? { ok: false, reason: 'mount_blocked' } : { ok: false, reason: 'unsupported', label: 'Hangs on one of your walls — point at a wall' };
+    if (!m.wall) return m.reason === 'mount_blocked' ? mountBlocked(d) : { ok: false, reason: 'unsupported', label: 'Hangs on one of your walls — point at a wall' };
     if (!restsOn(ctx, m.wall, host)) return notYourSupport(ctx, m.wall);
     supports = [m.wall];
   } else if (d.top) {
