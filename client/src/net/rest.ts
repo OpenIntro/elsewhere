@@ -4,6 +4,7 @@
  */
 import {
   API,
+  type AlmanacResponse,
   type ApiError,
   type ErrorCode,
   type GazetteIssueResponse,
@@ -76,4 +77,6 @@ export const rest = {
   memory: (q: MemoryListQuery = {}) => request<MemoryListResponse>('GET', `${API.memory}${qs(q)}`),
   /** Brief AR: "On the island today" (session required). */
   today: () => request<TodayResponse>('GET', API.today),
+  /** Cycle 12 (Brief AL): the island almanac (session required). */
+  almanac: () => request<AlmanacResponse>('GET', API.almanac),
 };

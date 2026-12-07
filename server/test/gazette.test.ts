@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { WorldEvent, WorldEventKind } from '@elsewhere/shared';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { GazetteIssue, WorldEvent, WorldEventKind } from '@elsewhere/shared';
 import { GAZETTE_KINDS, buildArticles, createGazette } from '../src/gazette/index.js';
 import { createMemory } from '../src/memory/index.js';
 import { createPersistence, type PersistenceService } from '../src/persistence/index.js';
@@ -297,5 +298,109 @@ describe('gazette reads the whole week (Brief MM)', { timeout: 120_000 }, () => 
     expect(issues[0]!.stats.eventsRecorded).toBe(1502);
     g.stop();
     await p.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cycle 12 (Brief AL): one issue per explicit period (the admin compile handler and findIssueForPeriod)
+// ---------------------------------------------------------------------------
+
+describe('findIssueForPeriod', { timeout: 60_000 }, () => {
+  it('finds only the issue of exactly that period, among the latest 50; read only (cursor untouched)', async () => {
+    const p = createPersistence({ dataDir: 'memory://' });
+    await p.init();
+    const m = createMemory(p);
+    const g = createGazette(p, { intervalMs: 3_600_000, clock, now: () => 1e9 });
+    await m.record({ kind: 'bell_rung', actors: [{ profileId: 'a', name: 'Alice' }], locationId: 'town_hall', significance: 0, ts: 2000 });
+    expect(await g.findIssueForPeriod(1000, 5000)).toBeNull();
+    const issue = (await g.compileIssue(1000, 5000))!;
+    await p.worldState.setKv('gazette:cursor', 123);
+    expect((await g.findIssueForPeriod(1000, 5000))?.id).toBe(issue.id);
+    expect(await g.findIssueForPeriod(1000, 5001)).toBeNull();
+    expect(await g.findIssueForPeriod(999, 5000)).toBeNull();
+    expect(await p.worldState.getKv('gazette:cursor')).toBe(123);
+    await p.close();
+  });
+});
+
+describe('POST /api/admin/gazette/compile with an explicit period (real server)', { timeout: 60_000 }, () => {
+  const ADMIN = 'gazette-admin-token-0123456789';
+  const prevToken = process.env.ADMIN_TOKEN;
+  let base = '';
+  let svc: { memory: ReturnType<typeof createMemory>; persistence: PersistenceService; gazette: { stop(): void; compileDue: () => Promise<unknown> } } | null = null;
+  let stop: () => Promise<void> = async () => {};
+
+  beforeAll(async () => {
+    process.env.ADMIN_TOKEN = ADMIN;
+    const { defineRoom, defineServer } = await import('@colyseus/core');
+    const { WebSocketTransport } = await import('@colyseus/ws-transport');
+    const { createApiRouter } = await import('../src/http/api.js');
+    const { WorldRoom } = await import('../src/rooms/WorldRoom.js');
+    const { initServices } = await import('../src/services.js');
+    const { ROOM_NAME } = await import('@elsewhere/shared');
+    const s = await initServices({ persistence: createPersistence({ dataDir: 'memory://' }) });
+    svc = s as unknown as typeof svc;
+    const transport = new WebSocketTransport();
+    const server = defineServer({ rooms: { [ROOM_NAME]: defineRoom(WorldRoom) }, transport, greet: false, gracefullyShutdown: false, express: (app) => app.use(createApiRouter()) });
+    await server.listen(0);
+    base = `http://localhost:${(transport.server!.address() as AddressInfo).port}`;
+    stop = async () => {
+      await server.gracefullyShutdown(false);
+      s.gazette.stop();
+      await s.persistence.close();
+    };
+  }, 60_000);
+  afterAll(async () => {
+    await stop();
+    if (prevToken === undefined) delete process.env.ADMIN_TOKEN;
+    else process.env.ADMIN_TOKEN = prevToken;
+  }, 60_000);
+
+  const compile = async (body: unknown) => {
+    const res = await fetch(`${base}/api/admin/gazette/compile`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN}` }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as { issue: GazetteIssue | null; existing?: true } };
+  };
+  const listed = async () => ((await (await fetch(`${base}/api/gazette?limit=50`)).json()) as { issues: GazetteIssue[] }).issues;
+
+  it('6. three compiles of one period → one issue (the 2nd and 3rd existing: true); two at once → one; replace: true → a new issue; the due path unchanged', async () => {
+    const t = Date.now();
+    const from = t - 3_600_000;
+    for (let i = 0; i < 3; i++) await svc!.memory.record({ kind: 'bell_rung', actors: [{ profileId: `p${i}`, name: `Ringer ${i}` }], locationId: 'town_hall', significance: 0, ts: from + 60_000 * (i + 1) });
+    const period = { periodStart: from, periodEnd: t };
+    const cursorBefore = await svc!.persistence.worldState.getKv<number>('gazette:cursor');
+    const a = await compile(period);
+    expect(a.status).toBe(200);
+    expect(a.body.existing).toBeUndefined();
+    expect(a.body.issue?.periodStart).toBe(from);
+    const cursorAfterFirst = await svc!.persistence.worldState.getKv<number>('gazette:cursor');
+    expect(cursorAfterFirst).toBe(t);
+    expect(cursorAfterFirst).not.toBe(cursorBefore);
+    await svc!.persistence.worldState.setKv('gazette:cursor', t - 5);
+    const b = await compile(period);
+    const c = await compile(period);
+    for (const r of [b, c]) {
+      expect(r.status).toBe(200);
+      expect(r.body.existing).toBe(true);
+      expect(r.body.issue?.id).toBe(a.body.issue?.id);
+    }
+    // The cursor is untouched by an existing answer.
+    expect(await svc!.persistence.worldState.getKv<number>('gazette:cursor')).toBe(t - 5);
+    expect((await listed()).filter((i) => i.periodStart === from && i.periodEnd === t)).toHaveLength(1);
+    // Two at once of a new period: one issue.
+    const other = { periodStart: from - 1, periodEnd: t };
+    const [x, y] = await Promise.all([compile(other), compile(other)]);
+    expect([x.body.existing ?? false, y.body.existing ?? false].sort()).toEqual([false, true]);
+    expect(x.body.issue?.id).toBe(y.body.issue?.id);
+    expect((await listed()).filter((i) => i.periodStart === from - 1)).toHaveLength(1);
+    // replace: true compiles as before: a new issue for the same period.
+    const r = await compile({ ...period, replace: true });
+    expect(r.body.existing).toBeUndefined();
+    expect(r.body.issue?.id).not.toBe(a.body.issue?.id);
+    expect((await listed()).filter((i) => i.periodStart === from && i.periodEnd === t)).toHaveLength(2);
+    // No period: the scheduler's path (compileDue) as today: nothing new since the cursor → null, no `existing`.
+    await svc!.persistence.worldState.setKv('gazette:cursor', Date.now() + 1000);
+    const due = await compile({});
+    expect(due.status).toBe(200);
+    expect(due.body).toEqual({ issue: null });
   });
 });

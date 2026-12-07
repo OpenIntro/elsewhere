@@ -1,0 +1,57 @@
+/* Cycle 12 (Brief AL): the Gazette's Almanac tab. DOM only. 14 day cells in one row; two rows of 7 when the
+   paper is under 600 px wide (a container query, so a landscape phone's narrower sheet wraps too). */
+.almanac { --almanac-legend: 58px; container-type: inline-size; display: flex; flex-direction: column; gap: 12px; }
+.almanac--state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding-block: 40px; font-size: 16px; color: var(--ink-2); }
+.almanac--state p { margin: 0; max-width: 440px; line-height: 1.55; }
+.almanac__head { text-align: center; border-bottom: 3px double rgba(42, 35, 30, 0.7); padding-bottom: 10px; }
+.almanac__lede { margin: 6px auto 0; max-width: 560px; font-size: 14px; color: var(--ink-2); line-height: 1.45; }
+.almanac__first { margin: 8px 0 0; font: 600 15px/1.35 var(--font-display); color: #3f5f7a; }
+.almanac__rows { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.almanac__week { display: grid; grid-template-columns: var(--almanac-legend) 1fr; gap: 4px; }
+.almanac__days { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+@container (min-width: 600px) {
+  .almanac__rows { grid-template-columns: var(--almanac-legend) 1fr 1fr; gap: 4px; }
+  .almanac__week { display: contents; }
+  .almanac__week--more .almanac__legend { display: none; }
+}
+.almanac__legend,
+.almanac__day { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; min-width: 0; }
+.almanac__legend { align-items: flex-end; padding-right: 4px; }
+.almanac__day { border-radius: 6px; background: rgba(255, 255, 255, 0.5); box-shadow: inset 0 0 0 1px rgba(120, 95, 60, 0.14); }
+.almanac__day.is-today { box-shadow: inset 0 0 0 2px #a86a2c; }
+.almanac__day.is-keeper { background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0 6px, rgba(168, 106, 44, 0.1) 6px 9px); }
+.almanac__wd,
+.almanac__dm,
+.almanac__icon,
+.almanac__v { display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.almanac__wd { height: 16px; font: 700 11px/1 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+.almanac__dm { height: 16px; font: 500 12px/1 var(--font-sans); color: var(--ink-2); }
+.almanac__mon { margin-left: 2px; font-size: 10px; color: var(--ink-3); }
+.almanac__icon { height: 24px; color: var(--ink-2); }
+.almanac__icon--snow { color: #3f6f9a; }
+.almanac__icon--rain { color: #4f7f8a; }
+.almanac__icon--dry { color: #b3862f; }
+.almanac__icon--keeper { color: #9a5f2a; }
+.almanac__icon--off { color: var(--ink-3); }
+.almanac__v { height: 18px; font: 600 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+.almanac__legend .almanac__v,
+.almanac__legend .almanac__wd,
+.almanac__legend .almanac__dm,
+.almanac__legend .almanac__icon { justify-content: flex-end; font: 600 10px/1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.almanac__tag { margin-top: 4px; padding: 1px 4px; border-radius: 4px; font: 700 9.5px/1.3 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; }
+.almanac__tag--keeper { color: #7a3d2a; background: rgba(168, 106, 44, 0.16); }
+.almanac__tag--off { color: var(--ink-2); background: rgba(58, 44, 32, 0.1); }
+.almanac__notes { list-style: none; margin: 0; padding: 8px 10px; border-radius: 6px; background: rgba(168, 106, 44, 0.08); display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.4; color: #5c3a24; }
+.almanac__since { margin: 0; text-align: center; font-size: 13.5px; font-style: italic; color: var(--ink-2); }
+.almanac .paper__colophon { margin-top: 4px; }
+@container (max-width: 599px) {
+  .almanac__rows { --almanac-legend: 50px; }
+  .almanac__legend .almanac__v { font-size: 9px; letter-spacing: 0.02em; }
+  .almanac__dm { font-size: 11px; }
+  .almanac__mon { margin-left: 1px; font-size: 9px; }
+  .almanac__day { padding: 5px 1px; }
+  .almanac__v { font-size: 11.5px; }
+  .almanac__tag { padding: 1px 2px; font-size: 9px; letter-spacing: 0; text-transform: none; }
+}
+/* Four tabs in the Gazette's header: they wrap instead of running off a narrow sheet. */
+.sheet--gazette .segmented { flex-wrap: wrap; }

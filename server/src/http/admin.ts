@@ -8,7 +8,7 @@
  *   DELETE /api/admin/sanctions/:id
  *   POST   /api/admin/kick             { profileId? , sessionId?, reason? }
  *   GET    /api/admin/players
- *   POST   /api/admin/gazette/compile  { periodStart?, periodEnd? }
+ *   POST   /api/admin/gazette/compile  { periodStart?, periodEnd?, replace? }  (a period with an issue: { issue, existing: true })
  *   GET    /api/admin/build/pieces?owner=&limit=   placed pieces, newest first
  *   DELETE /api/admin/build/pieces/:id             remove a piece (+ what rests on it)
  *   DELETE /api/admin/build/profiles/:profileId    remove every piece of a profile
@@ -42,6 +42,9 @@ import { addressKey } from './addressLimits.js';
 import { ApiFailure } from './errors.js';
 import { perfReadingsFor } from './perfReadings.js';
 import { OVERRIDE_LOG_SHOWN, appendOverride, readOverrides } from '../weather/overrideLog.js';
+
+/** Cycle 12 (Brief AL): explicit-period compiles, one at a time (the compile handler's queue). */
+let explicitCompiles: Promise<unknown> = Promise.resolve();
 
 function isAdmin(req: Request): boolean {
   const expected = ENV.adminToken;
@@ -144,6 +147,9 @@ export function createAdminRouter(): Router {
     }),
   );
 
+  // Cycle 12 (Brief AL): an explicit period that already has an issue answers `{ issue, existing: true }` (cursor
+  // untouched) unless the body has `replace: true`, which compiles as before. Explicit compiles run one at a time, so
+  // two at once of one period make one issue. The scheduler's path (no period: compileDue) is unchanged.
   r.post(
     API.adminGazetteCompile,
     route(async (req) => {
@@ -151,8 +157,20 @@ export function createAdminRouter(): Router {
       const g = services().gazette;
       const start = Number(b.periodStart);
       const end = Number(b.periodEnd);
-      const issue = Number.isFinite(start) && start > 0 ? await g.compileIssue(start, Number.isFinite(end) && end > start ? end : Date.now()) : await g.compileDue();
-      return { issue };
+      if (!(Number.isFinite(start) && start > 0)) return { issue: await g.compileDue() };
+      const periodEnd = Number.isFinite(end) && end > start ? end : Date.now();
+      const run = explicitCompiles.then(async () => {
+        if (b.replace !== true) {
+          const found = await g.findIssueForPeriod(start, periodEnd);
+          if (found) return { issue: found, existing: true as const };
+        }
+        return { issue: await g.compileIssue(start, periodEnd) };
+      });
+      explicitCompiles = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     }),
   );
 

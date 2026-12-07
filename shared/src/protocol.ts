@@ -1121,6 +1121,8 @@ export const API = {
   adminBackup: '/api/admin/backup',
   /** Brief AR: GET the "On the island today" aggregates (session required). */
   today: '/api/today',
+  /** Cycle 12 (Brief AL): GET — the last 14 days of the island's weather as counts (session required, `rest` limit). */
+  almanac: '/api/almanac',
 } as const;
 
 /** GET API.relations */
@@ -1456,4 +1458,35 @@ export interface GardenResultPayload {
   ok: boolean;
   error?: GardenError;
   text?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Cycle 12 (Brief AL): the island almanac (GET API.almanac). Counts only: no id, name or address.
+// ---------------------------------------------------------------------------
+export interface AlmanacDay {
+  /** 'YYYY-MM-DD' (UTC). */
+  date: string;
+  /** Hours of model snow, one decimal; forced and off hours excluded. */
+  snowHours: number;
+  rainHours: number;
+  /** 0..1, two decimals, over unforced, weather-on samples. */
+  maxCover: number;
+  /** Snowman pieces placed that day (a count; melts are not subtracted). */
+  snowmen: number;
+  /** Hours an operator forced the weather or cover ("set by the keeper"). */
+  forcedHours: number;
+  /** Hours the weather model was switched off. */
+  offHours: number;
+  /** A finished day as first computed (almanac:days), not recomputed. */
+  stored: boolean;
+}
+export interface AlmanacResponse {
+  /** WEATHER_ENABLED now. */
+  enabled: boolean;
+  /** ms: the first boot with AL; no day before it is ever shown. */
+  since: number;
+  /** Date of the first unforced snow sample since `since` in this winter. */
+  firstSnow: string | null;
+  /** Oldest first, at most 14, none before `since`. */
+  days: AlmanacDay[];
 }

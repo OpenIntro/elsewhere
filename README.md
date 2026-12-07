@@ -1878,6 +1878,33 @@ and `--tier high|phone|safe` measure a view under those conditions into `e2e-res
 without comparing. `npm run e2e:weather` (`WEATHER_PORT` 2703) checks delivery, the admin override, a late
 joiner, restart equality and `WEATHER_ENABLED=0` with a desktop and a Pixel 7 client.
 
+### The island almanac (cycle 12, Brief AL)
+
+The Gazette has a fourth tab, **Almanac**: the last fourteen UTC days of the island's weather, one cell per day
+(14 in a row; two rows of 7 when the panel is under 600 px wide, as on phones), each with its hours of snow and of
+rain, the deepest snow cover and how many snowmen went up that day. The first snow of the winter (1 November –
+15 March) is named. Counts only: nothing in it names a player.
+
+- **From the model, not stored weather.** `server/src/weather/almanac.ts` samples the deterministic model
+  (`weatherAt` / `snowCoverAt` with the weather service's own seed and params) every 15 minutes of each UTC day. A
+  quarter hour that touches an operator's force is **"set by the keeper"**: an env-forced boot (`WEATHER_FORCE`,
+  `WEATHER_FORCE_COVER`, `SEASON_FORCE` or `SEASON_PHASE_FORCE`; until the next boot) or an admin force of weather,
+  cover, season or phase (from the weather override log: until it is cleared, reset, or the server restarts). A
+  quarter hour in a boot with `WEATHER_ENABLED=0` is **"weather off"**. Neither is ever counted as snow, rain or
+  cover; the cell carries a "keeper" / "off" tag and a line under the row says how many hours. `FESTIVE_FORCE`
+  alone is not a weather force.
+- **Never before its first boot.** `world_kv` keys (no schema change): `almanac:since` (the first boot with the
+  almanac, written once), `almanac:boots` (`{ ts, envForced, weatherOn }`, the last 60 boots), `almanac:snowmen`
+  (snowman pieces placed per UTC day, the last 30 days; a melt or a removal never subtracts) and `almanac:days`
+  (each finished day as first computed, the last 14; shown as stored afterwards even if the model changes). "The
+  almanac starts on …" shows while fewer than 14 days exist. A failed write is logged and never fails anything.
+- **Route:** `GET /api/almanac` (session required, the per-address `rest` limit; 401 / 429 as `/api/today`) →
+  `{ enabled, since, firstSnow, days }`; `WEATHER_ENABLED=0` → `enabled: false` and no days (the tab says the
+  almanac is resting). One computation per process per UTC hour, override-log change, boot and snowman (the server
+  logs `[almanac] computed …` for each); the tab asks again when the weather turns forced or back, when a snowman
+  goes up in view, and every 5 minutes while open. DOM only: nothing is drawn in the 3D view.
+- Logic: `server/test/almanac.test.ts`, `client/test/almanacView.test.ts`; browser: `npm run e2e:almanac`.
+
 ### Winter lights (cycle 08w)
 
 From **1 December 00:00 to 7 January 00:00 UTC** (the server decides: `festive` in its weather message,
@@ -1997,7 +2024,7 @@ With `ADMIN_TOKEN` set, send `Authorization: Bearer <ADMIN_TOKEN>` (or `X-Admin-
 | `GET /api/admin/sanctions?active=1` / `POST /api/admin/sanctions` `{profileId, kind: 'chat_mute'\|'ban'\|'build_ban', minutes?, reason}` / `DELETE /api/admin/sanctions/:id` | sanctions (timed or permanent; `build_ban` = may play and chat, may not build) |
 | `POST /api/admin/kick` `{profileId? , sessionId?, reason?}` | disconnect a player now |
 | `GET /api/admin/players` | who is online |
-| `POST /api/admin/gazette/compile` `{periodStart?, periodEnd?}` | compile a Gazette issue now (from real events only) |
+| `POST /api/admin/gazette/compile` `{periodStart?, periodEnd?, replace?}` | compile a Gazette issue now (from real events only). Cycle 12 (Brief AL): an explicit period that already has an issue (exactly that start and end, among the latest 50 issues) answers `{ issue, existing: true }` with that issue and leaves the compile cursor alone, so a repeated or doubled request makes one issue; `replace: true` compiles a new issue as before. Explicit compiles run one at a time. Without a period (the scheduler's path) nothing changed |
 | `GET /api/admin/notes?board=&limit=` / `DELETE /api/admin/notes/:id` | notices, guest-book and tide-log entries (moderation) |
 | `GET /api/admin/build/pieces?owner=&limit=` | placed pieces, newest first (owner, kind, position, sign text) |
 | `DELETE /api/admin/build/pieces/:id` | remove a piece and everything resting on it (owners get a notice) |
@@ -2273,6 +2300,13 @@ These were not checked, or were checked only in a limited way:
     a rebuild made 3x slower fails it. The full `npm test` still has tests that time out at vitest's 5 s under heavy
     load (shared terrain / meadow / margins / helpers / roof outline, `client/test/mapLabels.test.ts`); not in this
     brief.
+- **Cycle 12 (Brief AL), the almanac:** checked against the model in unit tests and by `e2e:almanac` over a
+  fortnight whose boot markers the suite writes before the first boot; the almanac over a real fortnight on a live
+  server has not been seen. Granularity is a quarter hour: a 2-minute force marks that whole quarter hour "set by the
+  keeper" (conservative), and season and phase forces count as forced too (they change the model's weather). Boots of
+  a server without the almanac (a rollback in between) are known only from the override log's `env` entries; a gap
+  with neither is not counted at all. The answer is cached per UTC hour, so today's hours move once an hour (a force,
+  a boot or a new snowman shows at once). Real phones, WebKit and hosted Postgres not tried.
 - **Cycle 11 (QA notes):** run on the merged tree in headless Chromium (SwiftShader) only; nothing on a real phone,
   in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or a carrier NAT, or on a real Fly deploy.
   - *Fixed on `cycle11-qa` (test side only, no product change):* `e2e:all` no longer passes `E2E_URL` to e2e-player
