@@ -1643,8 +1643,9 @@ the reference and so never noticed. Build counts were identical on both days.
 **Cycle 12, Brief PV: the tier reference.** `docs/perf/baseline-tiers.json` holds, per tier (`phone`, `safe`) and
 phase, the programs and whole-frame calls of the views `default`, `town_square` and `garden`, plus each view's full
 state for the diff (every mesh by `parent/name`: shown or hidden, its draws in one frame main + shadow, the program it
-is drawn with, its bounding sphere and zero-scale instances; the program list). It is keyed by phase because summer
-and deep winter differ (the garden at phone: 44 programs in summer, 45 in deep winter).
+is drawn with, its bounding sphere and zero-scale instances; the program list). It is keyed by phase: the recorded
+summer and deep-winter entries have the same counts (2-3 mesh names differ, e.g. the flower meshes), but an exploratory
+summer run before the window had the phone garden at 44 programs instead of 45, so each phase keeps its own entry.
 
 - `node scripts/perf-baseline.mjs --tier phone --phase deep_winter --compare-tiers` (also `--tier safe`, any phase in
   the file) compares programs and calls **exactly**; a mismatch fails with "a different state" and prints the full
@@ -1674,6 +1675,59 @@ production build would hide them later (not measured). The mesh diff shows both:
 spheres (`r…@…`) and `zero<n>` instances. Exploratory runs at load 3.9-4.8 (another full pass running, no burners):
 phone deep winter 548 / 565 (B) / 472; with `--winter-beds frost` 370 (B) / 686 / 427 (B): each page load is its own
 draw of the race.
+
+**The reference (7f00d4c, recorded 7 December 21:13-22:17 UTC, load 0.5-0.9, 12 runs, every view in state A; summer
+and deep winter give the same counts at both tiers):**
+
+| Tier | default | town_square | garden |
+|---|---|---|---|
+| phone | 48 / 548 | 52 / 686 (frames 685-686) | 45 / 472 |
+| safe | 38 / 322 | 41 / 400 | 34 / 218 |
+
+How a run tells the states apart: every view prints `nature state A|B (n meshes, n with zero-scale instances, n wholly
+zero)`. The seeding clears every clearable plant, so state A always has zero-scale nature instances (199 meshes, 126 of
+them, 71 wholly cleared at phone; 195 at safe) and state B none (202 meshes at phone, 194 at safe). A state B view
+fails `--compare-tiers` as "a different state (state B)" with the diff, and `--write-tiers` never records a run with a
+state B view. In state B the diff also shows the 907-instance meshes at the root and `build-lamp-halos` with an empty
+sphere (`r-1.0`), a second shadow-depth program variant and two to three more programs: the page was built before the
+join snapshot (phone 54 / 565 in the Town Square, 49 / 370 default, 47 / 427 garden; safe 44 / 304 Town Square).
+
+**The window's runs** (exclusive window, 7 December, `--compare-tiers`; time UTC, 1-min load at start → end):
+
+| # | time | load | burners | run | result |
+|---|---|---|---|---|---|
+| 14 | 22:19-22:24 | 0.49 → 0.91 | 0 | phone deep winter | match ×3 |
+| 15 | 22:24-22:29 | 0.91 → 0.63 | 0 | phone deep winter | match ×3 |
+| 16 | 22:29-22:35 | 0.63 → 0.59 | 0 | phone deep winter | town_square 685 (±1, state A), others match |
+| 17 | 22:35-22:40 | 0.59 → 0.84 | 0 | phone deep winter | town_square state B 54 / 565, others match |
+| 18 | 22:40-22:46 | 0.84 → 0.80 | 0 | phone deep winter | match ×3 |
+| 19 | 22:46-22:50 | 0.80 → 0.61 | 0 | safe deep winter | town_square state B 44 / 304, others match |
+| 20 | 22:50-22:55 | 0.61 → 0.65 | 0 | phone deep winter `--winter-beds frost` | match ×3 (frost = default look) |
+| 21 | 22:55-23:00 | 0.65 → 0.47 | 0 | safe deep winter `--winter-beds frost` | match ×3 (frost = default look) |
+| 22 | 23:00-23:05 | 0.75 → 4.60 | 4 | phone deep winter | default B 49 / 370, garden B 47 / 427, town_square 685 (±1) |
+| 23 | 23:06-23:11 | 4.55 → 4.82 | 4 | phone deep winter | default B, garden B, town_square match |
+| 24 | 23:11-23:17 | 4.75 → 4.79 | 4 | phone deep winter | garden B, others match |
+| 25 | 23:17-23:23 | 4.72 → 4.74 | 4 | phone deep winter | default B, others match |
+| 26 | 23:23-23:29 | 4.68 → 4.78 | 4 | phone deep winter | town_square 685 (±1, state A), others match |
+| 27 | 23:29-23:34 | 4.78 → 0.81 | 0 | phone summer | match ×3 |
+| 28 | 23:34-23:38 | 0.81 → 0.82 | 0 | safe summer | match ×3 |
+| 29 | 23:39-23:43 | 0.64 → 0.71 | 0 | safe deep winter | match ×3 |
+
+The ten phone deep-winter runs (14-18 quiet, 22-26 with four `yes > /dev/null`): every run either matched in all
+three views or failed with "a different state" and the full mesh diff. State B: 1 view of 15 quiet, 6 of 15 with
+burners (it is a race against the join, so CPU contention makes it likelier). The three ±1 failures (16, 22, 26) are in
+state A: the Town Square's calls alternate 685 / 686 from frame to frame in every run (the reference's own frames were
+685-686) and the median of six samples lands on either; their diffs name the keepers' mesh (`life/`, its sphere moving
+as they walk), the indoor activity markers (one more or fewer hidden) and the player's character (its triangle count
+differs every run: a new guest gets a new look; once its second mesh drew in the shadow pass, 0+0 → 0+1). Kept exact
+(cycle 12 ruling): such a run is reported with its diff, not tolerated.
+
+**The default reference and state B (cycle 11 re-check: `town_square` 566 against 687).** The default `perf:baseline`
+(auto tier: high on desktop) measured 549 / 686 / 158 / 217 here (run 1, 21:13, load 0.6, every view state A; all four
+views within the reference, build counts identical) and 371 / 566 / 150 / 229 in the morning run (load 5.4). 566 is
+the Town Square in state B at tier high; 687 is the reference's state A. The default compare holds the world's share at
+the reference and measures only the build's share, so it passes either state; each view now prints its nature state.
+`docs/perf/baseline.json` is unchanged (backlog row).
 
 ## Homes
 
