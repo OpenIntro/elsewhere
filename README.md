@@ -1588,7 +1588,13 @@ ground cover with `collidesAt` (which sees the build's pieces and the cleared na
 before it computes each cell's culling sphere, so what it draws depends on whether the join snapshot arrived before its
 last build. After it (the usual state, the reference's): 199 nature meshes, 71 of them wholly cleared with a sphere of
 radius 0 at the origin (still drawn) and 55 with spheres stretched to the origin. Before it: 202 meshes with true
-spheres and fewer draws. The settle wait cannot change it (the state is fixed when Nature builds).
+spheres and fewer draws. The settle wait cannot change it (the state is fixed when Nature builds). In the dev client the
+perf runs use, `StrictMode` adds a second part: React calls Nature's `useMemo` twice and draws the first result while
+the second registered the cleared-plant slots, so in state B no cleared plant is hidden (0 zero-scale instances); a
+production build would hide them later (not measured). The mesh diff shows both: the `nature/` meshes' count, draws,
+spheres (`r…@…`) and `zero<n>` instances. Exploratory runs at load 3.9-4.8 (another full pass running, no burners):
+phone deep winter 548 / 565 (B) / 472; with `--winter-beds frost` 370 (B) / 686 / 427 (B): each page load is its own
+draw of the race.
 
 ## Homes
 
