@@ -668,6 +668,24 @@ recolour 0.4 ms (`townseasons`, `springgarden`). `git diff 9b85599 -- shared/tes
 shared/src/world` is empty; `COLLIDERS` 431 entries, the same hash at 9b85599 and d1d80d6. Probes, phones, the merge
 gate and the screenshot review: see Not verified, Cycle 11 (QA notes).
 
+**Cycle 12, Brief FL (acceptance check 6, leftovers 4 / 5).** Diagnosis from cycle 11 QA's failing run (its
+`fail-phone-rune_2-noground` shot and logged position): phone B stood just off the Town Hall's west wall with rune_2
+31 m north and off screen, and the hall's roof filled the close phone view toward it, so every planned-route and fan
+point was on that roof. The search found no free ground because the Town Hall stood in the way from that camera (not
+a stale snapshot, a slow page or a product cause). Check 6's search is unchanged; when it finds nothing, `goInteract`
+now walks with `hopToward` (`scripts/lib/browser.mjs`, unchanged), searches again if that moved the walker, else turns
+the camera one step and searches again; every fallback is logged, shot (`fallback-*.jpg`) and listed in check 6's
+detail. Both fallbacks were exercised once each by a forced, uncommitted variant (17/17 both). Runs on port 2774, on
+the 4-CPU machine shared with three other builders (load: the 1-minute average at the start / median / max of each
+run, sampled every 10 s; a run started only below 8, but other work pushed it up to 9-27 during runs): **base**
+(fc937d2's script) 5 runs 17/17, check 6 54.5-69.6 s, median 61.0 s, load median 8.7-18.1; **after** 10 runs 17/17,
+no fallback taken in any run, check 6 54.7-75.9 s, median 64.8 s, load median 7.7-16.4 (runs 3m 41s-6m 13s). Three
+more interleaved pairs (base, after; load median 9-12): 57.7 / 65.9, 60.5 / 69.4, 50.1 / 57.3 s, no fallback. With
+no fallback taken the code that runs is the base's own, so the gap is not the fallback's; check 6's time is mostly
+both players' walk to The Unknown and varies by ±10 s from run to run. `e2e:leftovers` 10 runs 6/6 (load median
+7.9-18.5, max 9.3-26.6; 5m 19s-8m 56s; check 4 106-207 s, check 5 33-45 s): checks 4 and 5 did not recur, so they
+are unchanged (R11).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
