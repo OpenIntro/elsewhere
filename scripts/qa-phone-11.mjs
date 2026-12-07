@@ -8,8 +8,8 @@
  *
  *  po    PO's known limits: (a) landscape (844x390), first visit: the first-visit hint and its "On the island today"
  *        card against the character's projected box (elementFromPoint at its centre); (b) portrait (390x844), first
- *        visit with the readings prompt due at once (`perfPromptMs`): the prompt and the card on screen together,
- *        their rects and corners; every control's centre still hits the control. Screenshots.
+ *        visit with the readings prompt due at once (`perfPromptMs`): cycle 12 (Brief PL) — the prompt waits while
+ *        the hint and card show and shows after "Got it"; every control's centre still hits the control. Screenshots.
  *  town  The Town Square at noon in deep winter (SEASON_PHASE_FORCE=deep_winter) on Pixel 7 at tier `phone` and at a
  *        forced `safe`, and on desktop: the town's bloom stage, programs and calls, one WebGL context per page, no
  *        context loss; close-ups of the square's beds. Screenshots.
@@ -150,31 +150,57 @@ async function poChecks(browser) {
     const name = await shot(page, 'po-landscape-first-visit-844x390');
     const chBox = ch && { x: Math.round(ch.x), y: Math.round(ch.y), r: Math.round(ch.r), b: Math.round(ch.b) };
     const covered = st.centre !== 'world' || overlaps(st.hint, chBox) || overlaps(st.card, chBox);
-    check('PO-a landscape 844x390, first visit: the hint / card over the character', covered ? 'note' : true, `character box ${R(chBox)}, centre hits ${st.centre}; hint ${R(st.hint)}, card ${R(st.card)}; overlaps hint ${overlaps(st.hint, chBox)}, card ${overlaps(st.card, chBox)}; controls covered: ${st.hits.join('; ') || 'none'}; ${name}`);
+    // Cycle 12 (Brief PL): the hint and card stand top-left in landscape too, so this is now a check (was a note).
+    check('PO-a landscape 844x390, first visit: the hint / card clear of the character', !covered && !st.hits.length, `character box ${R(chBox)}, centre hits ${st.centre}; hint ${R(st.hint)}, card ${R(st.card)}; overlaps hint ${overlaps(st.hint, chBox)}, card ${overlaps(st.card, chBox)}; controls covered: ${st.hits.join('; ') || 'none'}; ${name}`);
     await ctx.close();
   }
-  // (b) portrait first visit with the readings prompt due at once
+  // (b) portrait first visit with the readings prompt due at once. Cycle 12 (Brief PL, one corner at a time): the
+  // prompt waits while the hint and card show, and shows once "Got it" closes them. The hint is held (its 16 s
+  // timer cancelled) so the wait is measured, not the timer.
   {
     const ctx = await browser.newContext({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 } });
     await ctx.addInitScript(LOW);
     const page = await ctx.newPage();
     watchErrors(page, 'portrait', errors);
     await page.goto(`${BASE}/?autojoin=1&gfx=test&perfPromptMs=1500&perfPromptCloseMs=600000`);
-    await waitSnap(page, ready, 'portrait ready', 120_000);
-    let st = null;
-    let both = false;
-    for (let i = 0; i < 40 && !both; i++) {
-      await sleep(500);
-      const ch = await characterBox(page);
-      st = await overlayState(page, ch);
-      both = !!st.prompt && !!(st.hint || st.card);
+    let held = false;
+    for (const t0 = Date.now(); !held && Date.now() - t0 < 120_000; ) {
+      held = !!(await query(page, 'holdControlsHint').catch(() => false));
+      if (!held) await sleep(200);
     }
-    const name = await shot(page, 'po-portrait-prompt-and-card-390x844');
-    const corner = (q) => (q ? `${q.x < st.W / 2 ? 'left' : 'right'}-${q.y < st.H / 2 ? 'top' : 'bottom'}` : '-');
+    await waitSnap(page, ready, 'portrait ready', 120_000);
+    const due = await waitSnap(page, (q) => q.perfReading?.due === true, 'readings prompt due', 60_000).catch(() => null);
+    // While the hint shows: every 250 ms for 5 s, the prompt must not be on screen.
+    let samples = 0;
+    let together = 0;
+    let st = null;
+    for (let i = 0; i < 20; i++) {
+      st = await overlayState(page, null);
+      if (st.hint) samples++;
+      if (st.hint && st.prompt) together++;
+      await sleep(250);
+    }
+    const before = await shot(page, 'po-portrait-prompt-waits-390x844');
+    let afterMs = null;
+    let st2 = null;
+    if (await page.$('[data-testid=hint-close]')) {
+      await page.locator('[data-testid=hint-close]').tap();
+      const t0 = Date.now();
+      while (Date.now() - t0 < 10_000) {
+        const ch = await characterBox(page);
+        st2 = await overlayState(page, ch);
+        if (st2.prompt) {
+          afterMs = Date.now() - t0;
+          break;
+        }
+        await sleep(200);
+      }
+    }
+    const after = await shot(page, 'po-portrait-prompt-after-got-it-390x844');
     check(
-      'PO-b portrait 390x844, first visit + readings prompt due: prompt and card together',
-      both ? (overlaps(st.prompt, st.hint) || overlaps(st.prompt, st.card) || st.hits.length ? false : 'note') : 'note',
-      `both on screen ${both}; prompt ${R(st?.prompt)} (${corner(st?.prompt)}), hint ${R(st?.hint)} (${corner(st?.hint)}), card ${R(st?.card)}; prompt overlaps hint ${overlaps(st?.prompt, st?.hint)}, card ${overlaps(st?.prompt, st?.card)}; character centre hits ${st?.centre}; controls covered: ${st?.hits.join('; ') || 'none'}; ${name}`,
+      'PO-b portrait 390x844, first visit + readings prompt due at 1.5 s: waits until "Got it", then shows',
+      !!due && samples >= 10 && together === 0 && afterMs !== null && !st2.hint && !st2.hits.length,
+      `due ${!!due} (${due?.perfReading?.playedMs ?? '?'} ms played); hint up in ${samples}/20 samples, prompt with it in ${together}; after "Got it" the prompt showed in ${afterMs ?? 'never'} ms at ${R(st2?.prompt)}, hint ${R(st2?.hint)}; character centre hits ${st2?.centre}; controls covered: ${st2?.hits.join('; ') || 'none'}; ${before}, ${after}`,
     );
     await ctx.close();
   }

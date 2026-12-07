@@ -269,7 +269,7 @@ const ENTERING_TEXT = 'Stepping into the Town Square…';
  */
 async function busyArrival() {
   const T = 30_000;
-  const x = await browser.newContext({ ...devices['Pixel 7'], locale: 'en-GB', timezoneId: 'Europe/London' });
+  const x = await browser.newContext({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, locale: 'en-GB', timezoneId: 'Europe/London' });
   await x.addInitScript(LOW);
   const o = await x.newPage();
   o.__touch = true;

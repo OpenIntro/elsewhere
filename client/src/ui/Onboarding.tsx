@@ -458,7 +458,10 @@ function EnteringStep() {
   return (
     <div className="onboard__entering" role="status" data-testid="entering">
       <Spinner label="Entering" />
-      <p data-testid="entering-text">{text}</p>
+      {/* Centred: the busy line runs to two lines on a phone (the short usual line is centred by the column). */}
+      <p data-testid="entering-text" style={{ textAlign: 'center', maxWidth: 'min(32ch, calc(100vw - 48px))' }}>
+        {text}
+      </p>
     </div>
   );
 }
