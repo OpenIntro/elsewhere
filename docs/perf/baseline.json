@@ -1,0 +1,252 @@
+{
+  "measuredAt": "2026-11-29T07:30:14.481Z",
+  "setup": {
+    "client": "dev (tsx server + Vite)",
+    "viewport": "1440x900",
+    "quality": "medium",
+    "time": 0.5,
+    "renderer": "headless Chromium, software WebGL (SwiftShader)",
+    "pieces": 1982,
+    "seeding": {
+      "planned": 1982,
+      "refused": {},
+      "ms": 51172
+    }
+  },
+  "note": "Counts are what is compared; frame times on a software renderer say nothing about real devices.",
+  "busiest": "town_square",
+  "views": {
+    "default": {
+      "pieces": 1982,
+      "local": {
+        "x": 0,
+        "z": -3.2
+      },
+      "players": 1,
+      "screenProbe": [
+        [
+          562,
+          730
+        ],
+        [
+          562,
+          1921
+        ]
+      ],
+      "build": {
+        "groups": 206,
+        "meshes": null,
+        "chunkSize": 48,
+        "all": {
+          "drawCalls": 265,
+          "triangles": 702412,
+          "instances": 1982
+        },
+        "visible": {
+          "drawCalls": 124,
+          "triangles": 440090,
+          "pieces": 41
+        }
+      },
+      "frame": {
+        "calls": 547,
+        "triangles": 2052180,
+        "callsRange": [
+          547,
+          547
+        ],
+        "build": {
+          "main": 124,
+          "shadow": 102
+        }
+      },
+      "meter": {
+        "fps": 1.5993627707398126,
+        "p50Ms": 547.0999755859375,
+        "p95Ms": 742.5999755859375,
+        "calls": 547,
+        "triangles": 2052180,
+        "window": 51,
+        "n": 51,
+        "avg": 625.2490168552773,
+        "p95": 742.5999755859375,
+        "max": 4512.60009765625,
+        "over50": 51
+      }
+    },
+    "town_square": {
+      "pieces": 1982,
+      "local": {
+        "x": 0,
+        "z": -3.2
+      },
+      "players": 1,
+      "screenProbe": [
+        [
+          768,
+          448
+        ],
+        [
+          768,
+          1027
+        ]
+      ],
+      "build": {
+        "groups": 206,
+        "meshes": null,
+        "chunkSize": 48,
+        "all": {
+          "drawCalls": 265,
+          "triangles": 702412,
+          "instances": 1982
+        },
+        "visible": {
+          "drawCalls": 164,
+          "triangles": 583624,
+          "pieces": 437
+        }
+      },
+      "frame": {
+        "calls": 687,
+        "triangles": 2556776,
+        "callsRange": [
+          686,
+          687
+        ],
+        "build": {
+          "main": 164,
+          "shadow": 126
+        }
+      },
+      "meter": {
+        "fps": 0.8544968670954013,
+        "p50Ms": 1060.9000244140625,
+        "p95Ms": 1168.199951171875,
+        "calls": 687,
+        "triangles": 2556776,
+        "window": 29,
+        "n": 29,
+        "avg": 1170.2793052936422,
+        "p95": 1168.199951171875,
+        "max": 5000.89990234375,
+        "over50": 29
+      }
+    },
+    "corner": {
+      "pieces": 1982,
+      "local": {
+        "x": 0,
+        "z": -3.2
+      },
+      "players": 1,
+      "screenProbe": [
+        [
+          465,
+          2210
+        ],
+        [
+          465,
+          2721
+        ]
+      ],
+      "build": {
+        "groups": 206,
+        "meshes": null,
+        "chunkSize": 48,
+        "all": {
+          "drawCalls": 265,
+          "triangles": 702412,
+          "instances": 1982
+        },
+        "visible": {
+          "drawCalls": 45,
+          "triangles": 127278,
+          "pieces": 0
+        }
+      },
+      "frame": {
+        "calls": 150,
+        "triangles": 611676,
+        "callsRange": [
+          150,
+          150
+        ],
+        "build": {
+          "main": 45,
+          "shadow": 19
+        }
+      },
+      "meter": {
+        "fps": 1.8810933977404003,
+        "p50Ms": 441.79998779296875,
+        "p95Ms": 1419.199951171875,
+        "calls": 150,
+        "triangles": 611676,
+        "window": 35,
+        "n": 35,
+        "avg": 531.6057146344866,
+        "p95": 1419.199951171875,
+        "max": 2726.800048828125,
+        "over50": 35
+      }
+    },
+    "meadow": {
+      "pieces": 1982,
+      "local": {
+        "x": 0,
+        "z": -3.2
+      },
+      "players": 1,
+      "screenProbe": [
+        [
+          2884,
+          589
+        ],
+        [
+          2884,
+          1100
+        ]
+      ],
+      "build": {
+        "groups": 206,
+        "meshes": null,
+        "chunkSize": 48,
+        "all": {
+          "drawCalls": 265,
+          "triangles": 702412,
+          "instances": 1982
+        },
+        "visible": {
+          "drawCalls": 45,
+          "triangles": 127928,
+          "pieces": 51
+        }
+      },
+      "frame": {
+        "calls": 212,
+        "triangles": 901352,
+        "callsRange": [
+          212,
+          213
+        ],
+        "build": {
+          "main": 45,
+          "shadow": 48
+        }
+      },
+      "meter": {
+        "fps": 1.607886669885836,
+        "p50Ms": 494.70001220703125,
+        "p95Ms": 836.5999755859375,
+        "calls": 212,
+        "triangles": 901352,
+        "window": 32,
+        "n": 32,
+        "avg": 621.934380531311,
+        "p95": 836.5999755859375,
+        "max": 4115.2001953125,
+        "over50": 32
+      }
+    }
+  }
+}
