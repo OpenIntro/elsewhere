@@ -131,6 +131,7 @@ import { filterText, sanitizeText } from '../moderation/text.js';
 import type { PersistenceService } from '../persistence/index.js';
 import type { RoomContext, RoomHooks } from '../rooms/RoomContext.js';
 import { createPieceRepository, type ClearedRecord, type PieceRepository } from './repository.js';
+import { BUILD_REFUSALS_PER_STRIKE, createRefusalCounter } from './refusalStrikes.js';
 
 /** Pieces of a profile within this distance are off-limits to anyone with a block relation to it. */
 export const BLOCK_RADIUS = 4;
@@ -362,6 +363,8 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
   const ws = persistence.forWorld(worldId);
   const index = new PieceIndex<PieceRecord>();
   const limiter = new RateLimiter({ build: opts.rate }, now);
+  /** Brief BM: every BUILD_REFUSALS_PER_STRIKE `rate_limited` build refusals in the abuse window = one moderation strike. */
+  const refusals = createRefusalCounter({ perStrike: BUILD_REFUSALS_PER_STRIKE, windowMs: CONFIG.moderation.abuseWindowMs, now });
   const rooms = new Set<RoomContext>();
   /** Brief LD: when each session last climbed a ladder (one climb per climb's length). */
   const lastClimb = new Map<string, number>();
@@ -1019,7 +1022,13 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const profile = ctx.getProfile(sid);
       if (!player || !profile) return;
       if (!opts.enabled) return fail('disabled');
-      if (limiter.take(profile.id, 'build') > 0) return fail('rate_limited');
+      if (limiter.take(profile.id, 'build') > 0) {
+        if (refusals.note(profile.id)) {
+          console.warn(`[building] build refusals reached a strike (${C2S.buildPlace})`);
+          moderation.noteRateLimited(ctx, sid, C2S.buildPlace);
+        }
+        return fail('rate_limited');
+      }
       if (await isBuildBanned(profile.id)) return fail('banned');
       if (index.size >= opts.maxPerWorld) return fail('world_cap');
       if (index.countFor(profile.id) >= opts.maxPerPlayer) return fail('player_cap');
@@ -1101,7 +1110,13 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const fail = (r: BuildRefusal) => result(ctx, sid, reqId, 'remove', r);
       const profile = ctx.getProfile(sid);
       if (!profile) return;
-      if (limiter.take(profile.id, 'build') > 0) return fail('rate_limited');
+      if (limiter.take(profile.id, 'build') > 0) {
+        if (refusals.note(profile.id)) {
+          console.warn(`[building] build refusals reached a strike (${C2S.buildRemove})`);
+          moderation.noteRateLimited(ctx, sid, C2S.buildRemove);
+        }
+        return fail('rate_limited');
+      }
       const p = typeof m.id === 'string' ? index.get(m.id) : undefined;
       if (!p) return fail('not_found');
       // Its builder or its host (shared removalPlan): your own pieces on it refuse; others' go with it.
@@ -1236,7 +1251,13 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const profile = ctx.getProfile(sid);
       if (!player || !profile) return;
       if (!opts.enabled) return fail('disabled');
-      if (limiter.take(profile.id, 'build') > 0) return fail('rate_limited');
+      if (limiter.take(profile.id, 'build') > 0) {
+        if (refusals.note(profile.id)) {
+          console.warn(`[building] build refusals reached a strike (${C2S.buildClear})`);
+          moderation.noteRateLimited(ctx, sid, C2S.buildClear);
+        }
+        return fail('rate_limited');
+      }
       const v = validateClear(m.id, { builderPos: { x: player.x, z: player.z }, range: opts.range, cleared: clearedSet() });
       if (!v.ok) return fail(v.reason, v.label);
       if (await isBuildBanned(profile.id)) return fail('banned');
@@ -1276,7 +1297,13 @@ export function createBuilding(deps: BuildingDeps): BuildingService {
       const fail = (r: BuildRefusal, label?: string) => result(ctx, sid, reqId, 'edit', r, label !== undefined ? { label } : {});
       const profile = ctx.getProfile(sid);
       if (!profile) return;
-      if (limiter.take(profile.id, 'build') > 0) return fail('rate_limited');
+      if (limiter.take(profile.id, 'build') > 0) {
+        if (refusals.note(profile.id)) {
+          console.warn(`[building] build refusals reached a strike (${C2S.buildEditText})`);
+          moderation.noteRateLimited(ctx, sid, C2S.buildEditText);
+        }
+        return fail('rate_limited');
+      }
       const p = typeof m.id === 'string' ? index.get(m.id) : undefined;
       if (!p) return fail('not_found');
       if (p.ownerId !== profile.id) return fail('not_owner');
