@@ -765,6 +765,50 @@ moves with what is in view (the test's note: the walking keepers), so it depends
 (backlog); neither is loosened here. The cut-off pass before the first restart had also shown `upstairs` 3/5
 ("no tap point for level 1", load 7) and `blank` 10; `upstairs` was 5/5 in segment 2 (load 2.9-3.3).
 
+**Cycle 12 combined QA (`e9d6ba0`, on `cycle12-qa`).** Same 4-CPU machine, nothing else running; load is the
+1-minute average sampled every 15 s, and every measured browser run started under 8. Client build ef4ccac24cc5.
+**Run A, the deploy gate** (`node scripts/e2e-all.mjs --jobs 1 --with-player --with-ui`, one suite per `--only`
+call): **55 of 55 green, 387/387 checks**, 02:22-06:01 UTC (load 1.2-8.1, median 3.3; `homes` and `posthouse` touched
+7.5-8.1 while QA probes ran beside them, after which nothing ran alongside). No suite was red, so none was re-run.
+Zero "build refusals reached a strike" lines in any server log of the pass (`drag`, `roomdrag`, `helpers2`
+included). **Run B** (`E2E_WEATHER=on SEASON_PHASE_FORCE=deep_winter WEATHER_FORCE=snow:0.8 WEATHER_FORCE_COVER=0.6
+node scripts/e2e-all.mjs --jobs 2`; wall 116m 54s, suite time 231m 29s, load 1.3-12.2, median 8.1): 50 of 53 green,
+352/356; TJ's three hold (`homedoor` 7/7, `blank` 11/11, `rain` 5/5); zero strike lines. Red: `acceptance` 16/17
+(check 6, the portal), `leftovers` 5/6 (check 4) and `gardenmap` 2/4 (check 3, then 4). Each alone twice at
+`--jobs 1` with the same env (07:58-08:22, load 2.3-4.0): acceptance 17/17 twice, leftovers 6/6 twice, gardenmap
+4/4 then 2/4 again. **`gardenmap` 3 was a test defect, fixed here:** A and B both stand at plot 1 after check 2, a
+hop tap on B's way to the seed box landed on A and opened A's player card, and `useThing` never closes a sheet, so it
+aimed under the card for 90 s ("not on screen … within player-card"; the class of TJ's `homedoor` 3); check 4 then
+found no map. `openStation` now logs a sheet the suite did not open, closes it and tries again (at most three tries);
+7 of 7 green alone since (5 with run B's env, 2 default; load 1.6-3.3), the stray card closed in 3 of them.
+**Recommendation (R7): keep the deploy gate at `--jobs 1`.** **Acceptance check 6 (FL re-check):** port 2774,
+alternating, 09:27-10:20 UTC (load 2.4-3.2): base (the pre-FL script) 4 of 5 green, check 6 49.2 / 52.1 / 52.2 /
+262.4 s (median 52.2 s); after (FL) 1 of 5 green, 60.6 s; no fallback was taken in any run, so the code that ran was
+the base's own both ways. In the four failures phone B walked into the Town Hall on its way to The Unknown and stayed
+in its north-east corner (or got out too late: rune_2 lit more than the 20 s portal window after rune_1), with the
+phone readings prompt across the top of the screen. The cycle 11 tree (`cycle11-recheck`) at the same hour: 5 of 5
+green, one with the same failed portal walk, recovered (254 s). A test flake older than cycle 12, not FL's change and
+not a product defect (the walk logic has no way out of an interior it did not mean to enter); not fixed here
+(backlog, with a fix brief). FL's medians cannot be compared fairly from runs that failed. **Other runs:**
+server-integration all four phases pass (the café position after a real `kill -9`); 40 load clients with
+`--spread-addresses` against a `TRUST_PROXY=1` server, `kill -9` and restart at 45 s of 90: rejoined 40/40, slowest
+6.2 s, 0 corrections (51,951 moves), 0 matchmake 429s; `smoke-two-clients` pass (load 0.1-0.7). **Calendar** (every
+Node process's clock moved by the constant-offset preload): `townseasons`, `springgarden`, `seedhouse`, `almanac` and
+`gardenmap` green at 2027-02-15 and 2027-03-01 10:00 UTC (25/25 checks each date; load 2.1-4.8; the almanac's
+fortnight followed the moved clock). **Perf** (port 2778/2779, `PERF_OUT_DIR` outside the repo, 17 runs, load
+0.4-2.1): default `perf:baseline` within the reference in all four views (measured 549 / 687 / 158 / 217, nature
+state A in every view); `--tier phone` 48 programs / 548 calls and `--tier safe` 38 / 322 in the default view in all
+six phases; rain on phone 49 / 549, safe 38 / 322; `--compare-tiers` at deep winter and summer on both tiers passes
+(static share, dynamic, life, markers and whole frame equal to `baseline-tiers.json`: phone 548 / 686 / 472, safe
+322 / 400 / 218); `--winter-beds frost` at deep winter: the same programs and calls as the default look on both tiers
+(48 / 548, 38 / 322) and its compare passes. One view in nature state B: `town_square` at tier phone in
+late_winter, 55 programs / 565 calls (the known PV state, not a cycle 12 change); no static-mesh difference in any
+compare. **Fixed things:** `git diff 69ecb1c e9d6ba0 -- shared/test/fixtures server/test/fixtures shared/src/world
+server/src/rooms server/src/persistence server/src/moderation fly.toml Dockerfile docs/perf/baseline.json` is empty;
+`PIECE_KINDS.slice(0, 64)` unchanged (protocol 2); `COLLIDERS` 431 entries, hash 9b4e873505e72d8f on both trees.
+On the QA tip (`1415cfc`, 12:29 UTC): typecheck clean; `npm test` 2,015 passed (3 skipped) in 172 files (5m 13s,
+load 0.6-5.2). Probes, phones, the old-client check and the screenshot review: see Not verified, Cycle 12 (QA notes).
+
 ### If the screen goes blank on a phone
 
 The page should never go blank any more: a render error anywhere shows an error screen with the
@@ -2580,6 +2624,59 @@ These were not checked, or were checked only in a limited way:
   a server without the almanac (a rollback in between) are known only from the override log's `env` entries; a gap
   with neither is not counted at all. The answer is cached per UTC hour, so today's hours move once an hour (a force,
   a boot or a new snowman shows at once). Real phones, WebKit and hosted Postgres not tried.
+- **Cycle 12 (QA notes):** run on the merged tree (`e9d6ba0`) in headless Chromium (SwiftShader) only; nothing on a
+  real phone, in WebKit / Safari, on hosted Postgres, behind the real Fly proxy or a carrier NAT, on a real Fly
+  deploy, or over a real fortnight of almanac days.
+  - *Fixed on `cycle12-qa` (test side only, no product change):* `e2e:gardenmap`'s `openStation` closes a player
+    card a stray hop tap opened and tries again (see the QA paragraph under Testing).
+  - *Probes* (`QA_PROBE_PORT=2772 node scripts/qa-probes-12.mjs [--only bm,bm0,al,alc,ab,gb,jb,old]`, own production
+    servers, 12:07-12:27 UTC, load 0.2-1.5 except `jb`): **BM:** a 200-message flood of each of `build_place`,
+    `build_remove`, `build_clear`, `build_edit_text` → 192 refusals, exactly one `chat_muted` notice and one `auto:`
+    sanction per profile; 31 refusals in 60 s → 7 strikes, no mute, 32 → the mute; rejoining does not refill the
+    bucket (10 of 10 refused 115 ms later); two sessions of one profile → one mute; a listed moderator's flood →
+    muted; 64 junk frames all answered (56 rate_limited, counted); a 60 KB frame closes only its own connection
+    (1009, the 16 KB transport limit), the server goes on; strike lines carry no id; `BUILD_REFUSALS_PER_STRIKE = 0`
+    → no strike, no mute. **AL:** `/api/almanac` 401 without / with a bad or forged session; no id, name, token or
+    address in the body; an admin force is "set by the keeper" at once and stays so after the reset; 45 requests at
+    once → 28-29 200s and 16-17 429s (Retry-After 1), spoofed forwarding headers do not get round it, a fresh session
+    on the same address shares the bucket; an env-forced boot is forced until the next clean boot;
+    `WEATHER_ENABLED=0` → `enabled: false`, then shown as off hours; 70 restarts 8 h apart keep 60 boots (3,720
+    bytes) and 14 days (1,680 bytes), `since` written once; another weather seed returns every stored day as stored;
+    the schema has the same 18 tables and 123 columns as the cycle 11 candidate, new `world_kv` keys only
+    `almanac:*`. `qa-probes-10 --only gz`: MM-5 holds (two explicit compiles of one week at once → one issue).
+    **Abuse:** the admin compile 401 for no / wrong / near-miss token; ten explicit compiles of one period at once →
+    one issue and nine `existing`, `replace: true` → a new issue, `replace: "true"` → the existing one; junk compile
+    bodies answered, but `{"periodStart":1e20}` → 500 (a Postgres integer overflow; the cycle 11 server gives the same
+    500: pre-existing, backlog); the almanac route ignores POST / DELETE, a long query and a 16 KB header. One player
+    placing and removing one snowman five times raises the day's count by 5 (backlog). **GB:** map order 3 · 2 · 1 over
+    6 · 5 · 4; a far cell walks (2.4 m) and opens plot 6 with the server 0.48 m from it; no other player's id or name
+    in the map; `GARDEN_ENABLED=0` → "the garden is resting"; from the seed box no plot is within a tap's reach
+    (nearest 0.97 m, the client interacts at once within 0.75 m), so a cell tap there walks a little first (backlog);
+    the known leftover reproduced: plot 6's "Planted…" result shows on plot 2's sheet (backlog). **JB** (PL): 12
+    brand-new Pixel 7 pages from one address through the real onboarding all got in (last after 57.8 s, load up to
+    21 with twelve SwiftShader pages); none had to wait busy in this run, so the new entering line was not shown here
+    (PL's own `pl-busy-entering-390x844.jpg` shows it); a returning page's reconnect after a restart never showed it.
+  - *The cycle 11 candidate across a deploy* (`--only old`, `QA_OLD_ROOT` = `cycle11-recheck`, build 20e94a954c5f):
+    `git diff` of `shared/src/config.ts` empty, protocol 2 on both; the cycle 11 client on the cycle 12 server joins
+    (no `protocol_mismatch`, no Reload card), drags a row of 4 walls, takes / plants / waters, opens the Gazette's
+    three tabs, zero console errors; a cycle 11 page open while its server stops and the cycle 12 server starts on the
+    same port and data dir rejoins after 4 s without the Reload card (an update pill only); rollback: the cycle 11
+    server boots the cycle-12-written data dir with the same 5 pieces and the planted plot, no error line, its old
+    route answers `/api/almanac` 404 and the `almanac:*` keys are left as they were.
+  - *Phones* (`QA_PHONE_PORT=2775 node scripts/qa-phone-12.mjs [--only pl,gb,al,wb]`, Pixel 7 at 390x844 and
+    844x390, load 1.4-2.1): PL: the landscape hint and card top-left (hint 12,68-352,206, ending left of 358 px), clear
+    of the character and every control; portrait too; the readings prompt forced due at 1.5 s never shows with the
+    hint and shows after "Got it", clear. GB: both sheets, six cells uncovered, "Take a packet" and the plot's action
+    above the fold in both orientations. AL: the four tabs and the day row on screen, text 9 px or more (in landscape
+    the first day cell starts below the sheet's fold and reads after a scroll; backlog). WB: the frost town, the
+    default, `mulch` and a junk value at tier phone and a forced safe: one WebGL context, no loss, town bare; frost's
+    colours differ from the default, `mulch` and junk equal it (the default stays mulch).
+  - *Screenshots* (`docs/screenshots/{gardenmap,almanac,overlays,townseasons/frost-*}`, noon, against cycle 11's):
+    the bed map reads (stage words, "yours", "watered today"); the almanac's fortnight, "set by the keeper" and
+    "weather off" notes read on a phone; the landscape card no longer covers the character. **WB frost verdict:
+    the committed `frost-*` shots read as white flowers, not frost** — pale cream tufts on the beds and window boxes
+    (the window boxes most), more like snowdrops or white blossom than rime; the default stays mulch (owner D1; a
+    real-phone look still decides).
 - **Cycle 11 re-check (`69ecb1c`):** headless Chromium (SwiftShader) only, a local "deploy" (the 9b85599 server
   stopped, this one started on the same port and data directory), not a real Fly deploy; nothing on a real phone.
   The unknown-kind guard was tried with one invented kind on a patched server, not with a real later catalog. The
