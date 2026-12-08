@@ -892,7 +892,7 @@ iPhone; hosted Postgres; the almanac over a real fortnight.
 
 | # | Default | How to revert |
 |---|---|---|
-| D1 | **Winter beds stay as today (`WINTER_BEDS = 'mulch'`).** The frost look exists only behind `?winterBeds=frost`, per page, for you to compare on your phone. | To adopt frost: `WINTER_BEDS = 'frost'` in `client/src/world/bloomLook.ts` (one line, a deploy). To remove the query from production: make `winterBedsFrom` return `null`. |
+| D1 | **Winter beds stay as today (`WINTER_BEDS = 'mulch'`).** The frost look exists only behind `?winterBeds=frost`, per page, for you to compare on your phone. | To adopt frost: `WINTER_BEDS = 'frost'` in `client/src/world/bloomLook.ts` (one line, a deploy). To remove the query from production: make `winterBedsFrom` return `null`. Combined QA's screenshot review: the committed `frost-*` shots read as white flowers, not frost; the default stays mulch. |
 | D2 | **The almanac is on** in the Gazette (counts only, from its own first boot; forced hours shown as "set by the keeper"). | Revert the AL merge commit before a deploy; its four `world_kv` keys are inert to older servers (QA checks the rollback). |
 | D3 | **Build floods count towards the automatic chat mute**: one strike per 4 refused build messages in a minute (32 before the five-minute mute). | `BUILD_REFUSALS_PER_STRIKE = 0` in `server/src/building/refusalStrikes.ts` (one line, a deploy) restores today's behaviour. |
 | D4 | **New guests behind one address keep the current limit** (10, then one every 5 s); only the waiting text changes. | `CONFIG.rateLimits.auth.refillPerSecond` 0.2 → 0.5 if you hear of a class or café waiting (one line, a deploy). |
