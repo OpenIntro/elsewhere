@@ -806,7 +806,8 @@ late_winter, 55 programs / 565 calls (the known PV state, not a cycle 12 change)
 compare. **Fixed things:** `git diff 69ecb1c e9d6ba0 -- shared/test/fixtures server/test/fixtures shared/src/world
 server/src/rooms server/src/persistence server/src/moderation fly.toml Dockerfile docs/perf/baseline.json` is empty;
 `PIECE_KINDS.slice(0, 64)` unchanged (protocol 2); `COLLIDERS` 431 entries, hash 9b4e873505e72d8f on both trees.
-Probes, phones, the old-client check and the screenshot review: see Not verified, Cycle 12 (QA notes).
+On the QA tip (`1415cfc`, 12:29 UTC): typecheck clean; `npm test` 2,015 passed (3 skipped) in 172 files (5m 13s,
+load 0.6-5.2). Probes, phones, the old-client check and the screenshot review: see Not verified, Cycle 12 (QA notes).
 
 ### If the screen goes blank on a phone
 
