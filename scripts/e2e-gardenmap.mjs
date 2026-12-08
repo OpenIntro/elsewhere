@@ -325,7 +325,17 @@ async function openStation(page, id) {
   for (let i = 0; i < 3; i++) {
     if ((await sheetTitle(page)) === name) return;
     if (await page.$('[data-testid=sheet-close]')) await closePanel(page);
-    await useThing(page, id, { panel: PANEL(id), near: 1.0, timeout: 90_000 });
+    // Cycle 12 QA: a hop tap on the way can land on the other player (A and B both stand at plot 1 after check 2)
+    // and open their player card; useThing never closes a sheet, so it then aimed for 90 s under the card and
+    // threw ("not on screen … within player-card"). Logged; the card is closed above on the next try.
+    try {
+      await useThing(page, id, { panel: PANEL(id), near: 1.0, timeout: 90_000 });
+    } catch (err) {
+      const panel = (await snap(page))?.ui?.panel;
+      if (i === 2 || !panel || panel === 'activity') throw err; // 'activity': a garden sheet (not a stray one)
+      log(`openStation ${id}: a sheet the suite did not open (${panel}) was in the way; closing it and trying again (${String(err.message).slice(0, 160)})`);
+      continue;
+    }
     if ((await sheetTitle(page)) === name) return;
   }
   assert(false, `${id}: its sheet did not open (got "${await sheetTitle(page)}")`);
