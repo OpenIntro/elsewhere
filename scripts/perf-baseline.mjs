@@ -59,9 +59,31 @@
  * per-mesh `breakdown()` diff against the reference (cycle 10 QA: a garden-centred view gives a smaller frame that
  * reads like a regression or a fix). A reference without a focus (older files) skips the camera part with a note.
  * A different view is treated like a regression: the reference is not overwritten unless `--write`.
+ *
+ * Cycle 12 (Brief PV, R8): the tier reference, docs/perf/baseline-tiers.json (keyed by tier and phase: summer and deep
+ * winter differ, e.g. the garden at phone 44 vs 45 programs). With `--tier phone|safe [--phase p]`:
+ *   --compare-tiers   measures default, town_square and garden and compares each view's programs and whole-frame calls
+ *                     EXACTLY against the entry for that tier and phase; a mismatch fails with "a different state" and
+ *                     the full mesh diff (every mesh by `parent/name`: shown/hidden, its draws in one frame main+shadow,
+ *                     the program it is drawn with; and the programs gone / new).
+ *   --write-tiers     measures the same and keeps the run in e2e-results/perf-tiers-history-<tier>-<phase>.json; writes the
+ *                     entry only when the last three runs of the same clean commit passed and are identical (programs
+ *                     and calls in every view, and the program lists); else refuses and prints the differences.
+ *   --winter-beds frost|mulch  Brief WB's `?winterBeds=` page query (a measuring option); allowed with --compare-tiers
+ *                     (the frost look must match the default look's entry), refused by --write-tiers.
+ * Every view of every run also prints its nature state (`natureState`): A when some nature instances are at zero scale
+ * (Nature built after the join's cleared set: the reference's state), B when none are (built before it). A tier
+ * reference is written only from runs with every view in state A; a view in state B fails --compare-tiers as
+ * "a different state (state B)" with the mesh diff.
+ * Neither ever writes docs/perf/baseline.json. Every view of every run first waits until the world reports itself
+ * settled (`waitSettled`: the season look holds the server's phase with no town recolour pending, the tier is the one
+ * asked for, and programs, season step, town stage and the build's pieces / groups are unchanged for 3 s and 10
+ * rendered frames). The scene state is read through three.js's own `__THREE_DEVTOOLS__` announcement (an init script
+ * of these runs only), with `breakdown(Infinity)` for the full mesh list: no client code was added for it.
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -96,10 +118,27 @@ if (PHASE && !['deep_winter', 'late_winter', 'early_spring', 'spring', 'summer',
 if (FESTIVE && !['on', 'off'].includes(FESTIVE)) throw new Error('--festive on|off');
 if (TIER && !['high', 'phone', 'safe'].includes(TIER)) throw new Error('--tier high|phone|safe');
 if (COVER && !(Number(COVER) >= 0 && Number(COVER) <= 1)) throw new Error('--cover 0..1');
-const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER || PHASE);
+// Cycle 12 (Brief PV, R8): the tier reference (docs/perf/baseline-tiers.json): `--compare-tiers` compares, `--write-tiers`
+// records (only from three consecutive identical runs). Both need `--tier phone|safe`, measure default, town_square and
+// garden, and take no other measuring option than `--phase` (the reference is of the default world state).
+// Cycle 12 (Brief PV): `--winter-beds frost|mulch` adds Brief WB's page query `?winterBeds=` (that page's look only); a
+// measuring option, and allowed with --compare-tiers (the frost look must draw what the default look draws).
+const WINTER_BEDS = arg('winter-beds', '');
+if (WINTER_BEDS && !['frost', 'mulch'].includes(WINTER_BEDS)) throw new Error('--winter-beds frost|mulch');
+const COMPARE_TIERS = args.includes('--compare-tiers');
+const WRITE_TIERS = args.includes('--write-tiers');
+const TIER_MODE = COMPARE_TIERS || WRITE_TIERS;
+if (TIER_MODE && !['phone', 'safe'].includes(TIER)) throw new Error('--compare-tiers / --write-tiers need --tier phone|safe');
+if (WRITE_TIERS && WINTER_BEDS) throw new Error('--write-tiers records the default look only (no --winter-beds)');
+if (TIER_MODE && (FESTIVE || WEATHER || COVER || arg('views', ''))) throw new Error('--compare-tiers / --write-tiers take only --tier and --phase (no --festive/--weather/--cover/--views)');
+const TIERS_REL = 'docs/perf/baseline-tiers.json';
+// `--tiers-file <path>`: compare against another copy of the tier reference (a negative test); writing always goes to TIERS_REL.
+const TIERS_FILE = arg('tiers-file', TIERS_REL);
+const TIER_VIEW_NAMES = ['default', 'town_square', 'garden'];
+const MEASURE_FLAGS = !!(FESTIVE || WEATHER || COVER || TIER || PHASE || WINTER_BEDS);
 const LABEL =
   arg('label', '') ||
-  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER, PHASE]
+  [arg('views', '') ? [...new Set(arg('views', '').split(','))].join('+') : TIER_MODE ? 'tiers' : 'all', FESTIVE && `festive${FESTIVE === 'on' ? '' : '-off'}`, WEATHER && WEATHER.replace(/[^a-z0-9.]/gi, ''), COVER && `cover${COVER}`, TIER, PHASE, WINTER_BEDS && `beds-${WINTER_BEDS}`]
     .filter(Boolean)
     .join('-');
 const COMPARE = !args.includes('--no-compare') && !DIAG && !MEASURE_FLAGS;
@@ -112,7 +151,7 @@ if (MEASURE_FLAGS && OUT === path.resolve(ROOT, REF_REL)) throw new Error('a run
 const SEEDERS = 8;
 /** Fixed time, quality and world state (weather, doors, fountain, portal, runes follow the server otherwise). */
 // Brief WS: with a server weather force the dev `weather=clear` override would hide it, so it is dropped then.
-const QUERY = `autojoin=1&time=0.5&quality=medium${WEATHER || COVER ? '' : '&weather=clear'}&doors=0&fountain=0&portal=0&runes=0`;
+const QUERY = `autojoin=1&time=0.5&quality=medium${WEATHER || COVER ? '' : '&weather=clear'}&doors=0&fountain=0&portal=0&runes=0${WINTER_BEDS ? `&winterBeds=${WINTER_BEDS}` : ''}`;
 const ALL_VIEWS = [
   { name: 'default', query: '' },
   { name: 'town_square', query: '&cam=town_square' },
@@ -127,7 +166,9 @@ const VIEWS = arg('views', '')
   ? arg('views', '')
       .split(',')
       .map((n, i, a) => ({ ...DIAG_VIEWS.find((v) => v.name === n), name: a.indexOf(n) === i ? n : `${n}#${i}` }))
-  : ALL_VIEWS;
+  : TIER_MODE
+    ? TIER_VIEW_NAMES.map((n) => DIAG_VIEWS.find((v) => v.name === n))
+    : ALL_VIEWS;
 const MEDIUM = `try { localStorage.setItem('elsewhere.settings.v1', JSON.stringify({ state: { graphics: 'medium' }, version: 1 })); } catch {}`;
 /** Brief WS: `--tier`: the stored graphics-tier choice (client/src/game/gfxTier.ts TIER_STORAGE_KEY). */
 const TIER_SCRIPT = TIER ? `try { localStorage.setItem('elsewhere.gfxTier.v1', JSON.stringify({ choice: ${JSON.stringify(TIER)} })); } catch {}` : '';
@@ -359,6 +400,269 @@ const frames = (page, n) =>
     n,
   );
 
+/**
+ * Brief PV: three.js announces every Scene and WebGLRenderer it creates to `window.__THREE_DEVTOOLS__` (the browser
+ * devtools' hook, in every build). The tier runs install one before the page loads, so the script can read the scene
+ * (every mesh's visibility and program) and count each mesh's draws in one frame with no client code of its own.
+ */
+const THREE_HOOK = `(() => {
+  const seen = { scenes: [], renderers: [] };
+  const t = new EventTarget();
+  t.addEventListener('observe', (e) => {
+    const d = e.detail;
+    if (d && d.isScene) seen.scenes.push(d);
+    else if (d && d.isWebGLRenderer) seen.renderers.push(d);
+  });
+  window.__THREE_DEVTOOLS__ = t;
+  window.__PERF_THREE__ = seen;
+})();`;
+
+/**
+ * Brief PV: before sampling, wait until the world reports itself settled through `snapshot()` fields that exist: the
+ * season look holds the server's phase with no town recolour pending, the graphics tier is the one asked for, and
+ * nothing changes for 3 s of rendered frames (compiled programs, the season step, the town's stage, the build's
+ * pieces and groups). The town's architecture chunks are built in one synchronous pass at mount (`buildWorld()`),
+ * so there is no "chunk not built yet" state to wait for. Returns the wait and the last tuple, or `settled: false`.
+ */
+async function waitSettled(page, { phase, tier, timeoutMs = 90_000, quietMs = 3000 }) {
+  const t0 = Date.now();
+  let last = null;
+  let since = Date.now();
+  let quietFrames = 0;
+  const changes = [];
+  while (Date.now() - t0 < timeoutMs) {
+    await frames(page, 1);
+    const now = await page.evaluate(() => {
+      const s = window.__ELSEWHERE__?.snapshot?.() ?? {};
+      const sl = s.seasonLook ?? null;
+      return {
+        programs: window.__ELSEWHERE_WORLD__?.info?.()?.programs ?? null,
+        phase: sl?.phase ?? null,
+        step: sl?.step ?? null,
+        town: sl?.town ? { stage: sl.town.stage ?? null, pending: sl.town.pending ?? null } : null,
+        tier: s.gfx?.tier ?? null,
+        pieces: s.build?.count ?? null,
+        groups: s.buildRender?.groups ?? null,
+      };
+    });
+    const ready = now.phase === phase && (!now.town || now.town.pending === null) && (!tier || now.tier === tier) && now.programs !== null;
+    if (!ready || JSON.stringify(now) !== JSON.stringify(last)) {
+      if (changes.length < 12) changes.push(`${((Date.now() - t0) / 1000).toFixed(1)}s ${last ? Object.keys(now).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(last[k])).map((k) => `${k}=${JSON.stringify(now[k])}`).join(' ') : 'first'}${ready ? '' : ' (not ready)'}`);
+      last = now;
+      since = Date.now();
+      quietFrames = 0;
+    } else if (++quietFrames >= 10 && Date.now() - since >= quietMs) {
+      return { settled: true, ms: Date.now() - t0, state: now, changes };
+    }
+    await sleep(100);
+  }
+  return { settled: false, ms: Date.now() - t0, state: last, changes };
+}
+
+/**
+ * Brief PV: the nature state of the page (backlog: "Nature's meshes depend on when the join snapshot arrives").
+ * The run's seeding clears every clearable plant, so once the join's cleared set is applied to the drawn meshes some
+ * nature instances are at zero scale: state A (Nature built after the cleared set arrived; the reference's state).
+ * No zero-scale instance at all: state B (built before it; in the dev client StrictMode's second `useMemo` call took
+ * the slots, so the drawn meshes are never hidden). Null without the three.js hook.
+ */
+async function natureState(page) {
+  return page
+    .evaluate(() => {
+      const scene = window.__PERF_THREE__?.scenes?.find((sc) => sc.getObjectByName?.('architecture'));
+      const group = scene?.getObjectByName('nature');
+      if (!group) return null;
+      let meshes = 0;
+      let zeroMeshes = 0;
+      let emptyMeshes = 0;
+      let zero = 0;
+      for (const o of group.children) {
+        if (!o.isInstancedMesh) continue;
+        meshes++;
+        const a = o.instanceMatrix.array;
+        let z = 0;
+        for (let i = 0; i < o.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) z++;
+        zero += z;
+        if (z) zeroMeshes++;
+        if (z && z === o.count) emptyMeshes++;
+      }
+      return { state: zero > 0 ? 'A' : 'B', meshes, zeroMeshes, emptyMeshes, zeroInstances: zero };
+    })
+    .catch(() => null);
+}
+
+/**
+ * Brief PV: the scene's state for the tier reference and its diff: every mesh (`breakdown(Infinity)`'s list, keyed
+ * `parent/name`) with its triangles, instance count, visibility (itself and every parent), the program it is drawn
+ * with and its draws in one rendered frame (main pass / shadow pass, counted by wrapping `renderBufferDirect`);
+ * and the renderer's program list. Without the three.js hook only `breakdown(Infinity)` is available.
+ */
+async function sceneState(page, nFrames = 6) {
+  return page.evaluate(async (nFrames) => {
+    const W = window.__ELSEWHERE_WORLD__;
+    const breakdown = W?.breakdown?.(Infinity) ?? null;
+    const seen = window.__PERF_THREE__;
+    const gl = seen?.renderers?.at(-1) ?? null;
+    const scene = seen?.scenes?.find((sc) => sc.getObjectByName?.('architecture')) ?? null;
+    if (!gl || !scene) return { breakdown, meshes: null, programs: null, note: 'no three.js hook: breakdown(Infinity) only' };
+    const hash = (str) => {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+      return (h >>> 0).toString(36);
+    };
+    const progKey = (p) => `#${hash(String(p.cacheKey))}`;
+    // A program by its key's hash, named after the materials drawn with it (the program's own name is often empty).
+    const users = new Map();
+    const matProg = (m) => {
+      const p = m && gl.properties.get(m).currentProgram;
+      if (!p) return `${m?.type ?? '?'}#none`;
+      const label = `${m.type.replace(/^Mesh/, '').replace(/Material$/, '')}${m.name ? `(${m.name})` : ''}`;
+      (users.get(p) ?? users.set(p, new Set()).get(p)).add(label);
+      return `${label}${progKey(p)}`;
+    };
+    if (!gl.__perfDraws) {
+      const orig = gl.renderBufferDirect;
+      gl.__perfDraws = { on: false, map: new Map() };
+      gl.renderBufferDirect = function (camera, sc, geometry, material, object, group) {
+        const d = gl.__perfDraws;
+        if (!d.on) return orig.call(this, camera, sc, geometry, material, object, group);
+        // Only a real draw counts (the renderer's own call counter moved: an empty instance or range draws nothing).
+        const before = gl.info.render.calls;
+        const out = orig.call(this, camera, sc, geometry, material, object, group);
+        const n = gl.info.render.calls - before;
+        if (n > 0) {
+          const e = d.map.get(object) ?? { main: 0, shadow: 0 };
+          // Shadow passes hand renderBufferDirect no scene (WebGLShadowMap); the main pass always does.
+          if (sc === null) e.shadow += n;
+          else e.main += n;
+          d.map.set(object, e);
+        }
+        return out;
+      };
+    }
+    // Whole rendered frames, each counted on its own: from one animation frame to the next (the render loop runs
+    // once in between). Several, so what moves from frame to frame shows as a range.
+    const perFrame = [];
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    for (let k = 0; k < nFrames; k++) {
+      gl.__perfDraws.map = new Map();
+      gl.__perfDraws.on = true;
+      await new Promise((r) => requestAnimationFrame(() => r()));
+      gl.__perfDraws.on = false;
+      perFrame.push(gl.__perfDraws.map);
+    }
+    const shown = (o) => {
+      for (let x = o; x; x = x.parent) if (!x.visible) return false;
+      return true;
+    };
+    const rows = [];
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry;
+      const n = (g.index ? g.index.count : g.attributes.position.count) / 3;
+      const c = o.count ?? 1;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const prog = mats.map(matProg).join('+');
+      for (const m of [o.customDepthMaterial, o.customDistanceMaterial]) if (m) matProg(m);
+      const f = perFrame.map((m) => {
+        const d = m.get(o);
+        return d ? [d.main, d.shadow] : [0, 0];
+      });
+      // The bounding sphere the renderer culls with (an InstancedMesh keeps its own, computed once from its instances).
+      const sphere = o.isInstancedMesh ? o.boundingSphere : g.boundingSphere;
+      let bound = sphere ? `r${sphere.radius.toFixed(1)}@${sphere.center.x.toFixed(1)},${sphere.center.y.toFixed(1)},${sphere.center.z.toFixed(1)}` : 'r?';
+      // Instances drawn at zero scale (a cleared plant, a covered flower): the bounding sphere may include them.
+      if (o.isInstancedMesh) {
+        const a = o.instanceMatrix.array;
+        let zero = 0;
+        for (let i = 0; i < o.count; i++) if (a[i * 16] === 0 && a[i * 16 + 5] === 0 && a[i * 16 + 10] === 0) zero++;
+        if (zero) bound += ` zero${zero}`;
+      }
+      // Name boards are grouped by their piece's server id (new every run): one name for all of them.
+      rows.push({ name: `${o.parent?.name ?? ''}/${o.name}`.replace(/^sign:[^/]*/, 'sign:*'), tris: Math.round(n * c), count: c, visible: shown(o), f, program: prog, bound });
+    });
+    const programs = (gl.info.programs ?? []).map((p) => `${[...(users.get(p) ?? ['(no mesh now)'])].sort().join(',')}${progKey(p)}`).sort();
+    return { breakdown, meshes: rows, programs, frameCalls: gl.info.render.calls, frames: nFrames };
+  }, nFrames);
+}
+
+/**
+ * Brief PV rework (cycle 12 ruling): meshes whose draws legitimately move from frame to frame or run to run. The ONE
+ * place they are listed, each with its reason; every other mesh is the static share and is compared exactly. Nothing
+ * goes on this list without a diagnosis (README "Rendering cost", cycle 12 PV). `extra`: the documented allowance on
+ * top of the range the reference runs' own frames showed.
+ */
+const DYNAMIC_MESHES = [
+  { id: 'characters', match: (name) => name === '/character', extra: 1, why: "character bodies: the player's (a new guest gets a new look every run, so its triangles differ) and the walking shop keepers', whose bodies enter and leave the shadow box (a body's shadow draw 0 <-> 1: the documented allowance of 1)" },
+  { id: 'life', match: (name) => name.startsWith('life/'), extra: 0, why: "the keepers' props and the island's ambient life move on server-timed routes (their bounding spheres move from frame to frame)" },
+  { id: 'indoor-markers', match: (name) => name === 'activities-indoor/', extra: 0, why: 'the indoor activity markers are shown or hidden by server state (57-61 of 64 at zero scale from run to run)' },
+];
+const dynamicOf = (name) => DYNAMIC_MESHES.find((d) => d.match(name)) ?? null;
+const span = (xs) => (Math.min(...xs) === Math.max(...xs) ? `${xs[0]}` : `${Math.min(...xs)}..${Math.max(...xs)}`);
+/** A mesh row as one comparable string (visibility, draws per pass over the counted frames, program, size). */
+const meshSig = (r) => `${r.visible ? 'shown' : 'hidden'} ${span(r.f.map((x) => x[0]))}+${span(r.f.map((x) => x[1]))} ${r.program} ${r.tris}t x${r.count}`;
+/**
+ * The tier view's state: the static share (every mesh not in DYNAMIC_MESHES: compared signature, calls per counted
+ * frame) and the dynamic share (per class: calls per counted frame), plus bounding spheres and the dynamic meshes'
+ * signatures for the diff only.
+ */
+function summarizeState(st) {
+  if (!st?.meshes) return { programs: st?.programs ?? null, note: st?.note ?? 'no mesh state' };
+  const meshes = {};
+  const bounds = {};
+  const dynamic = {};
+  const staticCalls = Array(st.frames).fill(0);
+  const dynCalls = Object.fromEntries(DYNAMIC_MESHES.map((d) => [d.id, Array(st.frames).fill(0)]));
+  for (const r of st.meshes) {
+    const d = dynamicOf(r.name);
+    const target = d ? dynCalls[d.id] : staticCalls;
+    r.f.forEach(([m, sh], k) => (target[k] += m + sh));
+    if (d) (dynamic[r.name] ??= []).push(`${meshSig(r)} ${r.bound}`);
+    else {
+      (meshes[r.name] ??= []).push(meshSig(r));
+      (bounds[r.name] ??= []).push(r.bound);
+    }
+  }
+  for (const o of [meshes, bounds, dynamic]) for (const k of Object.keys(o)) o[k].sort();
+  return {
+    programs: st.programs,
+    frames: st.frames,
+    static: { calls: [Math.min(...staticCalls), Math.max(...staticCalls)] },
+    dynamic: Object.fromEntries(Object.entries(dynCalls).map(([id, xs]) => [id, [Math.min(...xs), Math.max(...xs)]])),
+    meshes,
+    bounds,
+    dynamicMeshes: dynamic,
+  };
+}
+/** JSON with one line per array of strings (a mesh's signatures), so the tier reference stays short and diffable. */
+const compactJson = (v) => JSON.stringify(v, null, 1).replace(/\[\n\s+("(?:[^"\\]|\\.)*"(?:,\n\s+"(?:[^"\\]|\\.)*")*)\n\s+\]/g, (_, body) => `[${body.replace(/,\n\s+/g, ', ')}]`);
+/** Every difference between two states (programs, then meshes by name), as printable lines. */
+function stateDiff(now, was) {
+  const lines = [];
+  const pa = new Set(now?.programs ?? []);
+  const pb = new Set(was?.programs ?? []);
+  for (const p of pb) if (!pa.has(p)) lines.push(`program gone: ${p}`);
+  for (const p of pa) if (!pb.has(p)) lines.push(`program new: ${p}`);
+  const a = now?.meshes ?? {};
+  const b = was?.meshes ?? {};
+  // Static meshes whose compared signature is the same but whose culling sphere or zero-scale count moved (info).
+  for (const name of Object.keys(now?.bounds ?? {}).sort())
+    if (JSON.stringify(now.bounds[name]) !== JSON.stringify(was?.bounds?.[name]) && JSON.stringify(a[name]) === JSON.stringify(b[name]))
+      lines.push(`info (not compared) bounds of ${name}: was [${(was?.bounds?.[name] ?? []).join(' | ')}] → now [${now.bounds[name].join(' | ')}]`);
+  for (const name of Object.keys({ ...(now?.dynamicMeshes ?? {}), ...(was?.dynamicMeshes ?? {}) }).sort())
+    if (JSON.stringify(now?.dynamicMeshes?.[name]) !== JSON.stringify(was?.dynamicMeshes?.[name]))
+      lines.push(`info (dynamic, ${dynamicOf(name)?.id}) ${name}: was [${(was?.dynamicMeshes?.[name] ?? []).join(' | ')}] → now [${(now?.dynamicMeshes?.[name] ?? []).join(' | ')}]`);
+  for (const name of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+    const x = a[name] ?? [];
+    const y = b[name] ?? [];
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    const gone = y.filter((s) => !x.includes(s));
+    const added = x.filter((s) => !y.includes(s));
+    lines.push(`mesh ${name}: ${gone.length ? `was [${gone.join(' | ')}]` : ''}${gone.length && added.length ? ' → ' : ''}${added.length ? `now [${added.join(' | ')}]` : ''}${!gone.length && !added.length ? `count ${y.length} → ${x.length}` : ''}`);
+  }
+  return lines;
+}
+
 /** Where the measuring player stands in every view: the spawn point the first measurement got before. */
 const HOME = SPAWN_POINTS[1].position;
 
@@ -419,6 +723,9 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
     // Settle: camera ease, fades, shadow maps, first-use shader compiles.
     await frames(page, 8);
     await sleep(2000);
+    // Brief PV: then until the world says it is settled (season look applied, nothing compiling or changing).
+    const settle = await waitSettled(page, { phase: PHASE || 'summer', tier: TIER || null });
+    record(`view ${view.name}: the world reported itself settled`, settle.settled, `${settle.settled ? 'after' : 'not within'} ${(settle.ms / 1000).toFixed(1)} s; ${JSON.stringify(settle.state)}; changes: ${settle.changes.join('; ')}`);
     const samples = [];
     for (let i = 0; i < 6; i++) {
       await frames(page, 2);
@@ -439,6 +746,8 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
     }
     const last = samples.at(-1);
     const br = last.buildRender;
+    const state = TIER_MODE ? await sceneState(page) : null;
+    const nature = await natureState(page);
     return {
       pieces: last.pieces,
       local: { x: Math.round(last.local.x * 100) / 100, z: Math.round(last.local.z * 100) / 100 },
@@ -467,7 +776,13 @@ async function measureView(ctx, view, expect, onJoined = async () => undefined) 
       // Cycle 10 QA (diagnostics only, never compared): the renderer's own state at the last sample (shadow map,
       // quality level, pixel ratio, geometries, textures) and the heaviest meshes, to tell two runs' scenes apart.
       info: last.info,
-      breakdown: await page.evaluate(() => window.__ELSEWHERE_WORLD__?.breakdown?.(40) ?? null).catch(() => null),
+      // Brief PV: the tier runs keep the full list (`breakdown(Infinity)`); the default reference keeps its 40.
+      breakdown: state ? state.breakdown : await page.evaluate(() => window.__ELSEWHERE_WORLD__?.breakdown?.(40) ?? null).catch(() => null),
+      settle: { settled: settle.settled, ms: settle.ms, changes: settle.changes },
+      // Brief PV: which state Nature was built in (A: after the join's cleared set; B: before it). See natureState().
+      nature,
+      // Brief PV: the full state (every mesh's visibility, draws and program; the program list) for the tier reference.
+      ...(state ? { state: summarizeState(state) } : {}),
     };
   } finally {
     await page.close();
@@ -512,6 +827,150 @@ function readReference() {
 }
 
 // ---------------------------------------------------------------------------
+// Brief PV: the tier reference (docs/perf/baseline-tiers.json), keyed by tier and phase.
+// ---------------------------------------------------------------------------
+const RUN_LOAD = { start: os.loadavg()[0] };
+const tierView = (m) => ({ programs: m.programs, calls: m.frame.calls, callsRange: m.frame.callsRange, focus: m.focus, local: m.local, nature: m.nature ?? null, state: m.state ?? null });
+const natureLabel = (n) => (n ? `nature state ${n.state} (${n.meshes} meshes, ${n.zeroMeshes} with zero-scale instances, ${n.emptyMeshes} wholly zero)` : 'nature state unknown');
+function readTiers(file = TIERS_FILE) {
+  const f = path.resolve(ROOT, file);
+  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+}
+function headCommit() {
+  try {
+    const head = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    const dirty = execFileSync('git', ['status', '--porcelain', '--', 'client', 'shared', 'server', 'scripts'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    return dirty ? `${head}+dirty` : head;
+  } catch {
+    return 'unknown';
+  }
+}
+const fmtRange = ([lo, hi]) => (lo === hi ? `${lo}` : `${lo}..${hi}`);
+/** One view's static and dynamic shares as a line (this run, and the reference's when given). */
+function shares(a, b) {
+  const st = a?.state;
+  if (!st?.static) return 'no mesh state';
+  const ref = b?.state;
+  const dyn = DYNAMIC_MESHES.map((d) => `${d.id} ${fmtRange(st.dynamic[d.id])}${ref?.dynamic ? ` (reference ${fmtRange(ref.dynamic[d.id])}${d.extra ? ` ±${d.extra}` : ''})` : ''}`).join(', ');
+  return `static share ${fmtRange(st.static.calls)}${ref?.static ? ` (reference ${fmtRange(ref.static.calls)})` : ''}; dynamic ${dyn}; whole frame ${a.calls}${b ? ` (reference ${b.calls})` : ''}`;
+}
+/**
+ * Why one view differs from a reference view, or null. Exact: the program count, the nature state, the static share
+ * (one value in every counted frame, equal to the reference's) and every static mesh's signature (visibility, draws
+ * per pass, program, size). The dynamic share of each DYNAMIC_MESHES class must stay within the range the reference's
+ * own frames showed, plus that class's documented `extra`.
+ */
+function viewProblems(a, b) {
+  const out = [];
+  if (a.programs !== b.programs) out.push(`programs ${a.programs} (reference ${b.programs})`);
+  if ((a.nature?.state ?? null) !== (b.nature?.state ?? null)) out.push(`${natureLabel(a.nature)}, reference ${natureLabel(b.nature)}`);
+  const s = a.state;
+  const r = b.state;
+  if (!s?.static || !r?.static) {
+    out.push('no static / dynamic shares to compare (an older reference or no three.js hook)');
+    return out;
+  }
+  if (s.static.calls[0] !== s.static.calls[1] || s.static.calls[0] !== r.static.calls[0] || r.static.calls[0] !== r.static.calls[1]) out.push(`static share ${fmtRange(s.static.calls)} (reference ${fmtRange(r.static.calls)})`);
+  const names = [...new Set([...Object.keys(s.meshes), ...Object.keys(r.meshes)])].filter((n) => JSON.stringify(s.meshes[n]) !== JSON.stringify(r.meshes[n]));
+  if (names.length) out.push(`${names.length} static mesh name(s) differ (${names.slice(0, 4).join(', ')}${names.length > 4 ? ', …' : ''})`);
+  for (const d of DYNAMIC_MESHES) {
+    const [lo, hi] = s.dynamic[d.id];
+    const [rlo, rhi] = r.dynamic[d.id];
+    if (lo < rlo - d.extra || hi > rhi + d.extra) out.push(`dynamic ${d.id} ${fmtRange([lo, hi])} outside the reference's ${fmtRange([rlo, rhi])}${d.extra ? ` ±${d.extra}` : ''}`);
+  }
+  return out;
+}
+/** The differences between two runs' views with the full mesh diff, as lines (empty: they match). */
+function tierDiff(now, was) {
+  const lines = [];
+  for (const name of TIER_VIEW_NAMES) {
+    const a = now[name];
+    const b = was[name];
+    if (!a && !b) continue;
+    if (!a || !b) {
+      lines.push(`${name}: ${a ? 'not in the reference' : 'not measured'}`);
+      continue;
+    }
+    const p = viewProblems(a, b);
+    if (!p.length) continue;
+    lines.push(`${name}: a different state${a.nature?.state === 'B' ? ' (state B)' : ''}: ${p.join('; ')}; ${shares(a, b)}`);
+    const d = stateDiff(a.state, b.state);
+    lines.push(`${name}: full mesh diff, ${d.length} line(s) by mesh name, visibility, draws and program (static meshes compared; "info" lines are not):`, ...d.map((l) => `  ${l}`));
+  }
+  return lines;
+}
+/** The reference's dynamic ranges: the union of the runs' own frames. */
+function unionDynamic(runs, name) {
+  return Object.fromEntries(DYNAMIC_MESHES.map((d) => [d.id, [Math.min(...runs.map((h) => h.views[name].state.dynamic[d.id][0])), Math.max(...runs.map((h) => h.views[name].state.dynamic[d.id][1]))]]));
+}
+function tierReference(views, result) {
+  const phase = PHASE || 'summer';
+  const now = Object.fromEntries(TIER_VIEW_NAMES.filter((n) => views[n]).map((n) => [n, tierView(views[n])]));
+  RUN_LOAD.end = os.loadavg()[0];
+  const loads = `load ${RUN_LOAD.start.toFixed(2)} at the start, ${RUN_LOAD.end.toFixed(2)} at the end`;
+  result.setup.load = { start: RUN_LOAD.start, end: RUN_LOAD.end };
+  if (COMPARE_TIERS) {
+    const ref = readTiers()?.tiers?.[TIER]?.[phase] ?? null;
+    if (!ref) record(`tier reference for ${TIER} at ${phase}`, false, `none in ${TIERS_FILE} (record it with --write-tiers)`);
+    else {
+      for (const name of TIER_VIEW_NAMES) {
+        const diff = tierDiff({ [name]: now[name] }, { [name]: ref.views?.[name] });
+        record(`${name}: matches the tier reference (${TIER}, ${phase})`, diff.length === 0, diff.length === 0 ? `${now[name].programs} programs; ${shares(now[name], ref.views[name])}; ${natureLabel(now[name].nature)}; ${loads}` : `${diff[0]}; ${loads}`);
+        for (const line of diff.slice(1)) log(line);
+      }
+    }
+  }
+  if (WRITE_TIERS) {
+    // Every --write-tiers run is kept (per tier and phase, per tree); the file is written only when the last three
+    // runs of this tree passed, had every view in state A and are identical on the static share (programs, static
+    // calls, every static mesh's signature, the program lists). The dynamic ranges stored are the three runs' union.
+    const commit = headCommit();
+    const histFile = path.join(ROOT, 'e2e-results', `perf-tiers-history-${TIER}-${phase}.json`);
+    const hist = existsSync(histFile) ? JSON.parse(readFileSync(histFile, 'utf8')) : [];
+    const okSoFar = checks.every((c) => c.ok);
+    hist.push({ at: result.measuredAt, commit, ok: okSoFar, load: result.setup.load, views: now });
+    mkdirSync(path.dirname(histFile), { recursive: true });
+    writeFileSync(histFile, `${JSON.stringify(hist, null, 1)}\n`);
+    const last3 = hist.filter((h) => h.commit === commit && h.views?.default?.state?.static).slice(-3);
+    const progs = (h) => TIER_VIEW_NAMES.map((n) => JSON.stringify(h.views[n]?.state?.programs ?? null)).join();
+    const staticSame = (x, y) =>
+      progs(x) === progs(y) &&
+      TIER_VIEW_NAMES.every((n) => {
+        const a = x.views[n];
+        const b = y.views[n];
+        return a.programs === b.programs && JSON.stringify(a.state.static) === JSON.stringify(b.state.static) && a.state.static.calls[0] === a.state.static.calls[1] && JSON.stringify(a.state.meshes) === JSON.stringify(b.state.meshes);
+      });
+    const dirty = commit.endsWith('+dirty') || commit === 'unknown';
+    // Cycle 12 ruling: the reference is state A (the usual state); a run with a view in state B never counts.
+    const allA = (h) => TIER_VIEW_NAMES.every((n) => h.views[n]?.nature?.state === 'A');
+    const identical = last3.length === 3 && last3.every((h) => h.ok && allA(h)) && staticSame(last3[1], last3[0]) && staticSame(last3[2], last3[0]);
+    if (identical && !dirty) {
+      const file = readTiers(TIERS_REL) ?? { tiers: {} };
+      file.note =
+        'Brief PV (cycle 12): per tier and phase, the views default, town_square and garden (headless Chromium, SwiftShader, 1440x900, the 2,000-piece mix), all in nature state A (Nature built after the join\'s cleared set; a view with no zero-scale nature instance is state B and fails). `--compare-tiers` compares exactly the program count and the static share: every mesh not in the script\'s DYNAMIC_MESHES list (`state.meshes`: shown/hidden, draws per pass over the counted frames, program, size) and its calls per frame (`state.static.calls`); each DYNAMIC_MESHES class (`state.dynamic`) must stay within the range of these runs\' own frames plus its documented allowance. `calls` (the whole frame, median of 6 samples), `bounds`, `dynamicMeshes` and the program list are kept for the diff only. Written by `--write-tiers` from three consecutive runs of one commit identical on the static share.';
+      file.tiers[TIER] ??= {};
+      const views3 = Object.fromEntries(TIER_VIEW_NAMES.map((n) => [n, { ...now[n], state: { ...now[n].state, dynamic: unionDynamic(last3, n) }, callsSeen: [...new Set(last3.map((h) => h.views[n].calls))].sort((p, q) => p - q) }]));
+      file.tiers[TIER][phase] = { recordedAt: result.measuredAt, commit, runs: last3.map((h) => ({ at: h.at, load: h.load })), views: views3 };
+      writeFileSync(path.join(ROOT, TIERS_REL), `${compactJson(file)}\n`);
+      record(`tier reference written (${TIER}, ${phase})`, true, `three runs of ${commit} identical on the static share: ${TIER_VIEW_NAMES.map((n) => `${n} ${now[n].programs} programs, ${shares(views3[n])}`).join('; ')}; ${loads}`);
+    } else {
+      const why = dirty
+        ? 'the tree has uncommitted changes under client, shared, server or scripts (or no git)'
+        : last3.length < 3
+          ? `${last3.length} of 3 runs of ${commit} so far`
+          : !last3.every((h) => h.ok)
+            ? 'one of the last three runs failed a check'
+            : !last3.every(allA)
+              ? `one of the last three runs had a view in state B (${last3.map((h) => TIER_VIEW_NAMES.map((n) => h.views[n]?.nature?.state ?? '?').join('')).join(', ')})`
+              : 'the last three runs differ on the static share';
+      // Refuses: a run short of three is not a failure, everything else is.
+      record(`tier reference not written yet (${TIER}, ${phase})`, !dirty && last3.length < 3 && okSoFar, `${why}; ${loads}`);
+      if (last3.length === 3) for (const [i, h] of last3.entries()) if (i) for (const line of tierDiff(h.views, last3[0].views)) log(`run ${i + 1} vs run 1: ${line}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 let browser = null;
 let exitCode = 1;
 try {
@@ -543,12 +1002,14 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.addInitScript(MEDIUM);
   if (TIER_SCRIPT) await ctx.addInitScript(TIER_SCRIPT);
+  // Brief PV: every run reads the nature state (A / B) through the three.js hook; reading changes nothing drawn.
+  await ctx.addInitScript(THREE_HOOK);
   const views = {};
   for (const v of VIEWS) {
     const t0 = Date.now();
     views[v.name] = await measureView(ctx, v, expect, release);
     const m = views[v.name];
-    record(`view ${v.name} measured`, m.pieces >= expect, `${Math.round((Date.now() - t0) / 1000)} s; ${where(m)}; pieces ${m.pieces}; build all ${m.build.all.drawCalls} calls / ${m.build.all.triangles} tris; visible ${m.build.visible.drawCalls} calls / ${m.build.visible.triangles} tris / ${m.build.visible.pieces} pieces; frame ${m.frame.calls} calls (${m.frame.callsRange.join('-')}; build ${m.frame.build.main} + ${m.frame.build.shadow} shadow) / ${m.frame.triangles} tris`);
+    record(`view ${v.name} measured`, m.pieces >= expect, `${Math.round((Date.now() - t0) / 1000)} s; ${natureLabel(m.nature)}; ${where(m)}; pieces ${m.pieces}; build all ${m.build.all.drawCalls} calls / ${m.build.all.triangles} tris; visible ${m.build.visible.drawCalls} calls / ${m.build.visible.triangles} tris / ${m.build.visible.pieces} pieces; frame ${m.frame.calls} calls (${m.frame.callsRange.join('-')}; build ${m.frame.build.main} + ${m.frame.build.shadow} shadow) / ${m.frame.triangles} tris`);
   }
   await release();
   await ctx.close();
@@ -558,7 +1019,7 @@ try {
   const busiest = Object.entries(views).sort((a, b) => b[1].build.visible.pieces - a[1].build.visible.pieces)[0][0];
   const result = {
     measuredAt: new Date().toISOString(),
-    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto', phase: PHASE || 'summer' } : {}) },
+    setup: { client: 'dev (tsx server + Vite)', viewport: '1440x900', quality: 'medium', time: 0.5, renderer: 'headless Chromium, software WebGL (SwiftShader)', pieces: Object.values(views)[0].pieces, seeding, ...(MEASURE_FLAGS ? { label: LABEL, festive: FESTIVE || 'off', weather: WEATHER || null, cover: COVER || null, tier: TIER || 'auto', phase: PHASE || 'summer', winterBeds: WINTER_BEDS || null } : {}) },
     note: 'Counts are what is compared; frame times on a software renderer say nothing about real devices.',
     busiest,
     views,
@@ -605,6 +1066,7 @@ try {
     }
   }
   record('zero console errors', consoleErrors.length === 0, consoleErrors.slice(0, 5).join(' | '));
+  if (TIER_MODE) tierReference(views, result);
   if (!regressed || FORCE_WRITE) {
     mkdirSync(path.dirname(OUT), { recursive: true });
     writeFileSync(OUT, `${JSON.stringify(result, null, 2)}\n`);
