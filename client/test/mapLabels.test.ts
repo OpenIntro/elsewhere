@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LOCATIONS, islandOutline } from '@elsewhere/shared';
@@ -185,9 +185,14 @@ describe('placeLabels on the real island map', () => {
 });
 
 describe('MapPanel drawing order', () => {
-  it('pin markers sit above the district labels (never hidden), keep testid/data-label/title, labels on top', async () => {
-    const { useHomesStore } = await import('../src/build/homes.js');
-    const { MapPanel } = await import('../src/ui/panels/MapPanel.js');
+  // Cycle 13 (Brief VT): the two modules are loaded (transformed) once, before the test, not inside its time.
+  let useHomesStore: (typeof import('../src/build/homes.js'))['useHomesStore'];
+  let MapPanel: (typeof import('../src/ui/panels/MapPanel.js'))['MapPanel'];
+  beforeAll(async () => {
+    ({ useHomesStore } = await import('../src/build/homes.js'));
+    ({ MapPanel } = await import('../src/ui/panels/MapPanel.js'));
+  });
+  it('pin markers sit above the district labels (never hidden), keep testid/data-label/title, labels on top', () => {
     const home = (profileId: string, name: string, ownerName: string, minX: number, minZ: number) => ({ profileId, ownerName, doorPieceId: 'd', name, rect: { minX, maxX: minX + 3, minZ, maxZ: minZ + 3 }, pinned: true });
     // Moss Hut sits right under "Residential District" (pin-only there); Fern Cottage is the e2e:homes spot.
     // Server rendering reads the store's initial state (useSyncExternalStore server snapshot).

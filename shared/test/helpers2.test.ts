@@ -67,9 +67,13 @@ function ctx(ix: Ix, builderId: string, helping?: readonly HelperHome[]) {
 }
 const attempt = (ix: Ix, who: string, r: Req, helping?: readonly HelperHome[]): PlacementResult => validatePlacement({ ...r, variant: v(r.kind) }, ctx(ix, who, helping));
 const asPiece = (id: string, who: string, res: Extract<PlacementResult, { ok: true }>): PieceLike => ({ id, kind: res.kind, x: res.x, z: res.z, rot: res.rot, level: res.level, y: res.y, ownerId: who, ...(res.params ? { params: res.params } : {}), ...(res.hostId ? { hostId: res.hostId } : {}) });
-function put(ix: Ix, who: string, r: Req, helping?: readonly HelperHome[]): PieceLike {
+function put(ix: Ix, who: string, r: Req, helping?: readonly HelperHome[], keep?: PlacementResult[]): PieceLike {
   const res = attempt(ix, who, r, helping);
   if (!res.ok) throw new Error(`${who} ${r.kind}@${String(r.x)},${String(r.z)} L${String(r.level)}: ${res.reason} ${res.label ?? ''}`);
+  keep?.push(res);
+  return addPlaced(ix, who, res);
+}
+function addPlaced(ix: Ix, who: string, res: Extract<PlacementResult, { ok: true }>): PieceLike {
   const p = asPiece(`h${++seq}`, who, res);
   ix.add(p);
   return p;
@@ -103,11 +107,25 @@ type Site = { x0: number; z0: number };
 const roomOf = (s: Site): Rect => ({ minX: s.x0, maxX: s.x0 + 4, minZ: s.z0, maxZ: s.z0 + 4 });
 const home = (room: Rect, ownerId = OWNER): HelperHome[] => [{ ownerId, room }];
 
+/**
+ * Cycle 13 (Brief VT): on an empty index the owner's house is always the same requests in the same order (the
+ * property test builds it 500 times, from at most 32 site and tile sets), so their validatePlacement verdicts are
+ * kept per site and tiles; a rebuild adds the same pieces in the same order, with fresh ids, exactly as `put` does
+ * after them. checkHouse still runs on every house.
+ */
+const houseVerdicts = new Map<string, Extract<PlacementResult, { ok: true }>[]>();
 /** The owner's roofed hut with (some of) its four ground floor tiles. */
 function ownerHouse(ix: Ix, site: Site = SLOPE, tiles: readonly [number, number][] = TILES) {
-  const walls = hutWalls(site.x0, site.z0).map((w) => put(ix, OWNER, w));
-  const floors = tiles.map(([dx, dz]) => put(ix, OWNER, { kind: 'floor', x: site.x0 + dx, z: site.z0 + dz, rot: 0, level: 0 }));
-  const roof = put(ix, OWNER, { kind: 'house_roof', x: site.x0 + 2, z: site.z0 + 2, rot: 0, level: 1, params: { w: 4, d: 4, style: 'gable', pitch: 1 } });
+  const key = JSON.stringify([site.x0, site.z0, tiles]);
+  const empty = ix.size === 0;
+  const tape = empty ? houseVerdicts.get(key) : undefined;
+  const kept: PlacementResult[] = [];
+  let n = 0;
+  const own = (r: Req) => (tape ? addPlaced(ix, OWNER, tape[n++]!) : put(ix, OWNER, r, undefined, kept));
+  const walls = hutWalls(site.x0, site.z0).map((w) => own(w));
+  const floors = tiles.map(([dx, dz]) => own({ kind: 'floor', x: site.x0 + dx, z: site.z0 + dz, rot: 0, level: 0 }));
+  const roof = own({ kind: 'house_roof', x: site.x0 + 2, z: site.z0 + 2, rot: 0, level: 1, params: { w: 4, d: 4, style: 'gable', pitch: 1 } });
+  if (empty && !tape) houseVerdicts.set(key, kept as Extract<PlacementResult, { ok: true }>[]);
   const door = walls[6]!;
   const house = checkHouse(ix.ownedBy(OWNER), door.id);
   if (!house.ok) throw new Error(`not a house: ${house.reason}`);
@@ -266,13 +284,16 @@ describe('3. property: nobody is griefed, and a helper never changes the home', 
         const h = checkHouse(ix.ownedBy(OWNER), door.id);
         return h.ok ? JSON.stringify(h.house.rect) : h.reason;
       };
+      // Cycle 13 (Brief VT): homeOk() of the index as it stands, when already computed since its last change
+      // (the previous helper's check); every add or removal below forgets it.
+      let homeNow: string | null = null;
       const accepted = new Set(helpers);
       const helpingOf = (who: string) => (accepted.has(who) ? home(room) : undefined);
       for (let op = 0; op < 28; op++) {
         const r = rnd();
         const who = rnd() < 0.55 ? pick(helpers) : pick(players);
         const isHelper = helpers.includes(who);
-        const before = isHelper ? homeOk() : '';
+        const before = isHelper ? (homeNow ?? homeOk()) : '';
         if (r < 0.66) {
           const near = [...ix.all()];
           const k = rnd();
@@ -301,6 +322,7 @@ describe('3. property: nobody is griefed, and a helper never changes the home', 
           if (res.ok) {
             const p = asPiece(`q${s}_${op}`, who, res);
             ix.add(p);
+            homeNow = null;
             stats.placed++;
             if (p.hostId && p.level === 0 && supportsOf(ix, p).some((q) => q.kind === 'floor')) stats.hostedOnFloor++;
           } else if (res.label && Object.values(HELPER_REFUSAL_TEXT).includes(res.label)) stats.refusedHelper++;
@@ -312,6 +334,7 @@ describe('3. property: nobody is griefed, and a helper never changes the home', 
           if (plan.ok) {
             if (target.kind === 'floor' && plan.ids.some((id) => ix.get(id)!.hostId)) stats.floorCascades++;
             apply(ix, plan.ids);
+            homeNow = null;
             stats.removed++;
           }
         } else if (r < 0.96) accepted.delete(pick(helpers));
@@ -319,7 +342,8 @@ describe('3. property: nobody is griefed, and a helper never changes the home', 
         if (isHelper) {
           stats.helperActions++;
           stats.homeChecks++;
-          expect(homeOk(), `sequence ${s} op ${op}: ${who} changed the home`).toBe(before);
+          homeNow = homeOk();
+          expect(homeNow, `sequence ${s} op ${op}: ${who} changed the home`).toBe(before);
         }
       }
       // Every hosted piece is hosted by the owner.
