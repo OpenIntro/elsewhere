@@ -68,9 +68,13 @@ function ctx(ix: Ix, builderId: string, helping?: readonly HelperHome[]) {
 function attempt(ix: Ix, who: string, r: Omit<PlaceRequest, 'variant'> & { kind: PieceKind }, helping?: readonly HelperHome[]): PlacementResult {
   return validatePlacement({ ...r, variant: v(r.kind) }, ctx(ix, who, helping));
 }
-function put(ix: Ix, who: string, r: Omit<PlaceRequest, 'variant'> & { kind: PieceKind }, helping?: readonly HelperHome[]): PieceLike {
+function put(ix: Ix, who: string, r: Omit<PlaceRequest, 'variant'> & { kind: PieceKind }, helping?: readonly HelperHome[], keep?: PlacementResult[]): PieceLike {
   const res = attempt(ix, who, r, helping);
   if (!res.ok) throw new Error(`${who} ${r.kind}@${String(r.x)},${String(r.z)} L${String(r.level)}: ${res.reason} ${res.label ?? ''}`);
+  keep?.push(res);
+  return addPlaced(ix, who, res);
+}
+function addPlaced(ix: Ix, who: string, res: Extract<PlacementResult, { ok: true }>): PieceLike {
   const p: PieceLike = { id: `h${++seq}`, kind: res.kind, x: res.x, z: res.z, rot: res.rot, level: res.level, y: res.y, ownerId: who, ...(res.params ? { params: res.params } : {}), ...(res.hostId ? { hostId: res.hostId } : {}) };
   ix.add(p);
   return p;
@@ -96,17 +100,30 @@ const ROOM: Rect = { minX: -25, maxX: -21, minZ: 17, maxZ: 21 };
 /** A sloped site (terrain tests): the hut stands on a stone foundation. */
 const SLOPE = { x0: -54, z0: 2 };
 
+/**
+ * Cycle 13 (Brief VT): on an empty index the owner's hut is always the same requests in the same order (the
+ * property test builds it 500 times, in four variants), so their validatePlacement verdicts are kept per site and
+ * options; a rebuild adds the same pieces in the same order, with fresh ids, exactly as `put` does after them.
+ */
+const hutVerdicts = new Map<string, Extract<PlacementResult, { ok: true }>[]>();
 function ownerHut(ix: Ix, site = FLAT, opts: { roof?: boolean; floors?: boolean } = {}) {
-  const walls = hutWalls(site.x0, site.z0).map((w) => put(ix, OWNER, w));
+  const key = JSON.stringify([site.x0, site.z0, !!opts.roof, !!opts.floors]);
+  const empty = ix.size === 0;
+  const tape = empty ? hutVerdicts.get(key) : undefined;
+  const kept: PlacementResult[] = [];
+  let n = 0;
+  const own = (r: Omit<PlaceRequest, 'variant'> & { kind: PieceKind }) => (tape ? addPlaced(ix, OWNER, tape[n++]!) : put(ix, OWNER, r, undefined, kept));
+  const walls = hutWalls(site.x0, site.z0).map((w) => own(w));
   const floors = opts.floors
     ? [
         [1, 1],
         [3, 1],
         [1, 3],
         [3, 3],
-      ].map(([dx, dz]) => put(ix, OWNER, { kind: 'floor', x: site.x0 + dx!, z: site.z0 + dz!, rot: 0, level: 0 }))
+      ].map(([dx, dz]) => own({ kind: 'floor', x: site.x0 + dx!, z: site.z0 + dz!, rot: 0, level: 0 }))
     : [];
-  const roof = opts.roof ? put(ix, OWNER, { kind: 'house_roof', x: site.x0 + 2, z: site.z0 + 2, rot: 0, level: 1, params: { w: 4, d: 4, style: 'gable', pitch: 1 } }) : null;
+  const roof = opts.roof ? own({ kind: 'house_roof', x: site.x0 + 2, z: site.z0 + 2, rot: 0, level: 1, params: { w: 4, d: 4, style: 'gable', pitch: 1 } }) : null;
+  if (empty && !tape) hutVerdicts.set(key, kept as Extract<PlacementResult, { ok: true }>[]);
   return { walls, floors, roof, door: walls[6]! };
 }
 const home = (room: Rect, ownerId = OWNER): HelperHome[] => [{ ownerId, room }];
@@ -435,5 +452,5 @@ describe('4. the recorded placements stand while nobody has helpers', () => {
       }
       expect(accepted).toBeGreaterThan(600);
     }
-  });
+  }, 20_000); // Cycle 13 VT: 1.63 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 });

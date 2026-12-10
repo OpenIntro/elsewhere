@@ -276,7 +276,7 @@ describe('AC1: nothing that exists moves', () => {
     expect(land).toBeGreaterThan(150_000);
     expect(changedSea).toBeGreaterThan(10_000);
     expect(farChange).toBe(0);
-  });
+  }, 15_000); // Cycle 13 VT: 1.01 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 
   it('inlandDistance / isOnIsland / islandOutline keep their old meaning', () => {
     for (let k = 0; k < 2000; k++) {
@@ -382,12 +382,18 @@ describe('AC2: the meadow takes nothing over', () => {
     const sq = getLocation('town_square').center;
     const plaza = { x: sq.x + 8, z: sq.z };
     const posts = meadowDecorColliders();
+    // Cycle 13 (Brief VT): whether a cell is left out (old sea, or by the new signpost) is the same for all
+    // sixteen fills: decided once per cell (0 not yet, 1 kept, 2 left out).
+    const leftOut = new Uint8Array(NI * NJ);
     const keysOf = (s: Uint8Array) => {
       const keys: number[] = [];
       for (let k = 0; k < NI * NJ; k++) {
         if (!s[k]) continue;
-        const p = cellPos(k);
-        if (inlandDistance(p.x, p.z) < 0 || Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z) < 1.2) continue;
+        if (!leftOut[k]) {
+          const p = cellPos(k);
+          leftOut[k] = inlandDistance(p.x, p.z) < 0 || Math.hypot(p.x - SIGN.position.x, p.z - SIGN.position.z) < 1.2 ? 2 : 1;
+        }
+        if (leftOut[k] === 2) continue;
         keys.push(k);
       }
       return keys;
@@ -459,13 +465,46 @@ describe('AC3: reachable and safe', () => {
     let maxJump = 0;
     let plateauMin = Infinity;
     let plateauMax = -Infinity;
-    for (let x = -75; x <= -20; x += 0.1)
-      for (let z = 10; z <= 70; z += 0.1) {
+    // Cycle 13 (Brief VT): the same points and the same calls, each computed once per grid point. The grid's
+    // coordinates are accumulated exactly as the loops always did (x += 0.1, z += 0.1), plus one more column
+    // and row, so `x + 0.1` is bit for bit the next column's x and `z + 0.1` the next row's z: the neighbour
+    // a step reads is the value its neighbour point already computed (measured: 2.1 s → see README Testing).
+    const xs: number[] = [];
+    for (let x = -75; x <= -20; x += 0.1) xs.push(x);
+    xs.push(xs[xs.length - 1]! + 0.1);
+    const zs: number[] = [];
+    for (let z = 10; z <= 70; z += 0.1) zs.push(z);
+    zs.push(zs[zs.length - 1]! + 0.1);
+    const NZ = zs.length;
+    const inlandMemo = new Float64Array(xs.length * NZ).fill(NaN);
+    const heightMemo = new Float64Array(xs.length * NZ).fill(NaN);
+    const inl = (i: number, j: number) => {
+      const k = i * NZ + j;
+      let v = inlandMemo[k]!;
+      if (Number.isNaN(v)) inlandMemo[k] = v = inlandDistance(xs[i]!, zs[j]!);
+      return v;
+    };
+    const th = (i: number, j: number) => {
+      const k = i * NZ + j;
+      let v = heightMemo[k]!;
+      if (Number.isNaN(v)) heightMemo[k] = v = terrainHeight(xs[i]!, zs[j]!);
+      return v;
+    };
+    for (let i = 0; i < xs.length - 1; i++)
+      for (let j = 0; j < NZ - 1; j++) {
+        const x = xs[i]!;
+        const z = zs[j]!;
+        const d = inl(i, j);
         // Every step that touches the old sea here (the meadow, its seam, its edge, its skirt down to 2 m
         // under water; deeper, the seabed is out of sight and nobody can walk there).
-        if ((inlandDistance(x, z) < 0 || inlandDistance(x + 0.1, z) < 0 || inlandDistance(x, z + 0.1) < 0) && terrainHeight(x, z) > -2) maxJump = Math.max(maxJump, step(terrainHeight, x, z));
-        if (isNewLand(x, z) && meadowDistance(x, z) > MEADOW.edgeRise && -inlandDistance(x, z) > MEADOW.seamRise) {
-          const h = terrainHeight(x, z);
+        if ((d < 0 || inl(i + 1, j) < 0 || inl(i, j + 1) < 0) && th(i, j) > -2) {
+          // step(terrainHeight, x, z), with the three heights from the memo.
+          const a = th(i, j);
+          maxJump = Math.max(maxJump, Math.max(Math.abs(th(i + 1, j) - a), Math.abs(th(i, j + 1) - a)));
+        }
+        // isNewLand(x, z) is inlandDistance(x, z) < 0 && isOnLand(x, z).
+        if (d < 0 && isOnLand(x, z) && meadowDistance(x, z) > MEADOW.edgeRise && -d > MEADOW.seamRise) {
+          const h = th(i, j);
           plateauMin = Math.min(plateauMin, h);
           plateauMax = Math.max(plateauMax, h);
         }
@@ -474,7 +513,7 @@ describe('AC3: reachable and safe', () => {
     expect(maxJump).toBeLessThanOrEqual(oldCoast);
     expect(plateauMin).toBeGreaterThanOrEqual(1.0);
     expect(plateauMax).toBeLessThanOrEqual(1.4);
-  });
+  }, 20_000); // Cycle 13 VT: 1.55 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 
   it('along the seam the ground is ≥ WALKABLE_MIN_HEIGHT + 0.1, and no 0.5 m step on the new land exceeds the ground-furniture slope limit', () => {
     expect(MEADOW.hollowDepth).toBeLessThanOrEqual(MEADOW_MAX_HOLLOW);

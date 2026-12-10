@@ -317,6 +317,38 @@ join again with a jittered 0.5-3 s backoff, at most 5 attempts, through their ow
 spending an attempt, while `/api/health` does not answer); the summary prints `rejoined n/N`, the slowest
 rejoin, corrections before and after the first drop and any matchmake 429s seen while rejoining.
 
+Unit tests under load (cycle 13, Brief VT). No global `testTimeout`. The slow shared geometry tests first got
+cheaper only by sharing work, every assertion, expected value and sample point as before: meadow AC3's height
+profile computes each 0.1 m grid point's `inlandDistance` and `terrainHeight` once (a step's neighbours are bit
+for bit the next column's and row's points) and AC2 decides once per cell what all sixteen fills leave out; the
+helpers / helpers2 property tests keep the owner's hut verdicts on an empty index per site and options (500
+rebuilds of at most 32 huts) and helpers2 reuses the home check while the index is unchanged; `mapLabels`'
+MapPanel test loads its modules in a `beforeAll`. Margins AC3, the shared roof-outline L detection, terrain, the
+client roof tests, the overlay and the two hooks had nothing to share (the product's `validatePlacement` /
+`buildableAt` / roof templates, or a whole world's setup, is the cost). Then, as ruled for cycle 13: every test
+or hook of these files at 1.0 s of CPU alone or more has an explicit timeout of 10 x that CPU, rounded up to the
+next 5 s, at least 15 s, with the measurement in a comment at the test; existing larger timeouts stay (the client
+roof tests' 120 s, the overlay's 60 s, helpers' 120 s, helpers2's 180 s and 60 s). Assertions that measure time
+(`shared/test/levels.test.ts`' micro-benchmark, the overlay's reference-loop ratio) are untouched. CPU is process
+CPU, one worker, median of three runs (10 December 2026, 1-minute load 7-15 from other work, so absolute times
+are high); "before → after" from three interleaved runs of base `a4aa6c2` and the change:
+
+| File | CPU before → after | Tests and hooks ≥ 1.0 s CPU: timeout |
+|---|---|---|
+| `shared/test/meadow.test.ts` | 6.36 → 5.78 s | AC3 height profile 2.17 → 1.55 s: 20 s; AC1 terrain bit-identical 1.01 s: 15 s (AC2 fills 0.74 → 0.56 s) |
+| `shared/test/helpers.test.ts` | 4.17 → 3.57 s | 4. recorded placements 1.63 s: 20 s; 3. property 2.23 → 1.53 s: keeps 120 s |
+| `shared/test/helpers2.test.ts` | 17.18 → 10.58 s | 3. property 14.59 → 8.1 s: keeps 180 s; 4. fixture 1.2 s: keeps 60 s |
+| `client/test/mapLabels.test.ts` | 1.16 → 1.20 s | none (MapPanel test 0.61 → 0.02 s, its module load 0.59 s now in a `beforeAll`) |
+| `shared/test/margins.test.ts` | 2.0 s | AC3 route sweep 1.08 s: 15 s |
+| `shared/test/roofOutline.test.ts` | 2.7 s | L detection 1.10 s: 15 s |
+| `shared/test/terrain.test.ts` | 1.0 s | none (slowest 0.58 s) |
+| `client/test/roofOutline.test.ts` | 3.9 s | L triangles 2.38 s: keeps 120 s |
+| `client/test/hipRoof.test.ts` | 4.9 s | triangles 2.45 s, roofRise 2.04 s: keep 120 s |
+| `client/test/lRoofLook.test.ts` | 3.8 s | triangles 1.87 s: keeps 120 s |
+| `client/test/buildableOverlay.test.ts` | 3.8 s | bulk disc rebuild 1.45 s: keeps 60 s |
+| `client/test/townBlooms.test.ts` | 4.3 s | file `beforeAll` (buildWorld) 3.11 s: 35 s |
+| `server/test/buildFlood.test.ts` | 8.1 s | file `beforeAll` (shared world) 3.33 s: 35 s; "what never counts" `beforeAll` (two worlds) 4.02 s: 45 s |
+
 | Suite | Port variable | Default port |
 |---|---|---|
 | `e2e:acceptance` | `ACCEPT_PORT` | 2620 |
