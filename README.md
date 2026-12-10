@@ -317,6 +317,33 @@ join again with a jittered 0.5-3 s backoff, at most 5 attempts, through their ow
 spending an attempt, while `/api/health` does not answer); the summary prints `rejoined n/N`, the slowest
 rejoin, corrections before and after the first drop and any matchmake 429s seen while rejoining.
 
+Unit tests under load (cycle 13, Brief VT). `npm test` keeps vitest's 5 s default per test (no global
+change); the slow shared geometry tests got cheaper only by sharing work, every assertion, expected value and
+sample point as before: meadow AC3's height profile computes each 0.1 m grid point's `inlandDistance` and
+`terrainHeight` once (a step's neighbours are bit for bit the next column's and row's points) and AC2 decides
+once per cell what all sixteen fills leave out; the helpers / helpers2 property tests keep the owner's hut
+verdicts on an empty index per site and options (500 rebuilds of at most 32 huts) and helpers2 reuses the home
+check while the index is unchanged; `mapLabels`' MapPanel test loads its modules in a `beforeAll`. Margins
+AC3, the roof-outline L detection and terrain have nothing to share (the product's `validatePlacement` /
+`buildableAt` is the cost) and are unchanged. No test in these seven files is above 2.5 s of CPU alone without
+an explicit timeout (helpers2's 500-sequence test, ~8 s, keeps its 180 s; helpers' keeps 120 s). Process CPU per
+file and its slowest test, single worker, median of three interleaved runs of base `a4aa6c2` and the change
+(10 December 2026, 1-minute load 12-15 from other work, so absolute times are high):
+
+| File | CPU before → after | Slowest test before → after |
+|---|---|---|
+| `shared/test/meadow.test.ts` | 6.36 → 5.78 s | AC3 height profile 2.17 → 1.60 s (AC2 fills 0.74 → 0.56 s) |
+| `shared/test/helpers.test.ts` | 4.17 → 3.57 s | 3. property 2.23 → 1.53 s (4. recorded placements 1.50 s, unchanged code) |
+| `shared/test/helpers2.test.ts` | 17.18 → 10.58 s | 3. property 14.59 → 8.26 s (4. fixture 1.9 s, unchanged code) |
+| `client/test/mapLabels.test.ts` | 1.16 → 1.20 s | MapPanel drawing order 0.61 → 0.02 s (module load moved to `beforeAll`) |
+| `shared/test/margins.test.ts` (unchanged) | 2.13 s | AC3 route sweep 1.06 s |
+| `shared/test/roofOutline.test.ts` (unchanged) | 2.65 s | L detection 1.13 s |
+| `shared/test/terrain.test.ts` (unchanged) | 1.09 s | slopes, steep 0.67 s |
+
+Outside these seven files and with no explicit timeout, `client/test/{hipRoof,roofOutline,lRoofLook}.test.ts`
+(1.6-2.3 s CPU for their slowest tests) and `client/test/buildableOverlay.test.ts` (1.3 s) are of the same size
+(not in Brief VT).
+
 | Suite | Port variable | Default port |
 |---|---|---|
 | `e2e:acceptance` | `ACCEPT_PORT` | 2620 |
