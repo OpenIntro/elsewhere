@@ -94,7 +94,7 @@ const ACTIVITIES = [
   'shared/src/activities.ts',
   'server/src/collective/**',
 ];
-const GARDEN = ['server/src/garden/**', 'client/src/world/Garden.tsx', 'client/src/activities/{GardenPanel.tsx,garden.css}', 'client/src/activities/bedMap.ts'];
+const GARDEN = ['server/src/garden/**', 'client/src/world/Garden.tsx', 'client/src/activities/{GardenPanel.tsx,garden.css}', 'client/src/activities/bedMap.ts', 'client/src/activities/{BedChip.tsx,homeBeds.ts}'];
 const WEATHER = ['server/src/weather/**', 'shared/src/weather.ts'];
 const MEMORY = ['server/src/{memory,gazette}/**', 'shared/src/{memory,today}.ts', 'client/src/ui/{TodayCard.tsx,today.css}', 'client/src/ui/panels/GazettePanel.tsx'];
 const ALMANAC = ['server/src/weather/almanac.ts', 'client/src/ui/panels/{AlmanacView.tsx,almanac.css}'];
@@ -184,6 +184,7 @@ export const SUITE_MAP = {
   townseasons: [own('townseasons'), ...WEATHER, ...WORLD],
   almanac: [own('almanac'), ...WEATHER, ...MEMORY, ...ALMANAC, 'server/src/http/admin.ts'],
   gardenmap: [own('gardenmap'), ...GARDEN, ...WEATHER],
+  homebeds: [own('homebeds'), ...GARDEN, ...WEATHER, ...BUILD, ...UI],
 };
 
 // --- matching ------------------------------------------------------------------------------------------------

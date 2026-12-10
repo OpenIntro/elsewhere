@@ -73,6 +73,7 @@
     "e2e:townseasons": "node scripts/e2e-townseasons.mjs",
     "e2e:almanac": "node scripts/e2e-almanac.mjs",
     "e2e:gardenmap": "node scripts/e2e-gardenmap.mjs",
+    "e2e:homebeds": "node scripts/e2e-homebeds.mjs",
     "memory-profile": "node scripts/memory-profile.mjs",
     "restore-backup": "node scripts/restore-backup.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
