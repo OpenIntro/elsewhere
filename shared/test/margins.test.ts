@@ -326,7 +326,7 @@ describe('AC3: doors and routes when every buildable cell within 3 m of the path
     expect(blocked, 'the fill must actually stand in the way somewhere').toBeGreaterThan(100);
     expect(cut).toEqual([]);
     expect(doors).toEqual([]);
-  });
+  }, 15_000); // Cycle 13 VT: 1.08 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 });
 
 describe('AC4: clearing unchanged', () => {

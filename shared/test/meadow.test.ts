@@ -276,7 +276,7 @@ describe('AC1: nothing that exists moves', () => {
     expect(land).toBeGreaterThan(150_000);
     expect(changedSea).toBeGreaterThan(10_000);
     expect(farChange).toBe(0);
-  });
+  }, 15_000); // Cycle 13 VT: 1.01 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 
   it('inlandDistance / isOnIsland / islandOutline keep their old meaning', () => {
     for (let k = 0; k < 2000; k++) {
@@ -513,7 +513,7 @@ describe('AC3: reachable and safe', () => {
     expect(maxJump).toBeLessThanOrEqual(oldCoast);
     expect(plateauMin).toBeGreaterThanOrEqual(1.0);
     expect(plateauMax).toBeLessThanOrEqual(1.4);
-  });
+  }, 20_000); // Cycle 13 VT: 1.55 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 
   it('along the seam the ground is ≥ WALKABLE_MIN_HEIGHT + 0.1, and no 0.5 m step on the new land exceeds the ground-furniture slope limit', () => {
     expect(MEADOW.hollowDepth).toBeLessThanOrEqual(MEADOW_MAX_HOLLOW);

@@ -452,5 +452,5 @@ describe('4. the recorded placements stand while nobody has helpers', () => {
       }
       expect(accepted).toBeGreaterThan(600);
     }
-  });
+  }, 20_000); // Cycle 13 VT: 1.63 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 });

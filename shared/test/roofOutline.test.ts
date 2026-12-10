@@ -177,7 +177,7 @@ describe('L roofs: detection', () => {
           expect(validatePlacement({ kind: 'house_roof', variant: VARIANT, x: res.x, z: res.z, rot: res.rot, level: res.level, params: r }, ctx(ix))).toEqual(res);
         }
     }
-  });
+  }, 15_000); // Cycle 13 VT: 1.10 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 
   it('T and U shapes fall back to the rectangle roofs (with the hint), as do a rectangle house and an L split by a wall', () => {
     // T: a 6 x 2 bar along X (z 16..18) and a 2 x 4 stem below its middle (x -24..-22, z 18..22).

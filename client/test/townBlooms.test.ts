@@ -130,7 +130,7 @@ beforeAll(() => {
   resetSeasonTemplates();
   world = buildWorld();
   town = townTemplatesFor(world);
-});
+}, 35_000); // Cycle 13 VT: 3.11 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 afterAll(() => setTownTemplates([]));
 
 describe('town geometry is vertex-for-vertex the 9b85599 build (constraint 1)', () => {

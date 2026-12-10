@@ -60,7 +60,7 @@ afterEach(() => {
 });
 beforeAll(async () => {
   await world(); // set up once, outside any test's time budget
-});
+}, 35_000); // Cycle 13 VT: 3.33 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
 afterAll(async () => {
   await shared?.close();
   shared = null;
@@ -287,7 +287,7 @@ describe('what never counts (constraints 4 and 5)', () => {
       vi.doUnmock('../src/building/refusalStrikes.js');
       vi.resetModules();
     }
-  });
+  }, 45_000); // Cycle 13 VT: 4.02 s CPU alone (median of 3, one worker); 10 x that, rounded up to 5 s (min 15 s)
   afterAll(async () => {
     await roomy?.close();
     await off?.close();
